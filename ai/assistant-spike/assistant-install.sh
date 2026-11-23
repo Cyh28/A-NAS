@@ -28,7 +28,14 @@ install -d -m 0755 "$lib/managed" "$lib/empty"
 install -m 0755 "$src"/ai/assistant/*.sh "$src"/ai/assistant/*.py "$lib/"
 install -m 0644 "$src/ai/assistant/member-skill.md" "$lib/"
 rm -rf "$lib/skills" && cp -r "$src/ai/assistant/skills" "$lib/skills" && chmod -R u=rwX,go=rX "$lib/skills"
+# Hermes's deepseek provider only for a DeepSeek model; the stand-ins (Qwen through a relay,
+# the scripted model) stay a plain OpenAI-compatible endpoint.
+case "${SPIKE_MODEL:-}" in
+  deepseek-*) spike_provider=deepseek ;;
+  *) spike_provider=custom ;;
+esac
 sed -e "s/^  default: deepseek-flash$/  default: ${SPIKE_MODEL:-spike-model}/" \
+  -e "s/^  provider: deepseek$/  provider: ${spike_provider}/" \
   -e "s/^  timeout: 86400$/  timeout: ${SPIKE_APPROVAL_TIMEOUT:-86400}/" \
   "$src/ai/assistant/managed-config.yaml" > "$lib/managed/config.yaml"
 chmod 0644 "$lib/managed/config.yaml"

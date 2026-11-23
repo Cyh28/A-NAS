@@ -23,6 +23,9 @@ Group=%i
 SupplementaryGroups=a-nas-users
 Environment=HOME=/nas/助手 HERMES_HOME=/var/lib/hermes-home HERMES_MANAGED_DIR=/usr/lib/a-nas/assistant/managed
 Environment=HERMES_WRITE_SAFE_ROOT=/nas/助手 PYTHONDONTWRITEBYTECODE=1
+# Not a key: the model gateway outside the sandbox adds the administrator's. Hermes's deepseek
+# provider (managed config) only starts with something in this variable.
+Environment=DEEPSEEK_API_KEY=not-a-secret
 # `hermes serve` with Hermes's own login (assistant-start.sh): the instance's secret, in the
 # Host Agent's root-only /var/lib/a-nas-host/assistant/tokens, is the member's password there,
 # and only its scrypt hash is in the sandbox (the member's config.yaml). The Host Agent logs in

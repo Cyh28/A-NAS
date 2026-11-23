@@ -4,11 +4,15 @@
 # docs/decisions/2026-11-17-assistant-v1-cloud-model.md); the spike's setup.sh replaces the
 # name with SPIKE_MODEL.
 model:
-  provider: custom
+  # Hermes's DeepSeek profile, though the requests go to the gateway: it sets DeepSeek's
+  # thinking switch itself and leaves out the json_schema response_format DeepSeek rejects
+  # (HTTP 400 on every new session's title otherwise; docs/development/assistant-scenarios.md).
+  provider: deepseek
   default: deepseek-flash
   base_url: http://127.0.0.1:18001/v1
   api_mode: chat_completions
-  # The gateway outside the sandbox adds the administrator's key.
+  # The gateway outside the sandbox adds the administrator's key. A named provider reads its
+  # key from the environment, so the unit sets DEEPSEEK_API_KEY to this placeholder too.
   api_key: not-a-secret
   context_length: 128000
 # `hermes serve` builds every session's agent from the cli entry (tui_gateway
