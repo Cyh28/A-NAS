@@ -1,8 +1,11 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { publishFocusedWindow } from "../../../desktop/focusedWindow";
+import { WINDOW_ID } from "../../../desktop/windowSnapshot";
 import { http, server } from "../../../test/server";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
@@ -22,8 +25,17 @@ beforeEach(() => {
   ]).id;
 });
 
-async function openShot(slot: number) {
-  render(<VideoCutPanel poll={30} />);
+afterEach(() => publishFocusedWindow(null));
+
+// inWindow puts the panel in a desktop window, as the desktop does.
+const inWindow = ({ children }: { children: ReactNode }) => (
+  <section role="dialog" aria-label="剪辑中心" {...{ [WINDOW_ID]: "videocut" }}>
+    {children}
+  </section>
+);
+
+async function openShot(slot: number, wrapper?: typeof inWindow) {
+  render(<VideoCutPanel poll={30} />, { wrapper });
   await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
   await userEvent.click(await screen.findByRole("button", { name: `镜头 ${slot}` }));
   return screen.getByRole("region", { name: "这一镜" });
@@ -122,6 +134,49 @@ describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
       dialog.remove();
     }
     expect(undos).toBe(0);
+  });
+
+  it("leaves Ctrl+Z pressed elsewhere on the desktop, or over a desktop dialog, alone", async () => {
+    let undos = 0;
+    server.events.on("request:start", ({ request }) => {
+      if (request.url.endsWith("/timeline/undo")) undos++;
+    });
+    publishFocusedWindow({ id: "videocut", x: 0, y: 0, width: 1200, height: 800, maximized: false });
+    const panel = await openShot(3, inWindow);
+    await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
+    await userEvent.click(candidatesIn(panel)[0]);
+    expect(await screen.findByText("已替换镜头 3")).toBeInTheDocument();
+
+    // Focus on the desktop, outside the window (the companion, the rail).
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    // A desktop dialog over the window, with focus on nothing.
+    const desktopDialog = document.createElement("div");
+    desktopDialog.setAttribute("role", "dialog");
+    try {
+      outside.focus();
+      await userEvent.keyboard("{Control>}z{/Control}");
+      outside.blur();
+      document.body.append(desktopDialog);
+      await userEvent.keyboard("{Control>}z{/Control}");
+    } finally {
+      outside.remove();
+      desktopDialog.remove();
+    }
+    expect(undos).toBe(0);
+
+    // Another window's dialog is that window's: the film's window still has the key.
+    const other = document.createElement("section");
+    other.setAttribute(WINDOW_ID, "files");
+    other.innerHTML = '<div role="dialog"></div>';
+    document.body.append(other);
+    try {
+      await userEvent.keyboard("{Control>}z{/Control}");
+      expect(await screen.findByText("已撤销")).toBeInTheDocument();
+    } finally {
+      other.remove();
+    }
+    expect(undos).toBe(1);
   });
 
   it("says when the candidates could not be read, and reads them again", async () => {

@@ -189,4 +189,18 @@ describe("VenusFake behind the stand-ins", () => {
     await send("POST", `/projects/${body.id}/timeline/undo`, { baseRevision: edited.body.revision });
     expect((await send("GET", `/projects/${body.id}`)).body.state).toBe("ready");
   });
+
+  it("offers six candidates at most, however many beats a slot gave up", () => {
+    const fake = new VenusFake();
+    const { id } = fake.made("k10", [file("h.mp4")]);
+    const assetId = fake.timeline(id).shots[2].assetId;
+    // Search results put in one after another: each takes the last one out.
+    for (let n = 1; n <= 8; n++) {
+      const { revision } = fake.timeline(id);
+      fake.edit(id, revision, { kind: "replace", slot: 3, beat: `${assetId}/found-${n}` });
+    }
+    const { items } = fake.candidates(id, 3);
+    expect(items).toHaveLength(6);
+    expect(items[0].beat).toBe(`${assetId}/found-7`);
+  });
 });

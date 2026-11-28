@@ -573,7 +573,10 @@ export class VenusFake {
     const shot = timeline.shots.find((s) => s.slot === slot);
     if (!shot) throw new FakeError(404, "not_found");
     const used = new Set(timeline.shots.map((s) => s.beat));
-    const items: VideoCutCandidate[] = (this.find(id).replaced?.get(slot) ?? []).filter((c) => !used.has(c.beat));
+    // The beats taken out, latest first, then new ones: six at most, as the contract says.
+    const items: VideoCutCandidate[] = (this.find(id).replaced?.get(slot) ?? [])
+      .filter((c) => !used.has(c.beat))
+      .slice(0, CANDIDATES);
     for (let k = 1; items.length < CANDIDATES && k <= CANDIDATES * 2; k++) {
       const beat = `${shot.assetId}/${slot}-${k}`;
       if (used.has(beat) || items.some((c) => c.beat === beat)) continue;
