@@ -3,7 +3,7 @@
 // filled in by that feature's issue without changing how pages call it.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { errorText } from "../../api/errorMessages";
 import {
@@ -24,7 +24,7 @@ import {
   updateSettings,
 } from "../api/client";
 import { useToast } from "../ui/Toast";
-import { useCutStore } from "./cutStore";
+import { readOnly, refusal, useCutStore } from "./cutStore";
 import { keys, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */
@@ -146,25 +146,37 @@ export function useAssistant(workId: string) {
 }
 
 /**
- * 导出 (M9-1). The edits are locked from the click, and stay locked once
- * the project is exporting: the shell turns the page read-only then, so
- * there is no moment between.
+ * 导出 (M9-1), from its button and from the 重试 of a failed export. It
+ * takes the edits' lock: refused while an edit is being made, and the edits
+ * are locked from the click and stay locked once the project is exporting
+ * (the shell turns the page read-only then, so there is no moment between).
+ * start answers whether the export started; a refusal is told here, never
+ * thrown. It stays the same function while the page does.
  */
 export function useExport(workId: string) {
   const store = useCutStore();
-  const setWork = useSetWork();
+  const toast = useToast();
   const client = useQueryClient();
-  return {
-    start: async () => {
-      store.set({ busy: true });
-      try {
-        setWork(await exportFilm(workId));
-        await client.invalidateQueries({ queryKey: keys.works });
-      } finally {
-        store.set({ busy: false });
-      }
-    },
-  };
+  const start = useCallback(async (): Promise<boolean> => {
+    const state = store.get();
+    if (readOnly(state)) {
+      toast(refusal(state));
+      return false;
+    }
+    store.set({ busy: true });
+    try {
+      const work = await exportFilm(workId);
+      client.setQueryData(keys.work(work.id), work);
+      await client.invalidateQueries({ queryKey: keys.works });
+      return true;
+    } catch (error) {
+      toast(errorText(error, "videocut"));
+      return false;
+    } finally {
+      store.set({ busy: false });
+    }
+  }, [store, toast, client, workId]);
+  return { start };
 }
 
 /**

@@ -6,6 +6,7 @@
 import { createContext, type ReactNode, useContext, useState, useSyncExternalStore } from "react";
 
 import type { CutMode } from "../lib/pages";
+import { messages } from "../ui/messages";
 
 export interface CutState {
   selectedSlot: number | null; // the shot track and the assistant's candidates write; the inspector and player read
@@ -53,6 +54,16 @@ export function createCutStore(initial: Partial<CutState> = {}): CutStore {
 // readOnly is whether edits are held back: while one is being made,
 // whenever the film is not there to edit, and always for the sample.
 export const readOnly = (state: CutState) => state.busy || state.mode !== "ready" || state.sample;
+
+// refusal is what the member is told when readOnly holds an action back.
+export const refusal = (state: CutState) =>
+  state.busy
+    ? messages.busy
+    : state.sample
+      ? messages.sampleReadOnly
+      : state.mode === "exporting"
+        ? messages.readOnly
+        : messages.notMade;
 
 const StoreContext = createContext<CutStore | null>(null);
 

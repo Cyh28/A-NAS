@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, useCut, useCutStore } from "../../app/cutStore";
 import { useEditor } from "../../app/editor";
+import { useExportFailure } from "../../app/events";
 import { useSongStructure, useTimeline } from "../../app/features";
 import { useNav } from "../../app/nav";
 import { useFollowSelection } from "../../app/player";
@@ -33,6 +34,7 @@ function Film({ work }: { work: Project }) {
   const editor = useEditor(work.id);
   useTimeline(work.id, !isMaking(mode));
   useFollowSelection(work.id);
+  useExportFailure(work);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const status = statusOf(mode);
   const label = status && messages.status[status];

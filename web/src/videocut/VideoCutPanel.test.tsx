@@ -1,13 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { http, server } from "../test/server";
-import { getTimeline } from "./api/client";
+import { getTimeline, type Project } from "./api/client";
 import { CutProvider, createCutStore } from "./app/cutStore";
 import { useEditor } from "./app/editor";
+import { useExportFailure } from "./app/events";
+import { useExport } from "./app/features";
 import { keys } from "./app/works";
 import { VenusFake } from "./mocks/fake";
 import { videocutHandlers } from "./mocks/handlers";
@@ -191,5 +193,52 @@ describe("useEditor", () => {
     });
     expect(made).toEqual([false, false, false]);
     expect(edits()).toBe(0);
+  });
+});
+
+describe("useExportFailure", () => {
+  it("retries a failed export only when no edit is being made, and locks the edits while it starts", async () => {
+    const { project } = fake.create("k6", [file("i.mp4")]);
+    fake.generate(project.id, "g");
+    while (fake.step(project.id).state !== "ready");
+    const failed: Project = {
+      ...fake.step(project.id),
+      exportFailure: { reason: "network", retries: 0, at: "2026-12-01T10:00:00Z" },
+    };
+    localStorage.clear();
+    const store = createCutStore({ mode: "ready", busy: true });
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <CutProvider store={store}>{children}</CutProvider>
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+    let exports = 0;
+    const busyAtExport: boolean[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "POST" && request.url.endsWith("/export")) {
+        exports++;
+        busyAtExport.push(store.get().busy);
+      }
+    });
+    renderHook(() => useExportFailure(failed), { wrapper });
+
+    // An edit is being made: 重试 is refused. A plain click: the toast's
+    // swipe handling asks for pointer capture, which jsdom does not have.
+    fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+    expect(await screen.findByText("上一步还在处理")).toBeInTheDocument();
+    expect(exports).toBe(0);
+
+    // The edit is done: the export starts, with the edits locked.
+    store.set({ busy: false });
+    const { result } = renderHook(() => useExport(project.id), { wrapper });
+    await act(async () => {
+      expect(await result.current.start()).toBe(true);
+    });
+    expect(exports).toBe(1);
+    expect(busyAtExport).toEqual([true]);
+    expect(client.getQueryData<Project>(keys.work(project.id))?.state).toBe("exporting");
   });
 });

@@ -11,7 +11,7 @@ import { errorText } from "../../api/errorMessages";
 import { type Edit, editTimeline, type Timeline, undoTimeline } from "../api/client";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
-import { readOnly, useCut, useCutStore } from "./cutStore";
+import { readOnly, refusal, useCut, useCutStore } from "./cutStore";
 import { useTimeline } from "./features";
 import { keys } from "./works";
 
@@ -28,15 +28,7 @@ export function useEditor(workId: string) {
   const run = async (done: string, call: (revision: number) => Promise<Timeline>): Promise<boolean> => {
     const state = store.get();
     if (readOnly(state)) {
-      toast(
-        state.busy
-          ? messages.busy
-          : state.sample
-            ? messages.sampleReadOnly
-            : state.mode === "exporting"
-              ? messages.readOnly
-              : messages.notMade,
-      );
+      toast(refusal(state));
       return false;
     }
     const revision = client.getQueryData<Timeline>(keys.timeline(workId))?.revision;

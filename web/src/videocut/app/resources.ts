@@ -1,6 +1,6 @@
 // Resources by how long they live (docs/architecture/videocut-center.md,
 // 资源分级). Register a new one by its level before writing it.
-import { useEffect } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 // singlePlayer allows one playing element at a time: a new one pauses the
 // last, so nothing plays in the background. It does not clear the source:
@@ -71,21 +71,30 @@ function sharedURL(blob: Blob) {
   return entry;
 }
 
-/** An object URL for a page's own use (页面级), revoked when the page lets it go. */
+/**
+ * An object URL for a page's own use (页面级), revoked when the page lets it
+ * go. The URL is made when the component mounts, never while it renders: a
+ * render React throws away leaves nothing to revoke. Rendering only reads the
+ * live URL, so the first render has none, and a URL revoked between a render
+ * and its mount is made again and drawn anew.
+ */
 export function useObjectURL(blob: Blob | undefined): string | undefined {
-  const url = blob ? sharedURL(blob).url : undefined;
-  useEffect(() => {
-    if (!blob) return;
-    const entry = sharedURL(blob);
-    entry.users += 1;
-    return () => {
-      entry.users -= 1;
-      setTimeout(() => {
-        if (entry.users > 0 || shared.get(blob) !== entry) return;
-        URL.revokeObjectURL(entry.url);
-        shared.delete(blob);
-      });
-    };
-  }, [blob]);
-  return url;
+  const subscribe = useCallback(
+    (changed: () => void) => {
+      if (!blob) return () => undefined;
+      const entry = sharedURL(blob);
+      entry.users += 1;
+      changed();
+      return () => {
+        entry.users -= 1;
+        setTimeout(() => {
+          if (entry.users > 0 || shared.get(blob) !== entry) return;
+          URL.revokeObjectURL(entry.url);
+          shared.delete(blob);
+        });
+      };
+    },
+    [blob],
+  );
+  return useSyncExternalStore(subscribe, () => (blob ? shared.get(blob)?.url : undefined));
 }

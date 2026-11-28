@@ -1,4 +1,4 @@
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -38,5 +38,30 @@ describe("useObjectURL", () => {
     await new Promise((resolve) => setTimeout(resolve));
     expect(revoked).toHaveBeenCalledExactlyOnceWith("blob:one");
     expect(created).toHaveBeenCalledOnce();
+  });
+
+  it("makes no URL while rendering, so a render thrown away leaves nothing behind", async () => {
+    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:one");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const blob = new Blob(["x"]);
+    // How many URLs were made by the end of each render.
+    const madeByRender: number[] = [];
+    const { result } = renderHook(() => {
+      const url = useObjectURL(blob);
+      madeByRender.push(created.mock.calls.length);
+      return url;
+    });
+    expect(madeByRender[0]).toBe(0);
+    await waitFor(() => expect(result.current).toBe("blob:one"));
+  });
+
+  it("makes a new URL for a blob whose last one was revoked", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const blob = new Blob(["x"]);
+    renderHook(() => useObjectURL(blob)).unmount();
+    await new Promise((resolve) => setTimeout(resolve));
+    const { result } = renderHook(() => useObjectURL(blob));
+    await waitFor(() => expect(result.current).toBe("blob:two"));
   });
 });
