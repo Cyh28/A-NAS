@@ -622,9 +622,13 @@ export class VenusFake {
         break;
       }
       case "remove": {
+        // The slot takes the next candidate (venus.md, 删除镜头): right after a
+        // replace, the beat it took out, which leads the list. The beat removed
+        // was not wanted, so unlike replace's it is not put first.
         const next = this.candidates(id, edit.slot).items[0];
         if (!next) throw new FakeError(422, "edit_refused");
-        Object.assign(at(edit.slot), { beat: next.beat, assetId: next.assetId, from: next.from, to: next.to });
+        const { beat, assetId, from, to, fitted } = next;
+        Object.assign(at(edit.slot), { beat, assetId, from, to, fitted });
         changed = [edit.slot];
         break;
       }

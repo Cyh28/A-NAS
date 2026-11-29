@@ -203,4 +203,16 @@ describe("VenusFake behind the stand-ins", () => {
     expect(items).toHaveLength(6);
     expect(items[0].beat).toBe(`${assetId}/found-7`);
   });
+
+  it("fills a removed shot's slot with the next candidate, and does not put the beat removed first", () => {
+    const fake = new VenusFake();
+    const { id } = fake.made("k11", [file("i.mp4")]);
+    const original = fake.timeline(id).shots[2].beat;
+    const put = fake.candidates(id, 3).items[2].beat;
+    fake.edit(id, fake.timeline(id).revision, { kind: "replace", slot: 3, beat: put });
+    const removed = fake.edit(id, fake.timeline(id).revision, { kind: "remove", slot: 3 });
+    // Next is the beat the replace took out, as the list leads with it.
+    expect(removed.shots[2].beat).toBe(original);
+    expect(fake.candidates(id, 3).items[0].beat).not.toBe(put);
+  });
 });

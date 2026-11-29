@@ -139,7 +139,31 @@ describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
     } finally {
       dialog.remove();
     }
+    // A key something in the page already took is not the film's.
+    const taken = (event: KeyboardEvent) => event.preventDefault();
+    document.addEventListener("keydown", taken, { capture: true });
+    try {
+      await userEvent.keyboard("{Control>}z{/Control}");
+    } finally {
+      document.removeEventListener("keydown", taken, { capture: true });
+    }
     expect(undos()).toBe(0);
+  });
+
+  it("reads the candidates again when another tab changed the film first", async () => {
+    let reads = 0;
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "GET" && request.url.endsWith("/slots/3/candidates")) reads++;
+    });
+    const panel = await openShot(3);
+    await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
+    const before = reads;
+    // Another tab edits the film: this page's revision is behind.
+    act(() => {
+      fake.edit(workId, fake.timeline(workId).revision, { kind: "remove", slot: 4 });
+    });
+    await userEvent.click(candidatesIn(panel)[0]);
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
   });
 
   it("leaves Ctrl+Z pressed elsewhere on the desktop, or over a desktop dialog, alone", async () => {

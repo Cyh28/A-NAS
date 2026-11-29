@@ -24,6 +24,12 @@ export function useEditor(workId: string) {
   // Watches the timeline the film page reads; it does not read it itself.
   const canUndo = (useTimeline(workId, false).data?.canUndo ?? false) && !locked;
 
+  // What a slot may take changes with the film: a beat taken out is a
+  // candidate again, and the one put in is not. The lists are emptied at
+  // once and read again in the background, so none is clicked stale and a
+  // slow read does not hold the lock.
+  const freshCandidates = () => void client.resetQueries({ queryKey: keys.allCandidates(workId) });
+
   // run makes one edit; it answers whether the edit was made.
   const run = async (done: string, call: (revision: number) => Promise<Timeline>): Promise<boolean> => {
     const state = store.get();
@@ -49,15 +55,16 @@ export function useEditor(workId: string) {
       const shot = timeline.shots.find((s) => s.slot === first);
       if (shot) store.set({ playhead: shot.start });
       toast(done);
-      // What a slot may take changes with the film: a beat taken out is a
-      // candidate again, and the one put in is not. The lists are emptied at
-      // once and read again in the background, so none is clicked stale and
-      // a slow read does not hold the lock.
-      void client.resetQueries({ queryKey: keys.allCandidates(workId) });
+      freshCandidates();
       return true;
     } catch (error) {
       if (error instanceof APIError && error.code === "timeline_conflict") {
         await client.invalidateQueries({ queryKey: keys.timeline(workId) });
+      }
+      // The film changed elsewhere, or the beat clicked is no longer one the
+      // slot may take: the lists are as stale as after an edit.
+      if (error instanceof APIError && (error.code === "timeline_conflict" || error.code === "edit_refused")) {
+        freshCandidates();
       }
       toast(errorText(error, "videocut"));
       return false;

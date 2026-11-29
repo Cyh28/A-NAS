@@ -34,6 +34,8 @@ const dialogOpen = (frame?: Element | null) =>
 export function useShortcuts(page: RefObject<HTMLElement | null>, keys: { undo: () => void }) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z")) return;
+    // A key something in the page already took (a field's own undo, say) is not the film's too.
+    if (event.defaultPrevented) return;
     const frame = page.current?.closest(`[${WINDOW_ID}]`);
     // Inside a desktop window, only the focused one; a page on its own, as in a test, always.
     if (frame && focusedWindow()?.id !== frame.getAttribute(WINDOW_ID)) return;
