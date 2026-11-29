@@ -24,7 +24,7 @@ import {
   updateSettings,
 } from "../api/client";
 import { useToast } from "../ui/Toast";
-import { readOnly, refusal, useCutStore } from "./cutStore";
+import { useLocked } from "./cutStore";
 import { keys, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */
@@ -147,35 +147,25 @@ export function useAssistant(workId: string) {
 
 /**
  * 导出 (M9-1), from its button and from the 重试 of a failed export. It
- * takes the edits' lock: refused while an edit is being made, and the edits
- * are locked from the click and stay locked once the project is exporting
- * (the shell turns the page read-only then, so there is no moment between).
+ * runs under the page's lock (useLocked): refused while an edit is being
+ * made, and the edits are locked from the click and stay locked once the
+ * project is exporting (the shell turns the page read-only then, so there is
+ * no moment between).
  * start answers whether the export started; a refusal is told here, never
  * thrown. It stays the same function while the page does.
  */
 export function useExport(workId: string) {
-  const store = useCutStore();
-  const toast = useToast();
+  const locked = useLocked();
+  const setWork = useSetWork();
   const client = useQueryClient();
-  const start = useCallback(async (): Promise<boolean> => {
-    const state = store.get();
-    if (readOnly(state)) {
-      toast(refusal(state));
-      return false;
-    }
-    store.set({ busy: true });
-    try {
-      const work = await exportFilm(workId);
-      client.setQueryData(keys.work(work.id), work);
-      await client.invalidateQueries({ queryKey: keys.works });
-      return true;
-    } catch (error) {
-      toast(errorText(error, "videocut"));
-      return false;
-    } finally {
-      store.set({ busy: false });
-    }
-  }, [store, toast, client, workId]);
+  const start = useCallback(
+    () =>
+      locked(async () => {
+        setWork(await exportFilm(workId));
+        await client.invalidateQueries({ queryKey: keys.works });
+      }),
+    [locked, setWork, client, workId],
+  );
   return { start };
 }
 

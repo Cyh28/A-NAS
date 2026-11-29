@@ -2,7 +2,7 @@
 // every few seconds while the window shows (shown.ts) and stopped while it
 // is minimized. A project's state decides its page (lib/pages.ts).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext } from "react";
+import { createContext, useCallback, useContext } from "react";
 
 import { deleteProject, getProject, listProjects, type Project } from "../api/client";
 import { useShown } from "./shown";
@@ -55,8 +55,9 @@ export function useRemoveWork() {
 }
 
 // setWork puts a project an operation answered with into the cache, so the
-// shell moves to its page without waiting for the next read.
+// shell moves to its page without waiting for the next read. It stays the
+// same function while the page does.
 export function useSetWork() {
   const client = useQueryClient();
-  return (work: Project) => client.setQueryData(keys.work(work.id), work);
+  return useCallback((work: Project) => client.setQueryData(keys.work(work.id), work), [client]);
 }

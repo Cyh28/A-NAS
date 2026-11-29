@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { http, server } from "../test/server";
 import { getTimeline, type Project } from "./api/client";
-import { CutProvider, createCutStore } from "./app/cutStore";
+import { CutProvider, type CutStore, createCutStore } from "./app/cutStore";
 import { useEditor } from "./app/editor";
 import { useExportFailure } from "./app/events";
 import { useExport } from "./app/features";
@@ -23,6 +23,34 @@ beforeEach(() => {
   fake = new VenusFake();
   server.use(...videocutHandlers(fake, http));
 });
+
+// madeFilm is a project whose film has been made.
+function madeFilm(key: string) {
+  const { project } = fake.create(key, [file(`${key}.mp4`)]);
+  fake.generate(project.id, "g");
+  while (fake.step(project.id).state !== "ready");
+  return project;
+}
+
+// wrapperFor puts a hook under the film page's providers.
+function wrapperFor(client: QueryClient, store: CutStore) {
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <CutProvider store={store}>{children}</CutProvider>
+      </ToastProvider>
+    </QueryClientProvider>
+  );
+}
+
+// countRequests counts the requests that reach VideoCut and match.
+function countRequests(match: (request: Request) => boolean) {
+  let count = 0;
+  server.events.on("request:start", ({ request }) => {
+    if (match(request)) count++;
+  });
+  return () => count;
+}
 
 describe("Venus's shell", () => {
   it("goes from the start page to the prepare page, and to the film page as the film is made", async () => {
@@ -64,13 +92,6 @@ describe("Venus's shell", () => {
 });
 
 describe("what the shell tells once", () => {
-  function madeFilm(key: string) {
-    const { project } = fake.create(key, [file("e.mp4")]);
-    fake.generate(project.id, "g");
-    while (fake.step(project.id).state !== "ready");
-    return project;
-  }
-
   it("offers the download of a film exported while the page was not open, once", async () => {
     const project = madeFilm("k3");
     fake.export(project.id, "e");
@@ -137,34 +158,18 @@ describe("starting a film", () => {
 
 describe("useEditor", () => {
   async function readyWork() {
-    const { project } = fake.create("k2", [file("c.mp4")]);
-    fake.generate(project.id, "g");
-    while (fake.step(project.id).state !== "ready");
+    const project = madeFilm("k2");
     const client = new QueryClient();
     client.setQueryData(keys.timeline(project.id), await getTimeline(project.id));
     return { id: project.id, client };
   }
 
   function editorFor(id: string, client: QueryClient, mode: "ready" | "exporting") {
-    const store = createCutStore({ mode });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>
-        <ToastProvider>
-          <CutProvider store={store}>{children}</CutProvider>
-        </ToastProvider>
-      </QueryClientProvider>
-    );
+    const wrapper = wrapperFor(client, createCutStore({ mode }));
     return renderHook(() => useEditor(id), { wrapper }).result;
   }
 
-  // edits counts the edits that reach VideoCut.
-  function countEdits() {
-    let edits = 0;
-    server.events.on("request:start", ({ request }) => {
-      if (request.method === "POST" && request.url.includes("/timeline/")) edits++;
-    });
-    return () => edits;
-  }
+  const countEdits = () => countRequests((request) => request.method === "POST" && request.url.includes("/timeline/"));
 
   it("refuses a second edit while one is being made", async () => {
     const { id, client } = await readyWork();
@@ -198,9 +203,7 @@ describe("useEditor", () => {
 
 describe("useExportFailure", () => {
   it("retries a failed export only when no edit is being made, and locks the edits while it starts", async () => {
-    const { project } = fake.create("k6", [file("i.mp4")]);
-    fake.generate(project.id, "g");
-    while (fake.step(project.id).state !== "ready");
+    const project = madeFilm("k6");
     const failed: Project = {
       ...fake.step(project.id),
       exportFailure: { reason: "network", retries: 0, at: "2026-12-01T10:00:00Z" },
@@ -208,20 +211,13 @@ describe("useExportFailure", () => {
     localStorage.clear();
     const store = createCutStore({ mode: "ready", busy: true });
     const client = new QueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>
-        <ToastProvider>
-          <CutProvider store={store}>{children}</CutProvider>
-        </ToastProvider>
-      </QueryClientProvider>
-    );
-    let exports = 0;
+    const wrapper = wrapperFor(client, store);
+    // Whether the edits were locked as each export was asked for.
     const busyAtExport: boolean[] = [];
-    server.events.on("request:start", ({ request }) => {
-      if (request.method === "POST" && request.url.endsWith("/export")) {
-        exports++;
-        busyAtExport.push(store.get().busy);
-      }
+    countRequests((request) => {
+      const isExport = request.method === "POST" && request.url.endsWith("/export");
+      if (isExport) busyAtExport.push(store.get().busy);
+      return isExport;
     });
     renderHook(() => useExportFailure(failed), { wrapper });
 
@@ -229,7 +225,7 @@ describe("useExportFailure", () => {
     // swipe handling asks for pointer capture, which jsdom does not have.
     fireEvent.click(await screen.findByRole("button", { name: "重试" }));
     expect(await screen.findByText("上一步还在处理")).toBeInTheDocument();
-    expect(exports).toBe(0);
+    expect(busyAtExport).toEqual([]);
 
     // The edit is done: the export starts, with the edits locked.
     store.set({ busy: false });
@@ -237,7 +233,6 @@ describe("useExportFailure", () => {
     await act(async () => {
       expect(await result.current.start()).toBe(true);
     });
-    expect(exports).toBe(1);
     expect(busyAtExport).toEqual([true]);
     expect(client.getQueryData<Project>(keys.work(project.id))?.state).toBe("exporting");
   });

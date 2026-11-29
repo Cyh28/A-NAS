@@ -7,11 +7,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 
 import { APIError } from "../../api/client";
-import { errorText } from "../../api/errorMessages";
 import { type Edit, editTimeline, type Timeline, undoTimeline } from "../api/client";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
-import { readOnly, refusal, useCut, useCutStore } from "./cutStore";
+import { readOnly, useCut, useCutStore, useLocked } from "./cutStore";
 import { useTimeline } from "./features";
 import { keys } from "./works";
 
@@ -19,38 +18,32 @@ export function useEditor(workId: string) {
   const store = useCutStore();
   const toast = useToast();
   const client = useQueryClient();
+  const locked = useLocked();
   const busy = useCut((state) => state.busy);
-  const locked = useCut(readOnly);
+  const held = useCut(readOnly);
   // Watches the timeline the film page reads; it does not read it itself.
-  const canUndo = (useTimeline(workId, false).data?.canUndo ?? false) && !locked;
+  const canUndo = (useTimeline(workId, false).data?.canUndo ?? false) && !held;
 
-  // run makes one edit; it answers whether the edit was made.
+  // run makes one edit, under the page's lock; it answers whether the edit was made.
   const run = async (done: string, call: (revision: number) => Promise<Timeline>): Promise<boolean> => {
-    const state = store.get();
-    if (readOnly(state)) {
-      toast(refusal(state));
-      return false;
-    }
+    // No timeline read yet: there is nothing on the page to edit.
     const revision = client.getQueryData<Timeline>(keys.timeline(workId))?.revision;
     if (revision === undefined) return false;
-    store.set({ busy: true });
-    try {
-      const timeline = await call(revision);
-      client.setQueryData(keys.timeline(workId), timeline);
-      const first = timeline.changedSlots?.[0];
-      const shot = timeline.shots.find((s) => s.slot === first);
-      if (shot) store.set({ playhead: shot.start });
-      toast(done);
-      return true;
-    } catch (error) {
-      if (error instanceof APIError && error.code === "timeline_conflict") {
-        await client.invalidateQueries({ queryKey: keys.timeline(workId) });
-      }
-      toast(errorText(error, "videocut"));
-      return false;
-    } finally {
-      store.set({ busy: false });
-    }
+    return locked(
+      async () => {
+        const timeline = await call(revision);
+        client.setQueryData(keys.timeline(workId), timeline);
+        const first = timeline.changedSlots?.[0];
+        const shot = timeline.shots.find((s) => s.slot === first);
+        if (shot) store.set({ playhead: shot.start });
+        toast(done);
+      },
+      async (error) => {
+        if (error instanceof APIError && error.code === "timeline_conflict") {
+          await client.invalidateQueries({ queryKey: keys.timeline(workId) });
+        }
+      },
+    );
   };
 
   const edit = (done: string, change: Edit) => run(done, (revision) => editTimeline(workId, revision, change));
@@ -66,6 +59,6 @@ export function useEditor(workId: string) {
     undo: () => run(messages.undone, (revision) => undoTimeline(workId, revision)),
     canUndo,
     busy,
-    locked,
+    locked: held,
   };
 }
