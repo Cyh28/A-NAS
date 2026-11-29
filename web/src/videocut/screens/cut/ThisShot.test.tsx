@@ -41,6 +41,15 @@ async function openShot(slot: number, wrapper?: typeof inWindow) {
   return screen.getByRole("region", { name: "这一镜" });
 }
 
+// countUndos counts the undo requests sent from here on.
+function countUndos() {
+  let undos = 0;
+  server.events.on("request:start", ({ request }) => {
+    if (request.url.endsWith("/timeline/undo")) undos++;
+  });
+  return () => undos;
+}
+
 const stillOf = (panel: HTMLElement) => panel.querySelector("img")?.getAttribute("src");
 const candidatesIn = (panel: HTMLElement) => within(panel).getAllByRole("button", { name: /^候选 \d$/ });
 
@@ -114,14 +123,11 @@ describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
   });
 
   it("sends nothing on Ctrl+Z with nothing to undo, or while a dialog is open", async () => {
-    let undos = 0;
-    server.events.on("request:start", ({ request }) => {
-      if (request.url.endsWith("/timeline/undo")) undos++;
-    });
+    const undos = countUndos();
     const panel = await openShot(3);
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     await userEvent.keyboard("{Control>}z{/Control}");
-    expect(undos).toBe(0);
+    expect(undos()).toBe(0);
     await userEvent.click(candidatesIn(panel)[0]);
     expect(await screen.findByText("已替换镜头 3")).toBeInTheDocument();
     const dialog = document.createElement("div");
@@ -133,50 +139,43 @@ describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
     } finally {
       dialog.remove();
     }
-    expect(undos).toBe(0);
+    expect(undos()).toBe(0);
   });
 
   it("leaves Ctrl+Z pressed elsewhere on the desktop, or over a desktop dialog, alone", async () => {
-    let undos = 0;
-    server.events.on("request:start", ({ request }) => {
-      if (request.url.endsWith("/timeline/undo")) undos++;
-    });
+    const undos = countUndos();
     publishFocusedWindow({ id: "videocut", x: 0, y: 0, width: 1200, height: 800, maximized: false });
     const panel = await openShot(3, inWindow);
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     await userEvent.click(candidatesIn(panel)[0]);
     expect(await screen.findByText("已替换镜头 3")).toBeInTheDocument();
 
-    // Focus on the desktop, outside the window (the companion, the rail).
+    // Outside the window: a button on the desktop (the companion, the rail),
+    // a desktop dialog, and another window with a dialog of its own.
     const outside = document.createElement("button");
-    document.body.append(outside);
-    // A desktop dialog over the window, with focus on nothing.
     const desktopDialog = document.createElement("div");
     desktopDialog.setAttribute("role", "dialog");
+    const other = document.createElement("section");
+    other.setAttribute(WINDOW_ID, "files");
+    other.append(desktopDialog.cloneNode());
     try {
+      document.body.append(outside);
       outside.focus();
       await userEvent.keyboard("{Control>}z{/Control}");
       outside.blur();
       document.body.append(desktopDialog);
       await userEvent.keyboard("{Control>}z{/Control}");
-    } finally {
-      outside.remove();
-      desktopDialog.remove();
-    }
-    expect(undos).toBe(0);
+      expect(undos()).toBe(0);
 
-    // Another window's dialog is that window's: the film's window still has the key.
-    const other = document.createElement("section");
-    other.setAttribute(WINDOW_ID, "files");
-    other.innerHTML = '<div role="dialog"></div>';
-    document.body.append(other);
-    try {
+      // Another window's dialog is that window's: the film's window still has the key.
+      desktopDialog.remove();
+      document.body.append(other);
       await userEvent.keyboard("{Control>}z{/Control}");
       expect(await screen.findByText("已撤销")).toBeInTheDocument();
+      expect(undos()).toBe(1);
     } finally {
-      other.remove();
+      for (const element of [outside, desktopDialog, other]) element.remove();
     }
-    expect(undos).toBe(1);
   });
 
   it("says when the candidates could not be read, and reads them again", async () => {

@@ -18,17 +18,15 @@ const typing = (target: EventTarget | null) =>
 
 // pressedHere is whether the key was pressed in the window (the page, on its
 // own), or with focus on nothing, as after a click on a button that greyed.
-const pressedHere = (target: EventTarget | null, scope: Element | null) =>
-  target === document.body ||
-  target === document.documentElement ||
-  (scope !== null && target instanceof Node && scope.contains(target));
+const pressedHere = (target: EventTarget | null, scope?: Element | null) =>
+  target === document.body || (target instanceof Node && !!scope?.contains(target));
 
 // A dialog open in the window or over the desktop (a confirmation, 问题反馈)
 // has the keys: the film behind it is not changed. The windows themselves
 // are dialogs too, and other windows' dialogs are theirs.
-const dialogOpen = (frame: Element | null) =>
-  Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).some((dialog) => {
-    if (dialog.hasAttribute(WINDOW_ID)) return false;
+const DIALOGS = `[role="dialog"]:not([${WINDOW_ID}]), [role="alertdialog"]:not([${WINDOW_ID}])`;
+const dialogOpen = (frame?: Element | null) =>
+  Array.from(document.querySelectorAll(DIALOGS)).some((dialog) => {
     const owner = dialog.closest(`[${WINDOW_ID}]`);
     return owner === null || owner === frame;
   });
@@ -36,7 +34,7 @@ const dialogOpen = (frame: Element | null) =>
 export function useShortcuts(page: RefObject<HTMLElement | null>, keys: { undo: () => void }) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z")) return;
-    const frame = page.current?.closest(`[${WINDOW_ID}]`) ?? null;
+    const frame = page.current?.closest(`[${WINDOW_ID}]`);
     // Inside a desktop window, only the focused one; a page on its own, as in a test, always.
     if (frame && focusedWindow()?.id !== frame.getAttribute(WINDOW_ID)) return;
     if (!pressedHere(event.target, frame ?? page.current) || typing(event.target) || dialogOpen(frame)) return;
