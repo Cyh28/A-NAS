@@ -101,6 +101,11 @@ const sameFile = (a: VideoCutLocalFile, b: VideoCutLocalFile) =>
 
 const isRead = (files: VideoCutProjectFile[]) => files.every((file) => file.read);
 
+// What a create asks for, by its files as the browser tells them: the same
+// key with other files is another request.
+const createRequest = (files: VideoCutLocalFile[]) =>
+  `create:${JSON.stringify(files.map((file) => [file.name, file.size, Date.parse(file.modifiedAt)]))}`;
+
 export interface FakeOptions {
   // A read of a project moves it one step; off, only step() does.
   advanceOnRead?: boolean;
@@ -198,6 +203,19 @@ export class VenusFake {
     return stored;
   }
 
+  // taken is the project that took requestKey for this very request, which
+  // repeats it; the key taken for another request, on any project, is a
+  // conflict, and a key nobody took is undefined.
+  private taken(requestKey: string, request: string): Stored | undefined {
+    for (const stored of this.stored.values()) {
+      const made = stored.requestKeys.get(requestKey);
+      if (made === undefined) continue;
+      if (made === request) return stored;
+      throw new FakeError(409, "conflict");
+    }
+    return undefined;
+  }
+
   private inState(stored: Stored, ...states: VideoCutProject["state"][]) {
     if (!states.includes(stored.project.state)) throw new FakeError(409, "project_state");
   }
@@ -224,14 +242,18 @@ export class VenusFake {
     const progress = project.progress;
     switch (project.state) {
       case "uploading": {
-        if (!this.options.uploadsArrive) return;
-        for (const file of project.files) {
-          if (!file.selected || file.upload === "done") continue;
-          file.upload = "done";
-          file.assetId ??= `asset:${file.id}`;
-          file.analysis = "done";
-          this.addAsset(stored, file.assetId, file.id, "done");
+        if (this.options.uploadsArrive) {
+          for (const file of project.files) {
+            if (!file.selected || file.upload === "done") continue;
+            file.upload = "done";
+            file.assetId ??= `asset:${file.id}`;
+            file.analysis = "done";
+            this.addAsset(stored, file.assetId, file.id, "done");
+          }
         }
+        // Without them the page uploads each file (addVideo); the project
+        // goes on once every selected one has arrived.
+        if (project.files.some((file) => file.selected && file.upload !== "done")) return;
         progress.uploaded = progress.files;
         progress.analysed = progress.files;
         const busy = [...this.stored.values()].some((s) => s !== stored && s.project.state === "generating");
@@ -265,11 +287,9 @@ export class VenusFake {
   // --- The start and prepare pages
 
   create(requestKey: string, files: VideoCutLocalFile[]): { project: VideoCutProject; created: boolean } {
-    for (const stored of this.stored.values()) {
-      const made = stored.requestKeys.get(requestKey);
-      if (made === "create") return { project: stored.project, created: false };
-      if (made) throw new FakeError(409, "conflict");
-    }
+    const request = createRequest(files);
+    const made = this.taken(requestKey, request);
+    if (made) return { project: made.project, created: false };
     const at = this.now();
     const project: VideoCutProject = {
       id: this.nextId("project"),
@@ -288,7 +308,7 @@ export class VenusFake {
       },
       files: [],
     };
-    const stored: Stored = { project, requestKeys: new Map([[requestKey, "create"]]), assets: [] };
+    const stored: Stored = { project, requestKeys: new Map([[requestKey, request]]), assets: [] };
     this.putFiles(stored, files);
     this.stored.set(project.id, stored);
     return { project, created: true };
@@ -302,17 +322,19 @@ export class VenusFake {
     return stored.project;
   }
 
+  // putFiles takes the whole list or, refusing it, changes nothing.
   private putFiles(stored: Stored, files: VideoCutLocalFile[]) {
     const project = stored.project;
+    const next = project.files.map((file) => ({ ...file }));
     for (const local of files) {
       if (local.size > 4 * 1024 ** 3) throw new FakeError(422, "file_too_large");
-      const known = project.files.find((file) => sameFile(file, local));
+      const known = next.find((file) => sameFile(file, local));
       if (known) {
         Object.assign(known, local);
         continue;
       }
-      if (project.files.length >= MAX_FILES) throw new FakeError(422, "too_many_files");
-      project.files.push({
+      if (next.length >= MAX_FILES) throw new FakeError(422, "too_many_files");
+      next.push({
         ...local,
         id: this.nextId("file"),
         selected: true,
@@ -321,8 +343,9 @@ export class VenusFake {
         analysis: "none",
       });
     }
-    project.fileCount = project.files.length;
-    project.state = isRead(project.files) ? "pending" : "importing";
+    project.files = next;
+    project.fileCount = next.length;
+    project.state = isRead(next) ? "pending" : "importing";
   }
 
   removeFile(id: string, fileId: string): VideoCutProject {
@@ -356,16 +379,18 @@ export class VenusFake {
   settings(id: string, change: { aspect?: string; style?: string; builtinSong?: string }): VideoCutProject {
     const stored = this.writable(id);
     this.inState(stored, "importing", "pending");
+    // Every change is checked before any is made: a refused request changes nothing.
+    if (change.aspect !== undefined && !catalog.aspects.some((a) => a.id === change.aspect)) {
+      throw new FakeError(400, "validation_failed");
+    }
+    if (change.style !== undefined && !catalog.styles.some((s) => s.id === change.style)) {
+      throw new FakeError(400, "validation_failed");
+    }
+    const song = change.builtinSong === undefined ? undefined : this.builtinSong(change.builtinSong);
     const settings = stored.project.settings;
-    if (change.aspect !== undefined) {
-      if (!catalog.aspects.some((a) => a.id === change.aspect)) throw new FakeError(400, "validation_failed");
-      settings.aspect = change.aspect;
-    }
-    if (change.style !== undefined) {
-      if (!catalog.styles.some((s) => s.id === change.style)) throw new FakeError(400, "validation_failed");
-      settings.style = change.style;
-    }
-    if (change.builtinSong !== undefined) settings.song = this.builtinSong(change.builtinSong);
+    if (change.aspect !== undefined) settings.aspect = change.aspect;
+    if (change.style !== undefined) settings.style = change.style;
+    if (song) settings.song = song;
     this.touch(stored);
     return stored.project;
   }
@@ -390,12 +415,13 @@ export class VenusFake {
 
   generate(id: string, requestKey: string): VideoCutProject {
     const stored = this.writable(id);
-    if (stored.requestKeys.get(requestKey) === "generate") return stored.project;
+    const request = `generate:${id}`;
+    if (this.taken(requestKey, request)) return stored.project;
     this.inState(stored, "pending");
     const chosen = stored.project.files.filter((file) => file.selected).length;
     if (chosen === 0) throw new FakeError(422, "nothing_selected");
     if (stored.project.settings.song?.status === "unusable") throw new FakeError(422, "song_unusable");
-    stored.requestKeys.set(requestKey, "generate");
+    stored.requestKeys.set(requestKey, request);
     stored.project.state = "uploading";
     stored.project.progress = { files: chosen, uploaded: 0, analysed: 0, skipped: 0, percent: 0, slow: false };
     this.touch(stored);
@@ -477,14 +503,9 @@ export class VenusFake {
     const stored = this.writable(id);
     // The same key again repeats the same request and nothing more; with
     // another request, or on another project, it is a conflict.
-    const request = `asset:${assetId}:${fileId ?? ""}`;
-    for (const other of this.stored.values()) {
-      const made = other.requestKeys.get(requestKey);
-      if (made === undefined) continue;
-      const repeated = other === stored && made === request && stored.assets.find((a) => a.assetId === assetId);
-      if (repeated) return repeated;
-      throw new FakeError(409, "conflict");
-    }
+    const request = `asset:${id}:${assetId}:${fileId ?? ""}`;
+    const repeated = this.taken(requestKey, request) && stored.assets.find((a) => a.assetId === assetId);
+    if (repeated) return repeated;
     if (fileId) {
       this.inState(stored, "uploading");
       const file = stored.project.files.find((f) => f.id === fileId);
@@ -658,9 +679,10 @@ export class VenusFake {
 
   export(id: string, requestKey: string): VideoCutProject {
     const stored = this.writable(id);
-    if (stored.requestKeys.get(requestKey) === "export") return stored.project;
+    const request = `export:${id}`;
+    if (this.taken(requestKey, request)) return stored.project;
     this.inState(stored, "ready", "exported");
-    stored.requestKeys.set(requestKey, "export");
+    stored.requestKeys.set(requestKey, request);
     stored.project.state = "exporting";
     stored.project.exportFailure = undefined;
     this.touch(stored);

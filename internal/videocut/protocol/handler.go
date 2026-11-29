@@ -57,7 +57,7 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		"GET /projects/{projectID}/song/audio":              notImplemented,
 		"POST /projects/{projectID}/heartbeat":              notImplemented,
 		"POST /projects/{projectID}/generate":               h.planningNotImplemented,
-		"POST /projects/{projectID}/resume":                 notImplemented,
+		"POST /projects/{projectID}/resume":                 h.planningNotImplemented,
 		"POST /projects/{projectID}/retry":                  h.planningNotImplemented,
 		"GET /projects/{projectID}/assets":                  notImplemented,
 		"POST /projects/{projectID}/assets":                 notImplemented,

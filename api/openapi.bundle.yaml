@@ -4978,6 +4978,7 @@ paths:
     post:
       operationId: resumeVideoCutUpload
       summary: Go on uploading an upload_interrupted project once its files are chosen again; it is uploading again. Other states are project_state (409)
+      description: 'Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -4995,6 +4996,8 @@ paths:
         '409':
           $ref: '#/components/responses/ProductError'
         '501':
+          $ref: '#/components/responses/ProductError'
+        '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/retry:
     post:
