@@ -87,7 +87,7 @@ describe("Venus's shell", () => {
     expect(within(screen.getByRole("region", { name: "M7" })).getByText("镜头 3")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "M8" })).toBeNull();
     // Slot 3 starts 4 seconds in: two 2-second slots of 前奏 before it.
-    expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent("0:04");
+    expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent(/^00:04$/);
   });
 });
 
@@ -138,6 +138,13 @@ describe("what the shell tells once", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "重试" }));
     expect(await screen.findByText("作品已不存在")).toBeInTheDocument();
+
+    // Gone: it is not read again, though the page polls every 30 ms.
+    const reads = countRequests(
+      (request) => request.method === "GET" && request.url.endsWith(`/projects/${encodeURIComponent(project.id)}`),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(reads()).toBe(0);
   });
 });
 

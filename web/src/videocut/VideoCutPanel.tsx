@@ -1,11 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { use, useMemo, useRef, useState } from "react";
 
-import { APIError } from "../api/client";
 import { useWorkEvents } from "./app/events";
 import { NavContext, type Route } from "./app/nav";
 import { ShownProvider, useWindowShown } from "./app/shown";
-import { Poll, useWork } from "./app/works";
+import { isGone, Poll, useWork } from "./app/works";
 import { pageOf } from "./lib/pages";
 import { CutPage } from "./screens/cut/CutPage";
 import layout from "./screens/layout.module.css";
@@ -72,10 +71,9 @@ export function VideoCutPanel({ poll = 5_000 }: { poll?: number }) {
 function WorkRoute({ workId }: { workId: string }) {
   const work = useWork(workId);
   useWorkEvents(work.data);
-  // Only the server's not_found says the project is gone; a failed read
-  // keeps what was read before, or offers to read again.
-  const gone = work.error instanceof APIError && work.error.code === "not_found";
-  if (gone) return <Empty text={messages.workGone} />;
+  // A failed read that is not isGone keeps what was read before, or offers
+  // to read again.
+  if (isGone(work.error)) return <Empty text={messages.workGone} />;
   if (!work.data) {
     if (!work.isError) return null;
     return (

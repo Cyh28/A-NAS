@@ -1,6 +1,7 @@
 import { PanelRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { formatPosition } from "../../../lib/time";
 import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, useCut, useCutStore } from "../../app/cutStore";
 import { useEditor } from "../../app/editor";
@@ -108,8 +109,6 @@ function Film({ work }: { work: Project }) {
   );
 }
 
-const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
-
 function Center({ mode }: { mode: CutMode }) {
   if (mode === "generating") return <Slot id="M5-1" />;
   if (mode === "failed") return <Slot id="M5-3" />;
@@ -122,7 +121,7 @@ function Center({ mode }: { mode: CutMode }) {
 
 // Clock redraws when the shown second changes, not on every frame of the playhead.
 function Clock() {
-  const text = useCut((state) => clock(state.playhead));
+  const text = useCut((state) => formatPosition(state.playhead));
   return <output aria-label={messages.playhead}>{text}</output>;
 }
 
