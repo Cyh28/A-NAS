@@ -5,32 +5,16 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useReducer, useState } from "react";
 
 import { listNotices, type VideoCutNotice } from "../api/client";
+import { toldList } from "./told";
 
 export type { VideoCutNotice };
 
 const POLL_MS = 60_000;
-const SEEN = "videocut-notices-seen";
+const seen = toldList("videocut-notices-seen");
 const noticesKey = ["videocut", "notices"] as const;
 
 const key = (notice: VideoCutNotice) => `${notice.jobId}:${notice.kind}:${notice.detail ?? ""}`;
 const visible = () => document.visibilityState === "visible";
-
-function seen(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(SEEN) ?? "[]") as string[]);
-  } catch {
-    return new Set();
-  }
-}
-
-function remember(keys: string[]) {
-  try {
-    const all = [...seen(), ...keys].slice(-200);
-    localStorage.setItem(SEEN, JSON.stringify(all));
-  } catch {
-    // Without storage a notice may show again on the next visit.
-  }
-}
 
 // useNotices is the notices not told on this device yet, and dismiss, which
 // marks them told. The desktop has no QueryClient of its own, so the notices
@@ -73,11 +57,11 @@ export function useNotices(): { notices: VideoCutNotice[]; dismiss: () => void }
   // What this device was told is read again with each answer and each
   // dismissal, as another tab may have told some.
   const [, told] = useReducer((n: number) => n + 1, 0);
-  const said = seen();
+  const said = seen.read();
   const notices = (data ?? []).filter((notice) => !said.has(key(notice)));
 
   const dismiss = () => {
-    remember(notices.map(key));
+    seen.remember(notices.map(key));
     told();
   };
   return { notices, dismiss };
