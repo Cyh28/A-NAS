@@ -62,11 +62,14 @@ describe("VenusFake behind the stand-ins", () => {
   });
 
   it("goes from the files the browser read to a film, and exports it", async () => {
-    const made = await send("POST", "/projects", { requestKey: "k1", files: [file("a.mp4"), file("b.mp4", false)] });
+    const files = [file("a.mp4"), file("b.mp4", false)];
+    const made = await send("POST", "/projects", { requestKey: "k1", files });
     expect(made.status).toBe(201);
     expect(made.body.state).toBe("importing");
     const id = made.body.id as string;
-    expect((await send("POST", "/projects", { requestKey: "k1", files: [file("a.mp4")] })).status).toBe(200);
+    // The same request again is the same project; the key with other files is another request.
+    expect(await send("POST", "/projects", { requestKey: "k1", files })).toMatchObject({ status: 200, body: { id } });
+    expect((await send("POST", "/projects", { requestKey: "k1", files: [file("a.mp4")] })).status).toBe(409);
 
     // The second file is read; the same file again counts once.
     const read = await send("POST", `/projects/${id}/files`, { files: [file("b.mp4"), file("a.mp4")] });
@@ -172,6 +175,37 @@ describe("VenusFake behind the stand-ins", () => {
     expect((await send("POST", "/projects", { requestKey: "k7", files: [huge] })).body.error.code).toBe(
       "file_too_large",
     );
+  });
+
+  it("changes nothing when it refuses a request", async () => {
+    const { body } = await send("POST", "/projects", { requestKey: "k9", files: [file("a.mp4")] });
+    const huge = { ...file("big.mp4"), size: 5 * 1024 ** 3 };
+    expect((await send("POST", `/projects/${body.id}/files`, { files: [file("b.mp4"), huge] })).status).toBe(422);
+    expect((await send("PATCH", `/projects/${body.id}/settings`, { aspect: "9:16", builtinSong: "nope" })).status).toBe(
+      400,
+    );
+    const after = (await send("GET", `/projects/${body.id}`)).body;
+    expect(after).toMatchObject({ fileCount: 1, settings: { aspect: "16:9" } });
+    expect((after.files as { name: string }[]).map((f) => f.name)).toEqual(["a.mp4"]);
+    // A key is one request's: generating's key does not export.
+    await send("POST", `/projects/${body.id}/generate`, { requestKey: "g9" });
+    while ((await send("GET", `/projects/${body.id}`)).body.state !== "ready");
+    expect((await send("POST", `/projects/${body.id}/export`, { requestKey: "g9" })).status).toBe(409);
+  });
+
+  it("goes on once the page has uploaded every selected file, when uploads do not arrive by themselves", async () => {
+    server.use(...videocutHandlers(new VenusFake({ uploadsArrive: false }), http));
+    const { body } = await send("POST", "/projects", { requestKey: "k10", files: [file("x.mp4"), file("y.mp4")] });
+    await send("POST", `/projects/${body.id}/generate`, { requestKey: "g10" });
+    const [x, y] = body.files as { id: string }[];
+    expect((await send("GET", `/projects/${body.id}`)).body.state).toBe("uploading");
+    await send("POST", `/projects/${body.id}/assets`, { requestKey: "a10", assetId: "photo:x", fileId: x.id });
+    expect((await send("GET", `/projects/${body.id}`)).body.state).toBe("uploading");
+    await send("POST", `/projects/${body.id}/assets`, { requestKey: "a11", assetId: "photo:y", fileId: y.id });
+    expect((await send("GET", `/projects/${body.id}`)).body).toMatchObject({
+      state: "generating",
+      progress: { uploaded: 2 },
+    });
   });
 
   it("is 已完成 again after undoing an edit of an exported film", async () => {

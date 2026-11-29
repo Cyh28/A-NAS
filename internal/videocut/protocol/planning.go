@@ -28,6 +28,9 @@ const AssistantHeader = "X-A-NAS-Assistant"
 // PlanningRoutes are the requests that register a planning grant.
 var PlanningRoutes = []apiroute.Endpoint{
 	{Method: http.MethodPost, Pattern: PathPrefix + "/projects/{projectID}/generate"},
+	// Going on with an interrupted upload leads to generating, maybe after
+	// the grant generating registered has run out.
+	{Method: http.MethodPost, Pattern: PathPrefix + "/projects/{projectID}/resume"},
 	{Method: http.MethodPost, Pattern: PathPrefix + "/projects/{projectID}/retry"},
 }
 
