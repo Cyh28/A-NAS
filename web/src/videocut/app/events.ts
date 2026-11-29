@@ -1,21 +1,19 @@
 // useWorkEvents: what happens once when a project's state changes (only the
-// shell mounts it, once). A finished export, a failed export and the files
-// analysis left out are told once on this device, whether the page saw the
-// work go on or opens the project later: "told" is remembered by the event's
-// own time (exportedAt, exportFailure.at). Interrupted uploads and queueing
-// show in the banner while they last, and the project's banners go when the
-// member leaves it.
-import { useQueryClient } from "@tanstack/react-query";
+// shell mounts it, once; a failed export is useExportFailure's, below). A
+// finished export and the files analysis left out are told once on this
+// device, whether the page saw the work go on or opens the project later:
+// "told" is remembered by the event itself (exportedAt, the files skipped).
+// Interrupted uploads and queueing show in the banner while they last, and
+// the project's banners go when the member leaves it.
 import { useEffect, useRef } from "react";
 
-import { errorText } from "../../api/errorMessages";
-import { exportFilm, filmURL, type Project } from "../api/client";
+import { filmURL, type Project } from "../api/client";
 import { hasFilm } from "../lib/pages";
 import { useBanner } from "../ui/Banner";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
+import { useExport } from "./features";
 import { toldList } from "./told";
-import { keys } from "./works";
 
 const making = new Set<Project["state"]>(["uploading", "queued", "generating"]);
 const BANNERS = ["upload", "queue", "download"];
@@ -33,7 +31,6 @@ function download(work: Project) {
 export function useWorkEvents(work: Project | undefined) {
   const toast = useToast();
   const banner = useBanner();
-  const client = useQueryClient();
   const before = useRef<Project | undefined>(undefined);
   const workId = work?.id;
 
@@ -71,20 +68,24 @@ export function useWorkEvents(work: Project | undefined) {
         banner.show({ key: "download", text: messages.downloadFallback, action: save });
       } else banner.show({ key: "download", text: messages.downloadReady, action: save });
     }
+  }, [work, toast, banner]);
+}
 
-    const failed = work.exportFailure;
-    if (failed && tell(`exportFailed:${work.id}:${failed.at}`)) {
-      const reason = messages.failure[failed.reason];
-      if (failed.retries >= 3) toast(`${messages.exportFailed}：${messages.tooManyRetries}`);
-      else
-        toast(`${messages.exportFailed}：${reason}`, {
-          label: messages.retry,
-          run: () =>
-            void exportFilm(work.id).then(
-              (next) => client.setQueryData(keys.work(next.id), next),
-              (error: unknown) => toast(errorText(error, "videocut")),
-            ),
-        });
-    }
-  }, [work, toast, banner, client]);
+// useExportFailure tells a failed export once, on this device ("told" by
+// exportFailure.at), with 重试 while retries are left. The film page mounts
+// it, under its store: a failed export has a film, so it always shows there,
+// and 重试 goes through useExport, under the page's lock like every edit.
+export function useExportFailure(work: Project) {
+  const toast = useToast();
+  const { start } = useExport(work.id);
+  const failed = work.exportFailure;
+  useEffect(() => {
+    if (!failed || !tell(`exportFailed:${work.id}:${failed.at}`)) return;
+    if (failed.retries >= 3) toast(`${messages.exportFailed}：${messages.tooManyRetries}`);
+    else
+      toast(`${messages.exportFailed}：${messages.failure[failed.reason]}`, {
+        label: messages.retry,
+        run: () => void start(),
+      });
+  }, [work.id, failed, toast, start]);
 }

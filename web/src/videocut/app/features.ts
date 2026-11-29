@@ -3,7 +3,7 @@
 // filled in by that feature's issue without changing how pages call it.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { errorText } from "../../api/errorMessages";
 import {
@@ -24,7 +24,7 @@ import {
   updateSettings,
 } from "../api/client";
 import { useToast } from "../ui/Toast";
-import { useCutStore } from "./cutStore";
+import { useLocked } from "./cutStore";
 import { keys, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */
@@ -146,25 +146,27 @@ export function useAssistant(workId: string) {
 }
 
 /**
- * 导出 (M9-1). The edits are locked from the click, and stay locked once
- * the project is exporting: the shell turns the page read-only then, so
- * there is no moment between.
+ * 导出 (M9-1), from its button and from the 重试 of a failed export. It
+ * runs under the page's lock (useLocked): refused while an edit is being
+ * made, and the edits are locked from the click and stay locked once the
+ * project is exporting (the shell turns the page read-only then, so there is
+ * no moment between).
+ * start answers whether the export started; a refusal is told here, never
+ * thrown. It stays the same function while the page does.
  */
 export function useExport(workId: string) {
-  const store = useCutStore();
+  const locked = useLocked();
   const setWork = useSetWork();
   const client = useQueryClient();
-  return {
-    start: async () => {
-      store.set({ busy: true });
-      try {
+  const start = useCallback(
+    () =>
+      locked(async () => {
         setWork(await exportFilm(workId));
         await client.invalidateQueries({ queryKey: keys.works });
-      } finally {
-        store.set({ busy: false });
-      }
-    },
-  };
+      }),
+    [locked, setWork, client, workId],
+  );
+  return { start };
 }
 
 /**

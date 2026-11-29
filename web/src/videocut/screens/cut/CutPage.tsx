@@ -1,15 +1,16 @@
 import { PanelRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { formatPosition } from "../../../lib/time";
 import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, useCut, useCutStore } from "../../app/cutStore";
 import { useEditor } from "../../app/editor";
+import { useExportFailure } from "../../app/events";
 import { useSongStructure, useTimeline } from "../../app/features";
 import { useNav } from "../../app/nav";
 import { useFollowSelection } from "../../app/player";
 import { useShortcuts } from "../../app/shortcuts";
 import { type CutMode, cutModeOf, isMaking, statusOf } from "../../lib/pages";
-import { clock } from "../../lib/time";
 import { ActionLock } from "../../ui/lock";
 import { messages } from "../../ui/messages";
 import { Slot } from "../../ui/Slot";
@@ -37,6 +38,7 @@ function Film({ work }: { work: Project }) {
   const editor = useEditor(work.id);
   useTimeline(work.id, !isMaking(mode));
   useFollowSelection(work.id);
+  useExportFailure(work);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const status = statusOf(mode);
   const label = status && messages.status[status];
@@ -105,7 +107,7 @@ function Center({ mode }: { mode: CutMode }) {
 
 // Clock redraws when the shown second changes, not on every frame of the playhead.
 function Clock() {
-  const text = useCut((state) => clock(state.playhead));
+  const text = useCut((state) => formatPosition(state.playhead));
   return <output aria-label={messages.playhead}>{text}</output>;
 }
 

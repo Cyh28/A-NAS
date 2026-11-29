@@ -1,13 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { http, server } from "../test/server";
-import { getTimeline } from "./api/client";
-import { CutProvider, createCutStore } from "./app/cutStore";
+import { getTimeline, type Project } from "./api/client";
+import { CutProvider, type CutStore, createCutStore } from "./app/cutStore";
 import { useEditor } from "./app/editor";
+import { useExportFailure } from "./app/events";
+import { useExport } from "./app/features";
 import { keys } from "./app/works";
 import { VenusFake } from "./mocks/fake";
 import { videocutHandlers } from "./mocks/handlers";
@@ -21,6 +23,34 @@ beforeEach(() => {
   fake = new VenusFake();
   server.use(...videocutHandlers(fake, http));
 });
+
+// madeFilm is a project whose film has been made.
+function madeFilm(key: string) {
+  const { project } = fake.create(key, [file(`${key}.mp4`)]);
+  fake.generate(project.id, "g");
+  while (fake.step(project.id).state !== "ready");
+  return project;
+}
+
+// wrapperFor puts a hook under the film page's providers.
+function wrapperFor(client: QueryClient, store: CutStore) {
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <CutProvider store={store}>{children}</CutProvider>
+      </ToastProvider>
+    </QueryClientProvider>
+  );
+}
+
+// countRequests counts the requests that reach VideoCut and match.
+function countRequests(match: (request: Request) => boolean) {
+  let count = 0;
+  server.events.on("request:start", ({ request }) => {
+    if (match(request)) count++;
+  });
+  return () => count;
+}
 
 describe("Venus's shell", () => {
   it("goes from the start page to the prepare page, and to the film page as the film is made", async () => {
@@ -57,13 +87,11 @@ describe("Venus's shell", () => {
     expect(within(screen.getByRole("region", { name: "这一镜" })).getByText("镜头 3")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "M8" })).toBeNull();
     // Slot 3 starts 4 seconds in: two 2-second slots of 前奏 before it.
-    expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent("0:04");
+    expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent(/^00:04$/);
   });
 });
 
 describe("what the shell tells once", () => {
-  const madeFilm = (key: string) => fake.made(key, [file("e.mp4")]);
-
   it("offers the download of a film exported while the page was not open, once", async () => {
     const project = madeFilm("k3");
     fake.export(project.id, "e");
@@ -110,6 +138,13 @@ describe("what the shell tells once", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "重试" }));
     expect(await screen.findByText("作品已不存在")).toBeInTheDocument();
+
+    // Gone: it is not read again, though the page polls every 30 ms.
+    const reads = countRequests(
+      (request) => request.method === "GET" && request.url.endsWith(`/projects/${encodeURIComponent(project.id)}`),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(reads()).toBe(0);
   });
 });
 
@@ -130,32 +165,18 @@ describe("starting a film", () => {
 
 describe("useEditor", () => {
   async function readyWork() {
-    const project = fake.made("k2", [file("c.mp4")]);
+    const project = madeFilm("k2");
     const client = new QueryClient();
     client.setQueryData(keys.timeline(project.id), await getTimeline(project.id));
     return { id: project.id, client };
   }
 
   function editorFor(id: string, client: QueryClient, mode: "ready" | "exporting") {
-    const store = createCutStore({ mode });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>
-        <ToastProvider>
-          <CutProvider store={store}>{children}</CutProvider>
-        </ToastProvider>
-      </QueryClientProvider>
-    );
+    const wrapper = wrapperFor(client, createCutStore({ mode }));
     return renderHook(() => useEditor(id), { wrapper }).result;
   }
 
-  // edits counts the edits that reach VideoCut.
-  function countEdits() {
-    let edits = 0;
-    server.events.on("request:start", ({ request }) => {
-      if (request.method === "POST" && request.url.includes("/timeline/")) edits++;
-    });
-    return () => edits;
-  }
+  const countEdits = () => countRequests((request) => request.method === "POST" && request.url.includes("/timeline/"));
 
   it("refuses a second edit while one is being made", async () => {
     const { id, client } = await readyWork();
@@ -184,5 +205,42 @@ describe("useEditor", () => {
     });
     expect(made).toEqual([false, false, false]);
     expect(edits()).toBe(0);
+  });
+});
+
+describe("useExportFailure", () => {
+  it("retries a failed export only when no edit is being made, and locks the edits while it starts", async () => {
+    const project = madeFilm("k6");
+    const failed: Project = {
+      ...fake.step(project.id),
+      exportFailure: { reason: "network", retries: 0, at: "2026-12-01T10:00:00Z" },
+    };
+    localStorage.clear();
+    const store = createCutStore({ mode: "ready", busy: true });
+    const client = new QueryClient();
+    const wrapper = wrapperFor(client, store);
+    // Whether the edits were locked as each export was asked for.
+    const busyAtExport: boolean[] = [];
+    countRequests((request) => {
+      const isExport = request.method === "POST" && request.url.endsWith("/export");
+      if (isExport) busyAtExport.push(store.get().busy);
+      return isExport;
+    });
+    renderHook(() => useExportFailure(failed), { wrapper });
+
+    // An edit is being made: 重试 is refused. A plain click: the toast's
+    // swipe handling asks for pointer capture, which jsdom does not have.
+    fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+    expect(await screen.findByText("上一步还在处理")).toBeInTheDocument();
+    expect(busyAtExport).toEqual([]);
+
+    // The edit is done: the export starts, with the edits locked.
+    store.set({ busy: false });
+    const { result } = renderHook(() => useExport(project.id), { wrapper });
+    await act(async () => {
+      expect(await result.current.start()).toBe(true);
+    });
+    expect(busyAtExport).toEqual([true]);
+    expect(client.getQueryData<Project>(keys.work(project.id))?.state).toBe("exporting");
   });
 });

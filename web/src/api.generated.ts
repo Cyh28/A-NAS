@@ -2805,7 +2805,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Go on uploading an upload_interrupted project once its files are chosen again; it is uploading again. Other states are project_state (409) */
+        /**
+         * Go on uploading an upload_interrupted project once its files are chosen again; it is uploading again. Other states are project_state (409)
+         * @description Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.
+         */
         post: operations["resumeVideoCutUpload"];
         delete?: never;
         options?: never;
@@ -15590,6 +15593,7 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             501: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
         };
     };
     retryVideoCutProject: {

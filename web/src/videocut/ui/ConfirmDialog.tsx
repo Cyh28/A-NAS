@@ -1,6 +1,8 @@
 // ConfirmDialog asks before something that cannot be taken back (PRD A.1):
 // centred, over a 60% black backdrop, 440 wide, the dangerous button in
-// magenta. Radix's AlertDialog keeps focus in it and takes Escape.
+// magenta. Radix's AlertDialog keeps focus in it and takes Escape. It is
+// open while mounted: onConfirm and onCancel each close it by unmounting it,
+// and exactly one of them runs.
 import { AlertDialog } from "radix-ui";
 import type { ReactNode } from "react";
 
@@ -38,7 +40,15 @@ export function ConfirmDialog({
           <AlertDialog.Description>{message}</AlertDialog.Description>
           <div className={styles.dialogActions}>
             <AlertDialog.Cancel className={styles.action}>{messages.cancel}</AlertDialog.Cancel>
-            <AlertDialog.Action className={`${styles.action} ${styles.danger}`} onClick={onConfirm}>
+            {/* Action would also close the dialog, which reports a cancel: it
+                confirms only, and the caller closes it as it does for onCancel. */}
+            <AlertDialog.Action
+              className={`${styles.action} ${styles.danger}`}
+              onClick={(event) => {
+                event.preventDefault();
+                onConfirm();
+              }}
+            >
               {confirm}
             </AlertDialog.Action>
           </div>

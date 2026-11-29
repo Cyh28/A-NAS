@@ -124,7 +124,8 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	// assistant_unavailable, and VideoCut is not asked.
 	grants.err = errors.New("the File Broker is restarting")
 	before := served
-	for _, route := range []string{"/api/v1/videocut/projects/project:x/generate", "/api/v1/videocut/projects/project:x/retry"} {
+	for _, action := range []string{"generate", "resume", "retry"} {
+		route := "/api/v1/videocut/projects/project:x/" + action
 		response := owner.do(http.MethodPost, route, `{"requestKey":"g1"}`, nil, http.StatusServiceUnavailable)
 		if !strings.Contains(response.Body.String(), `"assistant_unavailable"`) {
 			t.Fatalf("%s without a planning grant: %s", route, response.Body.String())
