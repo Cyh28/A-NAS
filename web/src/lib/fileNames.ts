@@ -26,6 +26,12 @@ export function compareNames(left: string, right: string): number {
   return collator.compare(left, right);
 }
 
+// compareEntries orders a folder's listing as 文件管理 does by default:
+// folders first, each part by name. The server orders names by code point.
+export function compareEntries(left: { kind: string; name: string }, right: { kind: string; name: string }): number {
+  return Number(right.kind === "directory") - Number(left.kind === "directory") || compareNames(left.name, right.name);
+}
+
 // nameProblem says what is wrong with a name before it is sent, or nothing.
 export function nameProblem(name: string): string | undefined {
   if (!name.trim() || name === "." || name === "..") return "请输入名称";
