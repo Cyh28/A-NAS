@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhongwater123/A-NAS/internal/activity"
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb"
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb/sqlitedbtest"
 )
@@ -95,6 +96,15 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+func (f *fixture) requestRevision(accountID string) string {
+	for _, request := range must(f.store.Overview(context.Background(), mom)).Requests {
+		if request.AccountID == accountID {
+			return request.Revision
+		}
+	}
+	panic("missing join request")
+}
+
 // family founds a family with mom as guardian, dad and grandma as members
 // and one baby born on 2026-03-15.
 func (f *fixture) family(t *testing.T) Baby {
@@ -103,8 +113,8 @@ func (f *fixture) family(t *testing.T) Baby {
 	must(f.store.Join(ctx, mom, "妈妈"))
 	must(f.store.Join(ctx, dad, "爸爸"))
 	must(f.store.Join(ctx, grandma, "外婆"))
-	must(f.store.Approve(ctx, mom, dad.AccountID, "爸爸"))
-	must(f.store.Approve(ctx, mom, grandma.AccountID, "外婆"))
+	must(f.store.Approve(ctx, mom, dad.AccountID, f.requestRevision(dad.AccountID)))
+	must(f.store.Approve(ctx, mom, grandma.AccountID, f.requestRevision(grandma.AccountID)))
 	return must(f.store.AddBaby(ctx, mom, BabyFields{Name: "小米粒", Sex: "female", BirthDate: "2026-03-15"}))
 }
 
@@ -157,10 +167,10 @@ func TestFirstAccountFoundsTheFamilyAndGuardiansApproveTheRest(t *testing.T) {
 	must(f.store.Join(ctx, dad, "爸爸"))
 	_, err = f.store.Approve(ctx, grandma, dad.AccountID, "爸爸")
 	wantErr(t, err, ErrNotMember)
-	if member := must(f.store.Approve(ctx, mom, dad.AccountID, "爸爸")); !member.Guardian {
+	if member := must(f.store.Approve(ctx, mom, dad.AccountID, f.requestRevision(dad.AccountID))); !member.Guardian {
 		t.Fatal("a father who joins is a guardian")
 	}
-	if member := must(f.store.Approve(ctx, mom, grandma.AccountID, "外婆")); member.Guardian {
+	if member := must(f.store.Approve(ctx, mom, grandma.AccountID, f.requestRevision(grandma.AccountID))); member.Guardian {
 		t.Fatal("a grandmother who joins is a relative")
 	}
 	_, err = f.store.Approve(ctx, grandma, tenant.AccountID, "舅舅")
@@ -190,7 +200,7 @@ func TestApprovalIsForTheRoleTheGuardianSaw(t *testing.T) {
 	f.now = f.now.Add(time.Hour)
 	// Asking again with the same role is the same request.
 	must(f.store.Join(ctx, grandma, "外婆"))
-	if again := must(f.store.Overview(ctx, mom)).Requests; len(again) != 1 || !again[0].RequestedAt.Equal(first[0].RequestedAt) {
+	if again := must(f.store.Overview(ctx, mom)).Requests; len(again) != 1 || again[0].Revision != first[0].Revision || !again[0].RequestedAt.Equal(first[0].RequestedAt) {
 		t.Fatalf("the same request again = %+v, was %+v", again, first)
 	}
 	// Another role is a new request, which the guardian hears of again.
@@ -199,29 +209,49 @@ func TestApprovalIsForTheRoleTheGuardianSaw(t *testing.T) {
 	if len(changed) != 1 || changed[0].Role != "爸爸" || !changed[0].RequestedAt.After(first[0].RequestedAt) {
 		t.Fatalf("the changed request = %+v", changed)
 	}
-	_, err := f.store.Approve(ctx, mom, grandma.AccountID, "外婆")
+	_, err := f.store.Approve(ctx, mom, grandma.AccountID, first[0].Revision)
 	wantErr(t, err, ErrRequestChanged)
 	if overview := must(f.store.Overview(ctx, grandma)); overview.Me.Status != StatusPending {
 		t.Fatalf("grandma after a refused approval: %+v", overview.Me)
 	}
-	if member := must(f.store.Approve(ctx, mom, grandma.AccountID, "爸爸")); !member.Guardian || member.Role != "爸爸" {
+	// A -> B -> A and cancel/reapply are distinct even with the clock frozen.
+	must(f.store.Join(ctx, grandma, "外婆"))
+	_, err = f.store.Approve(ctx, mom, grandma.AccountID, first[0].Revision)
+	wantErr(t, err, ErrRequestChanged)
+	must(f.store.Join(ctx, grandma, "爸爸"))
+	beforeCancel := f.requestRevision(grandma.AccountID)
+	wantErr(t, f.store.CancelJoin(ctx, grandma), nil)
+	must(f.store.Join(ctx, grandma, "爸爸"))
+	for _, stale := range []string{beforeCancel, changed[0].Revision, ""} {
+		_, err = f.store.Approve(ctx, mom, grandma.AccountID, stale)
+		wantErr(t, err, ErrRequestChanged)
+	}
+	if member := must(f.store.Approve(ctx, mom, grandma.AccountID, f.requestRevision(grandma.AccountID))); !member.Guardian || member.Role != "爸爸" {
 		t.Fatalf("approved as shown = %+v", member)
 	}
 }
 
 // Disabling every member does not hand the family to the next account: it
-// only goes to a new founder once every member left or was deleted (#358).
+// requires recovery even after every member has left (#358).
 func TestAFamilyOfDisabledMembersIsNotFoundedAgain(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	baby := f.family(t)
+	revoked := must(f.store.IssueRecoveryCode(ctx, mom))
+	wantErr(t, f.store.RevokeRecoveryCode(ctx, grandma), ErrForbidden)
+	wantErr(t, f.store.RevokeRecoveryCode(ctx, mom), nil)
+	oldCode := must(f.store.IssueRecoveryCode(ctx, mom))
+	code := must(f.store.IssueRecoveryCode(ctx, dad))
+	_, err := f.store.IssueRecoveryCode(ctx, grandma)
+	wantErr(t, err, ErrForbidden)
 	for _, member := range []Actor{mom, dad, grandma} {
 		delete(f.accounts, member.AccountID)
 	}
 	if me := must(f.store.Join(ctx, tenant, "妈妈")); me.Status != StatusPending || me.Guardian {
 		t.Fatalf("joining a family of disabled members = %+v", me)
 	}
-	_, err := f.store.Records(ctx, tenant, baby.ID, "", "")
+	wantErr(t, f.store.Recover(ctx, tenant, code, "舅舅"), ErrForbidden)
+	_, err = f.store.Records(ctx, tenant, baby.ID, "", "")
 	wantErr(t, err, ErrNotMember)
 	// Enabling a guardian again lets the family decide.
 	f.accounts[mom.AccountID] = Account{ID: mom.AccountID, Username: mom.Username}
@@ -231,7 +261,7 @@ func TestAFamilyOfDisabledMembersIsNotFoundedAgain(t *testing.T) {
 	if err := f.store.Reject(ctx, mom, tenant.AccountID); err != nil {
 		t.Fatal(err)
 	}
-	// Once everyone has left, the next account founds the family again.
+	// After the last member leaves, only the current code can restore the family.
 	for _, member := range []Actor{dad, grandma} {
 		if err := f.store.RemoveAccount(ctx, member.AccountID); err != nil {
 			t.Fatal(err)
@@ -240,9 +270,23 @@ func TestAFamilyOfDisabledMembersIsNotFoundedAgain(t *testing.T) {
 	if err := f.store.Leave(ctx, mom); err != nil {
 		t.Fatal(err)
 	}
-	if me := must(f.store.Join(ctx, tenant, "舅舅")); me.Status != StatusMember || !me.Guardian {
+	if me := must(f.store.Join(ctx, tenant, "舅舅")); me.Status != StatusPending || me.Guardian {
 		t.Fatalf("joining a family everyone left = %+v", me)
 	}
+	waiting := must(f.store.Overview(ctx, tenant))
+	if !waiting.RecoveryRequired || len(waiting.Babies) != 0 {
+		t.Fatalf("empty family = %+v", waiting)
+	}
+	wantErr(t, f.store.Recover(ctx, tenant, revoked, "舅舅"), ErrForbidden)
+	wantErr(t, f.store.Recover(ctx, tenant, oldCode, "舅舅"), ErrForbidden)
+	wantErr(t, f.store.Recover(ctx, dad, code, "爸爸"), ErrForbidden)
+	wantErr(t, f.store.Recover(ctx, tenant, code, "舅舅"), nil)
+	restored := must(f.store.Overview(ctx, tenant))
+	if !restored.Me.Guardian || len(restored.Babies) != 1 || restored.Babies[0].ID != baby.ID {
+		t.Fatalf("recovered = %+v", restored)
+	}
+	wantErr(t, f.store.Leave(ctx, tenant), nil)
+	wantErr(t, f.store.Recover(ctx, tenant, code, "舅舅"), ErrForbidden)
 }
 
 func TestTheFamilyAlwaysKeepsAGuardian(t *testing.T) {
@@ -273,6 +317,21 @@ func TestTheFamilyAlwaysKeepsAGuardian(t *testing.T) {
 	overview := must(f.store.Overview(ctx, dad))
 	if !overview.Me.Guardian {
 		t.Fatalf("dad after mom's account was deleted: %+v", overview.Me)
+	}
+	for _, viewer := range []Actor{dad, grandma, tenant} {
+		events := must(f.store.Activity(ctx, viewer, activity.Query{}))
+		count := 0
+		for _, e := range events {
+			if e.Action == "family.guardian_promoted" {
+				count++
+				if e.ActorUserID != "" || e.ResourceID != dad.AccountID {
+					t.Fatalf("promotion event = %+v", e)
+				}
+			}
+		}
+		if (viewer == dad && count != 1) || (viewer != dad && count != 0) {
+			t.Fatalf("promotion visible %d times to %s", count, viewer.Username)
+		}
 	}
 	if len(overview.Members) != 2 {
 		t.Fatalf("members = %+v", overview.Members)
@@ -823,4 +882,28 @@ func TestMigrationsAfterThePackagedReleasesHaveDowns(t *testing.T) {
 	sqlitedbtest.CheckReversible(t, databaseSchema, func(path string) (*sql.DB, error) {
 		return sqlitedb.Open(path, sqlitedb.Options{Durable: true})
 	})
+}
+
+func TestExistingFamilyRequestsSurviveUpgrade(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	previous := databaseSchema
+	previous.Steps = previous.Steps[:4]
+	if err := sqlitedb.Migrate(ctx, f.store.db, previous); err != nil {
+		t.Fatal(err)
+	}
+	stamp := formatTime(f.now)
+	_, err := f.store.db.Exec("INSERT INTO join_requests(account_id,username,role,requested_at) VALUES(?,?,?,?)", dad.AccountID, dad.Username, "爸爸", stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.store.migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	must(f.store.Join(ctx, mom, "妈妈"))
+	request := must(f.store.Overview(ctx, mom)).Requests[0]
+	if request.Revision != stamp {
+		t.Fatal("existing request lost its notification identity")
+	}
+	must(f.store.Approve(ctx, mom, dad.AccountID, request.Revision))
 }
