@@ -9,8 +9,11 @@ import { WINDOW_ID } from "../desktop/windowSnapshot";
  */
 export const UNDER_COMPANION = "data-under-companion";
 
-/** The companion's box: dsh-pet's root, as large as its video. */
-const COMPANION_BOX = ".dsh-pet-root";
+/**
+ * The companion's box: dsh-pet's stage, which holds the video and is as large as it. Not the root: the stage is
+ * moved down by the padding under her feet (a transform), which the root's box leaves out.
+ */
+const COMPANION_BOX = ".dsh-pet-root .dsh-pet-stage";
 
 /** Marks the windows the box overlaps and clears the mark on the others; with no box, on all of them. */
 export function markWindowsUnder(box: DOMRectReadOnly | null, windows: Iterable<Element>): void {
@@ -31,7 +34,9 @@ export function markWindowsUnder(box: DOMRectReadOnly | null, windows: Iterable<
 
 /**
  * Keeps the windows the companion covers marked while it is shown: rechecked whenever the page changes a style, a
- * class or what is shown (she walks, a window moves, opens or closes), once per batch of changes, or is resized.
+ * class or what is shown (she walks, a window moves, opens or closes), once per batch of changes, or is resized; and
+ * once a window's own animation or transition ends, since a window opens or comes back from the dock a little
+ * smaller and ends at its size with no change to the page.
  */
 export function useGlassUnderCompanion(shown: boolean): void {
   useEffect(() => {
@@ -51,10 +56,18 @@ export function useGlassUnderCompanion(shown: boolean): void {
       attributeFilter: ["style", "class", "hidden"],
     });
     window.addEventListener("resize", check);
+    // Only a window's own: what moves inside a window does not move the window.
+    const settled = (event: Event) => {
+      if (event.target instanceof Element && event.target.hasAttribute(WINDOW_ID)) check();
+    };
+    document.addEventListener("animationend", settled, true);
+    document.addEventListener("transitionend", settled, true);
     check();
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", check);
+      document.removeEventListener("animationend", settled, true);
+      document.removeEventListener("transitionend", settled, true);
       markWindowsUnder(null, windows());
     };
   }, [shown]);

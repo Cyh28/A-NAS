@@ -1500,8 +1500,14 @@ button.net-rates {
   backdrop-filter: none;
   background: linear-gradient(var(--glass-strong), var(--glass-strong)), var(--glass-under-companion);
 }
+/* Settings sets its own blur: dropped here too, not by source order alone. */
 .app-window.app-window-settings[data-under-companion] {
+  backdrop-filter: none;
   background: linear-gradient(rgba(236, 240, 247, 0.84), rgba(236, 240, 247, 0.84)), var(--glass-under-companion);
+}
+/* What blurs inside a covered window, such as the layer behind a dialog in Settings, is under her video too. */
+.app-window[data-under-companion] * {
+  backdrop-filter: none;
 }
 .app-window.app-window-media[data-under-companion] {
   background: #0b0e14;
