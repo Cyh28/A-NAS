@@ -8,9 +8,9 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/hoststate"
 )
 
-// The Host Agent parses /proc, .desktop entries, smartctl's output and
-// the kernel's sensor files as root. These fuzz targets feed each parser arbitrary input: it must return
-// a value or an error, never panic (#223).
+// The Host Agent parses /proc, .desktop entries, smartctl's output and the
+// kernel's sensor files as root. These fuzz targets feed each parser
+// arbitrary input: it must return a value or an error, never panic (#223).
 
 func FuzzTaskDesktop(f *testing.F) {
 	f.Add([]byte("[Desktop Entry]\nType=Application\nExec=/usr/bin/player %U\nIcon=player\n"))
@@ -59,48 +59,49 @@ func FuzzSMART(f *testing.F) {
 	})
 }
 
-// FuzzThermal feeds the readers of hwmon temperatures, the package thermal
-// zone and fans arbitrary sensor files under one sensor number: each returns
-// a plausible reading or none, never panics (#223).
+// FuzzThermal writes arbitrary sensor files under one sensor number: the
+// temperatures and fans the Host Agent reports from them are plausible.
 func FuzzThermal(f *testing.F) {
-	f.Add("coretemp", "1", "Package id 0", []byte("63000\n"), []byte("100000\n"), []byte("1200\n"))
-	f.Add("k10temp", "2", "Tctl", []byte("-273150"), []byte("x"), []byte("18446744073709551615"))
-	f.Add("nvme", "01", "Composite", []byte("9223372036854775807"), []byte(""), []byte("-1"))
-	f.Add("nct6798", "0", "", []byte(" 41500 "), []byte("1e9"), []byte("50001"))
-	f.Fuzz(func(t *testing.T, driver, number, label string, input, critical, fan []byte) {
+	// The readers compare the chip's name with these. Go's fuzzer does not
+	// steer strings towards compared values, so it picks one by index.
+	drivers := []string{"coretemp", "k10temp", "zenpower", "cpu_thermal", "x86_pkg_temp", "amdgpu", "nct6798"}
+	f.Add(uint8(0), "1", "Package id 0", []byte("63000\n"), []byte("100000\n"), []byte("1200\n"))
+	f.Add(uint8(1), "2", "Tctl", []byte("-273150"), []byte("x"), []byte("18446744073709551615"))
+	f.Add(uint8(3), "01", "Composite", []byte("9223372036854775807"), []byte(""), []byte("-1"))
+	f.Add(uint8(4), "1", "", []byte("48000\n"), []byte(""), []byte("0"))
+	f.Add(uint8(5), "1", "edge", []byte("52000\n"), []byte("110000\n"), []byte("1500\n"))
+	f.Add(uint8(6), "0", "", []byte(" 41500 "), []byte("1e9"), []byte("50001"))
+	f.Fuzz(func(t *testing.T, driver uint8, number, label string, input, critical, fan []byte) {
+		name := []byte(drivers[int(driver)%len(drivers)] + "\n")
 		root := fstest.MapFS{}
-		put := func(name string, data []byte) {
-			if fs.ValidPath(name) {
-				root[name] = &fstest.MapFile{Data: data}
+		put := func(file string, data []byte) {
+			if fs.ValidPath(file) {
+				root[file] = &fstest.MapFile{Data: data}
 			}
 		}
-		for _, directory := range []string{"sys/class/hwmon/hwmon0", "sys/class/nvme/nvme0/hwmon1", "sys/class/drm/card0/device/hwmon/hwmon2"} {
-			put(directory+"/name", []byte(driver+"\n"))
+		put("sys/class/hwmon/hwmon0/name", name)
+		put("sys/class/hwmon/hwmon0/fan"+number+"_input", fan)
+		put("sys/class/hwmon/hwmon0/fan"+number+"_label", []byte(label))
+		for _, directory := range []string{"sys/class/hwmon/hwmon0", "sys/class/block/nvme0n1/device/hwmon1", "sys/class/drm/card0/device/hwmon/hwmon2"} {
 			put(directory+"/temp"+number+"_input", input)
 			put(directory+"/temp"+number+"_label", []byte(label))
 			put(directory+"/temp"+number+"_crit", critical)
-			put(directory+"/fan"+number+"_input", fan)
-			put(directory+"/fan"+number+"_label", []byte(label))
 		}
-		put("sys/class/thermal/thermal_zone0/type", []byte(driver))
+		put("sys/class/thermal/thermal_zone0/type", name)
 		put("sys/class/thermal/thermal_zone0/temp", input)
-		temperatures := []*hoststate.Temperature{
-			readCPUTemperature(root),
-			readDeviceTemperature(root, "sys/class/nvme/nvme0", label, "Composite"),
-			readDeviceTemperature(root, "sys/class/drm/card0/device", gpuTemperatureLabels...),
-		}
-		if zone := readPackageThermalZone(root); zone != nil {
-			temperatures = append(temperatures, temperatureFrom(*zone))
+		thermal := newReader(dependencies{root: root}).thermal()
+		temperatures := []*hoststate.Temperature{thermal.CPU, readDeviceTemperature(root, "sys/class/block/nvme0n1/device", "Composite")}
+		for _, gpu := range thermal.GPUs {
+			temperatures = append(temperatures, gpu.Temperature)
 		}
 		for _, temperature := range temperatures {
 			if temperature != nil && !temperature.Valid() {
 				t.Fatalf("an implausible temperature %+v", *temperature)
 			}
 		}
-		fans, _ := readFanSensors(root)
-		for _, reading := range fans {
-			if reading.number < 1 || reading.rpm < 0 || reading.rpm > hoststate.MaxFanRPM || reading.id == "" {
-				t.Fatalf("an implausible fan %+v", reading)
+		for _, fan := range thermal.Fans {
+			if !fan.Valid() {
+				t.Fatalf("an implausible fan %+v", fan)
 			}
 		}
 	})
