@@ -512,6 +512,27 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(screen.getByText("已将应用中心移动到第 1 位")).toBeTruthy();
   });
 
+  it("animates the first reorder after a reflow from the current grid cells", async () => {
+    serveDesktop();
+    render(<App />);
+    const desktop = await screen.findByRole("region", { name: "桌面应用" });
+    const icons = within(desktop);
+    layOutGrid(desktop, 3);
+    fireEvent.keyDown(icons.getByRole("button", { name: "打开文件管理" }), { altKey: true, key: "ArrowRight" });
+
+    // After reflow the fourth icon is in the first row, next to the third.
+    layOutGrid(desktop, 4);
+    const store = icons.getByRole("button", { name: "打开应用中心" });
+    const animate = vi.fn();
+    store.parentElement!.animate = animate;
+    fireEvent.keyDown(store, { altKey: true, key: "ArrowLeft" });
+
+    expect(animate).toHaveBeenCalledWith(
+      [{ transform: "translate(100px, 0px)" }, { transform: "none" }],
+      expect.anything(),
+    );
+  });
+
   it("restores the original order when a drag is cancelled with Escape", async () => {
     serveDesktop();
     render(<App />);
@@ -1245,11 +1266,11 @@ function titleOf(title: string): HTMLElement {
 
 // jsdom has no layout; give each icon's slot, the element around its button,
 // the geometry of a 3-column, 100px grid.
-function layOutGrid(desktop: HTMLElement) {
+function layOutGrid(desktop: HTMLElement, columns = 3) {
   const slots = () => Array.from(desktop.querySelectorAll("button"), (button) => button.parentElement!);
   const geometry = (slot: HTMLElement) => {
     const index = slots().indexOf(slot);
-    return { left: (index % 3) * 100, top: Math.floor(index / 3) * 100 };
+    return { left: (index % columns) * 100, top: Math.floor(index / columns) * 100 };
   };
   for (const slot of slots()) {
     Object.defineProperties(slot, {

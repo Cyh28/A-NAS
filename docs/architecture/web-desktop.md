@@ -15,7 +15,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
 | `desktop/` | 桌面外壳：窗口注册表 `apps.tsx`、窗口状态、`AppWindow`、程序坞、系统快捷栏、状态栏、桌面图标、通知、壁纸与屏保；外壳读取的接口在 `desktop/api.ts`，样式在 `desktop.module.css`（开机画面与根错误边界的兜底页也用它） |
 | 功能目录 | 每个应用窗口一个目录：`files`、`trash`、`settings`、`appcenter`、`docker`、`media`、`music`、`photos`、`backup`、`transfers`、`shares`、`assistant`、`family`、`todos`（家庭待办，另有外壳上的待办提醒）、`scoring`（可移除模块照片打分，模块未安装时不显示）、`workspace`（共享工作区，管理员加入的成员才显示；隔离框架里的辅助脚本在 `workspace/frame/`，由 `vite.frame.config.ts` 单独构建）；设置窗口的分区在 `settings/` 下（如 `settings/logs`、`settings/taskmanager`）；桌面上的 `feedback` |
 | 领域目录 | 不是窗口的领域：`auth`（登录与会话，登录画面的样式在 `auth.module.css`）、`people`（各账号的名字与头像）、`boot`（开机画面） |
-| `ui/` | 不认识任何功能的共享组件、钩子与样式：窗口内的对话框与提示（`feedback`）、家庭中心与待办共用的表单对话框（`modal`，挂到调用方给出的容器里）、列表行末的“更多操作”菜单（`RowMenu`）、各功能留在桌面上的提示（`DeskNotice`，桌面把它们上下排开）、文件查看器的外框（`viewer`）、备份中心与回收站共用的工作区部件（`workspace`）、存进 localStorage 的状态（`useStoredState`）、窗口最小化时停止轮询（`useWindowShown`）、桌面是否按手机布局（`usePhoneLayout`）、列表行的点按与双击（`rowGestures`）、按需加载组件（`lazyCode`）。从功能移来的部件暂时保留原来的类名前缀 |
+| `ui/` | 不认识任何功能的共享组件、钩子与样式：窗口内的对话框与提示（`feedback`）、家庭中心与待办共用的表单对话框（`modal`，挂到调用方给出的容器里）、列表行末的“更多操作”菜单（`RowMenu`）、按钮旁打开的卡片（`Popover`）与选项菜单（`Menu`，两者共用 `floating.module.css` 的卡片样式）、各功能留在桌面上的提示（`DeskNotice`，桌面把它们上下排开）、文件查看器的外框（`viewer`）、备份中心与回收站共用的工作区部件（`workspace`）、存进 localStorage 的状态（`useStoredState`）、窗口最小化时停止轮询（`useWindowShown`）、桌面是否按手机布局（`usePhoneLayout`）、列表行的点按与双击（`rowGestures`）、按需加载组件（`lazyCode`）。从功能移来的部件暂时保留原来的类名前缀 |
 | `lib/` | 不依赖 React 与接口的函数：容量、时间、纯日期与人民币金额的格式化，文件名与类型、剪贴板、读取拖入或选择的文件、只在窗口的滚动区内滚到某一项（`scroll`）、手指与鼠标的区分（`touch`；iOS 的长按 `longPress` 与开发用的 `touchSimulator` 按需加载）、照片横滑的阈值（`swipe`）、页面是否开在本机屏幕上、屏保是否盖住页面（`localConsole`） |
 | `test/` | 测试基础设施：按领域的请求处理器、测试数据与渲染帮助函数 |
 | `assets/` | 静态图片 |
@@ -142,6 +142,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
   - 窗口的用例直接渲染该窗口组件；
   - `App.test.tsx` 只测外壳：登录、桌面、窗口管理与跨窗口跳转。
 - **查询元素：** 按角色与可访问名称，不按类名；CSS Modules 的类名带哈希。
+- **等待：** `findBy…` 只等到元素出现。不是点击或按键直接引起的显示（懒加载的代码到达、请求返回），React 在之后的任务里才运行它的 effect，所以 effect 里做的事（移动焦点、滚动）用 `waitFor` 等，不在 `findBy…` 返回后立刻断言（[调查](../investigations/2026-11-30-feedback-focus-after-lazy-panel.md)）。
 
 ## 包体积
 

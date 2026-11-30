@@ -1,4 +1,4 @@
-import { Check, Copy, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Braces, Check, Copy, SquareTerminal, TriangleAlert } from "lucide-react";
 import { type FormEvent, type RefObject, useState } from "react";
 
 import { errorText } from "../api/errorMessages";
@@ -12,6 +12,11 @@ import { kindLabel } from "./words";
 import styles from "./workspace.module.css";
 
 type Created = { id: string; kind: AgentKind; prompt: string };
+
+const kinds = [
+  { value: "claude-code", icon: SquareTerminal },
+  { value: "codex", icon: Braces },
+] as const;
 
 // ConnectAgent gives a member the prompt that has their Claude Code or Codex
 // connect itself to the workspace, with a token made for that agent and shown
@@ -58,6 +63,24 @@ export function ConnectAgent({
         <Prompt account={account} created={created} onClose={onClose} />
       ) : (
         <form className={styles.wsForm} aria-label="连接 agent" onSubmit={(event) => void submit(event)}>
+          <fieldset className={styles.wsField}>
+            <legend>agent</legend>
+            <div className={styles.wsKinds}>
+              {kinds.map(({ value, icon: Icon }) => (
+                <label key={value} className={styles.wsKind}>
+                  <input
+                    type="radio"
+                    name="kind"
+                    value={value}
+                    checked={kind === value}
+                    onChange={() => setKind(value)}
+                  />
+                  <Icon aria-hidden="true" />
+                  {kindLabel[value]}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <label className={styles.wsField}>
             <span>名字</span>
             <input
@@ -69,25 +92,8 @@ export function ConnectAgent({
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <fieldset className={styles.wsField}>
-            <legend>agent</legend>
-            <div className={styles.wsSegments}>
-              {(["claude-code", "codex"] as const).map((value) => (
-                <label key={value} className={styles.wsSegment}>
-                  <input
-                    type="radio"
-                    name="kind"
-                    value={value}
-                    checked={kind === value}
-                    onChange={() => setKind(value)}
-                  />
-                  {kindLabel[value]}
-                </label>
-              ))}
-            </div>
-          </fieldset>
           {!byAddress && (
-            <p className={`${styles.wsNotice} ${styles.warn}`}>
+            <p className={styles.wsWarning}>
               <TriangleAlert size={14} aria-hidden="true" />
               agent 只能按 IP 地址连接 NAS：用 NAS 的 IP 地址打开桌面，再生成提示词。
             </p>
@@ -118,9 +124,9 @@ function Prompt({ account, created, onClose }: { account: string; created: Creat
   const connected = used(useAgentTokens(account, (tokens) => (used(tokens) ? false : 2_000)).data);
   return (
     <div className={styles.wsForm}>
-      <p className={styles.wsStep}>把这段话发给你电脑上的 {kindLabel[created.kind]}：</p>
-      <div className={`${styles.wsCommand} ${styles.prompt}`}>
-        <pre aria-label="提示词">{created.prompt}</pre>
+      {/* The button sits beside the words, not over the prompt, which keeps every line readable. */}
+      <div className={styles.wsPromptHead}>
+        <p className={styles.wsStep}>把这段话发给你电脑上的 {kindLabel[created.kind]}：</p>
         <button
           type="button"
           className={styles.wsButton}
@@ -132,21 +138,24 @@ function Prompt({ account, created, onClose }: { account: string; created: Creat
           {copied ? "已复制" : "复制"}
         </button>
       </div>
+      <div className={styles.wsPrompt}>
+        <pre aria-label="提示词">{created.prompt}</pre>
+      </div>
       <p className={styles.wsFaint}>里面的令牌只显示这一次，只能用于共享工作区。</p>
-      <p className={`${styles.wsWaiting} ${connected ? styles.done : ""}`} role="status">
-        {connected ? (
-          <>
-            <Check size={15} aria-hidden="true" />
-            已连接
-          </>
-        ) : (
-          <>
-            <LoaderCircle size={15} className="spinning" aria-hidden="true" />
-            等待 agent 第一次调用
-          </>
-        )}
-      </p>
       <footer className={styles.wsDialogFoot}>
+        <p className={`${styles.wsWaiting} ${connected ? styles.done : ""}`} role="status">
+          {connected ? (
+            <>
+              <Check size={16} aria-hidden="true" />
+              已连接
+            </>
+          ) : (
+            <>
+              <i aria-hidden="true" />
+              等待 agent 第一次调用
+            </>
+          )}
+        </p>
         <button type="button" className={`${styles.wsButton} ${styles.primary}`} onClick={onClose}>
           完成
         </button>
