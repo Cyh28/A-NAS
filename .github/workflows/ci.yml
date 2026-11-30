@@ -309,6 +309,14 @@ jobs:
       - name: Run the real codec tests in the Debian 13 image
         run: scripts/codec-test.sh anas-systemd:trixie
 
+      # The app center's engine against the runner's Docker and Compose: a
+      # plan as Docker reports it, what installs and uninstalls leave behind,
+      # the log limit and the wording of pull failures. No other step compiles
+      # these tests (build tag dockerintegration). The runner's Docker is not
+      # the release's pinned one, which the system test below installs.
+      - name: Run the app center engine's tests against a real Docker
+        run: scripts/app-docker-test.sh anas-systemd:trixie
+
       # The Qdrant content package takes the pinned tarball
       # (scripts/build-content-packages.sh).
       - name: Restore the pinned Qdrant server
