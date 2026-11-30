@@ -1,20 +1,18 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Crosshair, Download, Globe, TriangleAlert, X } from "lucide-react";
-import { DropdownMenu } from "radix-ui";
+import { useQuery } from "@tanstack/react-query";
+import { Check, ChevronDown, Crosshair, Download, FileCode2, Globe, TriangleAlert, X } from "lucide-react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { APIError } from "../api/client";
 import { errorText } from "../api/errorMessages";
 import { relativeTime } from "../lib/time";
-import { RowMenu, type RowMenuItem } from "../ui/RowMenu";
+import { Menu, MenuItem } from "../ui/Menu";
+import { Popover } from "../ui/Popover";
 import {
   clearSelection,
-  deletePage,
   fileURL,
   getPage,
-  renamePage,
   reportViewing,
-  saveVersion,
   setSelection,
   stopViewing,
   viewURL,
@@ -22,13 +20,12 @@ import {
   type WorkspaceVersion,
 } from "./api";
 import { type Blocked, type Picked, readFromFrame, type ToFrame } from "./frame/protocol";
-import type { Kit } from "./kit";
-import { Failed, HTMLPicker } from "./parts";
+import { Presence } from "./Presence";
+import { Failed } from "./parts";
 import { arrivalText, savedText } from "./words";
 import styles from "./workspace.module.css";
 
 export const pageKey = (pageId: string) => ["workspace", "page", pageId] as const;
-export const pagesKey = ["workspace", "pages"] as const;
 
 // Load is what the frame shows: a version, the elements its change touched
 // for the helper to point at, and where the reader was.
@@ -40,31 +37,27 @@ interface Load {
 
 type Selected = { picked: Picked; version: number; state: "saving" | "saved" | "failed"; error?: string };
 
-// PageView shows one shared page in its sandboxed frame (ADR 0040) with its
-// versions, and follows new ones: the reader's own (an upload, or their
-// agent's change) replace the page at once and point at what changed;
-// another member's are announced above it. It reads the page every 3
-// seconds while the window can be seen.
+// PageView shows one shared page in its sandboxed frame (ADR 0040), filling
+// its own browser tab, with its versions, and follows new ones: the reader's
+// own (an upload, or their agent's change) replace the page at once and point
+// at what changed; another member's are announced over its top edge. It reads
+// the page every 3 seconds while the tab can be seen. onClose is the device's
+// own screen's way back to the desktop.
 export function PageView({
   pageId,
   userId,
-  admin,
-  shown,
-  kit,
   onGone,
+  onClose,
 }: {
   pageId: string;
   userId: string;
-  admin: boolean;
-  shown: boolean;
-  kit: Kit;
   onGone: () => void;
+  onClose?: () => void;
 }) {
-  const queries = useQueryClient();
   const query = useQuery({
     queryKey: pageKey(pageId),
     queryFn: ({ signal }) => getPage(pageId, signal),
-    refetchInterval: shown ? 3_000 : false,
+    refetchInterval: 3_000,
     refetchIntervalInBackground: false,
   });
   const page = query.data;
@@ -86,27 +79,44 @@ export function PageView({
       setIncoming(latest);
     }
   }
-  // The list says who saved last; it follows the open page's new versions.
-  const latestVersion = page?.latest.version;
-  useEffect(() => {
-    if (latestVersion) void queries.invalidateQueries({ queryKey: pagesKey });
-  }, [latestVersion, queries]);
   const missing = query.error instanceof APIError && query.error.status === 404;
   useEffect(() => {
     if (missing) onGone();
   }, [missing, onGone]);
-  // What the window shows is "this page" to the member's agent: said again
-  // every minute while it is open (the service forgets it after three
-  // quiet minutes) and taken back when it closes.
+  // The tab the member used last is "this page" to their agent, and every
+  // member sees who has a page open. The tab says so when it is shown or gets
+  // the focus and every minute while it can be seen, and takes it back when
+  // it is hidden or closes; the service forgets a tab after three quiet
+  // minutes.
   const version = load?.version;
   useEffect(() => {
     if (!version) return;
-    const report = () => void reportViewing(pageId, version).catch(() => undefined);
+    const report = () => {
+      if (!document.hidden) void reportViewing(pageId, version, document.hasFocus()).catch(() => undefined);
+    };
+    const shownOrHidden = () => {
+      if (document.hidden) void stopViewing(true).catch(() => undefined);
+      else report();
+    };
     report();
     const again = setInterval(report, 60_000);
-    return () => clearInterval(again);
+    document.addEventListener("visibilitychange", shownOrHidden);
+    window.addEventListener("focus", report);
+    return () => {
+      clearInterval(again);
+      document.removeEventListener("visibilitychange", shownOrHidden);
+      window.removeEventListener("focus", report);
+    };
   }, [pageId, version]);
-  useEffect(() => () => void stopViewing(pageId).catch(() => undefined), [pageId]);
+  useEffect(() => {
+    // keepalive: a closing tab does not wait for the answer.
+    const leave = () => void stopViewing(true).catch(() => undefined);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [pageId]);
 
   if (!page || !load) {
     if (query.isError && !missing) return <Failed error={query.error} onRetry={() => void query.refetch()} />;
@@ -121,50 +131,39 @@ export function PageView({
     if (next.version === page.latest.version) setIncoming(undefined);
     setLoad(next);
   };
-  const refresh = () => void queries.invalidateQueries({ queryKey: ["workspace"] });
   return (
     <Viewer
       key={pageId}
       page={page}
+      userId={userId}
       load={load}
       incoming={incoming}
-      canDelete={admin || page.createdBy.id === userId}
-      kit={kit}
       onShow={show}
       onDismiss={() => setIncoming(undefined)}
       onScrolled={setScrollY}
-      onChanged={refresh}
-      onDeleted={() => {
-        queries.removeQueries({ queryKey: pageKey(pageId) });
-        refresh();
-        onGone();
-      }}
+      onClose={onClose}
     />
   );
 }
 
 function Viewer({
   page,
+  userId,
   load,
   incoming,
-  canDelete,
-  kit,
   onShow,
   onDismiss,
   onScrolled,
-  onChanged,
-  onDeleted,
+  onClose,
 }: {
   page: WorkspacePage;
+  userId: string;
   load: Load;
   incoming?: WorkspaceVersion;
-  canDelete: boolean;
-  kit: Kit;
   onShow: (load: Load) => void;
   onDismiss: () => void;
   onScrolled: (y: number) => void;
-  onChanged: () => void;
-  onDeleted: () => void;
+  onClose?: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const src = viewURL(page.id, load.version, { highlight: load.highlight, scroll: load.scroll });
@@ -176,10 +175,12 @@ function Viewer({
   // post "picked" too, and each one accepted costs the frame a picture.
   const armed = useRef(false);
   const [selected, setSelected] = useState<Selected>();
+  // closedOld is the older version whose notice the member closed.
+  const [closedOld, setClosedOld] = useState<number>();
+  // shot is the picture the frame took of what the member picked.
+  const [shot, setShot] = useState<string>();
   const capture = useRef<{ id: number; selection: Selected }>(undefined);
   const captures = useRef(0);
-  const upload = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
 
   const post = useCallback((message: ToFrame) => {
     // The frame's origin is opaque: only "*" reaches it.
@@ -246,6 +247,7 @@ function Viewer({
           const { type: _, ...picked } = message;
           const selection: Selected = { picked, version: load.version, state: "saving" };
           setSelected(selection);
+          setShot(undefined);
           // A picture of the element and what is around it.
           const id = ++captures.current;
           capture.current = { id, selection };
@@ -257,6 +259,7 @@ function Viewer({
           if (capture.current?.id === message.id) {
             const { selection } = capture.current;
             capture.current = undefined;
+            setShot(message.image);
             void remember(selection, message.image);
           }
           break;
@@ -271,83 +274,44 @@ function Viewer({
 
   const unselect = () => {
     setSelected(undefined);
+    setShot(undefined);
     capture.current = undefined;
     post({ type: "anas:clear" });
     void clearSelection().catch(() => undefined);
   };
 
-  const uploadVersion = async (file: File, base: number) => {
-    setBusy(true);
-    try {
-      const saved = await saveVersion(page.id, base, file);
-      onChanged();
-      onShow({ version: saved.version });
-      kit.toast({ text: `已保存为 v${saved.version}` });
-    } catch (error) {
-      if (error instanceof APIError && error.code === "page_changed") {
-        const latest = await fetchLatest(page.id);
-        if (latest) {
-          setBusy(false);
-          const again = await kit.confirm({
-            title: "页面已有新版本",
-            message: `${latest.savedBy.name} 刚保存了 v${latest.version}。仍然上传，你的文件会成为 v${latest.version + 1}，v${latest.version} 的修改不在里面。`,
-            confirm: `上传为 v${latest.version + 1}`,
-          });
-          if (again) await uploadVersion(file, latest.version);
-          return;
-        }
-      }
-      kit.toast({ text: errorText(error, "workspace"), tone: "error" });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const rename = async () => {
-    const title = await kit.prompt({
-      title: "改名",
-      label: "标题",
-      value: page.title,
-      confirm: "保存",
-      maxLength: 200,
-    });
-    if (title === undefined || title.trim() === page.title) return;
-    try {
-      await renamePage(page.id, title.trim());
-      onChanged();
-    } catch (error) {
-      kit.toast({ text: errorText(error, "workspace"), tone: "error" });
-    }
-  };
-  const remove = async () => {
-    const ok = await kit.confirm({
-      title: `删除“${page.title}”？`,
-      message: `全部 ${page.versions.length} 个版本一起删除，所有人都看不到，不能恢复。`,
-      confirm: "删除",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await deletePage(page.id);
-      kit.toast({ text: `已删除“${page.title}”` });
-      onDeleted();
-    } catch (error) {
-      kit.toast({ text: errorText(error, "workspace"), tone: "error" });
-    }
-  };
-  const more: RowMenuItem[] = [
-    { label: "上传新版本…", run: () => upload.current?.click() },
-    { label: "改名…", run: () => void rename() },
-    ...(canDelete ? [{ label: "删除…", run: () => void remove() }] : []),
-  ];
-
   const current = page.versions.find((item) => item.version === load.version);
+  // stale is the older version the member chose to look at.
+  const stale = current && load.version !== page.latest.version ? current : undefined;
   return (
     <section className={styles.wsViewer} aria-label={page.title}>
       <header className={styles.wsBar}>
-        <h2 className={styles.wsTitle} title={page.title}>
+        <span className={styles.wsBarMark} aria-hidden="true">
+          <FileCode2 size={16} />
+        </span>
+        <h1 className={styles.wsTitle} title={page.title}>
           {page.title}
-        </h2>
+        </h1>
         <VersionMenu page={page} version={load.version} onPick={(version) => onShow({ version })} />
+        <span className={styles.wsBarSpace} />
+        {/* What the page could not do and who else is here: a row of its own on a phone, gone when empty. */}
+        <span className={styles.wsBarStatus}>
+          {blocked.length > 0 && (
+            <Issue icon={<Globe size={14} aria-hidden="true" />} label={`${blocked.length} 项外网资源未加载`}>
+              {blocked.map((item) => (
+                <li key={`${item.directive} ${item.uri}`}>{item.uri}</li>
+              ))}
+            </Issue>
+          )}
+          {errors.length > 0 && (
+            <Issue icon={<TriangleAlert size={14} aria-hidden="true" />} label="页面脚本出错">
+              {errors.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </Issue>
+          )}
+          <Presence presence={page.presence} userId={userId} latest={page.latest.version} />
+        </span>
         <button
           type="button"
           className={`${styles.wsButton} ${picking ? styles.on : ""}`}
@@ -358,60 +322,24 @@ function Viewer({
           <Crosshair size={15} aria-hidden="true" />
           选取
         </button>
-        <a className={styles.wsButton} href={fileURL(page.id, load.version)} download>
-          <Download size={15} aria-hidden="true" />
-          导出
+        <a
+          className={styles.wsIconButton}
+          href={fileURL(page.id, load.version)}
+          download
+          aria-label="导出"
+          title={`导出 v${load.version}`}
+        >
+          <Download size={16} aria-hidden="true" />
         </a>
-        <RowMenu label={`更多操作：${page.title}`} items={more} triggerClassName={styles.wsIconButton} />
-        <HTMLPicker
-          ref={upload}
-          disabled={busy}
-          toast={kit.toast}
-          onFile={(file) => void uploadVersion(file, load.version)}
-        />
+        {onClose && (
+          // The device's own screen is touched, and this is its only way back: a button with its word.
+          <button type="button" className={styles.wsButton} onClick={onClose}>
+            <X size={15} aria-hidden="true" />
+            关闭
+          </button>
+        )}
       </header>
-      {incoming && (
-        <div className={`${styles.wsNotice} ${styles.news}`} role="status">
-          <span>{arrivalText(incoming)}</span>
-          <button type="button" className={styles.wsLink} onClick={() => onShow({ version: incoming.version })}>
-            查看
-          </button>
-          <button type="button" className={styles.wsNoticeClose} aria-label="关闭提示" onClick={onDismiss}>
-            <X size={14} />
-          </button>
-        </div>
-      )}
-      {current && load.version !== page.latest.version && !incoming && (
-        <div className={styles.wsNotice}>
-          <span>
-            正在看 v{current.version}（{savedText(current)}，{relativeTime(current.savedAt)}），最新是 v
-            {page.latest.version}
-          </span>
-          <button type="button" className={styles.wsLink} onClick={() => onShow({ version: page.latest.version })}>
-            看最新
-          </button>
-        </div>
-      )}
-      {blocked.length > 0 && (
-        <details className={`${styles.wsNotice} ${styles.warn}`}>
-          <summary>
-            <Globe size={14} aria-hidden="true" />
-            {blocked.length} 项外网资源未加载
-          </summary>
-          <ul>
-            {blocked.map((item) => (
-              <li key={`${item.directive} ${item.uri}`}>{item.uri}</li>
-            ))}
-          </ul>
-        </details>
-      )}
-      {errors.length > 0 && (
-        <div className={`${styles.wsNotice} ${styles.warn}`} role="status">
-          <TriangleAlert size={14} aria-hidden="true" />
-          <span>页面脚本出错：{errors[errors.length - 1]}</span>
-        </div>
-      )}
-      <div className={styles.wsStage}>
+      <div className={`${styles.wsStage} ${picking ? styles.picking : ""}`}>
         {!ready && <div className={styles.wsProgress} role="progressbar" aria-label="正在载入页面" />}
         <iframe
           key={src}
@@ -422,24 +350,63 @@ function Viewer({
           // An origin of its own: no cookies, no desktop, no network (ADR 0040).
           sandbox="allow-scripts"
         />
-        {picking && <div className={styles.wsPickHint}>点页面里的元素选中它</div>}
+        {/* What the member is told floats over the page's top edge, so the page keeps its place;
+            while they pick, only the hint does, so that nothing covers what they may pick. */}
+        <div className={styles.wsFloats}>
+          {picking && <div className={styles.wsPickHint}>点页面里的元素选中它</div>}
+          {incoming && !picking && (
+            <div className={`${styles.wsFloat} ${styles.news}`} role="status">
+              <span title={arrivalText(incoming)}>{arrivalText(incoming)}</span>
+              <button type="button" className={styles.wsLink} onClick={() => onShow({ version: incoming.version })}>
+                查看
+              </button>
+              <button type="button" className={styles.wsNoticeClose} aria-label="关闭提示" onClick={onDismiss}>
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {/* Closed, the version in the bar still says 旧版本. */}
+          {stale && stale.version !== closedOld && !incoming && !picking && (
+            <div className={`${styles.wsFloat} ${styles.old}`}>
+              <span>
+                正在看 v{stale.version}（{savedText(stale)}，{relativeTime(stale.savedAt)}），最新是 v
+                {page.latest.version}
+              </span>
+              <button type="button" className={styles.wsLink} onClick={() => onShow({ version: page.latest.version })}>
+                看最新
+              </button>
+              <button
+                type="button"
+                className={styles.wsNoticeClose}
+                aria-label="关闭提示"
+                onClick={() => setClosedOld(stale.version)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+        </div>
         {selected && (
           <div className={styles.wsSelection} role="status">
-            <Crosshair size={15} aria-hidden="true" />
-            <span className={styles.wsSelectionWhat}>
-              已选中 <code>{selected.picked.tag}</code>
-              {selected.picked.text && <> “{selected.picked.text.slice(0, 40)}”</>}
-              {selected.version !== load.version && <>（v{selected.version}）</>}
+            <span className={styles.wsSelectionShot}>
+              {shot ? <img src={shot} alt="" /> : <Crosshair size={16} aria-hidden="true" />}
             </span>
-            <span className={styles.wsSelectionState}>
-              {selected.state === "saving" && "正在记下…"}
-              {selected.state === "saved" && (
-                <>
-                  <Check size={14} aria-hidden="true" />
-                  你的 agent 能读到它
-                </>
-              )}
-              {selected.state === "failed" && `没能记下：${selected.error}`}
+            <span className={styles.wsSelectionText}>
+              <span className={styles.wsSelectionWhat}>
+                已选中 <code>{selected.picked.tag}</code>
+                {selected.picked.text && <> “{selected.picked.text.slice(0, 40)}”</>}
+                {selected.version !== load.version && <>（v{selected.version}）</>}
+              </span>
+              <span className={`${styles.wsSelectionState} ${selected.state === "failed" ? styles.failed : ""}`}>
+                {selected.state === "saving" && "正在记下…"}
+                {selected.state === "saved" && (
+                  <>
+                    <Check size={13} aria-hidden="true" />
+                    你的 agent 能读到它
+                  </>
+                )}
+                {selected.state === "failed" && `没能记下：${selected.error}`}
+              </span>
             </span>
             <button type="button" className={styles.wsNoticeClose} aria-label="清除选中" onClick={unselect}>
               <X size={14} />
@@ -451,7 +418,30 @@ function Viewer({
   );
 }
 
-// VersionMenu lists the page's versions, newest first, and opens one.
+// Issue is something the page could not do, as a mark in the bar that opens
+// the list: outside resources the sandbox kept out, scripts that failed.
+function Issue({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
+  return (
+    <Popover
+      label={label}
+      triggerClassName={styles.wsIssue}
+      className={styles.wsIssues}
+      align="end"
+      trigger={
+        <>
+          {icon}
+          <span>{label}</span>
+        </>
+      }
+    >
+      <h2>{label}</h2>
+      <ul>{children}</ul>
+    </Popover>
+  );
+}
+
+// VersionMenu lists the page's versions as stops on a line, newest first,
+// and opens one.
 function VersionMenu({
   page,
   version,
@@ -461,32 +451,39 @@ function VersionMenu({
   version: number;
   onPick: (version: number) => void;
 }) {
+  const latest = version === page.latest.version;
   return (
-    <DropdownMenu.Root modal={false}>
-      <DropdownMenu.Trigger className={styles.wsButton} aria-label={`版本：v${version}`}>
-        v{version}
-        {version === page.latest.version && <span className={styles.wsFaint}>最新</span>}
-        <ChevronDown size={14} aria-hidden="true" />
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content className={styles.wsVersions} align="end" sideOffset={6}>
-          {page.versions.map((item) => (
-            <DropdownMenu.Item
-              key={item.version}
-              className={styles.wsVersion}
-              data-current={item.version === version || undefined}
-              onSelect={() => onPick(item.version)}
-            >
+    <Menu
+      label={`版本：v${version}`}
+      triggerClassName={`${styles.wsVersionPick} ${latest ? "" : styles.old}`}
+      className={styles.wsVersions}
+      trigger={
+        <>
+          <b>v{version}</b>
+          <span>{latest ? "最新" : "旧版本"}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </>
+      }
+    >
+      {page.versions.map((item) => (
+        <MenuItem
+          key={item.version}
+          className={styles.wsVersion}
+          current={item.version === version}
+          onSelect={() => onPick(item.version)}
+        >
+          <span className={styles.wsVersionStop} aria-hidden="true" />
+          <span className={styles.wsVersionBody}>
+            <span className={styles.wsVersionHead}>
               <b>v{item.version}</b>
-              <span className={styles.wsVersionWho}>
-                {savedText(item)} · {relativeTime(item.savedAt)}
-              </span>
-              {item.note && <span className={styles.wsVersionNote}>{item.note}</span>}
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+              <span className={styles.wsVersionWho}>{savedText(item)}</span>
+              <time dateTime={item.savedAt}>{relativeTime(item.savedAt)}</time>
+            </span>
+            {item.note && <span className={styles.wsVersionNote}>{item.note}</span>}
+          </span>
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }
 
@@ -496,12 +493,4 @@ function merge(current: Blocked[], more: Blocked[]): Blocked[] {
     if (!next.some((seen) => seen.uri === item.uri && seen.directive === item.directive)) next.push(item);
   }
   return next.slice(0, 50);
-}
-
-async function fetchLatest(pageId: string): Promise<WorkspaceVersion | undefined> {
-  try {
-    return (await getPage(pageId)).latest;
-  } catch {
-    return undefined;
-  }
 }

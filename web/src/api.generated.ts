@@ -1095,6 +1095,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/network/phone-hotspot/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save settings for the next time the phone hotspot starts */
+        put: operations["savePhoneHotspotSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/web-search/query": {
         parameters: {
             query?: never;
@@ -2352,11 +2369,11 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** A page with all its versions, newest first. The desktop reads it every 3 seconds while the page is open, to follow new versions */
+        /** A page with all its versions, newest first, and who has it open. The page's tab reads it every 3 seconds while it can be seen, to follow new versions and who is there */
         get: operations["getWorkspacePage"];
         put?: never;
         post?: never;
-        /** Delete a page and all its versions for everyone. Only the account that uploaded it and administrators may (403 forbidden) */
+        /** Move a page and all its versions to the trash, for everyone: it leaves the list and every operation on it answers 404 until it is restored. After 30 days in the trash it goes for good. Only the account that uploaded it and administrators may (403 forbidden) */
         delete: operations["deleteWorkspacePage"];
         options?: never;
         head?: never;
@@ -2425,16 +2442,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspace/viewing": {
+    "/api/v1/workspace/trash": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        /** The page and version the caller's desktop shows, for the caller's agents to read (workspace_context). Kept in memory only; the desktop says it again every minute and it lapses after 3 minutes without */
-        put: operations["setWorkspaceViewing"];
+        /** The deleted pages, the most recently deleted first, with when each goes for good */
+        get: operations["listWorkspaceTrash"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2442,7 +2459,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/workspace/viewing/{pageId}": {
+    "/api/v1/workspace/trash/{pageId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2454,7 +2471,63 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** The caller's desktop no longer shows this page; what it said of another page stays */
+        /** Remove a page in the trash and all its versions for good. Only the account that uploaded it and administrators may (403 forbidden); a page not in the trash is 404 */
+        delete: operations["purgeWorkspacePage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/trash/{pageId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pageId: components["parameters"]["WorkspacePageID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bring a page back from the trash with all its versions, in its place in the list. Only the account that uploaded it and administrators may (403 forbidden); a page not in the trash is 404 */
+        post: operations["restoreWorkspacePage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/viewing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** The page and version one of the caller's tabs shows: the tab the caller used last is the page their agents read (workspace_context), and every member sees who has a page open (presence). Kept in memory only; a tab says it again every minute while it can be seen and it lapses after 3 minutes without. A report whose seq is not above the tab's last, its closing included, changes nothing. No tab name or seq is 400 invalid_request */
+        put: operations["setWorkspaceViewing"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/viewing/{tab}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The tab's name as it reported itself */
+                tab: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** This tab of the caller's closed or went to the background; the caller's other tabs stay. A seq not above the tab's last report changes nothing, and a report with a lower seq that arrives later does not open the tab again. No seq is 400 invalid_request */
         delete: operations["clearWorkspaceViewing"];
         options?: never;
         head?: never;
@@ -3164,7 +3237,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The preview behind one of the caller's own claims, answered or not */
+        /**
+         * The preview behind one of the caller's own claims while the caller holds it or has an answer for it in force
+         * @description A claim whose lease ended unanswered went back to the batch: not_found (404). A member no longer chosen as a rater gets not_rater (403) for every claim.
+         */
         get: operations["getScoringClaimImage"];
         put?: never;
         post?: never;
@@ -3183,7 +3259,7 @@ export interface paths {
         };
         /**
          * The photo behind one of the caller's own claims at its full size, which the window shows at 100%
-         * @description Decoded from the original and encoded again as a JPEG without any of its metadata, in the original's stored orientation; X-Image-Orientation (1 to 8, EXIF) tells how to turn it upright. original_changed (410) when the original is gone or no longer the photo that was imported.
+         * @description Decoded from the original and encoded again as a JPEG without any of its metadata, in the original's stored orientation; X-Image-Orientation (1 to 8, EXIF) tells how to turn it upright. original_changed (410) when the original is gone or no longer the photo that was imported. The caller sees it on the same terms as the preview; insufficient_storage (507) when rendering it would take the data volume below its reserve.
          */
         get: operations["getScoringClaimFull"];
         put?: never;
@@ -3201,7 +3277,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A small JPEG, at most 320 px on its longer side, of the photo behind one of the caller's own claims */
+        /** A small JPEG, at most 320 px on its longer side, of the photo behind one of the caller's own claims, on the same terms as the preview */
         get: operations["getScoringClaimThumbnail"];
         put?: never;
         post?: never;
@@ -6637,12 +6713,23 @@ export interface components {
             /** @enum {string} */
             state: "unavailable" | "off" | "starting" | "on" | "stopping" | "failed";
             /** @enum {string} */
-            reason?: "dependencies_missing" | "no_wired_uplink" | "no_idle_radio" | "ap_failed" | "dhcp_failed" | "web_unavailable" | "tls_unavailable" | "isolation_failed" | "cleanup_failed" | "service_failed";
+            reason?: "dependencies_missing" | "no_wired_uplink" | "no_idle_radio" | "ap_failed" | "dhcp_failed" | "web_unavailable" | "tls_unavailable" | "isolation_failed" | "cleanup_failed" | "service_failed" | "invalid_settings";
+            settings?: components["schemas"]["PhoneHotspotSettings"];
+            /** @description The saved settings could not be read. An administrator can replace them by saving new settings. */
+            settingsInvalid?: boolean;
+            /** @description Devices authenticated to the active Wi-Fi network. Omitted when unavailable. An empty list means no devices are connected. */
+            devices?: {
+                mac: string;
+                ip?: string;
+                name?: string;
+            }[];
             /** @description Present when the hotspot is on. The response is not cacheable. */
             connection?: {
                 ssid: string;
                 password: string;
                 url: string;
+                /** @description Whether this running hotspot advertises a WebOS portal */
+                portal?: boolean;
             };
         };
         PhoneHotspotRequest: {
@@ -7539,6 +7626,8 @@ export interface components {
             import: {
                 /** @description Files found in the folder; 0 until it was scanned. */
                 files: number;
+                /** @description The import is paused because the data volume is at its reserve; it goes on by itself once space is freed. */
+                waitingForSpace: boolean;
                 imported: number;
                 skipped: number;
                 /** @description The skipped files by reason, most first: too_small (a photo to score whose longer side is under 2400 pixels), unsupported_type, undecodable, too_large, unreadable, missing, not_a_file, anchor_name (an anchor without a score in its name). */
@@ -8812,6 +8901,20 @@ export interface components {
             /** Format: int64 */
             capacityBytes?: number;
         };
+        PhoneHotspotSettings: {
+            /** @description Empty selects the device's default hotspot name */
+            ssid: string;
+            passwordConfigured: boolean;
+            portal: boolean;
+        };
+        PhoneHotspotSettingsChange: {
+            /** @description At most 32 UTF-8 bytes, enforced by the server. Nonempty names cannot consist entirely of whitespace or contain Unicode control characters. Empty restores the device's default name. */
+            ssid?: string;
+            /** @description Omit to retain the saved password. Empty restores a fresh random password on each start. */
+            password?: string;
+            /** @description Advertise the WebOS entry via the mobile system's network sign-in prompt */
+            portal?: boolean;
+        };
         /** @description Set on a device that runs the A-NAS image (ADR 0034 decision 2). */
         SystemUpdateImage: {
             /** @description The base image the device runs, by its release's sequence on main. */
@@ -8860,6 +8963,31 @@ export interface components {
             /** Format: date-time */
             savedAt: string;
         };
+        WorkspaceViewer: {
+            member: components["schemas"]["WorkspacePerson"];
+            /** @description What the member's tab used last shows. */
+            version: number;
+            /**
+             * Format: date-time
+             * @description When the first of the member's tabs began to show the page.
+             */
+            since: string;
+        };
+        /** @description What one of a member's agents last read or downloaded of the page, for 10 minutes or until it saves the page. */
+        WorkspaceAgentWork: {
+            member: components["schemas"]["WorkspacePerson"];
+            via: components["schemas"]["WorkspaceVia"];
+            /** @enum {string} */
+            action: "read" | "download";
+            version: number;
+            /** Format: date-time */
+            at: string;
+        };
+        /** @description Who has the page open now, in the order they opened it, and whose agents are at work on it, newest first. Kept in memory only. */
+        WorkspacePresence: {
+            viewers: components["schemas"]["WorkspaceViewer"][];
+            agents: components["schemas"]["WorkspaceAgentWork"][];
+        };
         WorkspacePageSummary: {
             id: string;
             title: string;
@@ -8867,6 +8995,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             latest: components["schemas"]["WorkspaceVersion"];
+            presence: components["schemas"]["WorkspacePresence"];
         };
         WorkspacePageList: {
             items: components["schemas"]["WorkspacePageSummary"][];
@@ -8880,14 +9009,48 @@ export interface components {
             latest: components["schemas"]["WorkspaceVersion"];
             /** @description Newest first */
             versions: components["schemas"]["WorkspaceVersion"][];
+            presence: components["schemas"]["WorkspacePresence"];
         };
         WorkspacePageChanged: {
             error: components["schemas"]["ErrorDetail"];
             latest: components["schemas"]["WorkspaceVersion"];
         };
+        WorkspaceTrashedPage: {
+            id: string;
+            title: string;
+            createdBy: components["schemas"]["WorkspacePerson"];
+            deletedBy: components["schemas"]["WorkspacePerson"];
+            /** Format: date-time */
+            deletedAt: string;
+            /**
+             * Format: date-time
+             * @description When the page and its versions go for good: 30 days after it was deleted.
+             */
+            purgeAt: string;
+            /** @description How many versions come back with the page */
+            versions: number;
+            /**
+             * Format: int64
+             * @description What the page's versions take up, which purging frees.
+             */
+            sizeBytes: number;
+        };
+        WorkspaceTrash: {
+            /** @description The most recently deleted first */
+            items: components["schemas"]["WorkspaceTrashedPage"][];
+        };
         WorkspaceViewing: {
             pageId: string;
             version: number;
+            /** @description A name the tab made for itself when it opened, random. */
+            tab: string;
+            /** @description Whether the tab has the focus: the tab focused last is the one the member uses. */
+            focused: boolean;
+            /**
+             * Format: int64
+             * @description The tab's count of its reports, its closing included: requests can arrive out of order, and one older than the tab's last changes nothing.
+             */
+            seq: number;
         };
         WorkspaceRect: {
             x: number;
@@ -9277,7 +9440,7 @@ export interface components {
         VideoCutNotices: {
             items: components["schemas"]["VideoCutNotice"][];
         };
-        /** @description What a photo is scored on (打分项): one of the built-in ones, overall (总体, named 总分 before), composition, light_color, quality (画质), emotion (情绪, calm to intense rather than poor to good), sharpness, narrative and preference, or custom_<n>, one an administrator made. An ID never changes meaning. */
+        /** @description What a photo is scored on (打分项): one of the built-in ones, composition, light_color (光影, named 光影色彩 before), narrative (叙事性, named 叙事意境 before), subject (主体), overall (总体, named 总分 before), quality (画质), emotion (情绪, calm to intense rather than poor to good), sharpness and preference, or custom_<n>, one an administrator made. An ID never changes meaning. */
         ScoringDimensionID: string;
         ScoringDimension: {
             id: components["schemas"]["ScoringDimensionID"];
@@ -9768,6 +9931,8 @@ export type AgentTokenList = components['schemas']['AgentTokenList'];
 export type AgentTokenRequest = components['schemas']['AgentTokenRequest'];
 export type AgentTokenCreated = components['schemas']['AgentTokenCreated'];
 export type MissingDisk = components['schemas']['MissingDisk'];
+export type PhoneHotspotSettings = components['schemas']['PhoneHotspotSettings'];
+export type PhoneHotspotSettingsChange = components['schemas']['PhoneHotspotSettingsChange'];
 export type SystemUpdateImage = components['schemas']['SystemUpdateImage'];
 export type FamilyReactionName = components['schemas']['FamilyReactionName'];
 export type FamilyReaction = components['schemas']['FamilyReaction'];
@@ -9776,10 +9941,15 @@ export type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 export type WorkspacePerson = components['schemas']['WorkspacePerson'];
 export type WorkspaceVia = components['schemas']['WorkspaceVia'];
 export type WorkspaceVersion = components['schemas']['WorkspaceVersion'];
+export type WorkspaceViewer = components['schemas']['WorkspaceViewer'];
+export type WorkspaceAgentWork = components['schemas']['WorkspaceAgentWork'];
+export type WorkspacePresence = components['schemas']['WorkspacePresence'];
 export type WorkspacePageSummary = components['schemas']['WorkspacePageSummary'];
 export type WorkspacePageList = components['schemas']['WorkspacePageList'];
 export type WorkspacePage = components['schemas']['WorkspacePage'];
 export type WorkspacePageChanged = components['schemas']['WorkspacePageChanged'];
+export type WorkspaceTrashedPage = components['schemas']['WorkspaceTrashedPage'];
+export type WorkspaceTrash = components['schemas']['WorkspaceTrash'];
 export type WorkspaceViewing = components['schemas']['WorkspaceViewing'];
 export type WorkspaceRect = components['schemas']['WorkspaceRect'];
 export type WorkspaceSelection = components['schemas']['WorkspaceSelection'];
@@ -12088,6 +12258,37 @@ export interface operations {
             400: components["responses"]["ProductError"];
             401: components["responses"]["ProductError"];
             403: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    savePhoneHotspotSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneHotspotSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description Saved settings without the password */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneHotspotSettings"];
+                };
+            };
+            400: components["responses"]["ProductError"];
+            401: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            413: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -14551,7 +14752,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted */
+            /** @description Moved to the trash */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -14695,6 +14896,80 @@ export interface operations {
             404: components["responses"]["ProductError"];
         };
     };
+    listWorkspaceTrash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trash */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceTrash"];
+                };
+            };
+            403: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    purgeWorkspacePage: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path: {
+                pageId: components["parameters"]["WorkspacePageID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed for good */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    restoreWorkspacePage: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path: {
+                pageId: components["parameters"]["WorkspacePageID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, back in the list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePageSummary"];
+                };
+            };
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
     setWorkspaceViewing: {
         parameters: {
             query?: never;
@@ -14717,18 +14992,23 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ProductError"];
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
         };
     };
     clearWorkspaceViewing: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description The tab's count of its reports, as in WorkspaceViewing */
+                seq: number;
+            };
             header: {
                 "X-CSRF-Token": components["parameters"]["CSRFToken"];
             };
             path: {
-                pageId: components["parameters"]["WorkspacePageID"];
+                /** @description The tab's name as it reported itself */
+                tab: string;
             };
             cookie?: never;
         };
@@ -14741,6 +15021,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["ProductError"];
             403: components["responses"]["ProductError"];
         };
     };
@@ -16215,6 +16496,7 @@ export interface operations {
             };
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
         };
     };
     getScoringClaimImage: {
@@ -16237,6 +16519,7 @@ export interface operations {
                     "image/jpeg": string;
                 };
             };
+            403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
         };
     };
@@ -16262,8 +16545,10 @@ export interface operations {
                     "image/jpeg": string;
                 };
             };
+            403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             410: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
         };
     };
     getScoringClaimThumbnail: {
@@ -16286,7 +16571,9 @@ export interface operations {
                     "image/jpeg": string;
                 };
             };
+            403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
         };
     };
     rateScoringPhoto: {
@@ -16322,6 +16609,7 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
         };
     };
     listScoringSources: {
@@ -16453,6 +16741,7 @@ export interface operations {
             400: components["responses"]["ProductError"];
             403: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
         };
     };
     deleteScoringBatch: {
@@ -16561,6 +16850,7 @@ export interface operations {
             };
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
         };
     };
     exportScoringBatch: {

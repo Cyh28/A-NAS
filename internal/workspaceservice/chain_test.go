@@ -178,7 +178,7 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 
 	// The member picks the button: the frame reports its data-anas-at.
 	button := bytes.Index(source, []byte(`<button class="btn btn-primary">`))
-	member.call(t, http.MethodPut, "/api/v1/workspace/viewing", "application/json", []byte(`{"pageId":"`+page.ID+`","version":1}`))
+	member.call(t, http.MethodPut, "/api/v1/workspace/viewing", "application/json", []byte(`{"pageId":"`+page.ID+`","version":1,"tab":"tab-1","focused":true,"seq":1}`))
 	selection := `{"pageId":"` + page.ID + `","version":1,"at":` + strconv.Itoa(button) + `,"generated":false,"tag":"button","text":"发出分享","dom":"",` +
 		`"rect":{"x":10,"y":20,"w":120,"h":52},"style":{"padding":"14px 28px"},"rules":[".btn",".btn-primary"]}`
 	if status, body := member.call(t, http.MethodPut, "/api/v1/workspace/selection", "application/json", []byte(selection)); status != http.StatusNoContent {
@@ -188,6 +188,13 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 	_, token, err := users.CreateAgentToken(ctx, alice, "办公电脑", accounts.AgentClaudeCode)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The setup prompt has a Codex send one request to see it is connected
+	// (web/src/workspace/agentPrompt.ts); the connect dialog then sees the
+	// token used.
+	checkConnection(t, product.URL, token)
+	if tokens, err := users.AgentTokens(ctx, alice); err != nil || len(tokens) != 1 || tokens[0].LastUsedAt == nil {
+		t.Fatalf("the connection check left the token unused: %+v %v", tokens, err)
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "claude-code-test", Version: "1"}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
@@ -206,6 +213,11 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 		if !strings.Contains(read, want) {
 			t.Fatalf("the context lacks %s:\n%s", want, read)
 		}
+	}
+	// The owner sees whose agent is at work on the page before it saves.
+	status, body = owner.call(t, http.MethodGet, "/api/v1/workspace/pages", "", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), `"agents":[{"member":{"id":"`+alice.ID+`","name":"alice"},"via":{"kind":"claude-code","name":"办公电脑"},"action":"read","version":1`) {
+		t.Fatalf("the list while the agent works: %d %s", status, body)
 	}
 	rule := ".btn { border: 0; border-radius: 10px; padding: 14px 28px; font-size: 16px; font-weight: 600; cursor: pointer; }"
 	edited, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "workspace_edit_page", Arguments: map[string]any{
@@ -234,6 +246,9 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 		saved.Latest.Via.Kind != "claude-code" || saved.Latest.Via.Name != "办公电脑" || saved.Latest.SavedBy.Name != "alice" {
 		t.Fatalf("the page after the agent's edit: %d %s", status, body)
 	}
+	if !strings.Contains(string(body), `"agents":[]`) {
+		t.Fatalf("the agent that saved is still at work: %s", body)
+	}
 	status, file := member.call(t, http.MethodGet, "/api/v1/workspace/pages/"+page.ID+"/versions/2/file", "", nil)
 	if status != http.StatusOK || !bytes.Contains(file, []byte("padding: 8px 18px; font-size: 14px")) {
 		t.Fatalf("export of v2: %d", status)
@@ -254,6 +269,44 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusForbidden {
 		t.Fatalf("a removed member's agent: %d", response.StatusCode)
+	}
+}
+
+// checkConnection sends the request in the setup prompt's connection check,
+// read from the sample the web's test reads too
+// (internal/workspacemcp/testdata/connection-check.json).
+func checkConnection(t *testing.T, base, token string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "workspacemcp", "testdata", "connection-check.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check struct {
+		Body      string            `json:"body"`
+		Headers   map[string]string `json:"headers"`
+		AnswerHas string            `json:"answerHas"`
+	}
+	if err := json.Unmarshal(raw, &check); err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, base+"/api/v1/workspace/mcp", strings.NewReader(check.Body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range check.Headers {
+		request.Header.Set(name, value)
+	}
+	response, err := (&http.Client{Transport: bearer{token}}).Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(answer), check.AnswerHas) {
+		t.Fatalf("the connection check: %d %s", response.StatusCode, answer)
 	}
 }
 

@@ -8,7 +8,7 @@
 
 1. **内置独立服务。** 照家庭中心与剪辑中心（[ADR 0029](0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)、[ADR 0038](0038-keep-montage-media-in-the-photo-library.md)）接线：单元 `anas-workspace.service`，系统账号 `a-nas-workspace`，固定 UID 31004，数据卷上的子卷 `workspace`，库 `workspace.db`。它持有页面、版本、可使用的成员、一次性传输地址与自己的审计记录。它没有网络，只看得到自己的子卷。
 2. **页面在无来源的沙箱里运行。**
-   - 页面经 `/api/v1/workspace/pages/{id}/versions/{n}/view` 返回，响应头是 `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src data: blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`。桌面用 `<iframe sandbox="allow-scripts">` 打开它，不给 `allow-same-origin`。
+   - 页面经 `/api/v1/workspace/pages/{id}/versions/{n}/view` 返回，响应头是 `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src data: blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`。页面在浏览器自己的标签页里显示：共享工作区窗口打开与桌面同源、带桌面 CSP 的 `/workspace/{id}`，它用 `<iframe sandbox="allow-scripts">` 打开页面，不给 `allow-same-origin`。
    - 页面因此是不透明来源：读不到 Cookie 与 `localStorage`，访问不了桌面，发出的请求被 CSP 拦下；即使拦不住，跨站请求也不带 `SameSite=Strict` 的会话 Cookie。直接打开页面地址时，响应头里的 `sandbox` 同样生效。
    - 服务在返回页面时给源码里写出的每个元素加上 `data-anas-at`（它在源码中的字节位置），并插入一个公开的辅助脚本。辅助脚本只经 `postMessage` 与桌面通信，报告成员选中的元素、截图和被拦下的资源。
    - 导出与一次性下载以附件返回，带 `X-Content-Type-Options: nosniff` 与 `sandbox` 策略，不会在桌面的来源里运行。
@@ -29,14 +29,16 @@
 
 - 多一个系统账号、单元、子卷与会话查询套接字；Host Agent 多两个只读查询（按令牌解析账号、按令牌 ID 确认有效），只开在这个套接字上。
 - 成员的 agent 有了一种比会话活得久的凭据，在局域网上明文传输。截获它的人能读写共享工作区，碰不到 NAS 的其他功能；产品服务被攻破时能为任何账号签发令牌，与它今天能签发会话相同（[#98](https://github.com/zhongwater123/A-NAS/issues/98) 的 E01）。
-- 页面不能用 `localStorage`、Cookie 与外网资源；依赖它们的页面会部分失效，窗口如实说明。
-- MCP 只能按 IP 或 `localhost` 访问；按主机名打开桌面的成员，连接命令要换成 IP。
+- 令牌写在连接 agent 的提示词里，经成员与 agent 的对话传过去，所以也到了模型厂商那里和成员电脑上的对话记录里。它只能在局域网里用于共享工作区，可以撤销，90 天不用即失效。2026-11-27 用户决定接受这一点，不改用一次性配对链接（见“未选择”）。
+- 页面不能用 `localStorage`、Cookie 与外网资源；依赖它们的页面会部分失效，页面的标签页如实说明。
+- MCP 只能按 IP 或 `localhost` 访问；按主机名打开桌面的成员，要改用 IP 地址打开桌面才能生成连接 agent 的提示词。
 - 退回没有 `agent_tokens` 的版本时，表被删除，成员要重新连接 agent。
 - 开着的页面每 3 秒查一次新版本，产品里没有新增推送通道。
 
 ## 未选择
 
 - **OAuth：** 体验最好（agent 首次连接时在浏览器里点“允许”），但 Claude Code 默认的运行时只把 OAuth 凭据发给 HTTPS 或本机的令牌端点，局域网上的明文 HTTP 会登录失败。局域网有 HTTPS 以后再加，令牌与工具不用改。
+- **一次性配对链接：** 提示词里只放一个 10 分钟内只能用一次的地址，agent 运行一条命令，从地址取到令牌直接写进自己的配置，令牌不出现在对话里。代价是多一张表和一个公开接口，提示词里的命令也要按各系统分别写成“取到就写入”的形式；令牌仍以明文存在 agent 的配置文件里，agent 想读还能读到。Codex 的安全审查在 [#684](https://github.com/zhongwater123/A-NAS/pull/684) 提出令牌进入对话的问题后，2026-11-27 用户选择保持令牌在提示词里。
 - **让 agent 用浏览器里的登录：** 会话 Cookie 是 `HttpOnly` 的完整会话，管理员的会话能管理存储、Docker 与终端；会话还绑定登录时的客户端。
 - **SSH 或经 SMB 直接改文件：** 成员没有 SSH；共享空间对所有账号可读，做不到管理员选人；文件没有版本与并发检查；办公网段到 NAS 的 445 不通。
 - **令牌存在共享工作区服务自己的库里：** 服务要判断账号是否停用、是否被重置过密码，仍然要向 Host Agent 查；停用与重置时它也收不到通知，令牌会在重新启用后复活；别的模块也用不上。
