@@ -8,6 +8,7 @@ import (
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
 	"github.com/zhongwater123/A-NAS/internal/apiroute"
+	"github.com/zhongwater123/A-NAS/internal/familyapi"
 	"github.com/zhongwater123/A-NAS/internal/httpjson"
 	"github.com/zhongwater123/A-NAS/internal/serviceproxy"
 	"github.com/zhongwater123/A-NAS/internal/webentry"
@@ -19,7 +20,9 @@ import (
 // token travels to the family service as an internal header, and the family
 // service, which keeps the screens, decides whether it belongs to one. A
 // client that keeps presenting tokens the family service refuses is held off
-// for a while.
+// for a while. When the NAS needs an administrator, the family service is
+// told so too, and writes it on every picture
+// (docs/specs/eink-screens-second-batch.md, “NAS 健康一行”).
 func (h *productHandler) guardDevice(route apiroute.Route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" {
@@ -45,6 +48,10 @@ func (h *productHandler) guardDevice(route apiroute.Route) http.HandlerFunc {
 		}
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		ctx := serviceproxy.WithInternalHeader(r.Context(), serviceproxy.DeviceTokenHeader, token)
+		// The offline bar says nothing of the NAS, so its fetch skips the read.
+		if h.attention != nil && route.Pattern != familyapi.BarPath && h.attention(r.Context()) {
+			ctx = serviceproxy.WithInternalHeader(ctx, serviceproxy.HostAttentionHeader, "1")
+		}
 		route.Handler(recorder, r.WithContext(ctx), accounts.Session{})
 		switch {
 		case recorder.status == http.StatusUnauthorized:

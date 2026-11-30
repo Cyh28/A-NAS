@@ -132,6 +132,9 @@ type productHandler struct {
 	pictures *semaphore.Weighted
 	// devices holds off clients that keep presenting refused device tokens.
 	devices deviceLimiter
+	// attention tells whether the NAS needs an administrator, which e-ink
+	// screens are told with their pictures; nil never does.
+	attention func(context.Context) bool
 }
 
 func NewProduct(dependencies ProductDependencies) http.Handler {
@@ -142,7 +145,8 @@ func NewProduct(dependencies ProductDependencies) http.Handler {
 	if volumes := dependencies.Storage; volumes != nil {
 		state.dataVolumeExpected = func() bool { return volumes.DataVolumeFilesystemUUID() != "" }
 	}
-	handler := &productHandler{ProductDependencies: dependencies, state: state, mux: http.NewServeMux(), pictures: semaphore.NewWeighted(1)}
+	handler := &productHandler{ProductDependencies: dependencies, state: state, mux: http.NewServeMux(), pictures: semaphore.NewWeighted(1),
+		attention: recently(attentionFresh, time.Now, state.needsAdministrator)}
 	handler.register(handler.table())
 	return handler
 }

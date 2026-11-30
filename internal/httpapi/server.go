@@ -6,9 +6,11 @@
 package httpapi
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/hoststate"
@@ -53,6 +55,48 @@ func (h *handler) assess(state hoststate.State) systemHealth {
 		items[i] = healthFindingResponse{Code: finding.Code, Severity: finding.Severity, DiskID: finding.DiskID.String(), Value: finding.Value}
 	}
 	return systemHealth{health: health, findings: items}
+}
+
+// needsAdministrator tells whether the observed system needs an
+// administrator to look at it (hoststate.NeedsAdministrator); a system that
+// cannot be read does not.
+func (h *handler) needsAdministrator(ctx context.Context) bool {
+	if h.reader == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, attentionWait)
+	defer cancel()
+	state, err := h.reader.Read(ctx)
+	if err != nil {
+		return false
+	}
+	_, findings := hoststate.Assess(state, hoststate.Expectations{DataVolume: h.dataVolumeExpected != nil && h.dataVolumeExpected()})
+	return hoststate.NeedsAdministrator(findings)
+}
+
+// attentionWait bounds the read of the host's health for an e-ink screen,
+// which waits for its answer awake; attentionFresh is how long one read
+// answers the screens' questions.
+const (
+	attentionWait  = 2 * time.Second
+	attentionFresh = 30 * time.Second
+)
+
+// recently answers ask from one call for fresh, so screens asking together
+// or a picture fetched right after its question share a read of the host.
+func recently(fresh time.Duration, now func() time.Time, ask func(context.Context) bool) func(context.Context) bool {
+	var mu sync.Mutex
+	var at time.Time
+	var answer bool
+	return func(ctx context.Context) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if !at.IsZero() && now().Sub(at) < fresh {
+			return answer
+		}
+		answer, at = ask(ctx), now()
+		return answer
+	}
 }
 
 type systemHealth struct {

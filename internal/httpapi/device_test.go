@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -8,8 +11,67 @@ import (
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
 	"github.com/zhongwater123/A-NAS/internal/apiroute"
+	"github.com/zhongwater123/A-NAS/internal/hoststate"
+	"github.com/zhongwater123/A-NAS/internal/hoststate/fake"
+	"github.com/zhongwater123/A-NAS/internal/serviceproxy"
 	"github.com/zhongwater123/A-NAS/internal/webentry"
 )
+
+// The family service hears that the NAS needs an administrator from the
+// Product Service only: when the host's health says so, never because a
+// screen or a browser sent the header itself.
+func TestDeviceRoutesTellWhenTheNASNeedsAnAdministrator(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		reader hoststate.Observer
+		want   string
+	}{
+		{"healthy", fake.NewHealthy(), ""},
+		{"a disk warns", fake.NewWarning(), "1"},
+		{"unreadable", fake.NewUnavailable(), ""},
+	} {
+		var heard string
+		family := serviceproxy.Local(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			heard = r.Header.Get(serviceproxy.HostAttentionHeader)
+		}))
+		state := newStateHandler(test.reader, DataSourceSimulated, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
+		route := apiroute.Route{Method: http.MethodGet, Pattern: "/api/v1/eink/next", Posture: apiroute.Device,
+			Handler: func(w http.ResponseWriter, r *http.Request, _ accounts.Session) { family.ServeHTTP(w, r) }}
+		guard := (&productHandler{attention: state.needsAdministrator}).guardDevice(route)
+		request := httptest.NewRequest(http.MethodGet, "http://nas.local/api/v1/eink/next", nil)
+		request.Header.Set("Authorization", "Bearer some-device-token")
+		request.Header.Set(serviceproxy.HostAttentionHeader, "1")
+		guard.ServeHTTP(httptest.NewRecorder(), request)
+		if heard != test.want {
+			t.Errorf("%s: the family service heard %q, want %q", test.name, heard, test.want)
+		}
+		// The bar says nothing of the NAS: its fetch never reads the health.
+		route.Pattern = "/api/v1/eink/screen-bar.bin"
+		guard = (&productHandler{attention: func(context.Context) bool { t.Error("the bar read the health"); return true }}).guardDevice(route)
+		heard = "unset"
+		bar := httptest.NewRequest(http.MethodGet, "http://nas.local/api/v1/eink/screen-bar.bin", nil)
+		bar.Header.Set("Authorization", "Bearer some-device-token")
+		guard.ServeHTTP(httptest.NewRecorder(), bar)
+		if heard != "" {
+			t.Errorf("%s: the bar's fetch carried %q", test.name, heard)
+		}
+	}
+}
+
+// One read of the host answers the screens' questions for a while.
+func TestHealthIsReadAtMostOnceInAWhile(t *testing.T) {
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	reads := 0
+	ask := recently(30*time.Second, func() time.Time { return now }, func(context.Context) bool { reads++; return reads == 1 })
+	first, second := ask(context.Background()), ask(context.Background())
+	if !first || !second || reads != 1 {
+		t.Fatalf("within the while: %d reads", reads)
+	}
+	now = now.Add(30 * time.Second)
+	if ask(context.Background()) || reads != 2 {
+		t.Fatalf("after the while: %d reads", reads)
+	}
+}
 
 // A screen hangs in the home: a device route reached through the internet
 // entry is refused before the token is looked at (ADR 0041).

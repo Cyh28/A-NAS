@@ -177,11 +177,11 @@ func (f *Fonts) drawPet(picture *image.Gray, pose string) {
 	}
 }
 
-// Board draws the to-do board: up to three rows, the most pressing first,
+// Board draws a board of to-dos: up to three rows, the most pressing first,
 // urgent ones white on black; the rest counted at the bottom with the time
-// of the update; 都处理完了 when nothing is listed; the companion in its pose
-// in the right column.
-func (f *Fonts) Board(rows []Row, more int, empty, pose string, now time.Time) *image.Gray {
+// of the update; empty when nothing is listed; the companion in its pose
+// in the right column. A notice takes the place of the count.
+func (f *Fonts) Board(rows []Row, more int, empty, pose, notice string, now time.Time) *image.Gray {
 	picture := image.NewGray(image.Rect(0, 0, Width, Height))
 	draw.Draw(picture, picture.Bounds(), image.NewUniform(white), image.Point{}, draw.Src)
 	if len(rows) == 0 {
@@ -208,7 +208,10 @@ func (f *Fonts) Board(rows []Row, more int, empty, pose string, now time.Time) *
 		}
 	}
 	small := f.face(false, 28)
-	if more > 0 {
+	switch {
+	case notice != "":
+		f.drawNotice(picture, notice)
+	case more > 0:
 		text(picture, small, black, margin, footerY, "另有 "+strconv.Itoa(more)+" 件")
 	}
 	updated := "更新 " + now.Format("15:04")
@@ -237,8 +240,9 @@ const (
 // Morning draws the morning page: the date and weekday, the solar term in a
 // black tag; what is on today, the first line white on black when urgent;
 // what happened yesterday; when the board comes back and the time of the
-// update at the bottom; the companion in its pose.
-func (f *Fonts) Morning(page MorningPage, until, pose string, now time.Time) *image.Gray {
+// update at the bottom; the companion in its pose. A notice takes the place
+// of when the board comes back.
+func (f *Fonts) Morning(page MorningPage, until, pose, notice string, now time.Time) *image.Gray {
 	picture := image.NewGray(image.Rect(0, 0, Width, Height))
 	draw.Draw(picture, picture.Bounds(), image.NewUniform(white), image.Point{}, draw.Src)
 	right := leftWidth - margin
@@ -270,10 +274,72 @@ func (f *Fonts) Morning(page MorningPage, until, pose string, now time.Time) *im
 	start := margin + width(label, "昨天") + 14
 	text(picture, f.fit(false, 30, 22, page.Yesterday, right-start), black, start, morningYesterday, page.Yesterday)
 	small := f.face(false, 24)
-	text(picture, small, black, margin, footerY, until)
+	if notice != "" {
+		f.drawNotice(picture, notice)
+	} else {
+		text(picture, small, black, margin, footerY, until)
+	}
 	updated := "更新 " + now.Format("15:04")
 	text(picture, small, black, right-width(small, updated), footerY, updated)
 	f.drawPet(picture, pose)
+	return picture
+}
+
+// drawNotice puts something someone should look at, such as 需要管理员看一下,
+// in a black tag at the bottom left, where the offline bar would go.
+func (f *Fonts) drawNotice(picture *image.Gray, notice string) {
+	face := f.fit(true, 28, 20, notice, leftWidth-margin*2-160)
+	x1 := margin + width(face, notice) + 24
+	draw.Draw(picture, image.Rect(margin-12, footerY-34, x1, footerY+12), image.NewUniform(black), image.Point{}, draw.Src)
+	text(picture, face, white, margin, footerY, notice)
+}
+
+// BabyPage is what a baby screen says (family.BabyPage).
+type BabyPage struct {
+	Name, Age, Next, Moment string
+	Today                   bool
+}
+
+// Baby page layout: the name over a rule, the age, the next milestone and
+// a moment, across the whole width: the baby page has no companion.
+const (
+	babyRule   = 124
+	babyAge    = 214
+	babyNext   = 252
+	babyMoment = 392
+)
+
+// Baby draws a baby's page: the name, a rule, the age large, the next
+// milestone (white on black when it is today), a moment from this day in
+// the past, and the time of the update at the bottom right. A notice goes
+// at the bottom left.
+func (f *Fonts) Baby(page BabyPage, notice string, now time.Time) *image.Gray {
+	picture := image.NewGray(image.Rect(0, 0, Width, Height))
+	draw.Draw(picture, picture.Bounds(), image.NewUniform(white), image.Point{}, draw.Src)
+	right := Width - margin
+	room := right - margin
+	if page.Name != "" {
+		text(picture, f.fit(true, 64, 40, page.Name, room), black, margin, 96, page.Name)
+		draw.Draw(picture, image.Rect(margin, babyRule, right, babyRule+3), image.NewUniform(black), image.Point{}, draw.Src)
+	}
+	text(picture, f.fit(true, 56, 32, page.Age, room), black, margin, babyAge, page.Age)
+	if page.Next != "" {
+		ink := black
+		if page.Today {
+			draw.Draw(picture, image.Rect(margin-12, babyNext, right+12, babyNext+76), image.NewUniform(black), image.Point{}, draw.Src)
+			ink = white
+		}
+		text(picture, f.fit(true, 44, 28, page.Next, room), ink, margin, babyNext+54, page.Next)
+	}
+	if page.Moment != "" {
+		text(picture, f.fit(false, 34, 22, page.Moment, room), black, margin, babyMoment, page.Moment)
+	}
+	if notice != "" {
+		f.drawNotice(picture, notice)
+	}
+	small := f.face(false, 24)
+	updated := "更新 " + now.Format("15:04")
+	text(picture, small, black, right-width(small, updated), footerY, updated)
 	return picture
 }
 
