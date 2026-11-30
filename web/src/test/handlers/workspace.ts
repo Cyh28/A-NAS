@@ -5,8 +5,10 @@ import type {
   AgentToken,
   WorkspaceMemberAccount,
   WorkspacePage,
+  WorkspacePresence,
   WorkspaceSelection,
   WorkspaceVersion,
+  WorkspaceViewing,
 } from "../../api.generated";
 import { apiError, http } from "../server";
 
@@ -35,28 +37,43 @@ export function workspacePage(id: string, title: string, versions: WorkspaceVers
     createdAt: versions[0]?.savedAt ?? new Date().toISOString(),
     latest: newest[0],
     versions: newest,
+    presence: nobody(),
   };
 }
 
-const summaryOf = ({ id, title, createdBy, createdAt, latest }: WorkspacePage) => ({
+// nobody is a page's presence when no one has it open.
+export const nobody = (): WorkspacePresence => ({ viewers: [], agents: [] });
+
+const summaryOf = ({ id, title, createdBy, createdAt, latest, presence }: WorkspacePage) => ({
   id,
   title,
   createdBy,
   createdAt,
   latest,
+  presence,
 });
 
 export interface WorkspaceStore {
   pages: WorkspacePage[];
   selection?: WorkspaceSelection;
-  viewing?: { pageId: string; version: number };
+  // viewing is what this tab said it shows; reports counts what it said;
+  // seqs is the seq of each report and take-back, in the order they came.
+  viewing?: WorkspaceViewing;
+  reports: WorkspaceViewing[];
+  seqs: number[];
+  // trash holds deleted pages, the most recently deleted first, with who
+  // deleted them and when.
+  trash: { page: WorkspacePage; deletedBy: { id: string; name: string }; deletedAt: string }[];
   members: WorkspaceMemberAccount[];
   tokens: AgentToken[];
   uploads: { name: string | null; base?: number; body: string }[];
+  // admin is whether the reader administers the device, which lets them
+  // delete, restore and purge pages others uploaded.
+  admin?: boolean;
 }
 
 export function workspaceStore(pages: WorkspacePage[] = []): WorkspaceStore {
-  return { pages, members: [], tokens: [], uploads: [] };
+  return { pages, trash: [], members: [], tokens: [], uploads: [], reports: [], seqs: [] };
 }
 
 // addVersion saves a version as the service would, for a test to bring in
@@ -66,12 +83,17 @@ export function addVersion(store: WorkspaceStore, pageId: string, saved: Omit<Pa
   if (!page) throw new Error(`no page ${pageId}`);
   const next = version(page.latest.version + 1, saved);
   const updated = workspacePage(page.id, page.title, [next, ...page.versions]);
-  store.pages = store.pages.map((item) => (item.id === pageId ? { ...updated, createdBy: page.createdBy } : item));
+  store.pages = store.pages.map((item) =>
+    item.id === pageId ? { ...updated, createdBy: page.createdBy, presence: page.presence } : item,
+  );
   return next;
 }
 
 export function workspaceHandlers(store: WorkspaceStore) {
   const find = (pageId: string) => store.pages.find((page) => page.id === pageId);
+  // As the service: only whoever uploaded a page, and administrators, delete,
+  // restore or purge it.
+  const mayManage = (page: WorkspacePage) => Boolean(store.admin) || page.createdBy.id === reader.id;
   return [
     http.get("/api/v1/workspace/pages", ({ response }) => response(200).json({ items: store.pages.map(summaryOf) })),
     http.post("/api/v1/workspace/pages", async ({ request, query, response }) => {
@@ -94,7 +116,40 @@ export function workspaceHandlers(store: WorkspaceStore) {
       return response(200).json(summaryOf(page));
     }),
     http.delete("/api/v1/workspace/pages/{pageId}", ({ params, response }) => {
-      store.pages = store.pages.filter((page) => page.id !== params.pageId);
+      const page = find(params.pageId);
+      if (!page) return response(404).json(apiError("not_found"));
+      if (!mayManage(page)) return response(403).json(apiError("forbidden"));
+      store.pages = store.pages.filter((item) => item !== page);
+      store.trash = [{ page, deletedBy: reader, deletedAt: new Date().toISOString() }, ...store.trash];
+      return response(204).empty();
+    }),
+    http.get("/api/v1/workspace/trash", ({ response }) =>
+      response(200).json({
+        items: store.trash.map(({ page, deletedBy, deletedAt }) => ({
+          id: page.id,
+          title: page.title,
+          createdBy: page.createdBy,
+          deletedBy,
+          deletedAt,
+          purgeAt: new Date(Date.parse(deletedAt) + 30 * 86_400_000).toISOString(),
+          versions: page.latest.version,
+          sizeBytes: page.versions.reduce((sum, saved) => sum + saved.size, 0),
+        })),
+      }),
+    ),
+    http.post("/api/v1/workspace/trash/{pageId}/restore", ({ params, response }) => {
+      const trashed = store.trash.find((item) => item.page.id === params.pageId);
+      if (!trashed) return response(404).json(apiError("not_found"));
+      if (!mayManage(trashed.page)) return response(403).json(apiError("forbidden"));
+      store.trash = store.trash.filter((item) => item !== trashed);
+      store.pages = [...store.pages, trashed.page];
+      return response(200).json(summaryOf(trashed.page));
+    }),
+    http.delete("/api/v1/workspace/trash/{pageId}", ({ params, response }) => {
+      const trashed = store.trash.find((item) => item.page.id === params.pageId);
+      if (!trashed) return response(404).json(apiError("not_found"));
+      if (!mayManage(trashed.page)) return response(403).json(apiError("forbidden"));
+      store.trash = store.trash.filter((item) => item.page.id !== params.pageId);
       return response(204).empty();
     }),
     http.post("/api/v1/workspace/pages/{pageId}/versions", async ({ params, query, request, response }) => {
@@ -109,6 +164,13 @@ export function workspaceHandlers(store: WorkspaceStore) {
     }),
     http.put("/api/v1/workspace/viewing", async ({ request, response }) => {
       store.viewing = await request.json();
+      store.reports.push(store.viewing);
+      store.seqs.push(store.viewing.seq);
+      return response(204).empty();
+    }),
+    http.delete("/api/v1/workspace/viewing/{tab}", ({ params, query, response }) => {
+      if (store.viewing?.tab === params.tab) store.viewing = undefined;
+      store.seqs.push(Number(query.get("seq")));
       return response(204).empty();
     }),
     http.put("/api/v1/workspace/selection", async ({ request, response }) => {

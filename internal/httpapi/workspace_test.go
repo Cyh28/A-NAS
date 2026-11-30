@@ -180,8 +180,40 @@ func TestTheWorkspaceKeepsToTheContract(t *testing.T) {
 		t.Fatalf("a version over an old one = %d %s", stale.Code, stale.Body.String())
 	}
 
-	if got := f.member.call(t, http.MethodPut, "/api/v1/workspace/viewing", `{"pageId":"`+page.ID+`","version":2}`); got.Code != http.StatusNoContent {
+	if got := f.member.call(t, http.MethodPut, "/api/v1/workspace/viewing", `{"pageId":"`+page.ID+`","version":2}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("viewing without a tab = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodPut, "/api/v1/workspace/viewing", `{"pageId":"`+page.ID+`","version":2,"tab":"tab-1","focused":true}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("viewing without a seq = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodPut, "/api/v1/workspace/viewing", `{"pageId":"`+page.ID+`","version":2,"tab":"tab-1","focused":true,"seq":2}`); got.Code != http.StatusNoContent {
 		t.Fatalf("viewing = %d %s", got.Code, got.Body.String())
+	}
+	// Everyone who may use the workspace sees who has the page open.
+	if got := f.owner.call(t, http.MethodGet, "/api/v1/workspace/pages/"+page.ID, ""); got.Code != http.StatusOK ||
+		!strings.Contains(got.Body.String(), `"presence":{"viewers":[{"member":{"id":"`+f.alice.ID+`"`) {
+		t.Fatalf("the page's presence = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/viewing/tab-1", ""); got.Code != http.StatusBadRequest {
+		t.Fatalf("closing the tab without a seq = %d %s", got.Code, got.Body.String())
+	}
+	// A take-back older than the tab's last report changes nothing.
+	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/viewing/tab-1?seq=1", ""); got.Code != http.StatusNoContent {
+		t.Fatalf("a late take-back = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.owner.call(t, http.MethodGet, "/api/v1/workspace/pages", ""); got.Code != http.StatusOK ||
+		!strings.Contains(got.Body.String(), `"presence":{"viewers":[{"member":{"id":"`+f.alice.ID+`"`) {
+		t.Fatalf("the list after a late take-back = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/viewing/tab-1?seq=3", ""); got.Code != http.StatusNoContent {
+		t.Fatalf("closing the tab = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.owner.call(t, http.MethodGet, "/api/v1/workspace/pages", ""); got.Code != http.StatusOK ||
+		!strings.Contains(got.Body.String(), `"presence":{"viewers":[],"agents":[]}`) {
+		t.Fatalf("the list after the tab closed = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodPut, "/api/v1/workspace/viewing", `{"pageId":"`+page.ID+`","version":2,"tab":"tab-1","focused":true,"seq":4}`); got.Code != http.StatusNoContent {
+		t.Fatalf("viewing again = %d %s", got.Code, got.Body.String())
 	}
 	selection := `{"pageId":"` + page.ID + `","version":2,"at":0,"generated":false,"tag":"title","text":"v2","dom":"","rect":{"x":0,"y":0,"w":1,"h":1},"style":{},"rules":[],"image":"` + smallJPEG(t) + `"}`
 	if got := f.member.call(t, http.MethodPut, "/api/v1/workspace/selection", selection); got.Code != http.StatusNoContent {
@@ -207,6 +239,32 @@ func TestTheWorkspaceKeepsToTheContract(t *testing.T) {
 	}
 	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/pages/"+page.ID, ""); got.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d %s", got.Code, got.Body.String())
+	}
+	// A deleted page waits in the trash, which everyone sees; its uploader
+	// brings it back or removes it for good.
+	if got := f.member.call(t, http.MethodGet, "/api/v1/workspace/pages/"+page.ID, ""); got.Code != http.StatusNotFound {
+		t.Fatalf("a page in the trash = %d", got.Code)
+	}
+	if got := f.bob.call(t, http.MethodGet, "/api/v1/workspace/trash", ""); got.Code != http.StatusOK ||
+		!strings.Contains(got.Body.String(), `"id":"`+page.ID+`"`) || !strings.Contains(got.Body.String(), `"versions":2`) {
+		t.Fatalf("trash = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.bob.call(t, http.MethodPost, "/api/v1/workspace/trash/"+page.ID+"/restore", ""); got.Code != http.StatusForbidden {
+		t.Fatalf("another member restores the page: %d", got.Code)
+	}
+	if got := f.member.call(t, http.MethodPost, "/api/v1/workspace/trash/"+page.ID+"/restore", ""); got.Code != http.StatusOK ||
+		!strings.Contains(got.Body.String(), `"version":2`) {
+		t.Fatalf("restore = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/trash/"+page.ID, ""); got.Code != http.StatusNotFound {
+		t.Fatalf("purging a page in the list = %d", got.Code)
+	}
+	f.member.call(t, http.MethodDelete, "/api/v1/workspace/pages/"+page.ID, "")
+	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/trash/"+page.ID, ""); got.Code != http.StatusNoContent {
+		t.Fatalf("purge = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodPost, "/api/v1/workspace/trash/"+page.ID+"/restore", ""); got.Code != http.StatusNotFound {
+		t.Fatalf("restoring a purged page = %d", got.Code)
 	}
 	if got := f.owner.call(t, http.MethodDelete, "/api/v1/workspace/admin/members/"+f.alice.ID, ""); got.Code != http.StatusNoContent {
 		t.Fatalf("remove a member = %d", got.Code)
@@ -331,6 +389,9 @@ func TestAnAgentMovesWholePagesThroughOneTimeLinks(t *testing.T) {
 	}
 
 	download := link("workspace_checkout", map[string]any{"page": page.ID})
+	if head, err := http.Head(download); err != nil || head.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("HEAD on a download link = %v %v", head, err)
+	}
 	response, err := http.Get(download)
 	if err != nil {
 		t.Fatal(err)
