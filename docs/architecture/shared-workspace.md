@@ -5,7 +5,7 @@
 ## 组成
 
 ```text
-浏览器：共享工作区窗口（页面列表）；页面的标签页 /workspace/{id} ─ <iframe sandbox="allow-scripts"> 里的页面 + 辅助脚本
+浏览器：共享工作区窗口（页面的缩略图，<iframe sandbox> 不运行脚本）；页面的标签页 /workspace/{id} ─ <iframe sandbox="allow-scripts"> 里的页面 + 辅助脚本
    │ Cookie + CSRF（session / admin 姿态）                成员电脑上的 Claude Code / Codex
    │                                                       │ Authorization: Bearer anas_ws_…（agent 姿态）
    ▼                                                       ▼
@@ -140,14 +140,14 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 
 ## 页面的标签页
 
-共享工作区窗口只列页面，点一行就在浏览器的新标签页里打开它；页面在那里占满整个标签页，不嵌在桌面的窗口里。
+共享工作区窗口把页面排成缩略图（见“隔离浏览”），点一张就在浏览器的新标签页里打开它；页面在那里占满整个标签页，成员不在桌面的窗口里读或操作页面。
 
 - 地址是 `/workspace/{pageId}`，`internal/webui` 返回第二个网页入口 `workspace.html`（`web/src/workspace/tab.tsx`），与桌面的 `index.html` 一样不缓存、带桌面的 CSP 与 `X-Frame-Options: DENY`。它与桌面同源，所以带着桌面的会话；没有登录时请成员先在桌面登录。它不加载桌面的代码，不计入首屏体积。
 - 标签页里是顶部一条窄栏（标题、版本、选取、导出）和占满其余部分的隔离框架。页面不直接作为整个标签页打开：那样的页面虽然仍是不透明来源，却能把自己导航到外网地址，拦住它的 `frame-src 'self'` 只在框架外面是桌面来源的页面时才起作用（见“隔离浏览”）。
 - 每个页面的标签页有固定名字（`anas-workspace-{pageId}`），再点同一页面回到这个标签页。上传新页面后窗口提示“已上传”，点“打开”才开标签页：浏览器只在成员点击时允许打开新标签页。打开时不带 `noopener`：带了它，浏览器不按名字找已开的标签页，每次点击都新开一个。标签页因此有了 opener（桌面），它的入口在框架载入之前先 `window.opener = null`，页面经 `top.opener` 碰不到桌面。
-- 改名、上传新版本、导出最新版本与删除在窗口列表每一行的菜单里；标签页每 3 秒读一次页面，跟上这些变化，页面被删除时说明“这个页面已被删除”。
+- 改名、上传新版本、导出最新版本与删除在窗口里每个页面的“…”菜单里；标签页每 3 秒读一次页面，跟上这些变化，页面被删除时说明“这个页面已被删除”。
 - 本机屏幕的 kiosk 浏览器没有标签栏：窗口在这里打开的地址带 `?local-console=1`，标签页据此在窄栏里放“关闭”，回到桌面。这时标签页就是屏幕上显示的东西，桌面藏到后面停了自己的计时，所以标签页按需加载同一个屏保（`desktop/DeviceScreenSaver.tsx`，与桌面一样只在本机屏幕上下载，样式在它自己的 CSS 模块里）。框架里的输入到不了标签页的窗口，框架发来的消息又出自页面自己的脚本，可以一直说“滚动了”，不能算在用（Codex 对 #674 的复审）。屏保每 2 秒看一次浏览器的用户激活（`navigator.userActivation.isActive`）：在框架里点按、触摸、按键或用触摸滚动后，浏览器把外面的窗口也标为刚用过，约 5 秒，脚本做不到。在框架里只移动鼠标或滚滚轮不算，见[屏保规格](../specs/local-console-screensaver.md#边界与失败)。
-- 窄栏与窗口每一行用 `workspace/Presence.tsx` 显示 `presence`；头像是桌面的 `people/PersonAvatar.tsx`，样式也在它自己的 CSS 模块里，标签页不必加载桌面的样式。
+- 窄栏与窗口里每张缩略图用 `workspace/Presence.tsx` 显示 `presence`；头像是桌面的 `people/PersonAvatar.tsx`，样式也在它自己的 CSS 模块里，标签页不必加载桌面的样式。
 - 被移出的成员：窗口与标签页都在收到 `workspace_forbidden` 时清空，只说明原因（`web/src/workspace/queries.tsx`）。
 
 ## 隔离浏览
@@ -155,6 +155,8 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 `…/view` 的响应头：ADR 0040 决定 2 的 CSP、`X-Frame-Options: SAMEORIGIN`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。导出与一次性下载：`Content-Disposition: attachment`、`nosniff`、`Content-Security-Policy: sandbox; default-src 'none'`。
 
 页面的 CSP 管不到页面把自己的框架导航到别处：脚本改 `location`、`<meta http-equiv="refresh">`、点链接都会让框架重新载入一个地址。拦住它的是框架外面那一页的 CSP `frame-src 'self'`：页面的标签页与桌面用同一份（`internal/webui`，有测试钉住两者），框架只能载入桌面来源的地址。2026-11-26 用无头 Chrome 实测：去掉这一条，三种方式都连到了外面的地址；带上它，三种都被拦下。Firefox 与 Safari 没有测。沙箱没给 `allow-top-navigation`、`allow-popups`、`allow-forms`，所以页面也不能导航整个标签页、开新窗口或提交表单。
+
+窗口里的缩略图（`web/src/workspace/Thumb.tsx`）是同一个 `…/view` 地址放进 `<iframe sandbox="">`：什么都不允许，页面的脚本与辅助脚本都不运行，也就没有消息、不能选取。所以打开窗口不会运行任何页面的脚本，脚本只在成员打开页面的标签页时运行；代价是只靠脚本画出来的内容在缩略图上看不到，页面的 `<noscript>` 内容会显示。框架按 1280×800 排版，用 CSS 按缩略图的宽度缩小（`tan(atan2(100cqw, 1280px))` 得到两个长度的比值），不接收指针事件。响应是 `no-store`，每次打开窗口各取一次最新版本，版本变了才重新载入；`loading="lazy"` 让窗口外的缩略图晚些载入，最新版本超过 2 MB 的页面只显示图标。桌面的 `frame-src 'self'` 同样管着这些框架。
 
 辅助脚本：
 
