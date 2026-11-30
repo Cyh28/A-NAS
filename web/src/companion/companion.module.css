@@ -142,3 +142,13 @@
     animation: none;
   }
 }
+
+/*
+ * In the desktop's phone layout (data-phone on its <main>, ui/usePhoneLayout.ts) a window fills the
+ * screen, so stepAside.ts finds no free place beside it and leaves the companion in a corner over the
+ * window's content. The companion shows only while no window does (data-window-shown), as the feedback
+ * button does; hidden, it takes no taps either.
+ */
+:global(main[data-phone][data-window-shown]) .layer :global(.dsh-pet-root) {
+  visibility: hidden;
+}
