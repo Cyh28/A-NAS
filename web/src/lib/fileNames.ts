@@ -15,12 +15,14 @@ const reserved = new Set([
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((digit) => [`COM${digit}`, `LPT${digit}`]),
 ]);
 const encoder = new TextEncoder();
-const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+let collator: Intl.Collator | undefined;
 
-// compareNames orders file and folder names the way 文件管理 sorts them:
-// Chinese by pinyin and ahead of Latin, numbers by value (第2集 before
-// 第10集), case ignored.
+// compareNames orders names the way 文件管理 sorts them, and music and Docker
+// sort theirs: Chinese by pinyin and ahead of Latin, numbers by value (第2集
+// before 第10集), case ignored. The collator is made on first use: this module
+// loads before sign-in, and making one takes about 10 ms.
 export function compareNames(left: string, right: string): number {
+  collator ??= new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
   return collator.compare(left, right);
 }
 

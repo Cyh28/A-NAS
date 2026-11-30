@@ -1,36 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { entry, filesHandlers, folder, ownSpace } from "../test/handlers/files";
+import { entry, filesHandlers, folder, sharedSpace } from "../test/handlers/files";
 import { server } from "../test/server";
 import { listEntries } from "./api";
 
 describe("folder listings", () => {
   it("come with folders first, in the file manager's name order", async () => {
-    const own = { spaceId: ownSpace.id };
-    // The server's order: folders first, then names by code point.
-    server.use(
-      ...filesHandlers({
-        entries: [
-          folder("文档", own),
-          folder("旅行照片", own),
-          folder("第10集", own),
-          folder("第2集", own),
-          folder("视频", own),
-          folder("音乐", own),
-          entry("B.txt", own),
-          entry("a.txt", own),
-        ],
-      }),
-    );
-    expect((await listEntries(ownSpace.id)).map((item) => item.name)).toEqual([
-      "第2集",
-      "第10集",
-      "旅行照片",
-      "视频",
-      "文档",
-      "音乐",
-      "a.txt",
-      "B.txt",
-    ]);
+    // A file listed first, and 文档 before 旅行照片 by code point; by pinyin it
+    // comes after. compareNames has its own tests for numbers and case.
+    server.use(...filesHandlers({ entries: [entry("a.txt"), folder("文档"), folder("旅行照片")] }));
+    expect((await listEntries(sharedSpace.id)).map((item) => item.name)).toEqual(["旅行照片", "文档", "a.txt"]);
   });
 });

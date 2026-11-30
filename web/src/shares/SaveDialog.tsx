@@ -72,11 +72,7 @@ export function SaveDialog({
     void listEntries(spaceId, parentId)
       .then((items) => {
         if (stopped) return;
-        setFolders(
-          items.filter(
-            (entry) => entry.kind === "directory" && (entry as FileEntry & { writable?: boolean }).writable !== false,
-          ),
-        );
+        setFolders(items.filter((entry) => entry.kind === "directory"));
         setError("");
       })
       .catch((error) => {

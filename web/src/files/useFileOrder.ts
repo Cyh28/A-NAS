@@ -84,7 +84,7 @@ export function sortFiles<T extends OrderableFile>(items: T[], order: FileOrder)
     let result = 0;
     if (order.sortBy === "modifiedAt") result = (Date.parse(a.modifiedAt) || 0) - (Date.parse(b.modifiedAt) || 0);
     if (order.sortBy === "sizeBytes") result = a.sizeBytes - b.sizeBytes;
-    if (order.sortBy === "type") result = a.type.localeCompare(b.type, "zh-CN", { numeric: true, sensitivity: "base" });
+    if (order.sortBy === "type") result = compareNames(a.type, b.type);
     return (result || nameCompare(a, b)) * (order.direction === "ascending" ? 1 : -1);
   });
 }
