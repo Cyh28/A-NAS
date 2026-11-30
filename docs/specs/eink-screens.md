@@ -12,7 +12,7 @@
 - 管理员在设置里配对一块屏，屏只拿到一个只能读自己画面的设备令牌；
 - 客厅那块屏显示全家的待办（“交电费 还有 3 天”）。
 
-屏不装应用、不登录：它定时醒来问 NAS“要不要刷”，要刷就下载一张 NAS 画好的黑白图，画完整机关电。画什么、什么时候刷，全部由 NAS 一处决定。行为照水墨屏原型已经跑通的规则（[#503](https://github.com/zhongwater123/A-NAS/issues/503)，见下面“原型规则的对应”）；第一批的范围、排期与待定的做法见[决定记录](../decisions/2026-11-27-eink-screens-first-batch.md)。
+屏不装应用、不登录：它定时醒来问 NAS“要不要刷”，要刷就下载一张 NAS 画好的黑白图，画完整机关电。画什么、什么时候刷，全部由 NAS 一处决定。行为照水墨屏原型已经跑通的规则（[#503](https://github.com/zhongwater123/A-NAS/issues/503)，见下面“原型规则的对应”）；设备令牌、`device` 姿态与出图的决定在 [ADR 0041](../adr/0041-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)，第一批的范围、排期与默认值见[决定记录](../decisions/2026-11-27-eink-screens-first-batch.md)。
 
 ## 非目标
 
@@ -56,7 +56,7 @@
 ### 配对一块屏
 
 - 只有管理员能在「设置 → 墨水屏」添加、改名、移除屏。添加时起一个名字（1–6 个字，如“客厅”），NAS 生成令牌，令牌只在这一次显示，由管理员写进屏的配置；NAS 只存令牌的 SHA-256。
-- 移除就是吊销：这块屏下次来问得到 `401`，屏按连不上处理，满 1 小时贴上底条。
+- 移除就是吊销：这块屏下次来问得到 `401`，屏按连不上处理，满 1 小时贴上底条。90 天没来问过的屏，令牌也失效，设置页写“超过 90 天没来，请重新添加”。
 - 设置页每块屏显示：电量与是否在充电、固件版本、上次来问的时间、说好的下次、“该来没来”（过了下次时间 10 分钟还没来）、最近几次醒来，电量不超过 10% 时提示充电。
 - 屏白天隔 15 分钟来问一次（电池屏）。
 
@@ -107,7 +107,7 @@
 
 ## 边界与失败
 
-- **令牌**：令牌错、已移除的屏得到 `401`；令牌对、路径不是这三条的得到 `404`；带 `Origin` 头的得到 `403`。按客户端限流失败的尝试。
+- **令牌**：从互联网入口来的设备请求得到 `403`（屏只在家里的局域网里）；令牌错、已移除或 90 天没来过的屏得到 `401`；令牌对、路径不是这三条的得到 `404`；带 `Origin` 头的得到 `403`。按客户端限流失败的尝试。
 - **数据卷离线**：设备接口返回 `503`，屏按连不上处理（隔 5、15、30、60 分钟重试，满 1 小时贴底条）；不在系统盘暂存。
 - **拉图时内容又变了**：`screen.bin` 总是返回此刻的画面和它的编号，屏按响应头里的编号记下自己显示的是哪张，下次来问时对得上。
 - **卡在哪看得见**：管理员在设置页就能看到每块屏上次来问是什么时候、是否“该来没来”、最近几次醒来各停在哪一步（`hist`，例如 `0715k-wifi-11` 是 7:15 短按醒来、Wi-Fi 失败、醒了 11 秒）、最近一次失败的原因（`fail`），不用 root。
@@ -137,7 +137,7 @@
 
 - 定位与上线清单：[#687](https://github.com/zhongwater123/A-NAS/issues/687)
 - 决定：[墨水屏第一批怎么接入 A-NAS](../decisions/2026-11-27-eink-screens-first-batch.md)、[家庭局域网版先做](../decisions/2026-11-09-home-network-first.md)
-- ADR：[0012](../adr/0012-serve-the-web-desktop-on-the-lan-over-http-through-caddy.md)（局域网明文 HTTP）、[0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)（家庭服务持有家庭待办）、[0040](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md)（不是会话的令牌、拒绝 `Origin`）
+- ADR：[0041](../adr/0041-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（设备令牌、device 姿态、出图）、[0012](../adr/0012-serve-the-web-desktop-on-the-lan-over-http-through-caddy.md)（局域网明文 HTTP）、[0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)（家庭服务持有家庭待办）、[0040](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md)（不是会话的令牌、拒绝 `Origin`）
 - 规格：[家庭待办](family-todos.md)、[虚拟伙伴](virtual-companion.md)、[设置](settings.md)、[本地控制台屏幕保护程序](local-console-screensaver.md)
 - 术语：[墨水屏、设备令牌](../../CONTEXT.md)
 - 问题：[#503](https://github.com/zhongwater123/A-NAS/issues/503)、[#630](https://github.com/zhongwater123/A-NAS/issues/630)
