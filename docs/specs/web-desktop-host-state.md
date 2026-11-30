@@ -49,6 +49,8 @@
 
 ### 调整桌面图标顺序
 
+- 电脑桌面按可用宽高和应用数量排成多列。窗口缩放或应用增减时重新排列，优先保持图标原大，空间不足时等比缩小，让全部应用在一屏内可见。手机布局保留三列和纵向滚动。
+
 - Given：桌面显示可用和规划中的应用图标。
 - When：用户用鼠标或触控笔把图标拖到另一个位置，或聚焦图标后按 Alt 加方向键。
 - Then：其他图标平滑让位，松开后顺序立即生效并保存在当前浏览器（`localStorage` 键 `a-nas.desktop-order.v1`），刷新或重启 Kiosk 后保持；拖动结束不会打开应用，Esc 取消拖动并恢复原顺序；读屏软件播报“已将…移动到第 N 位”。规划中的图标同样可排序；新增应用追加到末尾，已移除应用的记录被忽略。
@@ -117,7 +119,7 @@
 ## 关联
 
 - ADR：[Web 桌面技术选择](../adr/0003-use-react-typescript-for-web-desktop.md)
-- 代码：[程序坞](../../web/src/desktop/Dock.tsx)、[窗口缩略图](../../web/src/desktop/windowSnapshot.ts)
+- 代码：[桌面应用网格](../../web/src/desktop/DesktopGrid.tsx)、[程序坞](../../web/src/desktop/Dock.tsx)、[窗口缩略图](../../web/src/desktop/windowSnapshot.ts)
 - ADR：[客户端 REST/OpenAPI](../adr/0002-use-rest-openapi-for-product-clients.md)
 - 运行手册：[部署开发预览](../runbooks/deploy-web-preview-to-experimental-nas.md)
 - 运行手册：[本地控制台](../runbooks/operate-local-kiosk.md)

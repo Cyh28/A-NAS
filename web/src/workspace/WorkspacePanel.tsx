@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, FileCode2, PlugZap, Upload, Users } from "lucide-react";
+import { PlugZap, Plus, Search, Trash2, Upload, Users } from "lucide-react";
 import { type DragEvent, useMemo, useRef, useState } from "react";
 
 import { APIError } from "../api/client";
 import { errorText } from "../api/errorMessages";
 import { carriesFiles } from "../lib/pickedFiles";
 import { relativeTime } from "../lib/time";
+import { PersonAvatar } from "../people/PersonAvatar";
+import { person, usePeople } from "../people/people";
 import { useDialogs, useToasts } from "../ui/feedback";
 import { RowMenu } from "../ui/RowMenu";
 import { useWindowShown } from "../ui/useWindowShown";
@@ -16,6 +18,7 @@ import {
   getPage,
   listPages,
   renamePage,
+  restorePage,
   saveVersion,
   tabName,
   tabURL,
@@ -27,16 +30,18 @@ import { Members } from "./Members";
 import { Presence } from "./Presence";
 import { acceptHTML, Failed, HTMLPicker } from "./parts";
 import { WorkspaceQueries } from "./queries";
+import { Thumb } from "./Thumb";
+import { Trash } from "./Trash";
 import { savedText } from "./words";
 import styles from "./workspace.module.css";
 
 export const pagesKey = ["workspace", "pages"] as const;
 
 // WorkspacePanel is the 共享工作区 window (docs/specs/shared-workspace.md):
-// the shared pages, each opening in a browser tab of its own (PageTab). A
-// member uploads a page by choosing or dropping an HTML file, manages pages
-// from their rows and connects their own agent here; administrators choose
-// who may use it.
+// the shared pages as a wall of sheets, each showing its page as it looks
+// and opening it in a browser tab of its own (PageTab). A member uploads a
+// page by choosing or dropping an HTML file, manages pages from their sheets
+// and connects their own agent here; administrators choose who may use it.
 export function WorkspacePanel({ userId, admin }: { userId: string; admin: boolean }) {
   return (
     <WorkspaceQueries className={styles.wsApp}>
@@ -64,7 +69,11 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
     refetchIntervalInBackground: false,
   });
   const pages = list.data ?? [];
-  const [dialogOpen, setDialogOpen] = useState<"connect" | "members">();
+  // The search narrows the wall to the pages whose title has the words.
+  const [query, setQuery] = useState("");
+  const wanted = query.trim().toLowerCase();
+  const found = wanted ? pages.filter((page) => page.title.toLowerCase().includes(wanted)) : pages;
+  const [dialogOpen, setDialogOpen] = useState<"connect" | "members" | "trash">();
   const [uploading, setUploading] = useState(false);
   const [dropping, setDropping] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -104,28 +113,59 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
       }}
       onDrop={drop}
     >
-      <header className={styles.wsHead}>
-        <h2 className={styles.wsHeadTitle}>
-          页面{list.data && <span className={styles.wsFaint}>{pages.length}</span>}
-        </h2>
-        <button type="button" className={styles.wsButton} onClick={() => setDialogOpen("connect")}>
-          <PlugZap size={15} aria-hidden="true" />
-          连接 agent
+      {/* The tools keep their names when the window is too narrow for the words. */}
+      <header className={styles.wsTop}>
+        <label className={styles.wsSearch}>
+          <Search size={15} aria-hidden="true" />
+          <input
+            type="search"
+            value={query}
+            placeholder="搜索页面"
+            aria-label="搜索页面"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className={styles.wsTool}
+          aria-label="连接 agent"
+          title="连接 agent"
+          onClick={() => setDialogOpen("connect")}
+        >
+          <PlugZap size={16} aria-hidden="true" />
+          <span>连接 agent</span>
         </button>
         {admin && (
-          <button type="button" className={styles.wsButton} onClick={() => setDialogOpen("members")}>
-            <Users size={15} aria-hidden="true" />
-            成员
+          <button
+            type="button"
+            className={styles.wsTool}
+            aria-label="成员"
+            title="成员"
+            onClick={() => setDialogOpen("members")}
+          >
+            <Users size={16} aria-hidden="true" />
+            <span>成员</span>
           </button>
         )}
         <button
           type="button"
+          className={styles.wsTool}
+          aria-label="回收站"
+          title="回收站"
+          onClick={() => setDialogOpen("trash")}
+        >
+          <Trash2 size={16} aria-hidden="true" />
+          <span>回收站</span>
+        </button>
+        <button
+          type="button"
           className={`${styles.wsButton} ${styles.primary}`}
+          aria-label={uploading ? "正在上传…" : "上传页面"}
           disabled={uploading}
           onClick={() => picker.current?.click()}
         >
-          <Upload size={15} aria-hidden="true" />
-          {uploading ? "正在上传…" : "上传页面"}
+          <Plus size={16} aria-hidden="true" />
+          <span>{uploading ? "正在上传…" : "上传页面"}</span>
         </button>
         <HTMLPicker ref={picker} toast={toast} onFile={(file) => void upload(file)} />
       </header>
@@ -136,21 +176,27 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
           <span className="loader" role="status" aria-label="正在读取页面" />
         </div>
       ) : pages.length ? (
-        <ul className={styles.wsList} aria-label="页面">
-          {pages.map((page) => (
-            <PageRow
+        <ul className={styles.wsGrid} aria-label="页面">
+          {found.map((page, at) => (
+            <PageCard
               key={page.id}
               page={page}
+              at={at}
               userId={userId}
               canDelete={admin || page.createdBy.id === userId}
               kit={kit}
               onChanged={refresh}
             />
           ))}
+          {!found.length && <li className={styles.wsNone}>没有标题含“{query.trim()}”的页面</li>}
         </ul>
       ) : (
         <div className={styles.wsCentered}>
-          <FileCode2 className={styles.wsCenteredIcon} aria-hidden="true" />
+          <span className={styles.wsBlank} aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
           <p>还没有页面</p>
           <button
             type="button"
@@ -163,7 +209,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
       )}
       {dropping && (
         <div className={styles.wsDrop} aria-hidden="true">
-          <Upload size={22} />
+          <Upload size={24} />
           松开以上传为新页面
         </div>
       )}
@@ -173,31 +219,38 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
       {dialogOpen === "members" && (
         <Members container={root} userId={userId} kit={kit} onClose={() => setDialogOpen(undefined)} />
       )}
+      {dialogOpen === "trash" && (
+        <Trash container={root} userId={userId} admin={admin} kit={kit} onClose={() => setDialogOpen(undefined)} />
+      )}
       {dialog}
       {toasts}
     </div>
   );
 }
 
-// PageRow is one page: its title opens it in its own tab, its menu manages it.
-function PageRow({
+// PageCard is one page: its sheet opens it in its own tab, its menu manages
+// it. at staggers the sheets as the wall first appears.
+function PageCard({
   page,
+  at,
   userId,
   canDelete,
   kit,
   onChanged,
 }: {
   page: WorkspacePageSummary;
+  at: number;
   userId: string;
   canDelete: boolean;
   kit: Kit;
   onChanged: () => void;
 }) {
+  const people = usePeople();
   const upload = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const failed = (error: unknown) => kit.toast({ text: errorText(error, "workspace"), tone: "error" });
 
-  // A new version goes on the one the list showed; one saved since is the
+  // A new version goes on the one the wall showed; one saved since is the
   // member's to keep or to save over.
   const uploadVersion = async (file: File, base: number) => {
     setBusy(true);
@@ -249,44 +302,56 @@ function PageRow({
     link.download = "";
     link.click();
   };
+  // A deleted page waits in the trash; the toast takes it back at once.
   const remove = async () => {
     const ok = await kit.confirm({
       title: `删除“${page.title}”？`,
-      message: `全部 ${page.latest.version} 个版本一起删除，所有人都看不到，不能恢复。`,
+      message: `全部 ${page.latest.version} 个版本一起移到回收站，所有人都看不到。30 天内可以从回收站恢复。`,
       confirm: "删除",
       danger: true,
     });
     if (!ok) return;
     try {
       await deletePage(page.id);
-      kit.toast({ text: `已删除“${page.title}”` });
       onChanged();
+      kit.toast({
+        text: `已删除“${page.title}”`,
+        action: { label: "撤销", run: () => void restorePage(page.id).then(onChanged, failed) },
+      });
     } catch (error) {
       failed(error);
     }
   };
 
   return (
-    <li className={styles.wsRow}>
+    <li className={styles.wsCard} style={{ animationDelay: `${Math.min(at, 12) * 30}ms` }}>
       <a
-        className={styles.wsRowOpen}
+        className={styles.wsCardOpen}
         href={tabURL(page.id)}
         target={tabName(page.id)}
         title={`在新标签页打开“${page.title}”`}
       >
-        <FileCode2 className={styles.wsRowIcon} aria-hidden="true" />
-        <span className={styles.wsRowText}>
-          <span className={styles.wsRowTitle}>{page.title}</span>
-          <span className={styles.wsRowMeta}>
-            {savedText(page.latest)} · v{page.latest.version} · {relativeTime(page.latest.savedAt)}
+        {/* A light travels round the sheet of a page an agent is at work on. */}
+        <span className={`${styles.wsSheet} ${page.presence.agents.length ? styles.busy : ""}`}>
+          <span className={styles.wsThumb}>
+            <Thumb page={page} />
+            <Presence presence={page.presence} userId={userId} latest={page.latest.version} compact />
           </span>
         </span>
-        <Presence presence={page.presence} userId={userId} latest={page.latest.version} compact />
-        <ArrowUpRight className={styles.wsRowArrow} aria-hidden="true" />
+        <span className={styles.wsCardTitle}>{page.title}</span>
+        <span className={styles.wsCardMeta}>
+          <PersonAvatar
+            who={person(people, { id: page.latest.savedBy.id, username: page.latest.savedBy.name })}
+            className={styles.wsSaver}
+          />
+          <span className={styles.wsCardWho}>{savedText(page.latest)}</span>
+          <span className={styles.wsCardWhen}>{relativeTime(page.latest.savedAt)}</span>
+          <span className={styles.wsVer}>v{page.latest.version}</span>
+        </span>
       </a>
       <RowMenu
         label={`更多操作：${page.title}`}
-        triggerClassName={styles.wsIconButton}
+        triggerClassName={`${styles.wsIconButton} ${styles.wsCardMenu}`}
         items={[
           { label: "上传新版本…", run: () => upload.current?.click() },
           { label: "改名…", run: () => void rename() },
