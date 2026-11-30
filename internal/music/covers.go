@@ -113,7 +113,8 @@ func (c coverStore) Put(picture []byte) (id string, err error) {
 	if err != nil {
 		return "", fmt.Errorf("decode cover: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(c.path(id, CoverSmall)), 0o700); err != nil {
+	dir := filepath.Dir(c.path(id, CoverSmall))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	for size, pixels := range coverPixels {
@@ -122,6 +123,11 @@ func (c coverStore) Put(picture []byte) (id string, err error) {
 		if err := writeJPEG(c.path(id, size), square); err != nil {
 			return "", err
 		}
+	}
+	// The scan records the ID and does not call Put for that picture again,
+	// so the names must survive a power cut too: one sync for both files.
+	if err := atomicfile.SyncDir(dir); err != nil {
+		return "", err
 	}
 	return id, nil
 }
@@ -133,7 +139,7 @@ func writeJPEG(target string, picture image.Image) error {
 	}
 	// Put never renders a cover again once its file exists, so a crash must
 	// not leave it empty under its name.
-	return atomicfile.Write(target, encoded.Bytes(), 0o600)
+	return atomicfile.WriteCache(target, encoded.Bytes(), 0o600)
 }
 
 func validCoverID(id string) bool {

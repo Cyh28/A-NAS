@@ -63,8 +63,8 @@ func openDiskCache(directory string) (*diskCache, error) {
 	}
 	var previews []found
 	for _, entry := range entries {
-		// A temporary file a crash left behind; previews never start with a dot.
-		if strings.HasPrefix(entry.Name(), ".") && !entry.IsDir() {
+		// A write a crash cut off; previews never start with a dot.
+		if atomicfile.IsTemporary(entry.Name()) && !entry.IsDir() {
 			_ = os.Remove(filepath.Join(directory, entry.Name()))
 			continue
 		}
@@ -122,23 +122,28 @@ func (c *diskCache) get(key string) []byte {
 	return data
 }
 
+// put writes the file before taking mu: its sync can take tens of
+// milliseconds on a busy disk, and reads of other previews would wait for it.
+// Until it is counted, the cache can exceed its bounds by the previews being
+// written, one at a time behind the Service's gate.
 func (c *diskCache) put(key string, data []byte) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if len(data) == 0 || len(data) > 12<<20 {
-		return
-	}
-	if c.entries.Contains(key) {
-		if !c.remove(key) {
-			return
-		}
-	}
-	if !c.trim(int64(len(data)), 1) {
 		return
 	}
 	// A preview on disk is served as it is, so a power cut must leave the
 	// whole file or none under its name (#272).
-	if err := atomicfile.Write(c.path(key), data, 0o600); err != nil {
+	if atomicfile.WriteCache(c.path(key), data, 0o600) != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if size, ok := c.entries.Peek(key); ok {
+		// The new file has replaced the counted one.
+		c.bytes -= size
+		c.entries.Remove(key)
+	}
+	if !c.trim(int64(len(data)), 1) {
+		_ = os.Remove(c.path(key))
 		return
 	}
 	c.entries.Add(key, int64(len(data)))

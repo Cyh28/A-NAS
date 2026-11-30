@@ -31,8 +31,7 @@ func TestDiskCacheBoundsAndRestartCleanup(t *testing.T) {
 			if cache.get(key(2)) != nil || cache.bytes != 8 || cache.entries.Len() != 2 {
 				t.Fatalf("LRU bounds: bytes=%d entries=%d", cache.bytes, cache.entries.Len())
 			}
-			// What renameio leaves behind when a write is cut off: a dot, the
-			// preview's name and a random number.
+			// The temporary file of a write a crash cut off.
 			interrupted := "." + key(4) + ".preview1234567"
 			if err := os.WriteFile(filepath.Join(dir, interrupted), []byte("partial"), 0600); err != nil {
 				t.Fatal(err)
@@ -52,6 +51,20 @@ func TestDiskCacheBoundsAndRestartCleanup(t *testing.T) {
 				t.Fatalf("directory mode=%v", info.Mode())
 			}
 		})
+	}
+}
+
+// A preview stored again replaces the file and counts only the new size.
+func TestDiskCacheReplacesAPreviewStoredAgain(t *testing.T) {
+	cache, err := openDiskCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := fmt.Sprintf("%064x", 1)
+	cache.put(key, []byte("first preview"))
+	cache.put(key, []byte("second"))
+	if string(cache.get(key)) != "second" || cache.bytes != 6 || cache.entries.Len() != 1 {
+		t.Fatalf("bytes=%d entries=%d", cache.bytes, cache.entries.Len())
 	}
 }
 

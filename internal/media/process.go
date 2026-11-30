@@ -168,7 +168,9 @@ UPDATE videos SET probe_state = 'ready', probe_error = '', probe = ?, duration =
 		_, err = s.store.db.ExecContext(ctx, "UPDATE videos SET frame_state = 'failed' WHERE id = ?", video.id)
 		return err
 	}
-	if err := writeAtomically(s.framePath(video.id), image); err != nil {
+	// Once frame_state is 'ready' nothing renders the frame again, so its
+	// name, not only its content, must survive a power cut.
+	if err := atomicfile.Write(s.framePath(video.id), image, 0o600); err != nil {
 		return err
 	}
 	_, err = s.store.db.ExecContext(ctx, "UPDATE videos SET frame_state = 'ready' WHERE id = ?", video.id)
@@ -211,12 +213,6 @@ func (s *Service) dropFrames(ids []string) {
 			_ = os.Remove(match)
 		}
 	}
-}
-
-// writeAtomically puts data at target. A cached file that exists is served
-// as it is, so a crash must never leave an empty one behind under its name.
-func writeAtomically(target string, data []byte) error {
-	return atomicfile.Write(target, data, 0o600)
 }
 
 func truncate(value string, limit int) string {
@@ -287,10 +283,10 @@ func (s *Service) cacheKeys(ctx context.Context, query string) (map[string]bool,
 	return keys, errors.Join(rows.Err(), rows.Close())
 }
 
-// writing tells a temporary file of writeAtomically that may still be in
-// use: one older than an hour was left by a crash.
+// writing tells a temporary file of atomicfile that may still be in use: one
+// older than an hour was left by a crash.
 func writing(entry os.DirEntry) bool {
-	if !strings.HasPrefix(entry.Name(), ".") {
+	if !atomicfile.IsTemporary(entry.Name()) {
 		return false
 	}
 	info, err := entry.Info()
