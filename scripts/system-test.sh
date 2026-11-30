@@ -724,15 +724,30 @@ ip link set anas-late0 up
 } >"$late_dropin"
 check "the test's copy of smbd's address wait is shorter" grep -Fq 'timeout 5 sh' "$late_dropin"
 systemctl daemon-reload
-systemctl stop smbd
-systemctl start --no-block smbd
+# As at a boot without the network cable: /run starts empty, systemd-tmpfiles
+# creates what the packages declare, and smbd, which creates /run/samba only
+# once it runs, cannot start. The Host Agent, ordered after smbd, starts when
+# smbd's first try fails, and must start even so
+# (docs/investigations/2026-11-30-host-agent-needs-run-samba-before-smbd.md).
+systemctl stop anas-host-agent smbd
+rm -rf /run/samba
+systemd-tmpfiles --create --prefix=/run/samba
+cold_start_at=$(journal_mark)
+systemctl start --no-block anas-host-agent
 sleep 3
 check "smbd does not start before the interface has an address" test "$(systemctl is-active smbd)" = activating
 for _ in $(seq 1 30); do (($(systemctl show -p NRestarts --value smbd) > 0)) && break; sleep 1; done
 check "smbd tries again while the address is missing" test "$(systemctl show -p NRestarts --value smbd)" -gt 0
+check "the Host Agent starts and reconciles while smbd cannot start" \
+  journal_wait 30 "$cold_start_at" 'data volume reconciled' -u anas-host-agent
 ip address add 192.0.2.10/24 dev anas-late0
 for _ in $(seq 1 10); do systemctl is-active --quiet smbd && break; sleep 1; done
 check "smbd starts once the interface has an address" systemctl is-active --quiet smbd
+# The Host Agent's sandbox sees the directory smbd now uses, writable: a
+# read-only one fails every Samba command with "Unable to initialize
+# messaging context".
+check "the Host Agent's Samba commands reach smbd that started after it" \
+  quiet nsenter --target "$(systemctl show -p MainPID --value anas-host-agent)" --mount smbcontrol smbd ping
 rm -f "$late_dropin"
 ip link delete anas-late0
 systemctl daemon-reload
