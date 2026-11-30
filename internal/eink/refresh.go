@@ -26,10 +26,10 @@ const (
 	NightStart = 22
 	// DayPoll is how often a battery screen asks during the day.
 	DayPoll = 15 * time.Minute
+	// Morning is the hour screens start redrawing again: 7:00 on the NAS's
+	// clock, also on days the clock changes.
+	Morning = 7
 )
-
-// Morning is when screens start redrawing: 7:00 for the to-do screen.
-var Morning = 7 * time.Hour
 
 // Ask is one question from a screen.
 type Ask struct {
@@ -89,17 +89,16 @@ func Decide(ask Ask) Decision {
 
 // quiet tells whether t falls in the night, from NightStart until Morning.
 func quiet(t time.Time) bool {
-	since := time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second
-	return t.Hour() >= NightStart || since < Morning
+	return t.Hour() >= NightStart || t.Hour() < Morning
 }
 
-// morningAfter is the next Morning: today's if it is still before it,
-// otherwise tomorrow's.
+// morningAfter is the next Morning on the local clock: today's if it is
+// still before it, otherwise tomorrow's. It is built from the date, not by
+// adding hours to midnight, so a clock change in the night does not move it.
 func morningAfter(t time.Time) time.Time {
-	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
-	at := day.Add(Morning)
+	at := time.Date(t.Year(), t.Month(), t.Day(), Morning, 0, 0, 0, t.Location())
 	if !at.After(t) {
-		at = day.AddDate(0, 0, 1).Add(Morning)
+		at = time.Date(t.Year(), t.Month(), t.Day()+1, Morning, 0, 0, 0, t.Location())
 	}
 	return at
 }
