@@ -246,7 +246,7 @@ PRD 没写清或前后矛盾、写接口契约前要定的：
 
 - 架构：[剪辑中心技术设计 · 网页](../architecture/videocut-center.md#网页)
 - ADR：[0041 Venus 的编辑与数据](../adr/0041-edit-venus-films-on-one-timeline-per-project.md)（取代 [0039 二次编辑](../adr/0039-edit-montage-films-as-server-side-drafts-saved-as-new-versions.md)，修订 [0038 剪辑素材放在相册](../adr/0038-keep-montage-media-in-the-photo-library.md)）
-- 模块规格：[开始页与准备页](venus-start-prepare.md)
+- 模块规格：[开始页与准备页](venus-start-prepare.md)（技术设计：[开始页与准备页](../architecture/venus-start-prepare.md)）
 - 决定：[2026-11-27](../decisions/2026-11-27-venus-prd-gaps.md)、[2026-11-30](../decisions/2026-11-30-venus-start-prepare.md)
 - 上一版规格：[剪辑中心](videocut-center.md)
 - Issue：总 issue [#689](https://github.com/zhongwater123/A-NAS/issues/689)、骨架与接口契约 [#690](https://github.com/zhongwater123/A-NAS/issues/690)、网页分层 [#639](https://github.com/zhongwater123/A-NAS/issues/639)、新交互 [#632](https://github.com/zhongwater123/A-NAS/issues/632)

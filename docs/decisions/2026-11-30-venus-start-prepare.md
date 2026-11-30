@@ -35,9 +35,7 @@
 
 1. **导入全部读完才能点“开始生成”**，按 3.3 状态机做（选项 B），读取失败的段也算读完。
    - 产品经理的回复是：“导入的时间长不长，不长就等所有导入了再上传”。
-   - 当天在本机实测：106 段 iPhone 4K HEVC（47 分钟，13.5 GB）约 3 秒读完；74 段 4K HEVC（77 分钟，66.7 GB）也约 3 秒。
-   - 实测条件：Chromium，同时读 4 段，读时长、尺寸和一张首帧；Apple M4，素材在本机 SSD。
-   - 导入只读文件头和首帧，耗时跟段数有关，跟视频长短几乎无关。
+   - 当天在 Mac 上实测：106 段 iPhone 4K HEVC 约 3 秒读完。导入只读文件头和首帧，耗时跟段数有关，跟视频长短几乎无关（[研究](../research/venus-local-import.md)）。
    - 用户定：“就按照状态机来，默认所有导入之后才能进行上传”。
    - PRD 里那三处“可以先点”的边界情况不做。
 2. **成片长度不给用户选，固定为所选歌的主歌加副歌**（“音乐时长不给用户选择，默认主歌加副歌”）。
@@ -46,7 +44,7 @@
    - 超出时提示具体原因。格式统一写“MP3、M4A（AAC）、WAV”。
 3. **剪辑风格按 M4-4 做五个按钮**：智能推荐、人物优先、风景优先、时间顺序、自定义。
    - 产品经理回复：“以m4-4为准，已修改1.2范围表”。
-   - 选“自定义”时出文字框，上限 1 万字：剪辑服务的请求体上限是 64 KiB，PRD 写的“不限长度”做不到。
+   - 选“自定义”时出文字框。PRD 写的“不限长度”做不到，因为剪辑服务的请求体上限是 64 KiB；上限先按 1 万字做，这是默认做法，产品可以改。
 4. **按小节切**（“用小节可以”）：沿用现有算法。PRD 的“1拍或2拍”按小节理解。
 5. **读取失败、用户既没重试也没跳过的段**，当作跳过：不上传，不进成片。
 6. **“音乐库”只做内置曲库**：10 到 20 首，按情绪分组。不接成员自己 A-NAS 音乐里的歌。
@@ -61,6 +59,8 @@
 ## 关联
 
 - 规格：[Venus 开始页与准备页](../specs/venus-start-prepare.md)、[Venus](../specs/venus.md)
+- 技术设计：[开始页与准备页](../architecture/venus-start-prepare.md)
+- 研究：[本机导入要多久](../research/venus-local-import.md)
 - 上一份决定：[Venus PRD 没写清的四处](2026-11-27-venus-prd-gaps.md)
-- 技术：[配乐](../architecture/videocut-music.md)、[ADR 0019 断点续传](../adr/0019-resume-uploads-over-tus-with-broker-held-files.md)
+- 其他技术文档：[配乐](../architecture/videocut-music.md)、[ADR 0019 断点续传](../adr/0019-resume-uploads-over-tus-with-broker-held-files.md)
 - Issue：[#709](https://github.com/zhongwater123/A-NAS/issues/709)、[#689](https://github.com/zhongwater123/A-NAS/issues/689)
