@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,6 +30,11 @@ const maxScreenName = 6
 // it never asked.
 const ScreenIdleDays = 90
 
+// ScreenPolls are the minutes a screen may wait between questions during the
+// day: 15 for a screen on its battery, the default; 5; 1 for one that is
+// always plugged in (docs/specs/eink-screens.md, “配对一块屏”).
+var ScreenPolls = []int{15, 5, 1}
+
 // ErrScreenToken is returned for a device token no paired screen holds.
 var ErrScreenToken = errors.New("unknown device token")
 
@@ -37,6 +43,9 @@ type Screen struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"createdAt"`
+	// PollMinutes is how long it waits between questions during the day,
+	// one of ScreenPolls.
+	PollMinutes int `json:"pollMinutes"`
 	// Shown is the key of the picture the screen draws now; empty before it
 	// first asked.
 	Shown string `json:"-"`
@@ -64,14 +73,14 @@ type ScreenReport struct {
 	History string `json:"history,omitempty"`
 }
 
-const screenColumns = `id, name, created_at, shown, seen_at, next_at, report`
+const screenColumns = `id, name, created_at, poll_minutes, shown, seen_at, next_at, report`
 
 func scanScreen(row interface{ Scan(...any) error }) (Screen, error) {
 	var screen Screen
 	var created string
 	var seen, next sql.NullString
 	var report string
-	if err := row.Scan(&screen.ID, &screen.Name, &created, &screen.Shown, &seen, &next, &report); err != nil {
+	if err := row.Scan(&screen.ID, &screen.Name, &created, &screen.PollMinutes, &screen.Shown, &seen, &next, &report); err != nil {
 		return Screen{}, err
 	}
 	screen.CreatedAt = parseTime(created)
@@ -150,21 +159,42 @@ func (s *Store) AddScreen(ctx context.Context, actor Actor, name string) (Screen
 	return screen, token, err
 }
 
-// RenameScreen renames a paired screen.
-func (s *Store) RenameScreen(ctx context.Context, id, name string) (Screen, error) {
-	name, ok := checkScreenName(name)
-	if !ok {
+// ScreenChange is what an administrator changes about a screen; a nil field
+// stays as it is.
+type ScreenChange struct {
+	Name        *string
+	PollMinutes *int
+}
+
+// ChangeScreen renames a paired screen or sets how often it asks. A change
+// that changes nothing, a name out of bounds or a wait not in ScreenPolls is
+// ErrInvalid; nothing is changed then.
+func (s *Store) ChangeScreen(ctx context.Context, id string, change ScreenChange) (Screen, error) {
+	if change.Name == nil && change.PollMinutes == nil {
 		return Screen{}, ErrInvalid
 	}
+	if change.PollMinutes != nil && !slices.Contains(ScreenPolls, *change.PollMinutes) {
+		return Screen{}, ErrInvalid
+	}
+	if change.Name != nil {
+		name, ok := checkScreenName(*change.Name)
+		if !ok {
+			return Screen{}, ErrInvalid
+		}
+		change.Name = &name
+	}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var other int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM eink_screens WHERE name = ? AND id <> ?", name, id).Scan(&other); err != nil {
-			return err
+		if change.Name != nil {
+			var other int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM eink_screens WHERE name = ? AND id <> ?", *change.Name, id).Scan(&other); err != nil {
+				return err
+			}
+			if other > 0 {
+				return ErrConflict
+			}
 		}
-		if other > 0 {
-			return ErrConflict
-		}
-		result, err := tx.ExecContext(ctx, "UPDATE eink_screens SET name = ? WHERE id = ?", name, id)
+		result, err := tx.ExecContext(ctx, "UPDATE eink_screens SET name = coalesce(?, name), poll_minutes = coalesce(?, poll_minutes) WHERE id = ?",
+			change.Name, change.PollMinutes, id)
 		if err != nil {
 			return err
 		}

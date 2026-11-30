@@ -295,7 +295,8 @@ CREATE TABLE eink_screens (
     shown TEXT NOT NULL DEFAULT '',
     seen_at TEXT,
     next_at TEXT,
-    report TEXT NOT NULL DEFAULT '{}'
+    report TEXT NOT NULL DEFAULT '{}',
+    poll_minutes INTEGER NOT NULL DEFAULT 15
 );
 `, Down: `
 DROP TABLE eink_screens;

@@ -7,6 +7,18 @@ schemas:
     required: [name]
     properties:
       name: { type: string, minLength: 1, maxLength: 6, description: "Where the screen hangs, such as 客厅; 1–6 characters after trimming spaces." }
+  EinkPollMinutes:
+    type: integer
+    enum: [15, 5, 1]
+    description: "Minutes the screen waits between questions during the day: 15 on its battery, 5, or 1 when it is always plugged in."
+  EinkScreenChange:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    description: What to change; a field left out stays as it is.
+    properties:
+      name: { type: string, minLength: 1, maxLength: 6, description: "Where the screen hangs, such as 客厅; 1–6 characters after trimming spaces." }
+      pollMinutes: { $ref: "#/schemas/EinkPollMinutes" }
   EinkScreenReport:
     type: object
     additionalProperties: false
@@ -26,11 +38,12 @@ schemas:
   EinkScreen:
     type: object
     additionalProperties: false
-    required: [id, name, createdAt]
+    required: [id, name, createdAt, pollMinutes]
     properties:
       id: { type: string }
       name: { type: string }
       createdAt: { type: string, format: date-time }
+      pollMinutes: { $ref: "#/schemas/EinkPollMinutes" }
       seenAt: { type: string, format: date-time, description: "When the screen last asked; absent before its first question." }
       nextAt: { type: string, format: date-time, description: "When the screen was told to ask again." }
       report: { $ref: "#/schemas/EinkScreenReport" }

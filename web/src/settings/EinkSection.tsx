@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { errorText } from "../api/errorMessages";
 import {
+  changeScreen,
   type EinkPairedScreen,
   type EinkScreen,
   idleDays,
@@ -11,8 +12,8 @@ import {
   lowBattery,
   overdueAfterMs,
   pairScreen,
+  polls,
   removeScreen,
-  renameScreen,
 } from "../eink/api";
 import { relativeTime } from "../lib/time";
 import { Banner, Field, Group, Modal, PageHeader, Pill, Row, RowMenu, useSettingsKit } from "./parts";
@@ -37,7 +38,7 @@ function Screens() {
   const { toast } = useSettingsKit();
   const screens = useQuery({ queryKey, queryFn: ({ signal }) => listScreens(signal), refetchInterval: 60_000 });
   const [adding, setAdding] = useState(false);
-  const [renaming, setRenaming] = useState<EinkScreen>();
+  const [changing, setChanging] = useState<EinkScreen>();
   const [removing, setRemoving] = useState<EinkScreen>();
   const refresh = () => cache.invalidateQueries({ queryKey });
   const remove = useMutation({
@@ -73,7 +74,7 @@ function Screens() {
             <RowMenu
               label={`更多操作：${screen.name}`}
               items={[
-                { label: "改名", icon: Pencil, onSelect: () => setRenaming(screen) },
+                { label: "改名与间隔", icon: Pencil, onSelect: () => setChanging(screen) },
                 { label: "移除", icon: Trash2, danger: true, onSelect: () => setRemoving(screen) },
               ]}
             />
@@ -81,8 +82,8 @@ function Screens() {
         ))}
       </Group>
       {adding && <PairDialog onClose={() => setAdding(false)} onPaired={() => void refresh()} />}
-      {renaming && (
-        <RenameDialog screen={renaming} onClose={() => setRenaming(undefined)} onRenamed={() => void refresh()} />
+      {changing && (
+        <ChangeDialog screen={changing} onClose={() => setChanging(undefined)} onChanged={() => void refresh()} />
       )}
       {removing && (
         <Modal title={`移除“${removing.name}”？`} busy={remove.isPending} onClose={() => setRemoving(undefined)}>
@@ -115,8 +116,9 @@ function Screens() {
 
 // describe says when the screen last asked and what it reported.
 function describe(screen: EinkScreen): string {
-  if (!screen.seenAt) return "还没来过";
-  const parts = [`${relativeTime(screen.seenAt)}来过`];
+  const every = screen.pollMinutes === 15 ? [] : [`白天每 ${screen.pollMinutes} 分钟来问`];
+  if (!screen.seenAt) return ["还没来过", ...every].join(" · ");
+  const parts = [`${relativeTime(screen.seenAt)}来过`, ...every];
   const report = screen.report;
   if (report?.battery !== undefined) parts.push(`电量 ${report.battery}%${report.charging ? "（充电中）" : ""}`);
   if (report?.firmware) parts.push(`固件 ${report.firmware}`);
@@ -198,25 +200,26 @@ function PairDialog({ onClose, onPaired }: { onClose: () => void; onPaired: () =
   );
 }
 
-function RenameDialog({
+function ChangeDialog({
   screen,
   onClose,
-  onRenamed,
+  onChanged,
 }: {
   screen: EinkScreen;
   onClose: () => void;
-  onRenamed: () => void;
+  onChanged: () => void;
 }) {
   const [name, setName] = useState(screen.name);
+  const [pollMinutes, setPollMinutes] = useState(screen.pollMinutes);
   const rename = useMutation({
-    mutationFn: () => renameScreen(screen.id, name.trim()),
+    mutationFn: () => changeScreen(screen.id, { name: name.trim(), pollMinutes }),
     onSuccess: () => {
-      onRenamed();
+      onChanged();
       onClose();
     },
   });
   return (
-    <Modal title={`给“${screen.name}”改名`} busy={rename.isPending} onClose={onClose}>
+    <Modal title={`“${screen.name}”`} busy={rename.isPending} onClose={onClose}>
       <form
         className={styles.setDialogForm}
         onSubmit={(event) => {
@@ -231,6 +234,19 @@ function RenameDialog({
             maxLength={6}
             onChange={(event) => setName(event.target.value)}
           />
+        </Field>
+        <Field label="白天隔多久来问" hint="越勤越费电；夜里一律等到 7:00">
+          <select
+            className={styles.setInput}
+            value={pollMinutes}
+            onChange={(event) => setPollMinutes(Number(event.target.value) as EinkScreen["pollMinutes"])}
+          >
+            {polls.map((poll) => (
+              <option key={poll.minutes} value={poll.minutes}>
+                {poll.label}
+              </option>
+            ))}
+          </select>
         </Field>
         {rename.isError && <Banner tone="error">{errorText(rename.error, "eink")}</Banner>}
         <footer>

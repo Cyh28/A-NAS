@@ -11,8 +11,17 @@ export const listScreens = async (signal?: AbortSignal): Promise<EinkScreen[]> =
 export const pairScreen = (name: string): Promise<EinkPairedScreen> =>
   call(client.POST("/api/v1/eink/screens", { body: { name } }));
 
-export const renameScreen = (id: string, name: string): Promise<EinkScreen> =>
-  call(client.PATCH("/api/v1/eink/screens/{screenId}", { params: { path: { screenId: id } }, body: { name } }));
+export type EinkScreenChange = { name?: string; pollMinutes?: EinkScreen["pollMinutes"] };
+
+export const changeScreen = (id: string, change: EinkScreenChange): Promise<EinkScreen> =>
+  call(client.PATCH("/api/v1/eink/screens/{screenId}", { params: { path: { screenId: id } }, body: change }));
+
+// polls are the waits a screen may be set to during the day.
+export const polls: { minutes: EinkScreen["pollMinutes"]; label: string }[] = [
+  { minutes: 15, label: "15 分钟（电池屏）" },
+  { minutes: 5, label: "5 分钟" },
+  { minutes: 1, label: "1 分钟（一直插着电的屏）" },
+];
 
 export const removeScreen = (id: string): Promise<void> =>
   call(client.DELETE("/api/v1/eink/screens/{screenId}", { params: { path: { screenId: id } } }));

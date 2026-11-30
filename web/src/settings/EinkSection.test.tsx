@@ -78,18 +78,21 @@ describe("Settings → 墨水屏", () => {
     expect(screen.queryByText("该来没来")).not.toBeInTheDocument();
   });
 
-  it("renames and removes a screen", async () => {
+  it("renames a screen, sets how often it asks, and removes it", async () => {
     const screens = serve([einkScreen("客厅")]);
     const user = userEvent.setup();
     render(<EinkSection />);
 
     await user.click(await screen.findByRole("button", { name: "更多操作：客厅" }));
-    await user.click(await screen.findByRole("menuitem", { name: "改名" }));
+    await user.click(await screen.findByRole("menuitem", { name: "改名与间隔" }));
     const name = screen.getByRole("textbox", { name: "名字" });
     await user.clear(name);
     await user.type(name, "玄关");
+    await user.selectOptions(screen.getByRole("combobox", { name: "白天隔多久来问" }), "1 分钟（一直插着电的屏）");
     await user.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByText("玄关")).toBeInTheDocument();
+    expect(await screen.findByText(/白天每 1 分钟来问/)).toBeInTheDocument();
+    expect(screens[0]?.pollMinutes).toBe(1);
 
     await user.click(screen.getByRole("button", { name: "更多操作：玄关" }));
     await user.click(await screen.findByRole("menuitem", { name: "移除" }));

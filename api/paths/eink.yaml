@@ -25,11 +25,11 @@
 /api/v1/eink/screens/{screenId}:
   parameters: [{ $ref: "../components/eink.yaml#/parameters/ScreenID" }]
   patch:
-    operationId: renameEinkScreen
-    summary: Rename a paired screen; the name stays unique among the screens. Administrators only
+    operationId: changeEinkScreen
+    summary: Rename a paired screen, or set how long it waits between questions during the day; the name stays unique among the screens. Administrators only
     x-anas-posture: admin
     parameters: [{ $ref: "../components/common.yaml#/parameters/CSRFToken" }]
-    requestBody: { required: true, content: { application/json: { schema: { $ref: "../components/eink.yaml#/schemas/EinkScreenName" } } } }
+    requestBody: { required: true, content: { application/json: { schema: { $ref: "../components/eink.yaml#/schemas/EinkScreenChange" } } } }
     responses:
       "200": { description: The screen, content: { application/json: { schema: { $ref: "../components/eink.yaml#/schemas/EinkScreen" } } } }
       "400": { $ref: "../components/common.yaml#/responses/ProductError" }

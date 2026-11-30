@@ -33,6 +33,7 @@ func TestEinkScreensKeepToTheContract(t *testing.T) {
 	bob.do(http.MethodGet, "/api/v1/eink/screens", "", nil, http.StatusForbidden)
 	screenPath := "/api/v1/eink/screens/" + paired.Screen.ID
 	owner.do(http.MethodPatch, screenPath, `{"name":"客厅屏"}`, nil, http.StatusOK)
+	owner.do(http.MethodPatch, screenPath, `{"pollMinutes":5}`, nil, http.StatusOK)
 	owner.do(http.MethodPatch, "/api/v1/eink/screens/scr_missing", `{"name":"书房"}`, nil, http.StatusNotFound)
 
 	// The screen asks: no cookie, its token as a bearer token.
@@ -74,7 +75,7 @@ func TestEinkScreensKeepToTheContract(t *testing.T) {
 		Items []family.Screen `json:"items"`
 	}
 	decode(t, owner.do(http.MethodGet, "/api/v1/eink/screens", "", nil, http.StatusOK).Body, &list)
-	if len(list.Items) != 1 || list.Items[0].Name != "客厅屏" || list.Items[0].SeenAt == nil || list.Items[0].Report == nil ||
+	if len(list.Items) != 1 || list.Items[0].Name != "客厅屏" || list.Items[0].PollMinutes != 5 || list.Items[0].SeenAt == nil || list.Items[0].Report == nil ||
 		*list.Items[0].Report.Battery != 35 || list.Items[0].Report.Firmware != "0.2.5-s3" {
 		t.Fatalf("screens = %+v", list.Items)
 	}

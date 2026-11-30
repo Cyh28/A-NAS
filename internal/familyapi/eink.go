@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
 	"github.com/zhongwater123/A-NAS/internal/apiroute"
@@ -37,7 +38,7 @@ func (h *handler) screenRoutes() map[string]route {
 	return map[string]route{
 		"GET ":               h.screens,
 		"POST ":              h.addScreen,
-		"PATCH /{screenID}":  h.renameScreen,
+		"PATCH /{screenID}":  h.changeScreen,
 		"DELETE /{screenID}": h.removeScreen,
 	}
 }
@@ -89,6 +90,12 @@ type screenName struct {
 	Name string `json:"name"`
 }
 
+// screenChange is what PATCH may change; a field left out stays.
+type screenChange struct {
+	Name        *string `json:"name"`
+	PollMinutes *int    `json:"pollMinutes"`
+}
+
 type pairedScreen struct {
 	Screen family.Screen `json:"screen"`
 	// Token is shown this once; the NAS keeps only its hash.
@@ -115,15 +122,16 @@ func (h *handler) addScreen(w http.ResponseWriter, r *http.Request, actor family
 	h.reply(w, r, http.StatusCreated, pairedScreen{Screen: screen, Token: token}, err)
 }
 
-func (h *handler) renameScreen(w http.ResponseWriter, r *http.Request, _ family.Actor) {
+func (h *handler) changeScreen(w http.ResponseWriter, r *http.Request, _ family.Actor) {
 	if !administrator(w, r) {
 		return
 	}
-	var body screenName
+	var body screenChange
 	if !httpjson.Read(w, r, 1<<10, &body) {
 		return
 	}
-	screen, err := h.store.RenameScreen(r.Context(), r.PathValue("screenID"), body.Name)
+	screen, err := h.store.ChangeScreen(r.Context(), r.PathValue("screenID"),
+		family.ScreenChange{Name: body.Name, PollMinutes: body.PollMinutes})
 	h.reply(w, r, http.StatusOK, screen, err)
 }
 
@@ -177,6 +185,7 @@ func (h *handler) deviceNext(w http.ResponseWriter, r *http.Request) {
 	decision := eink.Decide(eink.Ask{
 		Now: now, Known: screen.SeenAt != nil, Shown: shown, Current: key,
 		Dirty: query.Get("dirty") == "1", Pressed: query.Get("force") == "手动",
+		Poll: time.Duration(screen.PollMinutes) * time.Minute,
 	})
 	answer := deviceAnswer{Action: decision.Action, Reason: decision.Reason, Key: key, Bar: BarPath,
 		ServerTime: now.Format(deviceTime), NextAt: decision.NextAt.Format(deviceTime)}

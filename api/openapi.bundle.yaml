@@ -4094,8 +4094,8 @@ paths:
     parameters:
       - $ref: '#/components/parameters/ScreenID'
     patch:
-      operationId: renameEinkScreen
-      summary: Rename a paired screen; the name stays unique among the screens. Administrators only
+      operationId: changeEinkScreen
+      summary: Rename a paired screen, or set how long it waits between questions during the day; the name stays unique among the screens. Administrators only
       x-anas-posture: admin
       parameters:
         - $ref: '#/components/parameters/CSRFToken'
@@ -4104,7 +4104,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/EinkScreenName'
+              $ref: '#/components/schemas/EinkScreenChange'
       responses:
         '200':
           description: The screen
@@ -14950,6 +14950,7 @@ components:
         - id
         - name
         - createdAt
+        - pollMinutes
       properties:
         id:
           type: string
@@ -14958,6 +14959,8 @@ components:
         createdAt:
           type: string
           format: date-time
+        pollMinutes:
+          $ref: '#/components/schemas/EinkPollMinutes'
         seenAt:
           type: string
           format: date-time
@@ -18769,6 +18772,26 @@ components:
           maxItems: 500
           items:
             type: string
+    EinkPollMinutes:
+      type: integer
+      enum:
+        - 15
+        - 5
+        - 1
+      description: 'Minutes the screen waits between questions during the day: 15 on its battery, 5, or 1 when it is always plugged in.'
+    EinkScreenChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: What to change; a field left out stays as it is.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 6
+          description: Where the screen hangs, such as 客厅; 1–6 characters after trimming spaces.
+        pollMinutes:
+          $ref: '#/components/schemas/EinkPollMinutes'
     WorkspaceAccess:
       type: object
       additionalProperties: false

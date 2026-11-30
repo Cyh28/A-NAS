@@ -52,16 +52,16 @@ func TestScreenNames(t *testing.T) {
 		t.Errorf("a second 客厅: err = %v", err)
 	}
 	door := must3(f.store.AddScreen(ctx, mom, "玄关"))
-	if _, err := f.store.RenameScreen(ctx, door.ID, "客厅"); !errors.Is(err, ErrConflict) {
+	if _, err := f.store.ChangeScreen(ctx, door.ID, renameTo("客厅")); !errors.Is(err, ErrConflict) {
 		t.Errorf("renaming onto 客厅: err = %v", err)
 	}
-	if renamed := must(f.store.RenameScreen(ctx, living.ID, "客厅")); renamed.Name != "客厅" {
+	if renamed := must(f.store.ChangeScreen(ctx, living.ID, renameTo("客厅"))); renamed.Name != "客厅" {
 		t.Errorf("keeping its own name: %+v", renamed)
 	}
-	if renamed := must(f.store.RenameScreen(ctx, door.ID, "冰箱")); renamed.Name != "冰箱" {
+	if renamed := must(f.store.ChangeScreen(ctx, door.ID, renameTo("冰箱"))); renamed.Name != "冰箱" {
 		t.Errorf("renamed = %+v", renamed)
 	}
-	if _, err := f.store.RenameScreen(ctx, "scr_missing", "书房"); !errors.Is(err, ErrNotFound) {
+	if _, err := f.store.ChangeScreen(ctx, "scr_missing", renameTo("书房")); !errors.Is(err, ErrNotFound) {
 		t.Errorf("renaming a missing screen: err = %v", err)
 	}
 	if names := screenNames(must(f.store.Screens(ctx))); names != "客厅,冰箱" {
@@ -160,6 +160,36 @@ func must3[T any](value T, _ string, err error) T {
 		panic(err)
 	}
 	return value
+}
+
+func renameTo(name string) ScreenChange { return ScreenChange{Name: &name} }
+
+func TestAScreenAsksAsOftenAsItIsSet(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	screen, _, _ := f.store.AddScreen(ctx, mom, "客厅")
+	if screen.PollMinutes != 15 {
+		t.Fatalf("a new screen waits %d minutes", screen.PollMinutes)
+	}
+	one, seven := 1, 7
+	changed := must(f.store.ChangeScreen(ctx, screen.ID, ScreenChange{PollMinutes: &one}))
+	if changed.PollMinutes != 1 || changed.Name != "客厅" {
+		t.Fatalf("changed = %+v", changed)
+	}
+	for _, change := range []ScreenChange{{}, {PollMinutes: &seven}, {Name: new(string), PollMinutes: &one}} {
+		if _, err := f.store.ChangeScreen(ctx, screen.ID, change); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("change %+v: err = %v", change, err)
+		}
+	}
+	study, five := "书房", 5
+	// A bad wait leaves the name alone too.
+	if _, err := f.store.ChangeScreen(ctx, screen.ID, ScreenChange{Name: &study, PollMinutes: &seven}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a bad wait with a good name: err = %v", err)
+	}
+	changed = must(f.store.ChangeScreen(ctx, screen.ID, ScreenChange{Name: &study, PollMinutes: &five}))
+	if changed.Name != "书房" || changed.PollMinutes != 5 {
+		t.Fatalf("changed = %+v", changed)
+	}
 }
 
 func screenNames(screens []Screen) string {

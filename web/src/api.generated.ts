@@ -2359,8 +2359,8 @@ export interface paths {
         delete: operations["removeEinkScreen"];
         options?: never;
         head?: never;
-        /** Rename a paired screen; the name stays unique among the screens. Administrators only */
-        patch: operations["renameEinkScreen"];
+        /** Rename a paired screen, or set how long it waits between questions during the day; the name stays unique among the screens. Administrators only */
+        patch: operations["changeEinkScreen"];
         trace?: never;
     };
     "/api/v1/eink/next": {
@@ -7527,6 +7527,7 @@ export interface components {
             name: string;
             /** Format: date-time */
             createdAt: string;
+            pollMinutes: components["schemas"]["EinkPollMinutes"];
             /**
              * Format: date-time
              * @description When the screen last asked; absent before its first question.
@@ -9062,6 +9063,17 @@ export interface components {
         FamilyAssetIDs: {
             assetIds: string[];
         };
+        /**
+         * @description Minutes the screen waits between questions during the day: 15 on its battery, 5, or 1 when it is always plugged in.
+         * @enum {integer}
+         */
+        EinkPollMinutes: 15 | 5 | 1;
+        /** @description What to change; a field left out stays as it is. */
+        EinkScreenChange: {
+            /** @description Where the screen hangs, such as 客厅; 1–6 characters after trimming spaces. */
+            name?: string;
+            pollMinutes?: components["schemas"]["EinkPollMinutes"];
+        };
         WorkspaceAccess: {
             /** @description Administrators also choose who may use the workspace. */
             admin: boolean;
@@ -10070,6 +10082,8 @@ export type SystemUpdateImage = components['schemas']['SystemUpdateImage'];
 export type FamilyReactionName = components['schemas']['FamilyReactionName'];
 export type FamilyReaction = components['schemas']['FamilyReaction'];
 export type FamilyAssetIDs = components['schemas']['FamilyAssetIDs'];
+export type EinkPollMinutes = components['schemas']['EinkPollMinutes'];
+export type EinkScreenChange = components['schemas']['EinkScreenChange'];
 export type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 export type WorkspacePerson = components['schemas']['WorkspacePerson'];
 export type WorkspaceVia = components['schemas']['WorkspaceVia'];
@@ -14844,7 +14858,7 @@ export interface operations {
             503: components["responses"]["ProductError"];
         };
     };
-    renameEinkScreen: {
+    changeEinkScreen: {
         parameters: {
             query?: never;
             header: {
@@ -14857,7 +14871,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EinkScreenName"];
+                "application/json": components["schemas"]["EinkScreenChange"];
             };
         };
         responses: {
