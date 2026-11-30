@@ -22,6 +22,7 @@ import { Companion } from "../companion/Companion";
 import { useDeviceTrouble } from "../companion/health";
 import { appProject } from "../docker/model";
 import { FeedbackChannel } from "../feedback/FeedbackChannel";
+import { isLocalConsole, onLocalConsoleDismissed } from "../lib/localConsole";
 import { montageEnabled } from "../montage/status";
 import { forgetPeople, loadPeople, rememberPerson } from "../people/people";
 import { noScoring, type ScoringAccess, scoringAccess } from "../scoring/status";
@@ -31,6 +32,7 @@ import { SharesProvider, useShares } from "../shares/SharesProvider";
 import { transferStore } from "../transfers/store";
 import { TransferIndicator, TransferToasts } from "../transfers/TransferNotices";
 import { lazyCode } from "../ui/lazyCode";
+import { usePhoneLayout } from "../ui/usePhoneLayout";
 import { useWebSearch } from "../websearch/status";
 import { type WorkspaceAccess, workspaceAccess } from "../workspace/status";
 import { AppWindow } from "./AppWindow";
@@ -51,7 +53,6 @@ import {
 import { DesktopGrid } from "./DesktopGrid";
 import { Dock } from "./Dock";
 import styles from "./desktop.module.css";
-import { isLocalConsole, onLocalConsoleDismissed } from "./LocalConsoleScreenSaver";
 import { NotificationCenter } from "./NotificationCenter";
 import { StatusBar } from "./StatusBar";
 import { DesktopView, SystemRail } from "./SystemRail";
@@ -149,6 +150,7 @@ export function Desktop({
     },
     [onUserChange],
   );
+  const phone = usePhoneLayout();
   const [windows, dispatch] = useReducer(windowReducer, undefined, () =>
     windowIDs.map((id) => closedWindow(id, apps[id].bounds)),
   );
@@ -361,6 +363,10 @@ export function Desktop({
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
       <main
         className={styles.desktopShell}
+        // The phone layout and whether a window covers the desktop, for the
+        // styles of the shell and of what floats over it (feedback).
+        data-phone={phone ? "" : undefined}
+        data-window-shown={visible.length ? "" : undefined}
         style={wallpaperBackground(wallpaper)}
         onPointerDownCapture={pressDesktop}
         onPointerCancelCapture={() => {
