@@ -319,7 +319,7 @@ func TestTheFamilyAlwaysKeepsAGuardian(t *testing.T) {
 		t.Fatalf("dad after mom's account was deleted: %+v", overview.Me)
 	}
 	for _, viewer := range []Actor{dad, grandma, tenant} {
-		events := must(f.store.Activity(ctx, viewer, activity.Query{}))
+		events := must(f.store.Activity(ctx, viewer, activity.Query{Limit: 50}))
 		count := 0
 		for _, e := range events {
 			if e.Action == "family.guardian_promoted" {
