@@ -120,5 +120,5 @@
 - 规格：[设置](settings.md)、[统一身份与文件授权](unified-identity-and-file-acl.md)、[局域网 Web 访问](lan-web-access.md)、[系统更新](system-update.md)
 - 架构：[系统总览](../architecture/OVERVIEW.md)
 - ADR：[0020：系统日志经 Host Agent 的白名单 journal 查询读取](../adr/0020-read-service-logs-through-the-host-agent.md)
-- 代码：[日志分区](../../web/src/settings/logs/LogsSection.tsx)、[活动记录](../../internal/activity/activity.go)、[系统日志](../../internal/systemlog/systemlog.go)、[journal 读取](../../internal/systemlog/journal/journal.go)
+- 代码：[日志分区](../../web/src/settings/logs/LogsSection.tsx)、[活动记录](../../internal/activity/activity.go)、[存储计划的记录](../../internal/storage/service.go)（`savePlanLocked`，测试 [`TestExecutionPlanSurvivesServiceRestart`](../../internal/storage/service_test.go)）、[系统日志](../../internal/systemlog/systemlog.go)、[journal 读取](../../internal/systemlog/journal/journal.go)
 - 测试：见“验收证据”
