@@ -337,6 +337,15 @@ func TestTaskAcceleratorIdentitySurvivesCardRenumber(t *testing.T) {
 	}
 }
 
+func TestTaskNetworksKeepOtherInterfacesBesideAMalformedLine(t *testing.T) {
+	root := fstest.MapFS{"proc/net/dev": &fstest.MapFile{Data: []byte("eth0: x 1\neth1: 100 0 0 0 0 0 0 0 200 0 0 0 0 0 0 0\n")}}
+
+	got := readTaskNetworks(root)
+	if got.Status != taskmanager.Partial || len(got.Items) != 1 || got.Items[0].Name != "eth1" || got.Items[0].ReceiveBytes != 100 || got.Items[0].TransmitBytes != 200 {
+		t.Fatalf("networks = %+v", got)
+	}
+}
+
 func TestTaskInterfaceReuseDoesNotInheritRate(t *testing.T) {
 	r, root, now := taskFixture(t)
 	root["sys/class/net/eth0/ifindex"] = &fstest.MapFile{Data: []byte("2")}
