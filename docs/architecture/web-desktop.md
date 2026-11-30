@@ -141,6 +141,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
   - 窗口的用例直接渲染该窗口组件；
   - `App.test.tsx` 只测外壳：登录、桌面、窗口管理与跨窗口跳转。
 - **查询元素：** 按角色与可访问名称，不按类名；CSS Modules 的类名带哈希。
+- **等待：** `findBy…` 只等到元素出现。不是点击或按键直接引起的显示（懒加载的代码到达、请求返回），React 在之后的任务里才运行它的 effect，所以 effect 里做的事（移动焦点、滚动）用 `waitFor` 等，不在 `findBy…` 返回后立刻断言（[调查](../investigations/2026-11-30-feedback-focus-after-lazy-panel.md)）。
 
 ## 包体积
 
