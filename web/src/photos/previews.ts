@@ -22,8 +22,9 @@ export function previewOf(file: File, wanted: () => boolean = () => true): Promi
 }
 
 async function draw(file: File): Promise<Preview> {
-  const source = URL.createObjectURL(file);
+  let source: string | undefined;
   try {
+    source = URL.createObjectURL(file);
     const image = new Image();
     image.src = source;
     await image.decode();
@@ -42,6 +43,6 @@ async function draw(file: File): Promise<Preview> {
   } catch {
     return {};
   } finally {
-    URL.revokeObjectURL(source);
+    if (source) URL.revokeObjectURL(source);
   }
 }

@@ -42,6 +42,11 @@ export interface UploadItem extends PendingPhoto {
   // Live Photo became none (the montage center builds projects of these).
   assetId?: string;
 }
+// How many files the queue has sent since it was last idle, and of how many.
+export interface UploadRun {
+  total: number;
+  done: number;
+}
 // What a finished batch brought: the targets photos and videos went to, how
 // many of each, how many photos a MOV completed, and how many Live Photo
 // stills still lack theirs.
@@ -74,6 +79,12 @@ function refusal(file: File, motion: File | undefined, video: boolean | undefine
 // the uploaded photos, after which prune drops the finished previews.
 export function useUploads(onSettled: (summary: UploadSummary) => void) {
   const [items, setItems] = useState<UploadItem[]>([]);
+  // run counts the files sent since the queue was last idle, finished ones
+  // included: views other than the timeline drop finished previews at once
+  // (usePlaceUploads), so the items alone would count down, not up.
+  // unsettled is how many of them are still waiting or on their way.
+  const [run, setRun] = useState<UploadRun>({ total: 0, done: 0 });
+  const unsettled = useRef(0);
   const started = useRef(new Set<string>());
   const counter = useRef(0);
   const settled = useRef(new Set<string>());
@@ -125,6 +136,12 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
         };
       });
       setItems((current) => [...added, ...current]);
+      const sendable = added.filter((item) => !item.rejected).length;
+      if (sendable) {
+        const fresh = unsettled.current === 0;
+        unsettled.current += sendable;
+        setRun((current) => (fresh ? { total: sendable, done: 0 } : { ...current, total: current.total + sendable }));
+      }
       for (const item of added) {
         live.current.add(item.key);
         // The grid lays a preview out by its shape once the browser knows it;
@@ -183,10 +200,13 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
             update(item.key, { state: "done", progress: 1, liveStill: result.liveVideoMissing, assetId: result.id });
           }
           handle?.done();
+          unsettled.current -= 1;
+          setRun((current) => ({ ...current, done: current.done + 1 }));
         } catch (caught) {
           started.current.delete(item.key);
           update(item.key, { state: "failed", error: messageOf(caught) });
           handle?.fail(messageOf(caught));
+          unsettled.current -= 1;
         }
       })();
     }
@@ -223,10 +243,17 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
   );
   const prune = useCallback(() => remove((item) => item.state !== "done"), [remove]);
   const clear = useCallback(() => remove((item) => item.state === "waiting" || item.state === "uploading"), [remove]);
+  // A photo retried after the rest finished starts a run of its own; during
+  // a run it is counted already.
   const retry = useCallback(
-    (key: string) => update(key, { state: "waiting", error: undefined, progress: 0 }),
+    (key: string) => {
+      if (unsettled.current === 0) setRun({ total: 1, done: 0 });
+      unsettled.current += 1;
+      update(key, { state: "waiting", error: undefined, progress: 0 });
+    },
     [update],
   );
+
   const release = useEffectEvent(() => {
     live.current.clear();
     for (const item of items) {
@@ -236,7 +263,7 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
     }
   });
   useEffect(() => () => release(), []);
-  return { items, add, prune, clear, retry };
+  return { items, run, add, prune, clear, retry };
 }
 
 // UploadTray summarises the queue in the corner and lists it on demand.
@@ -245,12 +272,14 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
 // says nothing meanwhile.
 export function UploadTray({
   items,
+  run,
   reading = false,
   onRetry,
   onClear,
   onStopReading,
 }: {
   items: UploadItem[];
+  run?: UploadRun;
   reading?: boolean;
   onRetry: (key: string) => void;
   onClear: () => void;
@@ -261,21 +290,23 @@ export function UploadTray({
   const done = items.filter((item) => item.state === "done").length;
   const failed = items.filter((item) => item.state === "failed").length;
   const busy = items.length - done - failed;
-  const progress = items.length
-    ? items.reduce(
-        (sum, item) => sum + (item.state === "done" ? 1 : item.state === "uploading" ? item.progress : 0),
-        0,
-      ) / items.length
-    : 0;
+  // The count and the bar go by the run, which remembers finished files a
+  // view has dropped from the list.
+  const sent = run?.total ? run : { total: items.length - failed, done };
+  const moving = items.reduce((sum, item) => sum + (item.state === "uploading" ? item.progress : 0), 0);
+  const progress = sent.total ? Math.min(1, (sent.done + moving) / sent.total) : 0;
   // Photos count in 张; with videos among them, items count in 项.
   const unit = items.some((item) => item.video) ? "项" : "张";
   const title = busy
-    ? `正在上传 ${done}/${items.length} ${unit}`
+    ? `正在上传 ${sent.done}/${sent.total} ${unit}`
     : reading
       ? "正在读取所选的照片和视频…"
       : failed
         ? `${failed} ${unit}未能上传`
         : `已上传 ${done} ${unit}`;
+  // More files chosen while some upload: the upload keeps the title and the
+  // bar, the files still on their way from the phone get a line of their own.
+  const readingMore = reading && busy > 0;
   const hint = reading
     ? "iCloud 里的照片要先下载到手机，照片多时要等一会儿"
     : busy && touchScreen()
@@ -311,6 +342,7 @@ export function UploadTray({
           </button>
         )}
       </header>
+      {readingMore && <p className={styles.phUploadReading}>正在读取新选的照片和视频…</p>}
       {hint && <p className={styles.phUploadHint}>{hint}</p>}
       <div className={`${styles.phUploadBar}${reading && !busy ? ` ${styles.reading}` : ""}`}>
         <span style={{ width: reading && !busy ? undefined : `${Math.round(progress * 100)}%` }} />

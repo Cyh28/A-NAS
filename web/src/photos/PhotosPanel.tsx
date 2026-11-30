@@ -439,6 +439,7 @@ export function PhotosPanel({ userId, userName, isAdmin, intent, onIntentHandled
         {toastElement}
         <UploadTray
           items={uploads.items}
+          run={uploads.run}
           reading={reading}
           onRetry={uploads.retry}
           onClear={uploads.clear}

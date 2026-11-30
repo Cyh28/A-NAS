@@ -45,6 +45,23 @@ describe("the upload tray", () => {
     expect(screen.getByText("上传时请停留在这个页面，不要锁屏")).toBeTruthy();
   });
 
+  it("counts by the run, which remembers finished files a view dropped", () => {
+    // Album views drop finished previews: one of three is done and gone.
+    const items = [item("b", { state: "uploading", progress: 0.5 }), item("c")];
+    render(<UploadTray items={items} run={{ total: 3, done: 1 }} onRetry={() => {}} onClear={() => {}} />);
+    expect(screen.getByText("正在上传 1/3 张")).toBeTruthy();
+    expect(screen.getByText("50%")).toBeTruthy();
+  });
+
+  it("shows files still on their way from the phone beside an upload under way", () => {
+    document.documentElement.setAttribute("data-touch", "");
+    const items = [item("a", { state: "uploading", progress: 0.5 }), item("b")];
+    render(<UploadTray items={items} run={{ total: 2, done: 0 }} reading onRetry={() => {}} onClear={() => {}} />);
+    expect(screen.getByText("正在上传 0/2 张")).toBeTruthy();
+    expect(screen.getByText("正在读取新选的照片和视频…")).toBeTruthy();
+    expect(screen.getByText("iCloud 里的照片要先下载到手机，照片多时要等一会儿")).toBeTruthy();
+  });
+
   it("does not ask a computer to stay on the page", () => {
     render(<UploadTray items={[item("a", { state: "uploading" })]} onRetry={() => {}} onClear={() => {}} />);
     expect(screen.queryByText("上传时请停留在这个页面，不要锁屏")).toBeNull();
