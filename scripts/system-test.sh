@@ -1281,6 +1281,35 @@ check "SMB write is owned by the member's UID" \
 check "Web lists the file written over SMB" grep -qx alice-smb.txt <(entries /tmp/alice.jar "$alice_private")
 check "administrator cannot open the member's home over SMB" smb_refused NT_STATUS_ACCESS_DENIED owner alice ls
 check "member cannot open the administrator's home over SMB" smb_refused NT_STATUS_ACCESS_DENIED alice owner ls
+# smbclient indents "N blocks of size S. F blocks available" with tabs.
+smb_free_bytes() {
+  local out unit blocks told
+  out=$(smb "$1" "$2" du 2>&1) || { printf '%s\n' "$out" >>"$hidden"; return 1; }
+  printf '%s\n' "$out" >>"$hidden"
+  read -r blocks unit told < <(sed -n 's/^[^0-9]*\([0-9][0-9]*\) blocks of size \([0-9][0-9]*\)\. \([0-9][0-9]*\) blocks available.*/\1 \2 \3/p' <<<"$out")
+  [[ -n ${told:-} && $blocks -gt 0 && $unit -gt 0 ]] || return 1
+  echo "$((told * unit))"
+}
+# Allow for service writes to the 64 GiB data volume between the two queries.
+# shellcheck disable=SC2317,SC2329 # invoked through check
+smb_keeps_the_reserve() {
+  local told avail
+  told=$(smb_free_bytes alice alice) || return 1
+  avail=$(($(stat -f -c '%a * %S' "$data") - (10 << 30)))
+  printf 'told %s free, beyond the reserve %s\n' "$told" "$avail" >>"$hidden"
+  ((told <= avail + (64 << 20) && told >= avail - (64 << 20)))
+}
+# The tiny filesystem puts this disposable share below the reserve without
+# filling the data volume. Query the installed smbd, including its dfree parser.
+# shellcheck disable=SC2317,SC2329 # invoked through check
+smb_below_reserve() (
+  local share="$data/spaces/private/owner"
+  mount -t tmpfs -o "size=16M,uid=$(id -u owner),mode=0700" tmpfs "$share" || return 1
+  trap 'umount "$share"' EXIT
+  [[ $(smb_free_bytes owner owner) == 0 ]]
+)
+check "SMB clients are told the space beyond the data volume's reserve" smb_keeps_the_reserve
+check "SMB reports exactly zero available bytes below the reserve" smb_below_reserve
 check "administrator reads Shared over SMB" quiet smb owner Shared "get shared.txt /tmp/shared-smb.txt"
 check "SMB read of Shared returns the Web upload" cmp -s /tmp/shared.txt /tmp/shared-smb.txt
 
