@@ -208,7 +208,9 @@ describe("共享页面的标签页", () => {
     const captures = toFrame.mock.calls.filter(([message]) => (message as { type: string }).type === "anas:capture");
     expect(captures).toEqual([[{ type: "anas:capture", id: 1, rect: { x: 552, y: 352, w: 192, h: 132 } }, "*"]]);
     await fromFrame({ type: "anas:captured", id: 1, image: "data:image/jpeg;base64,/9j/4AAQ" });
-    await screen.findByText("你的 agent 能读到它");
+    const selected = (await screen.findByText("你的 agent 能读到它")).closest('[role="status"]') as HTMLElement;
+    // The member sees the picture their agent gets.
+    expect(selected.querySelector("img")?.getAttribute("src")).toBe("data:image/jpeg;base64,/9j/4AAQ");
     expect(store.selection).toMatchObject({
       pageId: "page_prd",
       version: 2,
@@ -242,9 +244,11 @@ describe("共享页面的标签页", () => {
     });
     await fromFrame({ type: "anas:blocked", uri: "https://img.example.com/x.png", directive: "img-src" });
     await fromFrame({ type: "anas:error", message: "SecurityError: localStorage" });
-    await user.click(screen.getByText("2 项外网资源未加载"));
+    // Each is a mark in the bar that opens its list.
+    await user.click(screen.getByRole("button", { name: "2 项外网资源未加载" }));
     expect(screen.getByText("https://img.example.com/x.png")).toBeTruthy();
-    expect(screen.getByText("页面脚本出错：SecurityError: localStorage")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "页面脚本出错" }));
+    expect(screen.getByText("SecurityError: localStorage")).toBeTruthy();
   });
 
   it("says so when the page is deleted while it is open", async () => {

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FileCode2, Trash2 } from "lucide-react";
 import type { RefObject } from "react";
 
 import { errorText } from "../api/errorMessages";
@@ -71,6 +72,7 @@ export function Trash({
         <ul className={styles.wsTrash} aria-label="删除的页面">
           {trash.data.map((page) => (
             <li key={page.id} className={styles.wsTrashRow}>
+              <FileCode2 className={styles.wsTrashIcon} aria-hidden="true" />
               <span className={styles.wsRowText}>
                 <span className={styles.wsRowTitle}>{page.title}</span>
                 <span className={styles.wsRowMeta}>
@@ -91,12 +93,13 @@ export function Trash({
                   </button>
                   <button
                     type="button"
-                    className={`${styles.wsButton} ${styles.danger}`}
+                    className={`${styles.wsIconButton} ${styles.danger}`}
                     disabled={change.isPending}
                     aria-label={`彻底删除“${page.title}”`}
+                    title="彻底删除"
                     onClick={() => void purge(page)}
                   >
-                    彻底删除
+                    <Trash2 size={16} aria-hidden="true" />
                   </button>
                 </>
               )}
