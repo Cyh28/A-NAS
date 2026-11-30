@@ -20,7 +20,7 @@ Host Agent ── 按 /etc/a-nas/modules/scoring.json 建 module-scoring 子卷�
 ```
 
 - 打分服务的单元用 `TemporaryFileSystem=/srv:ro` 盖住整个数据卷，再绑定自己的存储（读写）与 `照片打分`（只读）。读共享空间靠单元授予的 `a-nas-users` 组；这个组对共享空间有写权限，所以只读完全来自只读绑定挂载，系统测试核对写入失败。
-- 导入时读原图：先从文件头读尺寸，要打分的照片长边不足 2400 px 的直接跳过（`too_small`，锚点不限）；其余哈希、读 EXIF 方向、在解码预算内解码（[`imagerender`](../../internal/imagerender/imagerender.go)，与相册共用），写出长边 2048 px 的 JPEG 预览。标准库编码不写 EXIF、XMP 与 ICC。最小长边是 `scoring.Options.MinLongEdge`，默认 2400；测试用小图时调低。
+- 导入时读原图：不论尺寸（早期版本导入的批次跳过了长边不足 2400 px 的照片，原因记为 `too_small`），哈希、读 EXIF 方向、在解码预算内解码（[`imagerender`](../../internal/imagerender/imagerender.go)，与相册共用），写出长边 2048 px 的 JPEG 预览。标准库编码不写 EXIF、XMP 与 ICC。
 - 100% 查看再读一次原图：只给领取者本人，每个批次都有。模块按 `item_paths` 依次打开原图，SHA-256 仍等于导入时的才用，否则 `original_changed`（410）。在同一解码预算内解码，按存储方向原样编码成质量 92 的 JPEG（[`imagerender.FullJPEG`](../../internal/imagerender/imagerender.go)），不转正，因此不透明的照片不再复制像素，6000 万像素的 JPEG 解码后约 90 MB，在单元 768 MB 的内存上限内；EXIF 方向放在响应头 `X-Image-Orientation`，网页用 CSS 矩阵转正。结果按内容缓存在 `full/`，只留最近用过的 16 份，同一张照片的几位打分人共用。
 
 ## 模块与身份
@@ -81,7 +81,7 @@ Host Agent ── 按 /etc/a-nas/modules/scoring.json 建 module-scoring 子卷�
 
 ## 验证
 
-- [`internal/scoring/store_test.go`](../../internal/scoring/store_test.go)：导入与去重、按原因计数的跳过、2400 像素限制与锚点例外、先凑满再开新图、8 位打分人并发时没有一张图超过人数、租期与迟到提交、重试与改分、重复检查、统计、打分项按选择的顺序与锁定、自定义打分项、打分方式收的分数与锁定、第 1、2、4 版数据库的升级（第 4 版升级前的副本与同名自定义项的改名）、导出的列与记录及改过分照片的耗时、100% 查看、备份保留。
+- [`internal/scoring/store_test.go`](../../internal/scoring/store_test.go)：导入与去重、按原因计数的跳过、任何尺寸的照片都导入、先凑满再开新图、8 位打分人并发时没有一张图超过人数、租期与迟到提交、重试与改分、重复检查、统计、打分项按选择的顺序与锁定、自定义打分项、打分方式收的分数与锁定、第 1、2、4 版数据库的升级（第 4 版升级前的副本与同名自定义项的改名）、导出的列与记录及改过分照片的耗时、100% 查看、备份保留。
 - [`internal/scoring/schema_test.go`](../../internal/scoring/schema_test.go)：带反向步骤的迁移退回后与旧版本新建的数据库结构相同，再升级后与原来相同（`sqlitedbtest.CheckReversible`）。
 - [`internal/scoringapi/handler_test.go`](../../internal/scoringapi/handler_test.go)：打分人看不到别人的图与分数，成员进不了管理接口，批次缩略图只给管理员且不长期缓存；打分项（按选择的顺序，第一项在 `score`）、自定义打分项与同名拒绝、打分方式（打分人的批次带上它，拒绝不符合的分数与第一条打分后的改动）、100% 查看与导出选项经过接口。
 - [`internal/modules/modules_test.go`](../../internal/modules/modules_test.go)：清单校验、未安装 404、未运行 503、转发只带会话令牌。
