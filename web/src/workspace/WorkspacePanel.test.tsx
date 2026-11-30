@@ -54,6 +54,26 @@ describe("共享工作区", () => {
     expect(screen.queryByRole("button", { name: "成员" })).toBeNull();
   });
 
+  it("shows each page as it looks, in a frame that runs none of its scripts", async () => {
+    render(<WorkspacePanel userId={reader.id} admin={false} />);
+    const sheet = within(await row("家庭相册分享 PRD")).getByTitle("缩略图：家庭相册分享 PRD");
+    expect(sheet.getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/2/view");
+    // Nothing allowed: a page's scripts run only once a member opens it.
+    expect(sheet.getAttribute("sandbox")).toBe("");
+  });
+
+  it("narrows the pages to those whose title has the words searched for", async () => {
+    const user = userEvent.setup();
+    render(<WorkspacePanel userId={reader.id} admin={false} />);
+    await row("旧方案");
+    const search = screen.getByRole("searchbox", { name: "搜索页面" });
+    await user.type(search, "prd");
+    expect(screen.queryByRole("link", { name: /旧方案/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /家庭相册分享 PRD/ })).toBeTruthy();
+    await user.type(search, "x");
+    expect(screen.getByText("没有标题含“prdx”的页面")).toBeTruthy();
+  });
+
   it("keeps the device's own screen's flag on the tabs it opens", async () => {
     window.history.replaceState(null, "", "/?local-console=1");
     render(<WorkspacePanel userId={reader.id} admin={false} />);
