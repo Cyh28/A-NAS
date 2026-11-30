@@ -38,7 +38,8 @@ export function DeleteDialog({
           <button disabled={busy} onClick={onCancel}>
             取消
           </button>
-          <button className={styles.dangerButton} disabled={busy} onClick={onConfirm}>
+          {/* The items can come back from the trash for 30 days, so Delete and then Enter moves them, as on a computer. */}
+          <button className={styles.dangerButton} disabled={busy} onClick={onConfirm} autoFocus>
             {busy ? "正在移动…" : "移到回收站"}
           </button>
         </div>

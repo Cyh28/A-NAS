@@ -123,6 +123,7 @@ export function FilePanel({
   const [uploadMenuOpen, setUploadMenuOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const managerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const dragDepth = useRef(0);
   const panes = usePaneWidths(managerRef);
   const { order, save: saveOrder, storageError, scope: orderScope } = useFileOrder(userID, spaceID, parentID);
@@ -175,6 +176,19 @@ export function FilePanel({
       window.removeEventListener("resize", close);
     };
   }, [contextMenu]);
+  // A dialog, the viewer or the menu takes the focus with it to the page when
+  // it goes; the list takes it back, so the keys go on working, as in the
+  // trash. Focus that went somewhere else, such as another window, stays there.
+  const overlay = Boolean(contextMenu || pendingDelete || renaming || viewingID || versionsOf);
+  useEffect(() => {
+    // The list stays mounted under every dialog, so this is the one to focus.
+    const list = listRef.current;
+    if (!overlay || !list) return;
+    return () => {
+      if (list.isConnected && (!document.activeElement || document.activeElement === document.body))
+        list.focus({ preventScroll: true });
+    };
+  }, [overlay]);
 
   const selectedSpace = spaces.find((space) => space.id === spaceID);
   const viewing = selectedSpace?.viewing;
@@ -514,7 +528,8 @@ export function FilePanel({
     if (contextMenu || pendingDelete || renaming || viewingID || versionsOf || activity) return;
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-    if (command && key === "a") selectBox(visibleItems.map((item) => item.id));
+    // 图库, 音乐 and 影视 are not files: selecting them would turn off copy, cut and delete.
+    if (command && key === "a") selectBox(visibleItems.flatMap((item) => (item.entry ? [item.id] : [])));
     else if (command && key === "c" && can.mutate) commands.copy();
     else if (command && key === "x" && can.mutate) commands.cut();
     else if (command && key === "v" && can.paste) commands.paste();
@@ -656,6 +671,7 @@ export function FilePanel({
           onContextMenu={showContextMenu}
           onClearQuery={() => setQuery("")}
           onKeyDown={keyDown}
+          shellRef={listRef}
         />
         {!viewing && spaceID && (
           <FileUploadControl menuOpen={uploadMenuOpen} onMenuOpen={setUploadMenuOpen} onUpload={upload} />

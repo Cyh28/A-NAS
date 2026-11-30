@@ -86,13 +86,13 @@ describe("file operations across navigation", () => {
     const list = screen.getByRole("table", { name: "文件列表" }).parentElement!;
     expect(document.activeElement).toBe(list);
 
-    // F2 renames, as the toolbar's 重命名 does.
+    // F2 renames, as the toolbar's 重命名 does; the closing dialog gives the list the keys back.
     await user.keyboard("{F2}");
     const form = screen.getByRole("form", { name: "重命名 A.bin" });
     await user.click(within(form).getByRole("button", { name: "取消" }));
+    expect(document.activeElement).toBe(list);
 
     // Ctrl+A selects every row; Esc lets go of them.
-    await user.click(screen.getByRole("row", { name: /A.bin/ }));
     await user.keyboard("{Control>}a{/Control}");
     for (const name of [/A.bin/, /C.bin/, /B.*文件夹/])
       expect(screen.getByRole("row", { name }).getAttribute("aria-selected")).toBe("true");
@@ -106,17 +106,35 @@ describe("file operations across navigation", () => {
       expect(writes.copies).toEqual([{ fileId: "file:c", spaceId: space.id, parentId: "", name: "C - 副本.bin" }]),
     );
 
-    // Delete asks before moving to the trash.
+    // Delete asks before moving to the trash; Enter answers, and the list has the keys again.
     await user.click(await screen.findByRole("row", { name: /C.bin/ }));
     await user.keyboard("{Delete}");
     const confirm = screen.getByRole("alertdialog", { name: "移到回收站？" });
-    await user.click(within(confirm).getByRole("button", { name: "移到回收站" }));
+    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "移到回收站" }));
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(writes.trashed).toEqual(["file:c"]));
+    await waitFor(() => expect(document.activeElement).toBe(list));
 
     // Enter opens a folder, as a double click does.
     await user.click(await screen.findByRole("row", { name: /B.*文件夹/ }));
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("row", { name: /A.bin/ })).toBeNull());
+  });
+
+  it("selects the files and folders with Ctrl+A in the personal space, not 图库, 音乐 and 影视", async () => {
+    const own = { ...space, id: "space:own", kind: "private" as const, name: "Owner", ownerUserId: "user:owner" };
+    const mine = entry("D.bin", { id: "file:d", spaceId: own.id, sizeBytes: 1, modifiedAt: "2026-10-26T00:00:00Z" });
+    serve({ spaces: [own], entries: [mine] });
+    const user = userEvent.setup();
+    renderFiles();
+    await user.click(await screen.findByRole("row", { name: /D.bin/ }));
+    await user.keyboard("{Control>}a{/Control}");
+    expect(screen.getByRole("row", { name: /D.bin/ }).getAttribute("aria-selected")).toBe("true");
+    for (const name of [/图库/, /音乐/, /影视/])
+      expect(screen.getByRole("row", { name }).getAttribute("aria-selected")).toBe("false");
+    // So what is selected can still be deleted.
+    await user.keyboard("{Delete}");
+    expect(screen.getByRole("alertdialog", { name: "移到回收站？" }).textContent).toContain("D.bin");
   });
 
   it.each([undefined, "folder:original"])("renames in the entry's own parent (%s)", async (parentId) => {

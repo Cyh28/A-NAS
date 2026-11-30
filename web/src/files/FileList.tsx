@@ -3,7 +3,7 @@ import {
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
-  useRef,
+  RefObject,
   useState,
 } from "react";
 
@@ -48,6 +48,7 @@ export function FileList({
   onContextMenu,
   onClearQuery,
   onKeyDown,
+  shellRef,
 }: {
   view: FileView;
   items: FileBrowserItem[];
@@ -66,8 +67,9 @@ export function FileList({
   onContextMenu: (event: ReactMouseEvent, item?: FileBrowserItem) => void;
   onClearQuery: () => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+  // The list itself, which the file manager gives the focus back when a dialog closes.
+  shellRef: RefObject<HTMLDivElement | null>;
 }) {
-  const shellRef = useRef<HTMLDivElement>(null);
   const [selectionRect, setSelectionRect] = useState<SelectionRect>();
   const { sortBy, direction } = order;
   const beginBoxSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
