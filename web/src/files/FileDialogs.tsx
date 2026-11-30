@@ -54,8 +54,17 @@ export function renameSelection(entry: FileEntry): [number, number] {
   return [0, dot > 0 ? dot : entry.name.length];
 }
 
-// RenameDialog asks for an item's new name. Its error, a name the rules or
-// the server refused, shows in the dialog: the panel's banner is behind it.
+// RenameError is why a rename failed. invalidName says the name itself was
+// refused, by the name rules or the server's name errors (taken, too long,
+// not portable), and marks the field; a lost connection or permission does not.
+export interface RenameError {
+  text: string;
+  invalidName: boolean;
+}
+
+// RenameDialog asks for an item's new name. Its error shows in the dialog:
+// the panel's banner is behind it. The name cannot change while it is being
+// saved, so an error always belongs to the name in the field.
 export function RenameDialog({
   entry,
   busy,
@@ -66,7 +75,7 @@ export function RenameDialog({
 }: {
   entry: FileEntry;
   busy: boolean;
-  error?: string;
+  error?: RenameError;
   onCancel: () => void;
   // The name changed after an error.
   onEdit: () => void;
@@ -77,7 +86,8 @@ export function RenameDialog({
     input.current?.focus();
     input.current?.setSelectionRange(...renameSelection(entry));
   }, [entry]);
-  // After a refused name, typing goes back into the name, not the 保存 button.
+  // After a failed save, typing goes back into the name, not the 保存 button:
+  // every failure is a new error, so a second identical one refocuses too.
   useEffect(() => {
     if (error) input.current?.focus();
   }, [error]);
@@ -94,9 +104,10 @@ export function RenameDialog({
             ref={input}
             name="name"
             aria-label="新名称"
-            aria-invalid={error ? true : undefined}
+            aria-invalid={error?.invalidName ? true : undefined}
             aria-describedby={error ? "file-rename-error" : undefined}
             defaultValue={entry.name}
+            readOnly={busy}
             required
             onChange={() => {
               if (error) onEdit();
@@ -104,7 +115,7 @@ export function RenameDialog({
           />
           {error && (
             <p className={styles.fileRenameError} id="file-rename-error" role="alert">
-              {error}
+              {error.text}
             </p>
           )}
         </div>

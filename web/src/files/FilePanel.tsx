@@ -11,7 +11,7 @@ import {
 
 import type { FileEntry, Space } from "../api.generated";
 import { VersionsDialog } from "../backup/VersionsDialog";
-import { nameProblem } from "../lib/fileNames";
+import { nameErrorText, nameProblem } from "../lib/fileNames";
 import { carriesFiles, PickedFile, pickedFromDrop } from "../lib/pickedFiles";
 import { lastPointerWasTouch, touchScreen } from "../lib/touch";
 import { displayName, usePeople } from "../people/people";
@@ -21,7 +21,7 @@ import type { TransferLocation } from "../transfers/api";
 import { transferStore } from "../transfers/store";
 import { copyFile, createDirectory, deleteFile, moveFile } from "./api";
 import { FileContextMenu, FileContextMenuState } from "./FileContextMenu";
-import { DeleteDialog, RenameDialog } from "./FileDialogs";
+import { DeleteDialog, RenameDialog, type RenameError } from "./FileDialogs";
 import { FileInspector } from "./FileInspector";
 import { FileList } from "./FileList";
 import { FileSidebar } from "./FileSidebar";
@@ -110,8 +110,8 @@ export function FilePanel({
   const [activity, setActivity] = useState("");
   const [creatingDirectory, setCreatingDirectory] = useState(false);
   const [renaming, setRenaming] = useState<FileEntry>();
-  // What was wrong with the name typed in the rename dialog.
-  const [renameError, setRenameError] = useState("");
+  // Why the last save in the rename dialog failed.
+  const [renameError, setRenameError] = useState<RenameError>();
   const [pendingDelete, setPendingDelete] = useState<FileEntry[]>();
   // The file whose snapshot versions 历史版本 shows.
   const [versionsOf, setVersionsOf] = useState<FileEntry>();
@@ -453,7 +453,7 @@ export function FilePanel({
     const name = String(new FormData(event.currentTarget).get("name"));
     const problem = name === renaming.name ? undefined : nameProblem(name);
     if (problem) {
-      setRenameError(problem);
+      setRenameError({ text: problem, invalidName: true });
       return;
     }
     setActivity(`正在重命名“${renaming.name}”…`);
@@ -464,7 +464,7 @@ export function FilePanel({
       setSelectedItemIDs([]);
       reload();
     } catch (caught) {
-      setRenameError(messageOf(caught));
+      setRenameError({ text: messageOf(caught), invalidName: nameErrorText(caught) !== undefined });
     } finally {
       setActivity("");
     }
@@ -495,7 +495,7 @@ export function FilePanel({
     paste: () => void pasteEntry(),
     download: () => download(can.entries),
     rename: () => {
-      setRenameError("");
+      setRenameError(undefined);
       setRenaming(selectedEntry);
     },
     versions: () => setVersionsOf(selectedEntry),
@@ -504,10 +504,13 @@ export function FilePanel({
   };
   // The list's keys do what the toolbar and the context menu do, as in a
   // computer's file manager (the trash takes the same Ctrl+A, Delete and Esc).
-  // Nothing happens while a dialog, the viewer or an operation is under way.
+  // They come from the list itself or from an item that took the focus (the
+  // icon view's cards are buttons). Nothing happens while the context menu, a
+  // dialog, the viewer or an operation is under way: the menu takes Esc.
   const keyDown = (event: KeyboardEvent) => {
-    if (event.target !== event.currentTarget || pendingDelete || renaming || viewingID || versionsOf || activity)
-      return;
+    const fromItem = event.target instanceof Element && event.target.closest("[data-file-item]") !== null;
+    if (event.target !== event.currentTarget && !fromItem) return;
+    if (contextMenu || pendingDelete || renaming || viewingID || versionsOf || activity) return;
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     if (command && key === "a") selectBox(visibleItems.map((item) => item.id));
@@ -516,8 +519,9 @@ export function FilePanel({
     else if (command && key === "v" && can.paste) commands.paste();
     else if ((key === "Delete" || (event.metaKey && key === "Backspace")) && can.mutate) commands.remove();
     else if (key === "F2" && can.rename) commands.rename();
-    else if (key === "Enter" && selectedItem && selectedItems.length === 1) openItem(selectedItem);
-    else if (key === "Escape" && selectedItemIDs.length && !contextMenu) selectBox([]);
+    // The one item still selected, which a Ctrl click may have left apart from the last one clicked.
+    else if (key === "Enter" && selectedItems.length === 1) openItem(selectedItems[0]);
+    else if (key === "Escape" && selectedItemIDs.length) selectBox([]);
     else return;
     event.preventDefault();
   };
@@ -748,7 +752,7 @@ export function FilePanel({
           busy={Boolean(activity)}
           error={renameError}
           onCancel={() => setRenaming(undefined)}
-          onEdit={() => setRenameError("")}
+          onEdit={() => setRenameError(undefined)}
           onSubmit={(event) => void renameEntry(event)}
         />
       )}

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -188,5 +188,75 @@ describe("file operations across navigation", () => {
     await user.click(within(confirm).getByRole("button", { name: "移到回收站" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(await screen.findByText("数据卷当前不可用，请检查存储状态后重试")).toBeTruthy();
+  });
+
+  it("refocuses the name after every refused save, and marks it invalid only for name errors", async () => {
+    let answer: "forbidden" | "pending" = "forbidden";
+    serve({ spaces: [space] });
+    server.use(
+      http.get("/api/v1/spaces/{spaceId}/entries", ({ response }) => response(200).json({ items: [file] })),
+      http.patch("/api/v1/files/{fileId}", ({ response }) =>
+        answer === "pending"
+          ? new Promise<never>(() => undefined)
+          : response(403).json(apiError("forbidden", "file space access is forbidden")),
+      ),
+    );
+    const user = userEvent.setup();
+    renderFiles();
+    await user.click(await screen.findByRole("row", { name: /A.bin/ }));
+    await user.click(screen.getByRole("button", { name: "重命名" }));
+    const form = screen.getByRole("form", { name: "重命名 A.bin" });
+    const input = within(form).getByLabelText<HTMLInputElement>("新名称");
+    const save = within(form).getByRole("button", { name: "保存" });
+
+    // The same refused name twice: the focus comes back both times.
+    await user.keyboard("a/b");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await user.click(save);
+      expect(within(form).getByRole("alert").textContent).toMatch(/名称不能包含/);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(input);
+    }
+
+    // A refusal that is not about the name says why without marking the name.
+    await user.clear(input);
+    await user.type(input, "B.bin");
+    await user.click(save);
+    expect(await within(form).findByRole("alert")).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+
+    // While the save is on its way the name cannot change under it.
+    answer = "pending";
+    await user.click(save);
+    await waitFor(() => expect(input.readOnly).toBe(true));
+  });
+
+  it("takes shortcuts from icon cards, opens the item still selected, and leaves them while the menu is open", async () => {
+    serve({ spaces: [space], entries: [file, directory] });
+    const user = userEvent.setup();
+    renderFiles();
+    await user.click(await screen.findByRole("row", { name: /B.*文件夹/ }));
+
+    // The context menu takes the keys while it is open.
+    fireEvent.contextMenu(screen.getByRole("row", { name: /A.bin/ }));
+    expect(await screen.findByRole("menu")).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("table", { name: "文件列表" }).parentElement!, { key: "Delete" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await user.keyboard("{Escape}");
+
+    // In the icon view the card itself holds the focus.
+    await user.click(screen.getByRole("button", { name: /查看/ }));
+    await user.click(screen.getByRole("button", { name: "图标视图" }));
+    await user.click(await screen.findByRole("option", { name: /A.bin/ }));
+    await user.keyboard("{F2}");
+    await user.click(within(screen.getByRole("form", { name: "重命名 A.bin" })).getByRole("button", { name: "取消" }));
+
+    // B stays selected after A is Ctrl-clicked in and out again: Enter opens B, not A.
+    await user.click(screen.getByRole("option", { name: /B/ }));
+    await user.keyboard("{Control>}");
+    await user.click(screen.getByRole("option", { name: /A.bin/ }));
+    await user.click(screen.getByRole("option", { name: /A.bin/ }));
+    await user.keyboard("{/Control}{Enter}");
+    await waitFor(() => expect(screen.queryByRole("option", { name: /A.bin/ })).toBeNull());
   });
 });
