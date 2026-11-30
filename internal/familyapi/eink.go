@@ -271,16 +271,12 @@ var (
 // deviceReport reads what a screen reports about itself. A malformed field
 // is left out rather than failing the question (the spec's “上报字段”).
 func deviceReport(query url.Values) family.ScreenReport {
-	number := func(name string, low, high int64) (int64, bool) {
-		value, err := strconv.ParseInt(query.Get(name), 10, 64)
-		return value, err == nil && value >= low && value <= high
-	}
 	small := func(name string, low, high int) *int {
-		if value, ok := number(name, int64(low), int64(high)); ok {
-			v := int(value)
-			return &v
+		value, err := strconv.Atoi(query.Get(name))
+		if err != nil || value < low || value > high {
+			return nil
 		}
-		return nil
+		return &value
 	}
 	flag := func(name string) *bool {
 		switch query.Get(name) {
@@ -303,7 +299,7 @@ func deviceReport(query url.Values) family.ScreenReport {
 		Firmware: text("fw", reportFW), Wake: text("wake", reportWord), Reset: text("reset", reportWord),
 		Fail: text("fail", reportFail), History: text("hist", reportHist),
 	}
-	if value, ok := number("awake_ms", 0, 1<<32-1); ok {
+	if value, err := strconv.ParseInt(query.Get("awake_ms"), 10, 64); err == nil && value >= 0 && value < 1<<32 {
 		report.AwakeMs = &value
 	}
 	return report
