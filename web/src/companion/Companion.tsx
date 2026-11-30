@@ -8,6 +8,7 @@ import { Suspense, useEffect, useState } from "react";
 
 import type { AssistantTaskNotice } from "../desktop/api";
 import { lazyCode } from "../ui/lazyCode";
+import { useGlassUnderCompanion } from "./glassUnder";
 import type { DeviceTrouble } from "./health";
 import { useCompanionMode } from "./quiet";
 
@@ -87,6 +88,7 @@ export function Companion({ trouble, ...openers }: { trouble?: DeviceTrouble } &
       window.clearTimeout(retry);
     };
   }, [hidden]);
+  useGlassUnderCompanion(!hidden && manifest !== undefined);
   if (hidden || !manifest) return null;
   return (
     <Suspense fallback={null}>

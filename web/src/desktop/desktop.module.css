@@ -1490,6 +1490,22 @@ button.net-rates {
     background: #f4f5f8;
   }
 }
+/* Some graphics drivers paint a light band down a blurred window, the full height of the window, where the
+   companion's transparent video covers it (Chromium with Direct3D 11 on Intel). A window she covers
+   (companion/glassUnder.ts) drops its blur over an opaque backdrop in the default wallpaper's tone. */
+.app-window {
+  --glass-under-companion: rgb(24, 52, 104);
+}
+.app-window[data-under-companion] {
+  backdrop-filter: none;
+  background: linear-gradient(var(--glass-strong), var(--glass-strong)), var(--glass-under-companion);
+}
+.app-window.app-window-settings[data-under-companion] {
+  background: linear-gradient(rgba(236, 240, 247, 0.84), rgba(236, 240, 247, 0.84)), var(--glass-under-companion);
+}
+.app-window.app-window-media[data-under-companion] {
+  background: #0b0e14;
+}
 /* 相册 */
 /* The page scrolls inside the window so the viewer can cover the window. */
 .window-content-photos {
