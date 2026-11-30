@@ -180,6 +180,30 @@ describe("共享页面的标签页", () => {
     expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/3/view");
   });
 
+  it("opens an older version from the version menu and says so in a notice the member can close", async () => {
+    const user = userEvent.setup();
+    render(<PageTab pageId="page_prd" />);
+    await frame();
+    await user.click(screen.getByRole("button", { name: "版本：v2" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^v1/ }));
+    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/1/view");
+    const notice = await screen.findByText(/^正在看 v1/);
+    expect(within(notice.parentElement as HTMLElement).getByRole("button", { name: "看最新" })).toBeTruthy();
+    // Picking hides it, so that it covers nothing the member may pick.
+    await fromFrame({ type: "anas:ready", blocked: [] });
+    await user.click(screen.getByRole("button", { name: "选取" }));
+    expect(screen.queryByText(/^正在看 v1/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "选取" }));
+    await user.click(
+      within((await screen.findByText(/^正在看 v1/)).parentElement as HTMLElement).getByRole("button", {
+        name: "关闭提示",
+      }),
+    );
+    expect(screen.queryByText(/^正在看 v1/)).toBeNull();
+    // The version in the bar still says it.
+    expect(screen.getByRole("button", { name: "版本：v1" }).textContent).toContain("旧版本");
+  });
+
   it("records the element the member picks, with a picture of it, for their agent", async () => {
     const user = userEvent.setup();
     render(<PageTab pageId="page_prd" />);

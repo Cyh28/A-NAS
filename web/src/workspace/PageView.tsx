@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Crosshair, Download, FileCode2, Globe, TriangleAlert, X } from "lucide-react";
-import { DropdownMenu, Popover } from "radix-ui";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { APIError } from "../api/client";
 import { errorText } from "../api/errorMessages";
 import { relativeTime } from "../lib/time";
+import { Menu, MenuItem } from "../ui/Menu";
+import { Popover } from "../ui/Popover";
 import {
   clearSelection,
   fileURL,
@@ -174,6 +175,8 @@ function Viewer({
   // post "picked" too, and each one accepted costs the frame a picture.
   const armed = useRef(false);
   const [selected, setSelected] = useState<Selected>();
+  // closedOld is the older version whose notice the member closed.
+  const [closedOld, setClosedOld] = useState<number>();
   // shot is the picture the frame took of what the member picked.
   const [shot, setShot] = useState<string>();
   const capture = useRef<{ id: number; selection: Selected }>(undefined);
@@ -291,22 +294,24 @@ function Viewer({
         </h1>
         <VersionMenu page={page} version={load.version} onPick={(version) => onShow({ version })} />
         <span className={styles.wsBarSpace} />
-        {blocked.length > 0 && (
-          <Issue icon={<Globe size={14} aria-hidden="true" />} label={`${blocked.length} 项外网资源未加载`}>
-            {blocked.map((item) => (
-              <li key={`${item.directive} ${item.uri}`}>{item.uri}</li>
-            ))}
-          </Issue>
-        )}
-        {errors.length > 0 && (
-          <Issue icon={<TriangleAlert size={14} aria-hidden="true" />} label="页面脚本出错">
-            {errors.map((message) => (
-              <li key={message}>{message}</li>
-            ))}
-          </Issue>
-        )}
-        <Presence presence={page.presence} userId={userId} latest={page.latest.version} />
-        <span className={styles.wsBarRule} aria-hidden="true" />
+        {/* What the page could not do and who else is here: a row of its own on a phone, gone when empty. */}
+        <span className={styles.wsBarStatus}>
+          {blocked.length > 0 && (
+            <Issue icon={<Globe size={14} aria-hidden="true" />} label={`${blocked.length} 项外网资源未加载`}>
+              {blocked.map((item) => (
+                <li key={`${item.directive} ${item.uri}`}>{item.uri}</li>
+              ))}
+            </Issue>
+          )}
+          {errors.length > 0 && (
+            <Issue icon={<TriangleAlert size={14} aria-hidden="true" />} label="页面脚本出错">
+              {errors.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </Issue>
+          )}
+          <Presence presence={page.presence} userId={userId} latest={page.latest.version} />
+        </span>
         <button
           type="button"
           className={`${styles.wsButton} ${picking ? styles.on : ""}`}
@@ -345,10 +350,11 @@ function Viewer({
           // An origin of its own: no cookies, no desktop, no network (ADR 0040).
           sandbox="allow-scripts"
         />
-        {/* What the member is told floats over the page's top edge: the page keeps its place. */}
+        {/* What the member is told floats over the page's top edge, so the page keeps its place;
+            while they pick, only the hint does, so that nothing covers what they may pick. */}
         <div className={styles.wsFloats}>
           {picking && <div className={styles.wsPickHint}>点页面里的元素选中它</div>}
-          {incoming && (
+          {incoming && !picking && (
             <div className={`${styles.wsFloat} ${styles.news}`} role="status">
               <span title={arrivalText(incoming)}>{arrivalText(incoming)}</span>
               <button type="button" className={styles.wsLink} onClick={() => onShow({ version: incoming.version })}>
@@ -359,7 +365,8 @@ function Viewer({
               </button>
             </div>
           )}
-          {stale && !incoming && (
+          {/* Closed, the version in the bar still says 旧版本. */}
+          {stale && stale.version !== closedOld && !incoming && !picking && (
             <div className={`${styles.wsFloat} ${styles.old}`}>
               <span>
                 正在看 v{stale.version}（{savedText(stale)}，{relativeTime(stale.savedAt)}），最新是 v
@@ -367,6 +374,14 @@ function Viewer({
               </span>
               <button type="button" className={styles.wsLink} onClick={() => onShow({ version: page.latest.version })}>
                 看最新
+              </button>
+              <button
+                type="button"
+                className={styles.wsNoticeClose}
+                aria-label="关闭提示"
+                onClick={() => setClosedOld(stale.version)}
+              >
+                <X size={14} />
               </button>
             </div>
           )}
@@ -407,18 +422,21 @@ function Viewer({
 // the list: outside resources the sandbox kept out, scripts that failed.
 function Issue({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
-    <Popover.Root>
-      <Popover.Trigger className={styles.wsIssue} aria-label={label} title={label}>
-        {icon}
-        <span>{label}</span>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content className={styles.wsIssues} align="end" sideOffset={8} aria-label={label}>
-          <h2>{label}</h2>
-          <ul>{children}</ul>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+    <Popover
+      label={label}
+      triggerClassName={styles.wsIssue}
+      className={styles.wsIssues}
+      align="end"
+      trigger={
+        <>
+          {icon}
+          <span>{label}</span>
+        </>
+      }
+    >
+      <h2>{label}</h2>
+      <ul>{children}</ul>
+    </Popover>
   );
 }
 
@@ -435,38 +453,37 @@ function VersionMenu({
 }) {
   const latest = version === page.latest.version;
   return (
-    <DropdownMenu.Root modal={false}>
-      <DropdownMenu.Trigger
-        className={`${styles.wsVersionPick} ${latest ? "" : styles.old}`}
-        aria-label={`版本：v${version}`}
-      >
-        <b>v{version}</b>
-        <span>{latest ? "最新" : "旧版本"}</span>
-        <ChevronDown size={14} aria-hidden="true" />
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content className={styles.wsVersions} align="start" sideOffset={8}>
-          {page.versions.map((item) => (
-            <DropdownMenu.Item
-              key={item.version}
-              className={styles.wsVersion}
-              data-current={item.version === version || undefined}
-              onSelect={() => onPick(item.version)}
-            >
-              <span className={styles.wsVersionStop} aria-hidden="true" />
-              <span className={styles.wsVersionBody}>
-                <span className={styles.wsVersionHead}>
-                  <b>v{item.version}</b>
-                  <span className={styles.wsVersionWho}>{savedText(item)}</span>
-                  <time dateTime={item.savedAt}>{relativeTime(item.savedAt)}</time>
-                </span>
-                {item.note && <span className={styles.wsVersionNote}>{item.note}</span>}
-              </span>
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+    <Menu
+      label={`版本：v${version}`}
+      triggerClassName={`${styles.wsVersionPick} ${latest ? "" : styles.old}`}
+      className={styles.wsVersions}
+      trigger={
+        <>
+          <b>v{version}</b>
+          <span>{latest ? "最新" : "旧版本"}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </>
+      }
+    >
+      {page.versions.map((item) => (
+        <MenuItem
+          key={item.version}
+          className={styles.wsVersion}
+          current={item.version === version}
+          onSelect={() => onPick(item.version)}
+        >
+          <span className={styles.wsVersionStop} aria-hidden="true" />
+          <span className={styles.wsVersionBody}>
+            <span className={styles.wsVersionHead}>
+              <b>v{item.version}</b>
+              <span className={styles.wsVersionWho}>{savedText(item)}</span>
+              <time dateTime={item.savedAt}>{relativeTime(item.savedAt)}</time>
+            </span>
+            {item.note && <span className={styles.wsVersionNote}>{item.note}</span>}
+          </span>
+        </MenuItem>
+      ))}
+    </Menu>
   );
 }
 

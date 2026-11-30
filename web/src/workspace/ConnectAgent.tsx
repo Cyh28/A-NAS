@@ -124,9 +124,9 @@ function Prompt({ account, created, onClose }: { account: string; created: Creat
   const connected = used(useAgentTokens(account, (tokens) => (used(tokens) ? false : 2_000)).data);
   return (
     <div className={styles.wsForm}>
-      <p className={styles.wsStep}>把这段话发给你电脑上的 {kindLabel[created.kind]}：</p>
-      <div className={styles.wsPrompt}>
-        <pre aria-label="提示词">{created.prompt}</pre>
+      {/* The button sits beside the words, not over the prompt, which keeps every line readable. */}
+      <div className={styles.wsPromptHead}>
+        <p className={styles.wsStep}>把这段话发给你电脑上的 {kindLabel[created.kind]}：</p>
         <button
           type="button"
           className={styles.wsButton}
@@ -137,6 +137,9 @@ function Prompt({ account, created, onClose }: { account: string; created: Creat
           {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
           {copied ? "已复制" : "复制"}
         </button>
+      </div>
+      <div className={styles.wsPrompt}>
+        <pre aria-label="提示词">{created.prompt}</pre>
       </div>
       <p className={styles.wsFaint}>里面的令牌只显示这一次，只能用于共享工作区。</p>
       <footer className={styles.wsDialogFoot}>
