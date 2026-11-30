@@ -119,25 +119,30 @@ export function DesktopGrid({ apps, phone }: { apps: DesktopApp[]; phone: boolea
     preview.style.transform = `translate3d(${state.pointerX - state.grabX}px, ${state.pointerY - state.grabY}px, 0)`;
   }, []);
 
-  // Slide displaced icons from their previous cell (FLIP) and keep the portal preview under the pointer.
-  useLayoutEffect(() => {
-    const next = new Map<string, Position>();
+  // Capture the current cells immediately before reordering: a resize may
+  // have moved the icons since the last drag or key press.
+  const reorder = (next: Parameters<typeof setOrder>[0]) => {
+    positions.current.clear();
     slots.current.forEach((slot, id) => {
-      const position = { left: slot.offsetLeft, top: slot.offsetTop };
-      next.set(id, position);
-      const previous = positions.current.get(id);
-      const moved = previous && (previous.left !== position.left || previous.top !== position.top);
-      if (moved && id !== drag.current?.id && typeof slot.animate === "function") {
-        slot.animate(
-          [
-            { transform: `translate(${previous.left - position.left}px, ${previous.top - position.top}px)` },
-            { transform: "none" },
-          ],
-          { duration: 200, easing: "cubic-bezier(.2,.8,.2,1)" },
-        );
+      positions.current.set(id, { left: slot.offsetLeft, top: slot.offsetTop });
+    });
+    setOrder(next);
+  };
+
+  useLayoutEffect(() => {
+    positions.current.forEach((previous, id) => {
+      const slot = slots.current.get(id);
+      if (!slot || id === drag.current?.id || typeof slot.animate !== "function") return;
+      const x = previous.left - slot.offsetLeft;
+      const y = previous.top - slot.offsetTop;
+      if (x || y) {
+        slot.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], {
+          duration: 200,
+          easing: "cubic-bezier(.2,.8,.2,1)",
+        });
       }
     });
-    positions.current = next;
+    positions.current.clear();
     placePreview();
   }, [draggingID, order, placePreview]);
 
@@ -151,7 +156,7 @@ export function DesktopGrid({ apps, phone }: { apps: DesktopApp[]; phone: boolea
     if (!state?.started) return;
     setDragging(undefined);
     if (cancelled) {
-      setOrder(state.originalOrder);
+      reorder(state.originalOrder);
       return;
     }
     save(orderRef.current);
@@ -206,7 +211,7 @@ export function DesktopGrid({ apps, phone }: { apps: DesktopApp[]; phone: boolea
         moveEvent.clientY,
       );
       if (target !== orderRef.current.indexOf(state.id)) {
-        setOrder((current) => moveItem(current, state.id, target));
+        reorder((current) => moveItem(current, state.id, target));
       } else {
         placePreview();
       }
@@ -239,7 +244,7 @@ export function DesktopGrid({ apps, phone }: { apps: DesktopApp[]; phone: boolea
     );
     const offset = { previous: -1, next: 1, up: -columns, down: columns }[step];
     const next = moveItem(orderRef.current, id, orderRef.current.indexOf(id) + offset);
-    setOrder(next);
+    reorder(next);
     save(next);
     announceMove(id, next);
   };
