@@ -25,6 +25,9 @@ type deviceTaskSampler struct {
 	gate     taskGate
 	previous *deviceTaskSample
 	cached   taskmanager.DeviceSnapshot
+	// cpuModel is the processor's name once cpuModelRead (taskCPUModel).
+	cpuModel     string
+	cpuModelRead bool
 }
 
 func (r *Reader) ReadDeviceStatus(ctx context.Context) (taskmanager.DeviceSnapshot, error) {
@@ -102,7 +105,7 @@ func (r *Reader) sampleTaskDevice(ctx context.Context) (*deviceTaskSample, error
 		return nil, err
 	}
 	networks := readTaskNetworks(root)
-	model := readTaskCPUModel(root)
+	model := r.taskCPUModel()
 	cpu, err := taskCPU(root, r.dependencies.now())
 	if err != nil {
 		return nil, err
@@ -113,18 +116,33 @@ func (r *Reader) sampleTaskDevice(ctx context.Context) (*deviceTaskSample, error
 	return &deviceTaskSample{at: at, cpu: cpu, snapshot: result, disks: counters}, nil
 }
 
-func readTaskCPUModel(root fs.FS) string {
+// taskCPUModel reads the processor's name once. It does not change while the
+// agent runs, and /proc/cpuinfo repeats every core's details, so rereading it
+// cost each device sample more than the rest of /proc together. A failed read
+// is tried again on the next sample.
+func (r *Reader) taskCPUModel() string {
+	s := &r.deviceTasks
+	if !s.cpuModelRead {
+		model, err := readTaskCPUModel(r.dependencies.root)
+		if err != nil {
+			return ""
+		}
+		s.cpuModel, s.cpuModelRead = model, true
+	}
+	return s.cpuModel
+}
+func readTaskCPUModel(root fs.FS) (string, error) {
 	data, err := readTaskFile(root, "proc/cpuinfo")
 	if err != nil {
-		return ""
+		return "", err
 	}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		key, value, ok := strings.Cut(line, ":")
 		if ok && (strings.TrimSpace(key) == "model name" || strings.TrimSpace(key) == "Hardware") {
-			return strings.TrimSpace(value)
+			return strings.TrimSpace(value), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // readTaskNetworks lists the interfaces one by one, so a malformed line only
