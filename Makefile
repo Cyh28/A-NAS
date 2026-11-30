@@ -420,16 +420,24 @@ secrets-check:
 	$(GITLEAKS) git --log-opts=HEAD --redact=100 --no-banner --verbose .
 
 # internal/webui's tests serve the built Web UI.
+# -count=1: every test runs. Without it go test answers "ok (cached)" for a
+# package whose sources have not changed since a run the build cache remembers,
+# and CI restores that cache: on 2026-11-30 its two required test jobs each
+# reported 37 of 97 packages from a cache saved four days earlier. A cached
+# result knows nothing of what the sources do not show: the runner's tools and
+# kernel, the date, a test that fails one time in ten. To repeat one package
+# while working on it, call go test yourself.
 test: web-build
-	$(GO) test ./...
+	$(GO) test -count=1 ./...
 
 # CI runs this beside `make check`. It leaves out internal/webui, which only
 # serves the built Web assets and runs no goroutines: `make test` covers it
 # after `make web-build`, so this run needs no Node.js. The list is taken first,
 # so that a package go list cannot load fails the run instead of dropping out.
+# -count=1 as for make test.
 race-test:
 	packages="$$($(GO) list ./...)" && \
-	$(GO) test -race -p $(RACE_PARALLEL) $$(printf '%s\n' "$$packages" | grep -v '/internal/webui$$')
+	$(GO) test -race -count=1 -p $(RACE_PARALLEL) $$(printf '%s\n' "$$packages" | grep -v '/internal/webui$$')
 
 # Ruff as ai/requirements-dev.txt pins it: another version may judge differently.
 ai-lint:
