@@ -20,13 +20,12 @@ const hintsClient = new QueryClient({ defaultOptions: { queries: { retry: false,
 hintsClient.mount();
 const POLL_MS = 60_000;
 const noHints: FamilyHint[] = [];
-// Every key carries the account, so the next account signed in on this page
-// never sees what the last one was told.
-const hintsKey = (account: string) => ["family", account, "hints"] as const;
 
 export function FamilyNotices({ account, onOpen }: { account: string; onOpen: () => void }) {
   const people = usePeople();
-  const key = hintsKey(account);
+  // The key carries the account, so the next account signed in on this page
+  // never sees what the last one was told.
+  const key = ["family", account, "hints"] as const;
   const hints =
     useQuery(
       {

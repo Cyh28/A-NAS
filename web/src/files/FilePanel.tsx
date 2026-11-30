@@ -2,6 +2,7 @@ import { CircleAlert, FolderPlus, FolderUp, ShieldCheck } from "lucide-react";
 import {
   FormEvent,
   DragEvent as ReactDragEvent,
+  KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
   useEffect,
   useEffectEvent,
@@ -507,7 +508,7 @@ export function FilePanel({
   // They come from the list itself or from an item that took the focus (the
   // icon view's cards are buttons). Nothing happens while the context menu, a
   // dialog, the viewer or an operation is under way: the menu takes Esc.
-  const keyDown = (event: KeyboardEvent) => {
+  const keyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const fromItem = event.target instanceof Element && event.target.closest("[data-file-item]") !== null;
     if (event.target !== event.currentTarget && !fromItem) return;
     if (contextMenu || pendingDelete || renaming || viewingID || versionsOf || activity) return;

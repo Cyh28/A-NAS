@@ -159,12 +159,10 @@ export function Desktop({
   );
   const isOpen = (id: WindowID) => windows.some((window) => window.id === id && window.open);
   // Windows open inside the part of the desktop on screen, and move back in
-  // when the browser gets smaller (windows.ts fitBounds).
+  // when the browser gets smaller (windows.ts fitBounds). The layer is state,
+  // not a ref: open travels in the windows' context, and the React Compiler
+  // rejects a ref reached from what render passes on.
   const [windowLayer, setWindowLayer] = useState<HTMLElement | null>(null);
-  const openWindow = useCallback(
-    (id: WindowID) => dispatch({ type: "open", id, area: desktopArea(windowLayer) }),
-    [windowLayer],
-  );
   useEffect(() => {
     const fit = () => {
       const area = desktopArea(windowLayer);
@@ -179,9 +177,9 @@ export function Desktop({
   const open = useCallback<OpenWindow>(
     (id, intent?: object) => {
       if (intent) setIntents((current) => ({ ...current, [id]: { ...intent } }));
-      openWindow(id);
+      dispatch({ type: "open", id, area: desktopArea(windowLayer) });
     },
-    [openWindow],
+    [windowLayer],
   );
   const intentHandled = useCallback(
     <ID extends keyof WindowIntentPayloads>(id: ID, handled: WindowIntentPayloads[ID]) =>
@@ -411,7 +409,7 @@ export function Desktop({
                 tone: apps[window.id].tone,
               }))}
             focusedID={focusedID}
-            onOpen={(id) => openWindow(id as WindowID)}
+            onOpen={(id) => open(id as WindowID)}
             onMinimize={(id) => dispatch({ type: "minimize", id: id as WindowID })}
             onClose={(id) => dispatch({ type: "close", id: id as WindowID })}
           />

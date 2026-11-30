@@ -12,17 +12,19 @@ import type { PinyinMatch } from "./library";
 // keystroke on the development machine, against 3–5 ms here.
 export async function loadPinyin(): Promise<PinyinMatch> {
   const { pinyin } = await import("pinyin-pro");
-  const cache = new Map<string, { full: string; initials: string; starts: Set<number> }>();
+  // starts holds where each syllable begins in full. A few numbers in an
+  // array cost a fraction of a Set's memory across a large library.
+  const cache = new Map<string, { full: string; initials: string; starts: number[] }>();
   return (text, query) => {
     let entry = cache.get(text);
     if (!entry) {
       const syllables = (pinyin(text, { toneType: "none", type: "array", v: true }) as string[])
         .map((syllable) => syllable.toLocaleLowerCase("zh-CN").replace(/\s+/g, ""))
         .filter(Boolean);
-      const starts = new Set<number>();
+      const starts: number[] = [];
       let offset = 0;
       for (const syllable of syllables) {
-        starts.add(offset);
+        starts.push(offset);
         offset += syllable.length;
       }
       entry = { full: syllables.join(""), initials: syllables.map((syllable) => syllable[0]).join(""), starts };
@@ -30,7 +32,7 @@ export async function loadPinyin(): Promise<PinyinMatch> {
     }
     if (entry.initials.includes(query)) return true;
     for (let at = entry.full.indexOf(query); at !== -1; at = entry.full.indexOf(query, at + 1))
-      if (entry.starts.has(at)) return true;
+      if (entry.starts.includes(at)) return true;
     return false;
   };
 }

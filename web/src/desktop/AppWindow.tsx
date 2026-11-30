@@ -63,8 +63,8 @@ export function AppWindow({
     follow(
       event,
       (moveEvent) => ({
-        x: Math.max(88, origin.x + moveEvent.clientX - origin.pointerX),
-        y: Math.max(12, origin.y + moveEvent.clientY - origin.pointerY),
+        x: Math.max(MAXIMIZED_INSET.left, origin.x + moveEvent.clientX - origin.pointerX),
+        y: Math.max(MAXIMIZED_INSET.top, origin.y + moveEvent.clientY - origin.pointerY),
       }),
       setMoving,
       ({ x, y }) => dispatch({ type: "move", id: model.id, x, y }),

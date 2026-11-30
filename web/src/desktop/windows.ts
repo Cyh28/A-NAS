@@ -70,7 +70,7 @@ function fitted(window: WindowModel, area?: DesktopArea): WindowModel {
 }
 
 // closedWindow is an app's window before it is first opened.
-export function closedWindow(id: WindowID, bounds: Pick<WindowModel, "x" | "y" | "width" | "height">): WindowModel {
+export function closedWindow(id: WindowID, bounds: Bounds): WindowModel {
   return { id, open: false, minimized: false, maximized: false, ...bounds, z: 0, opened: 0 };
 }
 
@@ -103,9 +103,10 @@ function nextWindows(windows: WindowModel[], action: WindowAction): WindowModel[
     if (window.id !== action.id) return window;
     switch (action.type) {
       case "open":
-        if (window.open && !window.minimized && onTop(window)) return fitted(window, action.area);
         return fitted(
-          { ...window, open: true, minimized: false, z: top, opened: window.open ? window.opened : nextOpened },
+          window.open && !window.minimized && onTop(window)
+            ? window
+            : { ...window, open: true, minimized: false, z: top, opened: window.open ? window.opened : nextOpened },
           action.area,
         );
       case "close":

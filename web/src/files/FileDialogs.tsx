@@ -49,7 +49,7 @@ export function DeleteDialog({
 
 // The part of a name a rename selects first: a file's name without its
 // extension, as file managers do, so typing keeps ".jpg"; a folder's whole name.
-export function renameSelection(entry: FileEntry): [number, number] {
+function renameSelection(entry: FileEntry): [number, number] {
   const dot = entry.kind === "directory" ? -1 : entry.name.lastIndexOf(".");
   return [0, dot > 0 ? dot : entry.name.length];
 }

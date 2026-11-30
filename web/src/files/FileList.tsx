@@ -1,9 +1,8 @@
 import { ChevronDown, Clock3, FolderClosed, FolderPlus, Pin, Search } from "lucide-react";
 import {
+  KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
-  useEffect,
-  useEffectEvent,
   useRef,
   useState,
 } from "react";
@@ -66,28 +65,17 @@ export function FileList({
   onOpen: (item: FileBrowserItem) => void;
   onContextMenu: (event: ReactMouseEvent, item?: FileBrowserItem) => void;
   onClearQuery: () => void;
-  onKeyDown: (event: KeyboardEvent) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
-  const keyDown = useEffectEvent((event: KeyboardEvent) => onKeyDown(event));
-  useEffect(() => {
-    const shell = shellRef.current;
-    const listener = (event: KeyboardEvent) => keyDown(event);
-    shell?.addEventListener("keydown", listener);
-    return () => shell?.removeEventListener("keydown", listener);
-  }, []);
   const [selectionRect, setSelectionRect] = useState<SelectionRect>();
   const { sortBy, direction } = order;
   const beginBoxSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!(event.target as HTMLElement).closest("button, a, input, select"))
-      shellRef.current?.focus({ preventScroll: true });
+    const target = event.target as HTMLElement;
+    const onControl = target.closest("button, a, input, select");
+    if (!onControl) shellRef.current?.focus({ preventScroll: true });
     // A finger on empty space scrolls the list; a selection box is for a mouse.
-    if (
-      event.button !== 0 ||
-      event.pointerType === "touch" ||
-      (event.target as HTMLElement).closest("[data-file-item], button, a, input, select")
-    )
-      return;
+    if (event.button !== 0 || event.pointerType === "touch" || onControl || target.closest("[data-file-item]")) return;
     const shell = shellRef.current;
     if (!shell) return;
     event.preventDefault();
@@ -140,12 +128,15 @@ export function FileList({
     isPinned(item, order) && <Pin className={styles.filePinBadge} aria-label="已置顶" />;
 
   return (
+    // The keys are accelerators for the toolbar's buttons, which keyboard users reach directly.
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       className={styles.fileListShell}
       ref={shellRef}
       tabIndex={-1}
       onPointerDown={beginBoxSelection}
       onContextMenu={onContextMenu}
+      onKeyDown={onKeyDown}
     >
       {view === "list" ? (
         <div className={styles.fileList} role="table" aria-label="文件列表" aria-busy={loading}>
