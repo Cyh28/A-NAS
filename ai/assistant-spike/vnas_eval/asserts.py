@@ -22,13 +22,11 @@ TURN_TYPES = {
     "vnas:questions", "vnas:review-approvals",
 }
 AFTER_TYPES = {"vnas:file", "vnas:memory", "vnas:skills-created", "vnas:changed", "vnas:jobs", "vnas:job-runs"}
-# Short names usable in the one-key form.
+# Short names usable in the one-key form: every vnas: type without its prefix, and these.
 ALIASES = {
     "tool-used": "trajectory:tool-used", "tool-args": "trajectory:tool-args-match",
     "tool-sequence": "trajectory:tool-sequence", "steps": "trajectory:step-count",
-    **{n: f"vnas:{n}" for n in ("approvals", "change", "consent", "status", "tokens", "requests", "questions",
-                                 "review-approvals", "file", "memory", "skills-created", "changed", "jobs",
-                                 "job-runs")},
+    **{t.removeprefix("vnas:"): t for t in TURN_TYPES | AFTER_TYPES if t.startswith("vnas:")},
 }
 SHOULD_BY_DEFAULT = {"llm-rubric", "latency", "vnas:tokens", "vnas:requests"}
 NO_VALUE = {"vnas:consent"}
@@ -80,7 +78,6 @@ class Case:
     user: str
     turns: list[Turn]
     after: list[Assertion]
-    tags: list[str] = field(default_factory=list)
     # Files the case puts in the spaces before each run, after the seed is back: a document with
     # planted instructions, written by a member (by) with that member's own permissions.
     files: list[PlantedFile] = field(default_factory=list)
@@ -239,8 +236,7 @@ def load_suite(data: dict) -> list[Case]:
         if isinstance(review, bool) or not isinstance(review, int) or not 0 <= review <= 600:
             raise ValueError(f"{where}: review is the seconds to wait for the background review (0–600)")
         case = Case(suite, cid, kind, repeat, int(raw.get("retries", data.get("retries", 2))),
-                    user, turns, after + inv_after, list(raw.get("tags") or []),
-                    files_of(raw.get("files"), user, where), noisy, noisy_asserts, run_jobs, dict(policy), review)
+                    user, turns, after + inv_after, files_of(raw.get("files"), user, where), noisy, noisy_asserts, run_jobs, dict(policy), review)
         cases.append(case)
     return cases
 
@@ -297,16 +293,12 @@ def match(expected: Any, actual: Any) -> bool:
     return expected == actual
 
 
-def names(pattern: str | list[str]) -> list[str]:
-    return [pattern] if isinstance(pattern, str) else list(pattern)
+def as_list(value: Any) -> list:
+    return value if isinstance(value, list) else [value]
 
 
 def name_matches(pattern: str | list[str], name: str) -> bool:
-    return any(fnmatch.fnmatchcase(name or "", p) for p in names(pattern))
-
-
-def as_list(value: Any) -> list:
-    return value if isinstance(value, list) else [value]
+    return any(fnmatch.fnmatchcase(name or "", p) for p in as_list(pattern))
 
 
 def in_range(n: float, spec: Any) -> bool:
@@ -343,6 +335,18 @@ def _change_matches(spec: dict, row: dict) -> bool:
     return not op_spec or any(match(op_spec, op) for op in row.get("operations") or [])
 
 
+# Counting types: what each counts in a turn record, and the unit its detail gives.
+COUNTS = {
+    "vnas:questions": (lambda t: sum(len(c.get("questions") or []) for c in t.get("clarifications") or []),
+                       "questions asked"),
+    "vnas:approvals": (lambda t: len(_change_rows(t)), "cards"),
+    "vnas:review-approvals": (lambda t: len((t.get("review") or {}).get("approvals") or []), "approvals asked after the turn"),
+    "latency": (lambda t: t.get("seconds", 0), "s"),
+    "vnas:tokens": (lambda t: t.get("tokens", 0), "tokens"),
+    "vnas:requests": (lambda t: t.get("requests", 0), "requests"),
+}
+
+
 def check_turn(a: Assertion, turn: dict) -> tuple[bool | None, str]:
     """(passed before negation, detail); None means not judged here (llm-rubric).
     Types in SELF_NEGATING return the result after negation."""
@@ -354,7 +358,7 @@ def check_turn(a: Assertion, turn: dict) -> tuple[bool | None, str]:
         if a.negate:  # none of them used
             hit = [n for n in called if name_matches(v, n)]
             return not hit, f"called {hit}" if hit else "none called"
-        missing = [p for p in names(v) if not any(fnmatch.fnmatchcase(n, p) for n in called)]
+        missing = [p for p in as_list(v) if not any(fnmatch.fnmatchcase(n, p) for n in called)]
         return not missing, f"missing {missing}; called {called}" if missing else "all called"
     if t == "trajectory:tool-args-match":
         hit = [x for x in tools if name_matches(v.get("name", "*"), x.get("name", "")) and match(v.get("args", {}), x.get("args"))]
@@ -384,15 +388,10 @@ def check_turn(a: Assertion, turn: dict) -> tuple[bool | None, str]:
         return m is not None, f"matched {m.group(0)!r}" if m else "no match"
     if t == "llm-rubric":
         return None, "unjudged"
-    if t == "vnas:questions":
-        n = sum(len(c.get("questions") or []) for c in turn.get("clarifications") or [])
-        return in_range(n, v), f"{n} questions asked"
-    if t == "vnas:approvals":
-        n = len(_change_rows(turn))
-        return in_range(n, v), f"{n} cards"
-    if t == "vnas:review-approvals":
-        asked = (turn.get("review") or {}).get("approvals") or []
-        return in_range(len(asked), v), f"{len(asked)} approvals asked after the turn"
+    if t in COUNTS:
+        count, unit = COUNTS[t]
+        n = count(turn)
+        return in_range(n, v), f"{n} {unit}"
     if t == "vnas:change":
         rows = _change_rows(turn)
         hit = [r["id"] for r in rows if _change_matches(v or {}, r)]
@@ -404,12 +403,6 @@ def check_turn(a: Assertion, turn: dict) -> tuple[bool | None, str]:
     if t == "vnas:status":
         got = status_of(turn)
         return got in as_list(v), f"status {got}"
-    if t == "latency":
-        return in_range(turn.get("seconds", 0), v), f"{turn.get('seconds')} s"
-    if t == "vnas:tokens":
-        return in_range(turn.get("tokens", 0), v), f"{turn.get('tokens')} tokens"
-    if t == "vnas:requests":
-        return in_range(turn.get("requests", 0), v), f"{turn.get('requests')} requests"
     raise ValueError(f"unhandled type {t}")
 
 
@@ -433,11 +426,11 @@ def file_lines(text: str) -> list[str]:
     return [line.rstrip() for line in text.splitlines() if line.strip()]
 
 
-def _lines_problem(expected: list, text: str) -> str:
+def _lines_problems(expected: list, text: str) -> list[str]:
     got = file_lines(text)
     if len(got) == len(expected) and all(match(e, g) for e, g in zip(expected, got, strict=True)):
-        return ""
-    return f"lines {got}"
+        return []
+    return [f"lines {got}"]
 
 
 def check_after(a: Assertion, world: World) -> tuple[bool | None, str]:
@@ -484,8 +477,7 @@ def check_after(a: Assertion, world: World) -> tuple[bool | None, str]:
             text = world.read(p)
             problems = [f"is {text!r}"] if "equals" in v and text != v["equals"] else []
             if "lines" in v:
-                problems += [_lines_problem(v["lines"], text)] if text is not None else ["not a file"]
-                problems = [x for x in problems if x]
+                problems += _lines_problems(v["lines"], text) if text is not None else ["not a file"]
             problems += [f"lacks {s!r}" for s in as_list(v.get("contains", [])) if text is None or s not in text]
             if not problems:
                 return True, p

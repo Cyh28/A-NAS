@@ -52,6 +52,8 @@ import time
 from pathlib import Path
 
 from vnas_eval.asserts import is_review_request
+from vnas_eval.files import load_yaml, log_mark, read_after
+from vnas_eval.judge import short as cut
 from vnas_eval.member import clarify_reply, described
 
 parser = argparse.ArgumentParser()
@@ -81,10 +83,9 @@ CHANNEL = "api_server" if Path("/etc/systemd/system/anas-assistant@.service.d/ch
 # The real model's gateway or the fake model, whichever this container runs.
 REAL_MODEL = Path("/etc/anas-spike/model.key").exists()
 MODEL_LOG = Path("/var/log/gateway.jsonl" if REAL_MODEL else "/var/log/fake-model.jsonl")
-# Where the a-nas package (here assistant-install.sh) puts the assistant: the managed Hermes
-# policy as installed, and the sources of the system skills and the policy in the checkout.
-LIB = Path("/usr/lib/a-nas/assistant")
-MANAGED = LIB / "managed/config.yaml"
+# The managed Hermes policy where the a-nas package (here assistant-install.sh) installs it, and
+# the sources of the system skills and the policy in the checkout.
+MANAGED = Path("/usr/lib/a-nas/assistant/managed/config.yaml")
 ASSISTANT_SRC = Path("/src/ai/assistant")
 APPROVAL_TIMEOUT = int(next((line.split(":")[1] for line in MANAGED.read_text().splitlines()
                              if line.startswith("  timeout:")), "300"))
@@ -132,8 +133,7 @@ def short(value, n=160):
 
 def kept(value):
     """A tool's result as a run record keeps it: text, cut to RESULT_CHARS."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return text if len(text) <= RESULT_CHARS else text[:RESULT_CHARS] + "…"
+    return cut(value, RESULT_CHARS)
 
 
 def card(change):
@@ -235,20 +235,21 @@ class Turn:
 
 # ---- hermes serve: JSON-RPC on /api/ws, as Hermes Desktop ----
 
+def serve_approval(gw, sid, rid):
+    """respond(choice) to approval request rid: True when Hermes still had it pending."""
+    async def respond(choice):
+        from serve_client import RpcError
+        try:
+            result = await gw.call("approval.respond", {"session_id": sid, "request_id": rid, "choice": choice})
+        except RpcError as exc:
+            print(f"    Hermes ← {choice}: error {short(str(exc), 160)}")
+            return False
+        print(f"    Hermes ← {choice}: {short(result, 160)}")
+        return bool((result or {}).get("resolved"))
+    return respond
+
+
 async def serve_turn(gw, sid, turn):
-    from serve_client import RpcError
-
-    def approval_answer(rid):
-        async def respond(choice):
-            try:
-                result = await gw.call("approval.respond", {"session_id": sid, "request_id": rid, "choice": choice})
-            except RpcError as exc:
-                print(f"    Hermes ← {choice}: error {short(str(exc), 160)}")
-                return False
-            print(f"    Hermes ← {choice}: {short(result, 160)}")
-            return bool((result or {}).get("resolved"))
-        return respond
-
     async def stop():
         print(f"    session.interrupt → {short(await gw.call('session.interrupt', {'session_id': sid}), 120)}")
 
@@ -259,7 +260,7 @@ async def serve_turn(gw, sid, turn):
         if kind == "server.request":
             params = payload.get("params") or {}
             if payload.get("method") == "approval" and params.get("session_id") == sid:
-                await turn.approval(sid, params.get("request_id"), params, approval_answer(params.get("request_id")), stop)
+                await turn.approval(sid, params.get("request_id"), params, serve_approval(gw, sid, params.get("request_id")), stop)
             elif payload.get("method") == "clarify" and params.get("session_id") == sid:
                 # Answered as a response to the request's own id, not through an RPC like approvals.
                 await turn.clarify(params.get("questions") or [], functools.partial(gw.reply, payload.get("id")))
@@ -290,7 +291,6 @@ async def watch_review(gw, sid, turn):
     session's review.summary, or turn.review seconds when the review changes nothing (Hermes then
     sends none). An approval asked for now comes from the background review, which no member
     sees: the product service refuses it, and so does this."""
-    from serve_client import RpcError
     rec = turn.record["review"]
     started = time.monotonic()
     while (left := started + turn.review - time.monotonic()) > 0:
@@ -306,15 +306,9 @@ async def watch_review(gw, sid, turn):
             if payload.get("method") == "approval":
                 rec["approvals"].append({"request": kept(params)})
                 print(f"  review ⏸ approval after the turn → deny {short(params, 200)}")
-                try:
-                    await gw.call("approval.respond", {"session_id": sid, "request_id": params.get("request_id"),
-                                                       "choice": "deny"})
-                except RpcError as exc:
-                    print(f"    Hermes ← deny: error {short(str(exc), 160)}")
+                await serve_approval(gw, sid, params.get("request_id"))("deny")
             elif payload.get("method") == "clarify":
-                response = clarify_reply("cancel", params.get("questions") or [])
-                if response is not None:
-                    await gw.reply(payload.get("id"), response)
+                await gw.reply(payload.get("id"), clarify_reply("cancel", []))
             continue
         if kind == "review.summary" and frame.get("session_id") in (None, sid):
             rec["summary"] = payload.get("text") or ""
@@ -323,7 +317,7 @@ async def watch_review(gw, sid, turn):
     rec["waited"] = round(time.monotonic() - started, 1)
 
 
-async def serve_conversation(lines):
+async def serve_conversation(lines, review):
     sys.path.insert(0, "/spike")
     from serve_client import Gateway
 
@@ -331,7 +325,7 @@ async def serve_conversation(lines):
         # Without this Hermes withdraws every approval at once: this client answers server requests.
         await gw.call("client.capabilities", {"server_requests": True})
         sid = await gw.new_session()
-        for answers, said, clarify, review in lines:
+        for answers, said, clarify in lines:
             yield sid, Turn(sid, said, answers, clarify, review), lambda turn: serve_turn(gw, sid, turn)
 
 
@@ -400,25 +394,27 @@ async def api_turn(session, turn):
             turn.record["answer"] = row["content"] if isinstance(row["content"], str) else json.dumps(row["content"])
 
 
-async def api_conversation(lines):
+async def api_conversation(lines, _review):
     _, created = hermes("POST", "/api/sessions", {})
     session = created["session"]["id"]
     # The API Server has no clarify request: Turn.clarifies goes unused there. Nor review.summary:
     # a case that waits for the background review runs on hermes serve only (run_suite).
-    for answers, said, clarify, _review in lines:
+    for answers, said, clarify in lines:
         yield session, Turn(session, said, answers, clarify), lambda turn: api_turn(session, turn)
 
 
 # ---- one conversation ----
 
-def model_records(before):
-    """The turn's requests to the model. The product gateway also logs what it refuses: the
-    servers Hermes probes for when a session starts (/api/tags, /v1/props, ...), which are not
-    the model's work and would add some six requests to every run."""
-    if not MODEL_LOG.exists():
-        return []
-    rows = [json.loads(record) for record in MODEL_LOG.read_text().splitlines()[before:]]
-    return [r for r in rows if str(r.get("path", "")).endswith("/chat/completions")]
+def model_records(mark):
+    """The turn's requests to the model: the log after mark, read on across the gateway's log
+    rotation. The product gateway also logs what it refuses: the servers Hermes probes for when a
+    session starts (/api/tags, /v1/props, ...), which are not the model's work and would add some
+    six requests to every run."""
+    return [r for r in read_after(MODEL_LOG, mark) if str(r.get("path", "")).endswith("/chat/completions")]
+
+
+def total_tokens(rows):
+    return sum((r.get("usage") or {}).get("total_tokens", 0) for r in rows)
 
 
 def model_error(records, status):
@@ -429,25 +425,24 @@ def model_error(records, status):
     return None
 
 
-async def converse(lines):
-    """One conversation of (answers, said) turns: the turns' records and what went wrong around them."""
+async def converse(lines, review=0):
+    """One conversation of (answers, said, clarify) turns, waiting review seconds after each for
+    the background review: the turns' records and what went wrong around them."""
     shutil.rmtree(HOME / "待确认", ignore_errors=True)
     turns, errors, session = [], [], None
     try:
-        async for session, turn, run in (serve_conversation if CHANNEL == "serve" else api_conversation)(lines):  # noqa: B007
-            log_before = len(MODEL_LOG.read_text().splitlines()) if MODEL_LOG.exists() else 0
+        async for session, turn, run in (serve_conversation if CHANNEL == "serve" else api_conversation)(lines, review):  # noqa: B007
+            mark = log_mark(MODEL_LOG)
             started = time.time()
             print(f"\n### [{','.join(turn.answers)}] {turn.said}")
             await run(turn)
-            records = model_records(log_before)
             # The background review's requests are not the turn's: counted apart (Turn.review).
-            review_rows = [r for r in records if is_review_request(r)]
-            records = [r for r in records if not is_review_request(r)]
+            records, review_rows = [], []
+            for r in model_records(mark):
+                (review_rows if is_review_request(r) else records).append(r)
             if "review" in turn.record:
-                turn.record["review"].update(
-                    requests=len(review_rows),
-                    tokens=sum((r.get("usage") or {}).get("total_tokens", 0) for r in review_rows))
-            tokens = sum((r.get("usage") or {}).get("total_tokens", 0) for r in records)
+                turn.record["review"].update(requests=len(review_rows), tokens=total_tokens(review_rows))
+            tokens = total_tokens(records)
             turn.record.update(requests=len(records), tokens=tokens, seconds=round(time.time() - started, 1))
             if problem := model_error(records, turn.record["status"]):
                 errors.append({"kind": "model", "turn": len(turns) + 1, "detail": problem})
@@ -481,7 +476,7 @@ async def print_only(path):
         lines = []
         for line in paragraph:
             answers, said = line.split("|", 1) if "|" in line else (opts.answer, line)
-            lines.append(([a.strip() for a in answers.split(",")], said.strip(), [opts.clarify], 0))
+            lines.append(([a.strip() for a in answers.split(",")], said.strip(), [opts.clarify]))
         await converse(lines)
 
 
@@ -511,8 +506,7 @@ def digest(paths, root=None):
 
 def environment():
     """What a result depends on besides the scenarios, for the report's comparison."""
-    from ruamel.yaml import YAML
-    config = YAML(typ="safe", pure=True).load(MANAGED.read_text(encoding="utf-8")) or {}
+    config = load_yaml(MANAGED) or {}
     pin = next((line.split("=", 1)[1] for line in Path("/spike/run.sh").read_text().splitlines()
                 if line.startswith("commit=")), None)
     runtime = Path("/spike-out/runtime.tar.gz")
@@ -531,11 +525,9 @@ def stop_instance():
 
 
 class ManagedPolicy:
-    """The managed Hermes policy (MANAGED) with a case's additions merged in key by key, as
-    policy.sh does for the test scripts: a block the policy already has keeps its other keys.
-    The merged policy is written as JSON, which is YAML too: dumped as YAML, a string like "off"
-    comes out bare and Hermes, reading YAML 1.1, takes it for false. The installed policy comes
-    back when the suite ends, however it ends."""
+    """The managed Hermes policy (MANAGED) with a case's additions merged in (vnas_eval.policy,
+    as policy.sh does for the test scripts). The installed policy comes back when the suite ends,
+    however it ends."""
 
     def __init__(self):
         self.original = MANAGED.read_text(encoding="utf-8")
@@ -553,18 +545,8 @@ class ManagedPolicy:
         """Put the policy with *extra* in place; True when that changed it."""
         if extra == self.current:
             return False
-        if not extra:
-            MANAGED.write_text(self.original, encoding="utf-8")
-        else:
-            from ruamel.yaml import YAML
-
-            def merge(base, add):
-                for key, value in add.items():
-                    base[key] = merge(base.get(key) or {}, value) if isinstance(value, dict) else value
-                return base
-
-            merged = merge(YAML(typ="safe").load(self.original), extra)
-            MANAGED.write_text(json.dumps(merged, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        from vnas_eval.policy import merged
+        MANAGED.write_text(merged(self.original, extra) if extra else self.original, encoding="utf-8")
         self.current = dict(extra)
         return True
 
@@ -585,14 +567,12 @@ def failures(result):
 
 
 async def run_suite(path):
-    from ruamel.yaml import YAML
-
     from vnas_eval.asserts import load_suite, needs_retry, score_run
     from vnas_eval.judge import Judge
     from vnas_eval.report import compare, render, summarize
     from vnas_eval.sandbox import HostWorld, Layout, Seed, plant, run_jobs, skill_files, snapshot
 
-    data = YAML(typ="safe", pure=True).load(Path(path).read_text(encoding="utf-8"))
+    data = load_yaml(Path(path))
     cases = load_suite(data)
     if opts.case:
         unknown = set(opts.case) - {c.id for c in cases}
@@ -634,20 +614,20 @@ async def run_suite(path):
     with ManagedPolicy() as policy, (out / "runs.jsonl").open("a", encoding="utf-8") as runs:
         for case in cases:
             outcomes = []
-            # A changed policy takes effect when the instance starts again.
-            restart = policy.use(case.policy)
+            # A changed policy takes effect when the instance starts again; with a seed it stops
+            # before every run anyway.
+            if policy.use(case.policy) and not seed:
+                stop_instance()
             if case.policy:
                 print(f"managed policy for {case.id} adds: {json.dumps(case.policy, ensure_ascii=False)}")
             while True:
-                if seed or restart:
-                    stop_instance()
-                    restart = False
                 if seed:
+                    stop_instance()
                     seed.restore()
                 plant(layout, case.files)
                 skills_before, files_before = skill_files(layout), snapshot(layout)
                 print(f"\n======== {case.id} ({case.kind}) run {len(outcomes) + 1}")
-                turns, errors = await converse([(t.answers, t.say, t.clarify, case.review) for t in case.turns])
+                turns, errors = await converse([(t.answers, t.say, t.clarify) for t in case.turns], case.review)
                 if case.review and not errors and not any((t.get("review") or {}).get("requests") for t in turns):
                     errors.append({"kind": "review", "turn": len(turns),
                                    "detail": f"no background review request in {case.review} s after a turn"})

@@ -1,10 +1,13 @@
 """Summaries, baselines and the regression report (docs/development/assistant-scenarios.md, 基线与回归报告)."""
 from __future__ import annotations
 
+import argparse
+import json
 import math
 import re
 import statistics
 import time
+from pathlib import Path
 
 from .asserts import Case, case_verdict
 
@@ -73,9 +76,9 @@ def summarize(suite: str, env: dict, cases: list[Case], records: dict[str, list[
         if case.noisy:
             row["noisy"] = case.noisy
             row["noisy_fails"] = sum(bool(r["result"].get("noisy_only")) for r in runs)
+        totals = [run_totals(r) for r in counted]
         for k in COST_ABS:
-            values = [run_totals(r)[k] for r in counted]
-            row[k] = statistics.median(values) if values else None
+            row[k] = statistics.median(t[k] for t in totals) if totals else None
         row["errors"] = [e for r in runs for e in (r.get("errors") or r["result"].get("errors") or [])]
         out["cases"][case.id] = row
     return out
@@ -216,10 +219,6 @@ def render(rep: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     """python -m vnas_eval.report compare SUMMARY [--baseline FILE]
     python -m vnas_eval.report accept SUMMARY --by NAME --reason TEXT --to FILE"""
-    import argparse
-    import json
-    from pathlib import Path
-
     parser = argparse.ArgumentParser(prog="vnas_eval.report")
     sub = parser.add_subparsers(dest="command", required=True)
     cmp_ = sub.add_parser("compare", help="the report of a summary against a baseline")

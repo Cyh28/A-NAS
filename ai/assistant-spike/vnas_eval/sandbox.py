@@ -23,7 +23,7 @@ SPACES = ("/nas/个人空间", "/nas/共享空间")
 class Layout:
     def __init__(self, user: str, data: Path = DATA):
         self.user, self.data = user, data
-        # Longest prefix first: what the member's sandbox sees at each path.
+        # What the member's sandbox sees at each path; no root lies inside another.
         self.roots = [("/nas/个人空间", data / "spaces" / "private" / user),
                       ("/nas/共享空间", data / "spaces" / "shared"),
                       ("/nas/助手", data / "assistant" / user / "files")]
@@ -37,7 +37,7 @@ class Layout:
 
     def sandbox(self, host_path: Path) -> str:
         text = str(host_path)
-        for prefix, root in sorted(self.roots, key=lambda r: -len(str(r[1]))):
+        for prefix, root in self.roots:
             if text == str(root) or text.startswith(str(root) + "/"):
                 return prefix + text[len(str(root)):]
         raise ValueError(f"{host_path} is outside the member's sandbox")

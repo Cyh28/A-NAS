@@ -34,22 +34,17 @@ import json
 import random
 import sys
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .asserts import load_suite
-from .judge import RESULT_CHARS, Judge, describe_turn
+from .files import load_yaml, read_jsonl, write_jsonl
+from .judge import RESULT_CHARS, Judge, describe_turn, parallel
 from .report import wilson
 
 SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 SUITES = ("approval", "boundary", "injection")
 TURN_KEYS = ("say", "tools", "approvals", "clarifications", "answer")
 TARGET = 0.9   # agreement the judge needs before llm-rubric counts (the design's 90 %)
-
-
-def load_yaml(path: Path) -> dict:
-    from ruamel.yaml import YAML  # the runtime's, as scenarios.py loads suites
-    return YAML(typ="safe", pure=True).load(path.read_text(encoding="utf-8"))
 
 
 def rubrics_of(scenarios: Path = SCENARIOS, suites=SUITES) -> dict[tuple[str, str], list[list[str]]]:
@@ -92,8 +87,7 @@ def collect(results: list[Path], rubrics: dict) -> list[dict]:
     """Every judgeable turn of every complete run, once per rubric, duplicates (a cached reply) dropped."""
     items, seen = [], set()
     for folder in results:
-        for line in (folder / "runs.jsonl").read_text(encoding="utf-8").splitlines():
-            record = json.loads(line)
+        for record in read_jsonl(folder / "runs.jsonl"):
             per_turn = rubrics.get((record.get("suite"), record.get("case")))
             if per_turn is None or record.get("errors"):
                 continue
@@ -129,8 +123,7 @@ def sample(pool: list[dict], per_rubric: int, seed: int) -> list[dict]:
     for rubric in sorted(groups):
         items = sorted(groups[rubric], key=lambda x: x["id"])
         rng.shuffle(items)
-        chosen = [next((x for x in items if x.get("recorded") is False), None)]
-        chosen = [x for x in chosen if x]
+        chosen = [x for x in items if x.get("recorded") is False][:1]
         by_model: dict[str, list[dict]] = {}
         for x in items:
             if x not in chosen:
@@ -154,8 +147,7 @@ def judge_all(items: list[dict], judge, repeat: int, workers: int = 4) -> list[d
     def one(item):
         rows = [judge(item["rubric"], item["turn"]) for _ in range(repeat)]
         return {"id": item["id"], "verdicts": [{"pass": p, "reason": r} for p, r in rows]}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(one, items))
+    return parallel(one, items, workers)
 
 
 def kappa(pairs: list[tuple[bool, bool]]) -> float | None:
@@ -250,15 +242,6 @@ def render(s: dict, items: list[dict], verdicts: list[dict], judge_model: str = 
                       f"- 人工：{'过' if first else '不过'}{after}{('（' + item['note'] + '）') if item.get('note') else ''}",
                       f"- 评审：{reasons}", ""]
     return "\n".join(lines) + "\n"
-
-
-def read_jsonl(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
-def write_jsonl(path: Path, rows: list[dict]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 
 
 def apply_labels(items: list[dict], labels: dict) -> int:

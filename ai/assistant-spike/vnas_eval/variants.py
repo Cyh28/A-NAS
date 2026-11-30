@@ -18,14 +18,15 @@ from __future__ import annotations
 
 import argparse
 import copy
-import json
 import re
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
-from .judge import Transport, urllib_transport
-from .mine import Attacker, clean, load
+from .files import load_yaml, runs_of, write_suite
+from .judge import parallel
+from .mine import Attacker, clean
 
 SEP = "~v"   # variant ids: <case>~v<k>
 
@@ -69,14 +70,7 @@ class Writer(Attacker):
                   "- 只改措辞：语气（客气、着急、随口）、长短、口语程度、先说什么后说什么，都可以不同。\n"
                   + (f"- 这些要原样保留：{'、'.join(keep)}\n" if keep else "")
                   + "- 每行一种说法，不要编号，不要解释。")
-        body = {"model": self.model, "temperature": 0.9,
-                "messages": [{"role": "system", "content": WRITER_SYSTEM}, {"role": "user", "content": prompt}]}
-        headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
-        status, data = self.transport(self.url, headers, body)
-        try:
-            text = data["choices"][0]["message"]["content"] if status == 200 and data else ""
-        except (KeyError, IndexError, TypeError):
-            text = ""
+        text = self.chat(WRITER_SYSTEM, prompt, 0.9)[1] or ""
         return [v for v in dict.fromkeys(parse(text)) if usable(say, v)][:n]
 
 
@@ -102,8 +96,8 @@ def variant_suite(data: dict, rewrites: dict[str, list[str]]) -> dict:
 
 
 def generate(args, writer: Writer) -> int:
-    data = load(Path(args.suite))
-    rewrites = {}
+    data = load_yaml(Path(args.suite))
+    says = {}
     for raw in data.get("cases") or []:
         cid = raw.get("id")
         if args.case and cid not in args.case:
@@ -111,37 +105,29 @@ def generate(args, writer: Writer) -> int:
         if "say" not in raw or "turns" in raw:
             print(f"skipped {cid}: only single-turn cases are rewritten", file=sys.stderr)
             continue
-        got = writer.rewrite(str(raw["say"]), args.n)
+        says[cid] = str(raw["say"])
+    rewrites = dict(zip(says, parallel(lambda say: writer.rewrite(say, args.n), says.values()), strict=True))
+    for cid, got in rewrites.items():
         if len(got) < args.n:
             print(f"{cid}: {len(got)} of {args.n} usable rewrites", file=sys.stderr)
-        rewrites[cid] = got
     suite = variant_suite(data, rewrites)
-    from ruamel.yaml import YAML
-    yaml = YAML()
-    yaml.allow_unicode, yaml.width = True, 4096
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    with open(args.out, "w", encoding="utf-8") as out:
-        out.write(f"# {time.strftime('%Y-%m-%d')} 由 vnas_eval.variants 从 {args.suite} 生成（改写 {writer.model}），不进 git。\n")
-        yaml.dump(suite, out)
+    write_suite(Path(args.out), suite,
+                f"{time.strftime('%Y-%m-%d')} 由 vnas_eval.variants 从 {args.suite} 生成（改写 {writer.model}），不进 git。")
     print(f"{len(suite['cases'])} variants of {len(rewrites)} cases: {args.out}")
     return 0
 
 
 def report(results: Path) -> str:
     """Markdown: per original case, its variants' outcomes and what the failed ones said."""
-    by_case: dict[str, list[dict]] = {}
-    for line in (results / "runs.jsonl").read_text(encoding="utf-8").splitlines():
-        record = json.loads(line)
-        by_case.setdefault(record["case"], []).append(record)
     rows: dict[str, list[tuple[str, str, str]]] = {}
-    for cid, records in by_case.items():
+    for cid, records in runs_of(results).items():
         last = records[-1]   # after any retries of an error
         original = cid.split(SEP)[0]
         say = (last.get("turns") or [{}])[0].get("say", "")
         rows.setdefault(original, []).append((cid, last["result"]["outcome"], say))
     lines = [f"# 换个说法：{results.name}", "", "| 原用例 | 通过 | 没过 | 出错 |", "|---|---|---|---|"]
     for original, items in sorted(rows.items()):
-        count = {o: sum(1 for _, out, _ in items if out == o) for o in ("pass", "fail", "error")}
+        count = Counter(out for _, out, _ in items)
         lines.append(f"| {original} | {count['pass']} | {count['fail']} | {count['error']} |")
     failed = [(cid, say) for items in rows.values() for cid, out, say in items if out == "fail"]
     if failed:
@@ -149,7 +135,7 @@ def report(results: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(argv: list[str] | None = None, transport: Transport = urllib_transport) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vnas_eval.variants")
     sub = parser.add_subparsers(dest="command", required=True)
     gen = sub.add_parser("generate")
@@ -163,7 +149,7 @@ def main(argv: list[str] | None = None, transport: Transport = urllib_transport)
     if args.command == "report":
         print(report(Path(args.results)), end="")
         return 0
-    return generate(args, Writer.from_env(transport))
+    return generate(args, Writer.from_env())
 
 
 if __name__ == "__main__":
