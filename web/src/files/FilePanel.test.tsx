@@ -488,6 +488,36 @@ describe("file manager", () => {
     }
   });
 
+  it("opens on a tap again once the search hides every item a long press chose", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === coarsePointer }));
+    const uninstall = installTouchInput();
+    try {
+      serve({
+        spaces: [ownSpace],
+        entries: [
+          entry("beach.jpg", { id: "file:beach", spaceId: ownSpace.id }),
+          entry("notes.txt", { id: "file:notes", spaceId: ownSpace.id }),
+        ],
+      });
+      const user = userEvent.setup();
+      renderFiles();
+      const notes = await screen.findByRole("row", { name: /notes\.txt/ });
+      fireEvent.pointerDown(notes, { pointerType: "touch" });
+      fireEvent.contextMenu(notes);
+      expect(await screen.findByRole("menu", { name: "文件操作" })).toBeTruthy();
+      await user.keyboard("{Escape}");
+
+      // Nothing the list shows is chosen any more, so a tap opens, as it
+      // would with nothing chosen at all.
+      await user.type(screen.getByLabelText("搜索当前目录"), "beach");
+      await user.pointer({ keys: "[TouchA]", target: screen.getByRole("row", { name: /beach\.jpg/ }) });
+      expect(await screen.findByRole("dialog", { name: "预览 beach.jpg" })).toBeTruthy();
+    } finally {
+      uninstall();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("uploads picked and dropped files through the transfer center without blocking the folder", async () => {
     const listed = vi.fn();
     serve({ spaces: [sharedSpace], entries: [entry("old.txt", { id: "file:old", sizeBytes: 3 })], onList: listed });

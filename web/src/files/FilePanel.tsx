@@ -102,9 +102,8 @@ export function FilePanel({
   const [selectedItemID, setSelectedItemID] = useState("");
   const [selectedItemIDs, setSelectedItemIDs] = useState<string[]>([]);
   // On a touch screen a long press starts choosing several items; taps then
-  // add to or take from the selection until nothing is left selected.
+  // add to or take from the selection until nothing shown is selected.
   const [longPressed, setLongPressed] = useState(false);
-  const picking = longPressed && selectedItemIDs.length > 0;
   const [collapsedSpaceIDs, setCollapsedSpaceIDs] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<FileClipboard>();
   const [activity, setActivity] = useState("");
@@ -186,11 +185,12 @@ export function FilePanel({
   const visibleItems = orderedItems.filter((item) =>
     `${item.name} ${item.type}`.toLocaleLowerCase("zh-CN").includes(normalizedQuery),
   );
-  // The commands, the details pane and the menus act on what the list shows:
-  // an item the search hides is not acted on, and comes back selected when
-  // the search is cleared.
+  // The commands, the details pane, the menus and taps act on what the list
+  // shows: an item the search hides is not acted on, and comes back selected
+  // when the search is cleared.
   const selectedSet = new Set(selectedItemIDs);
   const selectedItems = visibleItems.filter((item) => selectedSet.has(item.id));
+  const picking = longPressed && selectedItems.length > 0;
   const selectedItem = visibleItems.find((item) => item.id === selectedItemID) ?? selectedItems.at(-1);
   const selectedEntry = selectedItem?.entry;
   const viewable = visibleItems.flatMap((item) =>
