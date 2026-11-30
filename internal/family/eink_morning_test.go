@@ -124,6 +124,7 @@ func TestScreenYesterday(t *testing.T) {
 	early := must(f.store.AddTodo(ctx, mom, TodoFields{Title: "交电费", Category: "bill"}))
 	f.now = time.Date(2026, 10, 28, 20, 0, 0, 0, time.Local)
 	must(f.store.SetTodoStatus(ctx, mom, paid.ID, TodoDone))
+	f.now = f.now.Add(5 * time.Minute) // done in this order, listed in it
 	must(f.store.SetTodoStatus(ctx, mom, checkup.ID, TodoDone))
 	must(f.store.SetTodoStatus(ctx, mom, dropped.ID, TodoIgnored))
 	f.now = time.Date(2026, 10, 29, 7, 0, 0, 0, time.Local) // today
