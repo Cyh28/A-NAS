@@ -1,4 +1,5 @@
 import {
+  CSSProperties,
   KeyboardEvent,
   ReactNode,
   PointerEvent as ReactPointerEvent,
@@ -58,10 +59,45 @@ const keyboardSteps: Record<string, "previous" | "next" | "up" | "down"> = {
   ArrowDown: "down",
 };
 
-export function DesktopGrid({ apps }: { apps: DesktopApp[] }) {
+// One cell includes the shortcut and the space between it and its neighbours.
+const cellWidth = 108;
+const cellHeight = 120;
+
+function fitGrid(count: number, width: number, height: number) {
+  let best = { columns: 1, scale: 0 };
+  for (let columns = 1; columns <= count; columns++) {
+    const rows = Math.ceil(count / columns);
+    const scale = Math.min(1, width / (columns * cellWidth), height / (rows * cellHeight));
+    if (scale > best.scale) best = { columns, scale };
+    // At full size prefer the fewest columns, leaving more wallpaper free.
+    if (scale === 1) break;
+  }
+  return best;
+}
+
+export function DesktopGrid({ apps, phone }: { apps: DesktopApp[]; phone: boolean }) {
   const { order, setOrder, save } = useDesktopOrder(apps.map((app) => app.id));
   const appsByID = new Map(apps.map((app) => [app.id, app]));
   const gridRef = useRef<HTMLElement>(null);
+  const [layout, setLayout] = useState({ columns: 1, scale: 1 });
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (phone || !grid || !apps.length) return;
+    const fit = () => {
+      if (grid.clientWidth && grid.clientHeight) setLayout(fitGrid(apps.length, grid.clientWidth, grid.clientHeight));
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [apps.length, phone]);
+  const cellStyle = {
+    "--grid-columns": layout.columns,
+    "--cell-width": `${cellWidth * layout.scale}px`,
+    "--cell-height": `${cellHeight * layout.scale}px`,
+    "--shortcut-scale": layout.scale,
+  } as CSSProperties;
   const slots = useRef(new Map<string, HTMLDivElement>());
   const previewRef = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, Position>());
@@ -214,6 +250,7 @@ export function DesktopGrid({ apps }: { apps: DesktopApp[] }) {
     <>
       <section
         ref={gridRef}
+        style={phone ? undefined : cellStyle}
         className={`${styles.desktopGrid} ${draggingID ? styles.reordering : ""}`}
         aria-label="桌面应用"
         aria-describedby="desktop-reorder-hint"
@@ -266,7 +303,7 @@ export function DesktopGrid({ apps }: { apps: DesktopApp[] }) {
           <div
             ref={previewRef}
             className={styles.desktopDragPreview}
-            style={{ width: dragging.width, height: dragging.height }}
+            style={{ ...(!phone && cellStyle), width: dragging.width, height: dragging.height }}
             aria-hidden="true"
           >
             <div className={`${styles.desktopShortcut} ${draggingApp.active ? styles.running : ""}`}>
