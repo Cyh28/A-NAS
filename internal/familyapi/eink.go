@@ -181,10 +181,9 @@ func (h *handler) deviceNext(w http.ResponseWriter, r *http.Request) {
 	board := family.TodoBoard(todos, h.store.Today())
 	key := board.Key() + ":bw"
 	query := r.URL.Query()
-	shown := query.Get("shown")
+	shown, dirty, pressed := deviceAsk(query)
 	decision := eink.Decide(eink.Ask{
-		Now: now, Known: screen.SeenAt != nil, Shown: shown, Current: key,
-		Dirty: query.Get("dirty") == "1", Pressed: query.Get("force") == "手动",
+		Now: now, Known: screen.SeenAt != nil, Shown: shown, Current: key, Dirty: dirty, Pressed: pressed,
 		Poll: time.Duration(screen.PollMinutes) * time.Minute,
 	})
 	answer := deviceAnswer{Action: decision.Action, Reason: decision.Reason, Key: key, Bar: BarPath,
@@ -198,6 +197,13 @@ func (h *handler) deviceNext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpjson.Write(w, http.StatusOK, answer)
+}
+
+// deviceAsk reads what a screen says about its picture: the key it shows,
+// whether it pasted its offline bar over it, and whether someone pressed
+// its power key.
+func deviceAsk(query url.Values) (shown string, dirty, pressed bool) {
+	return query.Get("shown"), query.Get("dirty") == "1", query.Get("force") == "手动"
 }
 
 // fonts are read once, on the first picture: Noto Sans CJK from Debian's

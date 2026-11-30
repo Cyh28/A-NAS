@@ -126,11 +126,11 @@
 ## 验收证据
 
 - Go 测试：
-  - 刷新规则的表驱动测试，照原型的场景：开机、`dirty`、短按、夜里攒到早上、内容没变、内容变了、`next_at` 夜里给到 7:00:00；
+  - 刷新规则的表驱动测试，照原型的场景：开机、`dirty`、短按、夜里攒到早上、内容没变、内容变了、`next_at` 夜里给到本地钟点的 7:00:00，夏令时切换的那天也是；
   - 看板：上屏的范围（共享、待处理、有截止日、按类别提前几天、推迟中不上）、排序与“另有 N 件”、医疗类只写类别、没事时的文案、同样的字得到同样的编号；
   - 设备令牌：只存哈希、只显示一次、移除即 `401`、只能调三条接口、带 `Origin` 拒绝。
 - 画面基准：几组固定输入画出的 1 位图编号固定，改版式时一起更新。
-- 跨进程接缝：屏的固件与设备接口两边读同一份样例（请求的查询串与回答的 JSON、`screen.bin` 的字节格式），见[跨进程契约](../development/testing.md#跨进程契约)。
+- 跨进程接缝：屏的固件与设备接口两边读同一份[样例](../../internal/eink/testdata/device/README.md)（固件 0.2.5 的查询串、两种回答的 JSON、整屏与底条的字节格式），见[跨进程契约](../development/testing.md#跨进程契约)。NAS 这边由出图、设备接口与接口契约的测试读；固件在仓库外，原型的 `firmware/tests/native/contract_test.c` 读同一份。
 - 实机：在实验 NAS 上配对一块真屏，按验收手册走一遍：待办上屏、夜里不刷、短按刷新、移除后贴底条。
 
 ## 关联
@@ -143,4 +143,4 @@
 - 问题：[#503](https://github.com/zhongwater123/A-NAS/issues/503)、[#630](https://github.com/zhongwater123/A-NAS/issues/630)
 - 接口契约：[路径](../../api/paths/eink.yaml)、[组件](../../api/components/eink.yaml)
 - 代码：[看板](../../internal/family/eink_board.go)、[屏与设备令牌](../../internal/family/eink_screens.go)、[刷新规则](../../internal/eink/refresh.go)、[出图](../../internal/eink/draw.go)、[设备与管理接口](../../internal/familyapi/eink.go)、[device 姿态](../../internal/httpapi/device.go)、[设置页](../../web/src/settings/EinkSection.tsx)
-- 测试：[看板](../../internal/family/eink_board_test.go)、[屏的存储](../../internal/family/eink_screens_test.go)、[刷新规则](../../internal/eink/refresh_test.go)、[出图](../../internal/eink/draw_test.go)、[接口契约](../../internal/httpapi/eink_test.go)、[设置页](../../web/src/settings/EinkSection.test.tsx)
+- 测试：[看板](../../internal/family/eink_board_test.go)、[屏的存储](../../internal/family/eink_screens_test.go)、[刷新规则](../../internal/eink/refresh_test.go)、[出图](../../internal/eink/draw_test.go)、[接口契约](../../internal/httpapi/eink_test.go)、[与固件共用的样例](../../internal/eink/testdata/device/README.md)、[设置页](../../web/src/settings/EinkSection.test.tsx)
