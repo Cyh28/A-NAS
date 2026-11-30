@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/zhongwater123/A-NAS/internal/activity"
 )
 
 // PresetRoles are the family roles offered first; anyone may type another.
@@ -187,7 +189,7 @@ func (s *Store) loadMembership(ctx context.Context, q queryer) (membership, erro
 					return membership{}, err
 				}
 				result.members[i].Guardian = true
-				if err := s.audit(ctx, q, Actor{}, "family.guardian_promoted", result.members[i].AccountID, ""); err != nil {
+				if err := s.audit(ctx, q, Actor{AccountID: activity.SystemActor}, "family.guardian_promoted", result.members[i].AccountID, ""); err != nil {
 					return membership{}, err
 				}
 				break

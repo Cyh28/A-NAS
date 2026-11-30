@@ -324,7 +324,7 @@ func TestTheFamilyAlwaysKeepsAGuardian(t *testing.T) {
 		for _, e := range events {
 			if e.Action == "family.guardian_promoted" {
 				count++
-				if e.ActorUserID != "" || e.ResourceID != dad.AccountID {
+				if e.ActorUserID != activity.SystemActor || e.ResourceID != dad.AccountID {
 					t.Fatalf("promotion event = %+v", e)
 				}
 			}

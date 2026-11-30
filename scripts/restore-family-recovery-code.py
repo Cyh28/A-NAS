@@ -28,7 +28,7 @@ def transfer(source: Path, target: Path) -> None:
             raise ValueError("target must be the same empty family that has never issued a code")
         live.execute("""
             INSERT INTO audit_events(id, actor_user_id, action, resource_type, resource_id, occurred_at, detail)
-            VALUES (?, '', 'family.recovery_code_imported', 'family', '', ?, '')
+            VALUES (?, 'system', 'family.recovery_code_imported', 'family', '', ?, '')
         """, ("audit_" + secrets.token_hex(16), datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")))
 
 

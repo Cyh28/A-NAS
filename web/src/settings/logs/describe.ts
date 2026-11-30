@@ -216,7 +216,7 @@ const familyActions: Record<string, string> = {
   "family.join_approved": "批准了加入家庭的申请",
   "family.join_rejected": "拒绝了加入家庭的申请",
   "family.role_changed": "修改了家庭称呼",
-  "family.guardian_promoted": "系统已将你设为家长",
+  "family.guardian_promoted": "已将你设为家长",
   "family.recovery_code_issued": "生成了家庭恢复码",
   "family.recovery_code_revoked": "停用了家庭恢复码",
   "family.recovered": "使用恢复码恢复了家庭",
