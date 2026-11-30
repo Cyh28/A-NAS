@@ -5,7 +5,7 @@
 ## 组成
 
 ```text
-浏览器：共享工作区窗口（页面列表）；页面的标签页 /workspace/{id} ─ <iframe sandbox="allow-scripts"> 里的页面 + 辅助脚本
+浏览器：共享工作区窗口（页面的缩略图，<iframe sandbox> 不运行脚本）；页面的标签页 /workspace/{id} ─ <iframe sandbox="allow-scripts"> 里的页面 + 辅助脚本
    │ Cookie + CSRF（session / admin 姿态）                成员电脑上的 Claude Code / Codex
    │                                                       │ Authorization: Bearer anas_ws_…（agent 姿态）
    ▼                                                       ▼
@@ -33,11 +33,15 @@ Host Agent：internal/sessionlookup + internal/sessiondir 只读解析会话、a
 
 | 表 | 内容 |
 |---|---|
-| `pages` | `id`（`page_` 加随机串）、标题、创建者的 ID 与当时的名字、创建时间、最新版本号、更新时间 |
+| `pages` | `id`（`page_` 加随机串）、标题、创建者的 ID 与当时的名字、创建时间、最新版本号、更新时间；在回收站时另有删除时间与删除者（`deleted_at` 不为空） |
 | `versions` | 页面 ID、版本号、内容（BLOB）、字节数、SHA-256、保存者的 ID 与当时的名字、经由（`web` 或令牌名）、种类（`web`、`claude-code`、`codex`、`other`）、说明、改动元素的位置（JSON 数组）、创建时间；页面删除时级联删除 |
 | `members` | 可使用的成员：账号 ID、添加者、添加时间 |
 | `transfers` | 一次性地址：键的哈希、方向（下载或上传）、页面 ID（上传新页面时为空）、基线版本、账号 ID、签发令牌的 ID、说明、到期时间；用过即删 |
 | `audit_events` | 本服务的活动记录，与家庭服务相同的列与索引（`activity.IndexStatement`） |
+
+回收站是 `pages` 上的删除时间：删除只填它，版本留着；读页面、列表、改名、保存与 agent 的工具都只认 `deleted_at = ''` 的页面，所以页面在回收站里时对它们就像不存在（`404`）。恢复清掉它；彻底删除与到期清理才真正 `DELETE`，版本随外键级联删除。退回没有这一列的版本时，反向步骤去掉这几列，回收站里的页面回到列表。账号删除时（`RemoveAccount`），它删进回收站的页面留着删除时的名字，`deleted_by` 清空，到期时不再为已删除的账号写活动记录。
+
+桌面的“回收站”窗口（`web/src/trash/TrashPanel.tsx`）在读文件回收站的同时读 `GET …/trash`，留下本人上传或删除的页面（`binPages`），与文件排在一起；恢复与彻底删除仍调用共享工作区的接口，权限照旧由服务判断。页面不进文件回收站：文件回收站是各空间里按删除者分开的目录，共享工作区服务只看得到自己的子卷，页面也只有在这里才带着版本。合并在浏览器里做，产品服务不转发、不汇总，所以共享工作区不可用时文件照常列出。列表项的 `sizeBytes` 是全部版本 `size` 的合计。
 
 内存里存三样东西（`internal/workspace/live.go`），服务重启后丢失，标签页与 agent 下次上报时恢复：
 
@@ -53,6 +57,20 @@ agent 的“这个页面”是这个账号最后用的标签页：按最后有�
 
 `control.db` 新表 `agent_tokens`：令牌哈希（`accountid.TokenHash`）、`id`、账号（外键，`ON DELETE CASCADE`）、范围（`workspace`）、名字、种类、创建时间、上次使用时间。令牌原文形如 `anas_ws_` 加 32 字节随机数的 base32，只在签发时返回一次。上次使用时间由产品服务在核验时更新，同一令牌 10 分钟内只写一次。
 
+## 备份
+
+`Upkeep`（服务每 10 分钟一次，开发模式同样）在清理过期的传输地址、审计与回收站之后调用 `BackupIfDue`，它交给照片打分也用的 `sqlitedb.BackUpDaily`：
+
+1. 删掉断电或崩溃留下的半成品：`….partial` 与 renameio 以点开头的临时文件。它们不会一直留着，也不会在空间检查里被算作已用。
+2. 当天（UTC）的 `backups/workspace-YYYY-MM-DD.db.gz` 已在就结束。
+3. 按数据库页数的两倍向数据卷预留空间询问（未压缩的副本与压缩文件同时存在片刻），不够时这一天不备份，返回 `ErrVolumeFull`。`Upkeep` 只在第一次遇到时把它交给服务日志，之后不再每 10 分钟重复，备份成功后再遇到才再说。
+4. 经一个只读连接 `VACUUM INTO` 出一份一致的副本，打开它后立即删掉它的名字，从打开的文件用 gzip 最快一档压缩进 renameio 的临时文件，原子改名并同步目录。崩溃或停服务时没有留下未压缩的副本；压缩在服务停止时随即停下。
+5. 删掉多于 14 份的旧备份（`sqlitedb.KeepNewest`）。
+
+- 存储只开一个连接（`sqlitedb.Open`），在它上面 `VACUUM INTO` 会让整份复制期间的请求都排队；WAL 模式下另开的只读连接不等写入，也不挡写入。
+- 2026-11-27 在 WSL 上测：30 个约 110 KB 的页面各 40 个版本（130 MB），只读连接 `VACUUM INTO` 0.2 秒，gzip 最快一档 0.9 秒压到 71 MB，默认一档 2.3 秒压到 68 MB。随机汉字的页面压缩比约 2，所以 14 份备份约占数据库的 7 倍。版本之间几乎相同，带长窗口的压缩（zstd `--long`）能把它降到很小，那要多一个依赖，等数据库真的变大再定。
+- 备份和数据库在同一个子卷、同一块（镜像）盘上：防损坏与误删，不防硬盘与整机损坏。恢复见[运行手册](../runbooks/restore-workspace-database.md)。系统更新前的数据库副本（`.a-nas-backups`）另由软件包脚本复制，只留两份。
+
 ## 接口
 
 浏览器（`api/paths/workspace.yaml`）：
@@ -61,7 +79,8 @@ agent 的“这个页面”是这个账号最后用的标签页：按最后有�
 |---|---|---|
 | `GET /api/v1/workspace` | session | 能用时 `200 {admin}`，不能用时 `404`；桌面据此显示图标 |
 | `GET /api/v1/workspace/pages`、`POST …/pages` | session、mutation | 列表，每页带谁在看、谁的 agent 在读（`presence`）；上传新页面（请求体 `text/html`，查询参数 `name` 是文件名） |
-| `GET|PATCH|DELETE …/pages/{pageId}` | session、mutation | 页面、版本列表与 `presence`；改标题；删除（上传者与管理员） |
+| `GET|PATCH|DELETE …/pages/{pageId}` | session、mutation | 页面、版本列表与 `presence`；改标题；移到回收站（上传者与管理员） |
+| `GET …/trash`、`POST …/trash/{pageId}/restore`、`DELETE …/trash/{pageId}` | session、mutation | 回收站（谁删的、何时、何时彻底删除、几个版本）；恢复；彻底删除（上传者与管理员） |
 | `POST …/pages/{pageId}/versions` | mutation | 整份上传新版本，查询参数 `baseVersion`；不是最新时 `409 page_changed` 并给出最新版本 |
 | `GET …/pages/{pageId}/versions/{version}/view` | session | 隔离浏览（见“隔离浏览”）；查询参数 `highlight`、`scroll` |
 | `GET …/pages/{pageId}/versions/{version}/file` | session | 导出原文件 |
@@ -121,14 +140,14 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 
 ## 页面的标签页
 
-共享工作区窗口只列页面，点一行就在浏览器的新标签页里打开它；页面在那里占满整个标签页，不嵌在桌面的窗口里。
+共享工作区窗口把页面排成缩略图（见“隔离浏览”），点一张就在浏览器的新标签页里打开它；页面在那里占满整个标签页，成员不在桌面的窗口里读或操作页面。
 
 - 地址是 `/workspace/{pageId}`，`internal/webui` 返回第二个网页入口 `workspace.html`（`web/src/workspace/tab.tsx`），与桌面的 `index.html` 一样不缓存、带桌面的 CSP 与 `X-Frame-Options: DENY`。它与桌面同源，所以带着桌面的会话；没有登录时请成员先在桌面登录。它不加载桌面的代码，不计入首屏体积。
 - 标签页里是顶部一条窄栏（标题、版本、选取、导出）和占满其余部分的隔离框架。页面不直接作为整个标签页打开：那样的页面虽然仍是不透明来源，却能把自己导航到外网地址，拦住它的 `frame-src 'self'` 只在框架外面是桌面来源的页面时才起作用（见“隔离浏览”）。
 - 每个页面的标签页有固定名字（`anas-workspace-{pageId}`），再点同一页面回到这个标签页。上传新页面后窗口提示“已上传”，点“打开”才开标签页：浏览器只在成员点击时允许打开新标签页。打开时不带 `noopener`：带了它，浏览器不按名字找已开的标签页，每次点击都新开一个。标签页因此有了 opener（桌面），它的入口在框架载入之前先 `window.opener = null`，页面经 `top.opener` 碰不到桌面。
-- 改名、上传新版本、导出最新版本与删除在窗口列表每一行的菜单里；标签页每 3 秒读一次页面，跟上这些变化，页面被删除时说明“这个页面已被删除”。
+- 改名、上传新版本、导出最新版本与删除在窗口里每个页面的“…”菜单里；标签页每 3 秒读一次页面，跟上这些变化，页面被删除时说明“这个页面已被删除”。
 - 本机屏幕的 kiosk 浏览器没有标签栏：窗口在这里打开的地址带 `?local-console=1`，标签页据此在窄栏里放“关闭”，回到桌面。这时标签页就是屏幕上显示的东西，桌面藏到后面停了自己的计时，所以标签页按需加载同一个屏保（`desktop/DeviceScreenSaver.tsx`，与桌面一样只在本机屏幕上下载，样式在它自己的 CSS 模块里）。框架里的输入到不了标签页的窗口，框架发来的消息又出自页面自己的脚本，可以一直说“滚动了”，不能算在用（Codex 对 #674 的复审）。屏保每 2 秒看一次浏览器的用户激活（`navigator.userActivation.isActive`）：在框架里点按、触摸、按键或用触摸滚动后，浏览器把外面的窗口也标为刚用过，约 5 秒，脚本做不到。在框架里只移动鼠标或滚滚轮不算，见[屏保规格](../specs/local-console-screensaver.md#边界与失败)。
-- 窄栏与窗口每一行用 `workspace/Presence.tsx` 显示 `presence`；头像是桌面的 `people/PersonAvatar.tsx`，样式也在它自己的 CSS 模块里，标签页不必加载桌面的样式。
+- 窄栏与窗口里每张缩略图用 `workspace/Presence.tsx` 显示 `presence`；头像是桌面的 `people/PersonAvatar.tsx`，样式也在它自己的 CSS 模块里，标签页不必加载桌面的样式。
 - 被移出的成员：窗口与标签页都在收到 `workspace_forbidden` 时清空，只说明原因（`web/src/workspace/queries.tsx`）。
 
 ## 隔离浏览
@@ -136,6 +155,8 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 `…/view` 的响应头：ADR 0040 决定 2 的 CSP、`X-Frame-Options: SAMEORIGIN`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。导出与一次性下载：`Content-Disposition: attachment`、`nosniff`、`Content-Security-Policy: sandbox; default-src 'none'`。
 
 页面的 CSP 管不到页面把自己的框架导航到别处：脚本改 `location`、`<meta http-equiv="refresh">`、点链接都会让框架重新载入一个地址。拦住它的是框架外面那一页的 CSP `frame-src 'self'`：页面的标签页与桌面用同一份（`internal/webui`，有测试钉住两者），框架只能载入桌面来源的地址。2026-11-26 用无头 Chrome 实测：去掉这一条，三种方式都连到了外面的地址；带上它，三种都被拦下。Firefox 与 Safari 没有测。沙箱没给 `allow-top-navigation`、`allow-popups`、`allow-forms`，所以页面也不能导航整个标签页、开新窗口或提交表单。
+
+窗口里的缩略图（`web/src/workspace/Thumb.tsx`）是同一个 `…/view` 地址放进 `<iframe sandbox="">`：什么都不允许，页面的脚本与辅助脚本都不运行，也就没有消息、不能选取。所以打开窗口不会运行任何页面的脚本，脚本只在成员打开页面的标签页时运行；代价是只靠脚本画出来的内容在缩略图上看不到，页面的 `<noscript>` 内容会显示；沙箱拦不住 CSS 动画，页面自己的 CSS 动画在缩略图里照常播放，窗口开着时一直重绘。保存版本时生成一张静态图可以同时去掉这项开销与每次重取整页，那要改接口，没有做。框架按 1280×800 排版，用 CSS 按缩略图的宽度缩小（`tan(atan2(100cqw, 1280px))` 得到两个长度的比值），不接收指针事件。响应是 `no-store`，每次打开窗口各取一次最新版本，版本变了才重新载入；`loading="lazy"` 让窗口外的缩略图晚些载入，最新版本超过 2 MB 的页面只显示图标。桌面的 `frame-src 'self'` 同样管着这些框架。
 
 辅助脚本：
 

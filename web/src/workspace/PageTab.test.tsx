@@ -180,6 +180,30 @@ describe("共享页面的标签页", () => {
     expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/3/view");
   });
 
+  it("opens an older version from the version menu and says so in a notice the member can close", async () => {
+    const user = userEvent.setup();
+    render(<PageTab pageId="page_prd" />);
+    await frame();
+    await user.click(screen.getByRole("button", { name: "版本：v2" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^v1/ }));
+    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/1/view");
+    const notice = await screen.findByText(/^正在看 v1/);
+    expect(within(notice.parentElement as HTMLElement).getByRole("button", { name: "看最新" })).toBeTruthy();
+    // Picking hides it, so that it covers nothing the member may pick.
+    await fromFrame({ type: "anas:ready", blocked: [] });
+    await user.click(screen.getByRole("button", { name: "选取" }));
+    expect(screen.queryByText(/^正在看 v1/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "选取" }));
+    await user.click(
+      within((await screen.findByText(/^正在看 v1/)).parentElement as HTMLElement).getByRole("button", {
+        name: "关闭提示",
+      }),
+    );
+    expect(screen.queryByText(/^正在看 v1/)).toBeNull();
+    // The version in the bar still says it.
+    expect(screen.getByRole("button", { name: "版本：v1" }).textContent).toContain("旧版本");
+  });
+
   it("records the element the member picks, with a picture of it, for their agent", async () => {
     const user = userEvent.setup();
     render(<PageTab pageId="page_prd" />);
@@ -208,7 +232,9 @@ describe("共享页面的标签页", () => {
     const captures = toFrame.mock.calls.filter(([message]) => (message as { type: string }).type === "anas:capture");
     expect(captures).toEqual([[{ type: "anas:capture", id: 1, rect: { x: 552, y: 352, w: 192, h: 132 } }, "*"]]);
     await fromFrame({ type: "anas:captured", id: 1, image: "data:image/jpeg;base64,/9j/4AAQ" });
-    await screen.findByText("你的 agent 能读到它");
+    const selected = (await screen.findByText("你的 agent 能读到它")).closest('[role="status"]') as HTMLElement;
+    // The member sees the picture their agent gets.
+    expect(selected.querySelector("img")?.getAttribute("src")).toBe("data:image/jpeg;base64,/9j/4AAQ");
     expect(store.selection).toMatchObject({
       pageId: "page_prd",
       version: 2,
@@ -242,9 +268,11 @@ describe("共享页面的标签页", () => {
     });
     await fromFrame({ type: "anas:blocked", uri: "https://img.example.com/x.png", directive: "img-src" });
     await fromFrame({ type: "anas:error", message: "SecurityError: localStorage" });
-    await user.click(screen.getByText("2 项外网资源未加载"));
+    // Each is a mark in the bar that opens its list.
+    await user.click(screen.getByRole("button", { name: "2 项外网资源未加载" }));
     expect(screen.getByText("https://img.example.com/x.png")).toBeTruthy();
-    expect(screen.getByText("页面脚本出错：SecurityError: localStorage")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "页面脚本出错" }));
+    expect(screen.getByText("SecurityError: localStorage")).toBeTruthy();
   });
 
   it("says so when the page is deleted while it is open", async () => {
