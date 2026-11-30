@@ -114,6 +114,36 @@ describe("共享工作区", () => {
     expect(store.uploads.map((upload) => upload.name)).toEqual(["甲.html", "乙.html", "丙.html"]);
   });
 
+  it("adds the files dropped while pages upload to the same batch", async () => {
+    const user = userEvent.setup();
+    // The first page sent waits for the service until it is let through.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    let sent = 0;
+    server.use(
+      http.post("/api/v1/workspace/pages", async () => {
+        if (++sent === 1) await held;
+      }),
+    );
+    const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
+    await row("家庭相册分享 PRD");
+    const input = container.querySelector<HTMLInputElement>('header input[type="file"]');
+    await user.upload(input as HTMLInputElement, [html("甲")]);
+    await screen.findByRole("button", { name: "正在上传…" });
+    const panel = screen.getByRole("searchbox", { name: "搜索页面" }).closest("header")?.parentElement as HTMLElement;
+    const empty = new File([], "空.html", { type: "text/html" });
+    fireEvent.drop(panel, { dataTransfer: { files: [html("乙"), empty], types: ["Files"] } });
+    release();
+    // Still one batch: a toast for its pages, one for the file left out, busy to the last page.
+    expect(await screen.findByText("已上传 2 个页面")).toBeTruthy();
+    expect(screen.getByText("空.html：文件是空的")).toBeTruthy();
+    expect(screen.queryByText(/^已上传“/)).toBeNull();
+    expect(screen.getByRole("button", { name: "上传页面" })).toBeTruthy();
+    expect(store.uploads.map((upload) => upload.name)).toEqual(["甲.html", "乙.html"]);
+  });
+
   it("says why a file cannot be a page before sending it", async () => {
     const user = userEvent.setup();
     const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);

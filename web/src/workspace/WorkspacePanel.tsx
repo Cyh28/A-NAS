@@ -85,17 +85,28 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
   const picker = useRef<HTMLInputElement>(null);
   const refresh = () => void queries.invalidateQueries({ queryKey: pagesKey });
 
+  // queue holds the files waiting to become pages; sending is whether a
+  // batch is on its way.
+  const queue = useRef<File[]>([]);
+  const sending = useRef(false);
+
   // Each file is a page of its own, uploaded in turn. A batch ends in one
   // toast for the pages and one for the files that did not become pages, each
   // with its reason: a toast apiece would push the first ones out of the
-  // window's three before they could be read. A tab opens only from the
-  // member's click, so a single new page offers one.
+  // window's three before they could be read. Files chosen or dropped while a
+  // batch is on its way join it, so that two batches do not crowd each
+  // other's toasts out and the button says 正在上传… until the last page. A
+  // tab opens only from the member's click, so a single new page offers one.
   const upload = async (files: File[]) => {
+    queue.current.push(...files);
+    if (sending.current) return;
+    sending.current = true;
     setUploading(true);
     const pages: Array<{ id: string; title: string }> = [];
     const refused: string[] = [];
     try {
-      for (const file of files) {
+      while (queue.current.length) {
+        const file = queue.current.shift() as File;
         const reason = await refusal(file);
         if (reason) {
           refused.push(`${file.name}：${reason}`);
@@ -109,6 +120,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
         }
       }
     } finally {
+      sending.current = false;
       setUploading(false);
     }
     const [first] = pages;
