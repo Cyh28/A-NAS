@@ -11,11 +11,13 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { touchScreen } from "../lib/touch";
 import { transferStore } from "../transfers/store";
 import { addToAlbum, uploadPhoto } from "./api";
 import type { PendingPhoto } from "./layout";
 import { messageOf } from "./model";
 import styles from "./photos.module.css";
+import { previewOf } from "./previews";
 import { groupPhotoUploads } from "./uploadGroups";
 
 export interface UploadTarget {
@@ -57,6 +59,8 @@ const accepted = new Set(["image/jpeg", "image/png", "image/heic", "image/heif"]
 const maxBytes = 256 * 1024 ** 2;
 const maxVideoBytes = 4 * 1024 ** 3;
 const parallel = 2;
+// Progress redraws the photo window; a few times a second reads as smooth.
+const progressEvery = 250;
 
 function refusal(file: File, motion: File | undefined, video: boolean | undefined) {
   if (!video && !accepted.has(file.type) && !/\.(jpe?g|png|heic|heif)$/i.test(file.name))
@@ -65,14 +69,16 @@ function refusal(file: File, motion: File | undefined, video: boolean | undefine
   return file.size > maxBytes || (motion?.size ?? 0) > maxBytes ? "每张照片不能超过 256 MiB" : undefined;
 }
 
-// useUploads sends photos two at a time. Each shows at once from the file
-// itself; onSettled runs once nothing is left to send, so views can load
+// useUploads sends photos two at a time. Each shows at once, from a small
+// copy of the file once one is drawn; onSettled runs once nothing is left to send, so views can load
 // the uploaded photos, after which prune drops the finished previews.
 export function useUploads(onSettled: (summary: UploadSummary) => void) {
   const [items, setItems] = useState<UploadItem[]>([]);
   const started = useRef(new Set<string>());
   const counter = useRef(0);
   const settled = useRef(new Set<string>());
+  // live holds the items still listed, for previews that finish later.
+  const live = useRef(new Set<string>());
   // The transfer center lists every photo as soon as it is added, as one
   // batch, not only the two being sent.
   const tracked = useRef(new Map<string, ReturnType<typeof transferStore.trackExternal>>());
@@ -108,7 +114,9 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
           motion,
           video,
           target,
-          url: URL.createObjectURL(file),
+          // A video plays its first frame from the file; a photo waits for its
+          // small copy.
+          url: video ? URL.createObjectURL(file) : "",
           aspect: video ? 16 / 9 : 4 / 3,
           progress: 0,
           state: error ? "failed" : "waiting",
@@ -118,6 +126,7 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
       });
       setItems((current) => [...added, ...current]);
       for (const item of added) {
+        live.current.add(item.key);
         // The grid lays a preview out by its shape once the browser knows it;
         // a video it cannot decode keeps a landscape frame.
         if (item.video) {
@@ -131,12 +140,14 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
           probe.src = item.url;
           continue;
         }
-        const image = new Image();
-        image.onload = () => {
-          if (image.naturalWidth && image.naturalHeight)
-            update(item.key, { aspect: image.naturalWidth / image.naturalHeight });
-        };
-        image.src = item.url;
+        if (item.rejected) continue;
+        void previewOf(item.file, () => live.current.has(item.key)).then(({ url, aspect }) => {
+          if (!live.current.has(item.key)) {
+            if (url) URL.revokeObjectURL(url);
+            return;
+          }
+          if (url || aspect) update(item.key, { ...(url && { url }), ...(aspect && { aspect }) });
+        });
       }
     },
     [update],
@@ -156,7 +167,11 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
       handle?.start();
       void (async () => {
         try {
+          let shown = 0;
           const onProgress = (progress: number) => {
+            const now = performance.now();
+            if (now - shown < progressEvery && progress < 1) return;
+            shown = now;
             update(item.key, { progress });
             handle?.progress(progress);
           };
@@ -197,7 +212,11 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
   const remove = useCallback(
     (keep: (item: UploadItem) => boolean) =>
       setItems((current) => {
-        for (const item of current) if (!keep(item) && item.url) URL.revokeObjectURL(item.url);
+        for (const item of current) {
+          if (keep(item)) continue;
+          live.current.delete(item.key);
+          if (item.url) URL.revokeObjectURL(item.url);
+        }
         return current.filter(keep);
       }),
     [],
@@ -209,6 +228,7 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
     [update],
   );
   const release = useEffectEvent(() => {
+    live.current.clear();
     for (const item of items) {
       if (item.url) URL.revokeObjectURL(item.url);
       // The queue lives in the photo window: photos not started stay unsent.
@@ -220,34 +240,51 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
 }
 
 // UploadTray summarises the queue in the corner and lists it on demand.
+// reading says files were chosen on a phone that has yet to hand them over:
+// an iPhone first downloads photos kept in iCloud and may convert them, and
+// says nothing meanwhile.
 export function UploadTray({
   items,
+  reading = false,
   onRetry,
   onClear,
+  onStopReading,
 }: {
   items: UploadItem[];
+  reading?: boolean;
   onRetry: (key: string) => void;
   onClear: () => void;
+  onStopReading?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (!items.length) return null;
+  if (!items.length && !reading) return null;
   const done = items.filter((item) => item.state === "done").length;
   const failed = items.filter((item) => item.state === "failed").length;
   const busy = items.length - done - failed;
-  const progress =
-    items.reduce((sum, item) => sum + (item.state === "done" ? 1 : item.state === "uploading" ? item.progress : 0), 0) /
-    items.length;
+  const progress = items.length
+    ? items.reduce(
+        (sum, item) => sum + (item.state === "done" ? 1 : item.state === "uploading" ? item.progress : 0),
+        0,
+      ) / items.length
+    : 0;
   // Photos count in 张; with videos among them, items count in 项.
   const unit = items.some((item) => item.video) ? "项" : "张";
   const title = busy
-    ? `正在上传，还剩 ${busy} ${unit}`
-    : failed
-      ? `${failed} ${unit}未能上传`
-      : `已上传 ${done} ${unit}`;
+    ? `正在上传 ${done}/${items.length} ${unit}`
+    : reading
+      ? "正在读取所选的照片和视频…"
+      : failed
+        ? `${failed} ${unit}未能上传`
+        : `已上传 ${done} ${unit}`;
+  const hint = reading
+    ? "iCloud 里的照片要先下载到手机，照片多时要等一会儿"
+    : busy && touchScreen()
+      ? "上传时请停留在这个页面，不要锁屏"
+      : undefined;
   return (
     <section className={`${styles.phUploadTray}${open ? " open" : ""}`} aria-label="上传队列">
       <header>
-        {busy ? (
+        {busy || reading ? (
           <ImageUp />
         ) : failed ? (
           <CircleAlert className={styles.failed} />
@@ -255,17 +292,28 @@ export function UploadTray({
           <CircleCheck className={styles.done} />
         )}
         <strong>{title}</strong>
-        <button type="button" aria-label={open ? "收起上传队列" : "展开上传队列"} onClick={() => setOpen(!open)}>
-          {open ? <ChevronDown /> : <ChevronUp />}
-        </button>
+        {busy > 0 && <span className={styles.phUploadPercent}>{Math.round(progress * 100)}%</span>}
+        {items.length > 0 && (
+          <button type="button" aria-label={open ? "收起上传队列" : "展开上传队列"} onClick={() => setOpen(!open)}>
+            {open ? <ChevronDown /> : <ChevronUp />}
+          </button>
+        )}
         {!busy && (
-          <button type="button" aria-label="关闭上传队列" onClick={onClear}>
+          <button
+            type="button"
+            aria-label="关闭上传队列"
+            onClick={() => {
+              onStopReading?.();
+              onClear();
+            }}
+          >
             <X />
           </button>
         )}
       </header>
-      <div className={styles.phUploadBar}>
-        <span style={{ width: `${Math.round(progress * 100)}%` }} />
+      {hint && <p className={styles.phUploadHint}>{hint}</p>}
+      <div className={`${styles.phUploadBar}${reading && !busy ? ` ${styles.reading}` : ""}`}>
+        <span style={{ width: reading && !busy ? undefined : `${Math.round(progress * 100)}%` }} />
       </div>
       {open && (
         <ul>
@@ -275,8 +323,12 @@ export function UploadTray({
                 <span className={styles.phUploadVideo}>
                   <Film />
                 </span>
-              ) : (
+              ) : item.url ? (
                 <img src={item.url} alt="" />
+              ) : (
+                <span className={styles.phUploadVideo}>
+                  <ImageUp />
+                </span>
               )}
               <span>
                 <strong>{item.name}</strong>

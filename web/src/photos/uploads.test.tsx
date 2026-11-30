@@ -1,0 +1,82 @@
+import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { previewOf } from "./previews";
+import { type UploadItem, UploadTray } from "./uploads";
+
+const target = { libraryId: "library:mine", label: "我的图库" };
+const item = (key: string, change: Partial<UploadItem> = {}): UploadItem => ({
+  key,
+  name: `${key}.jpg`,
+  file: new File(["x"], `${key}.jpg`, { type: "image/jpeg" }),
+  target,
+  url: "",
+  aspect: 4 / 3,
+  progress: 0,
+  state: "waiting",
+  ...change,
+});
+
+afterEach(() => {
+  document.documentElement.removeAttribute("data-touch");
+});
+
+describe("the upload tray", () => {
+  it("shows that chosen files are still on their way from the phone", () => {
+    render(<UploadTray items={[]} reading onRetry={() => {}} onClear={() => {}} />);
+    expect(screen.getByText("正在读取所选的照片和视频…")).toBeTruthy();
+    expect(screen.getByText("iCloud 里的照片要先下载到手机，照片多时要等一会儿")).toBeTruthy();
+    // Nothing to list yet, but it can be put away.
+    expect(screen.queryByRole("button", { name: "展开上传队列" })).toBeNull();
+    expect(screen.getByRole("button", { name: "关闭上传队列" })).toBeTruthy();
+  });
+
+  it("counts what is sent so far, with how far along, and asks a phone to stay", () => {
+    document.documentElement.setAttribute("data-touch", "");
+    const items = [
+      item("a", { state: "uploading", progress: 0.5 }),
+      item("b", { state: "done", progress: 1 }),
+      item("c"),
+      item("d"),
+    ];
+    render(<UploadTray items={items} onRetry={() => {}} onClear={() => {}} />);
+    expect(screen.getByText("正在上传 1/4 张")).toBeTruthy();
+    expect(screen.getByText("38%")).toBeTruthy();
+    expect(screen.getByText("上传时请停留在这个页面，不要锁屏")).toBeTruthy();
+  });
+
+  it("does not ask a computer to stay on the page", () => {
+    render(<UploadTray items={[item("a", { state: "uploading" })]} onRetry={() => {}} onClear={() => {}} />);
+    expect(screen.queryByText("上传时请停留在这个页面，不要锁屏")).toBeNull();
+  });
+});
+
+describe("photo previews", () => {
+  it("draws one photo at a time and skips photos no longer wanted", async () => {
+    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:source");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    let release = () => {};
+    // jsdom draws no images.
+    const decode = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
+      .mockRejectedValue(new Error("not drawn"));
+    Object.defineProperty(HTMLImageElement.prototype, "decode", { configurable: true, value: decode });
+    const file = (name: string) => new File(["x"], name, { type: "image/jpeg" });
+    const first = previewOf(file("a.jpg"));
+    const skipped = previewOf(file("b.jpg"), () => false);
+    const third = previewOf(file("c.jpg"));
+    await Promise.resolve();
+    // The second and third wait for the first.
+    expect(decode).toHaveBeenCalledTimes(1);
+    release();
+    await first;
+    expect(await skipped).toEqual({});
+    expect(await third).toEqual({});
+    // The skipped photo was never opened.
+    expect(decode).toHaveBeenCalledTimes(2);
+    expect(created).toHaveBeenCalledTimes(2);
+    Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+    vi.restoreAllMocks();
+  });
+});

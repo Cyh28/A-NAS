@@ -10,9 +10,14 @@ export interface PickedFile {
 // iOS Safari may never report the choice made in an input that is not part
 // of the document. A browser without the cancel event never says a pick was
 // cancelled; its input, with its listener and the onChosen that listener
-// would call, stays in the page until the next pick removes it.
+// would call, stays in the page until the next pick removes it. onClosed
+// runs once the picker is done with, chosen or cancelled, before onChosen.
 let waiting: HTMLInputElement | undefined;
-export function chooseFiles(options: { accept: string; multiple?: boolean }, onChosen: (files: File[]) => void) {
+export function chooseFiles(
+  options: { accept: string; multiple?: boolean },
+  onChosen: (files: File[]) => void,
+  onClosed?: () => void,
+) {
   waiting?.remove();
   const input = document.createElement("input");
   waiting = input;
@@ -23,6 +28,7 @@ export function chooseFiles(options: { accept: string; multiple?: boolean }, onC
   const done = () => {
     input.remove();
     if (waiting === input) waiting = undefined;
+    onClosed?.();
   };
   input.addEventListener(
     "change",

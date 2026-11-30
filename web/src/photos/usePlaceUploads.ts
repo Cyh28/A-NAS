@@ -1,6 +1,7 @@
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo } from "react";
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useState } from "react";
 
 import { chooseFiles } from "../lib/pickedFiles";
+import { touchScreen } from "../lib/touch";
 import type { useToasts } from "../ui/feedback";
 import type { PhotoLibrary } from "./api";
 import { type Caller, canEditAlbum, libraryName, libraryOf, liveVideoHint, type Place, placeLibrary } from "./model";
@@ -75,7 +76,12 @@ export function usePlaceUploads({ place, caller, mine, viewingLibrary, toast, se
   useEffect(() => {
     if (place?.kind !== "timeline" && uploadItems.some((item) => item.state === "done")) pruneUploads();
   }, [uploadItems, place, pruneUploads]);
+  // reading: a phone's picker closed with files it has yet to hand over. The
+  // picker covers the page on a phone, so the tray shows only once it closes;
+  // a computer hands files over at once.
+  const [reading, setReading] = useState(false);
   const pickFiles = () => {
+    if (touchScreen()) setReading(true);
     chooseFiles(
       {
         accept:
@@ -85,8 +91,10 @@ export function usePlaceUploads({ place, caller, mine, viewingLibrary, toast, se
       (files) => {
         if (uploadTarget) uploads.add(files, uploadTarget);
       },
+      () => setReading(false),
     );
   };
+  const stopReading = useCallback(() => setReading(false), []);
 
-  return { uploadTarget, uploads, pending, pickFiles };
+  return { uploadTarget, uploads, pending, pickFiles, reading, stopReading };
 }
