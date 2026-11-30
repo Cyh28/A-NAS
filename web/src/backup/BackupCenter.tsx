@@ -428,16 +428,18 @@ function CreateSnapshotDialog({
   onClose: () => void;
   onCreated: (snapshot: Snapshot) => void;
 }) {
-  const [name, setName] = useState(() => defaultSnapshotName());
-  // A name left as offered names the snapshot after the minute it is taken,
-  // not the minute the dialog opened.
-  const [edited, setEdited] = useState(false);
+  const [offered, setOffered] = useState(defaultSnapshotName);
+  const [name, setName] = useState(offered);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim()) return;
-    const chosen = edited ? name.trim() : defaultSnapshotName();
+    // A name left as offered names the snapshot after the minute it is taken,
+    // not the minute the dialog opened.
+    const asOffered = name === offered;
+    const chosen = asOffered ? defaultSnapshotName() : name.trim();
+    if (asOffered) setOffered(chosen);
     setName(chosen);
     setBusy(true);
     setError("");
@@ -492,10 +494,7 @@ function CreateSnapshotDialog({
             value={name}
             disabled={busy}
             maxLength={80}
-            onChange={(event) => {
-              setName(event.target.value);
-              setEdited(true);
-            }}
+            onChange={(event) => setName(event.target.value)}
             aria-label="快照名称"
           />
         </label>

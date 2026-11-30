@@ -159,10 +159,11 @@ describe("BackupCenter", () => {
     render(<BackupCenter userId={owner} isAdmin />);
     const personalCard = await screen.findByRole("region", { name: "个人空间" });
     await user.click(within(personalCard).getByRole("button", { name: "立即创建快照" }));
-    expect(((await screen.findByRole("textbox", { name: "快照名称" })) as HTMLInputElement).value).toBe(
-      "手动快照 2026-10-12 12:00",
-    );
-    // The dialog stays open past the minute: the snapshot is named when it is taken.
+    const offered = (await screen.findByRole("textbox", { name: "快照名称" })) as HTMLInputElement;
+    expect(offered.value).toBe("手动快照 2026-10-12 12:00");
+    // A keystroke taken back leaves the name as offered. The dialog stays
+    // open past the minute: the snapshot is named when it is taken.
+    await user.type(offered, "x{Backspace}");
     vi.setSystemTime(new Date(2026, 9, 12, 12, 1, 30));
     await user.click(screen.getByRole("button", { name: "创建快照" }));
     await waitFor(() => expect(sent).toEqual(["手动快照 2026-10-12 12:01"]));
@@ -173,7 +174,6 @@ describe("BackupCenter", () => {
     const field = await screen.findByRole("textbox", { name: "快照名称" });
     await user.clear(field);
     await user.type(field, "整理照片前");
-    vi.setSystemTime(new Date(2026, 9, 12, 12, 5, 0));
     await user.click(screen.getByRole("button", { name: "创建快照" }));
     await waitFor(() => expect(sent).toEqual(["手动快照 2026-10-12 12:01", "整理照片前"]));
   });
