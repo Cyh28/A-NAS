@@ -578,10 +578,7 @@ describe("file manager", () => {
 
     serve({
       spaces: [ownSpace],
-      entries: [
-        folder("家庭", { id: "file:folder", spaceId: ownSpace.id, modifiedAt: "2026-10-07T10:00:00Z" }),
-        entry("A.txt", { id: "file:a", spaceId: ownSpace.id, sizeBytes: 2048 }),
-      ],
+      entries: [folder("家庭", { spaceId: ownSpace.id }), entry("A.txt", { spaceId: ownSpace.id, sizeBytes: 2048 })],
     });
     const user = userEvent.setup();
     renderFiles();
@@ -597,8 +594,7 @@ describe("file manager", () => {
     expect(details().getAllByText("文件夹")).toHaveLength(1);
 
     await user.click(screen.getByRole("row", { name: /A\.txt/ }));
-    expect(terms()).toContain("大小");
-    expect(terms()).not.toContain("资源类型");
+    expect(terms()).toEqual(["大小", "所在位置", "修改时间"]);
     expect(details().getByText("2.0 KiB")).toBeTruthy();
 
     await user.click(screen.getByRole("row", { name: /图库/ }));

@@ -189,7 +189,8 @@ export function FilePanel({
   // The commands, the details pane and the menus act on what the list shows:
   // an item the search hides is not acted on, and comes back selected when
   // the search is cleared.
-  const selectedItems = visibleItems.filter((item) => selectedItemIDs.includes(item.id));
+  const selectedSet = new Set(selectedItemIDs);
+  const selectedItems = visibleItems.filter((item) => selectedSet.has(item.id));
   const selectedItem = visibleItems.find((item) => item.id === selectedItemID) ?? selectedItems.at(-1);
   const selectedEntry = selectedItem?.entry;
   const viewable = visibleItems.flatMap((item) =>
