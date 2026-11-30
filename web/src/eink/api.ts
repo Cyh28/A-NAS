@@ -1,9 +1,9 @@
 // E-ink screens (docs/specs/eink-screens.md): administrators pair, rename
 // and remove them; the screens themselves never call from a browser.
 import { call, client } from "../api/client";
-import type { EinkPairedScreen, EinkScreen } from "../api.generated";
+import type { EinkPairedScreen, EinkPollMinutes, EinkScreen, EinkScreenChange } from "../api.generated";
 
-export type { EinkPairedScreen, EinkScreen } from "../api.generated";
+export type { EinkPairedScreen, EinkPollMinutes, EinkScreen, EinkScreenChange } from "../api.generated";
 
 export const listScreens = async (signal?: AbortSignal): Promise<EinkScreen[]> =>
   (await call(client.GET("/api/v1/eink/screens", { signal }))).items;
@@ -11,13 +11,11 @@ export const listScreens = async (signal?: AbortSignal): Promise<EinkScreen[]> =
 export const pairScreen = (name: string): Promise<EinkPairedScreen> =>
   call(client.POST("/api/v1/eink/screens", { body: { name } }));
 
-export type EinkScreenChange = { name?: string; pollMinutes?: EinkScreen["pollMinutes"] };
-
 export const changeScreen = (id: string, change: EinkScreenChange): Promise<EinkScreen> =>
   call(client.PATCH("/api/v1/eink/screens/{screenId}", { params: { path: { screenId: id } }, body: change }));
 
 // polls are the waits a screen may be set to during the day.
-export const polls: { minutes: EinkScreen["pollMinutes"]; label: string }[] = [
+export const polls: { minutes: EinkPollMinutes; label: string }[] = [
   { minutes: 15, label: "15 分钟（电池屏）" },
   { minutes: 5, label: "5 分钟" },
   { minutes: 1, label: "1 分钟（一直插着电的屏）" },
