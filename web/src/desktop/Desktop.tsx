@@ -339,7 +339,7 @@ export function Desktop({
         </ShellPart>
 
         <ShellPart name="desktop icons">
-          <DesktopGrid apps={launcherApps} />
+          <DesktopGrid apps={launcherApps} phone={phone} />
         </ShellPart>
 
         <ShellPart name="status bar">
