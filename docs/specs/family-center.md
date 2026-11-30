@@ -1,7 +1,7 @@
 # 家庭中心：宝宝频道
 
 状态：M1 与从相册加入 implemented；M2 其余部分（认领、隐藏）draft
-更新时间：2026-11-17
+更新时间：2026-12-01
 
 ## 目标
 
@@ -197,7 +197,7 @@
 - When：grandma 打开家庭中心，选择“外婆”并申请加入。
 - Then：
   - grandma 看到“等待家长批准”，看不到任何记录；
-  - mom 在亲友团和桌面提示中看到申请；mom 的桌面一直开着时（如本机屏幕），一分钟内或回到这个页面时出现，不用刷新；
+  - mom 在亲友团和桌面提示中看到申请；mom 的桌面一直开着时（如本机屏幕），一分钟内或回到这个页面时出现，不用刷新。没人碰、自己收起的提示只在这个页面收起，下次打开桌面时再出现，本机屏幕上有人唤醒屏幕时也再出现；mom 点“关闭”或“去看看”之后，任何设备上都不再出现这条提示；
   - mom 批准后，grandma 成为亲友，能看到全部频道。
 
 ### 未加入的账号
@@ -261,7 +261,7 @@
 
 - Given：小米粒的某一剂免疫规划疫苗在 20 天后到期。
 - When：任何一位家人登录桌面。
-- Then：桌面提示一次“小米粒的 X 疫苗第 N 剂可以预约接种”，点开进入疫苗板块。频道右栏同样显示这条提示，接种后不再提示。
+- Then：桌面提示“小米粒的 X 疫苗第 N 剂可以预约接种”，点开进入疫苗板块；与加入申请的提示一样，点“关闭”或“去看看”之后不再提示。频道右栏同样显示这条提示，接种后不再提示。
 
 ### 大事记
 
@@ -351,6 +351,6 @@
 - 术语：[家庭中心、家人、家庭角色、家长、宝宝档案、隐藏内容、频道、云相册](../../CONTEXT.md)
 - 外部标准：WS/T 423—2022《7 岁以下儿童生长标准》；国家疾控局、国家卫生健康委《国家免疫规划疫苗儿童免疫程序及说明（2026 年版）》（[新华社报道](https://www.news.cn/politics/20260707/8a1dfcdac2f942c99070a3125f3eeea4/c.html)）
 - 架构：[家庭中心技术设计](../architecture/family-center.md)
-- 代码：[`internal/family`](../../internal/family/family.go)、[`internal/familyapi`](../../internal/familyapi/handler.go)、[`internal/familyservice`](../../internal/familyservice/service.go)、[相册查询](../../internal/photos/lookup.go)、[共享副本提示](../../internal/photos/hints.go)、[Web 窗口](../../web/src/family/FamilyPanel.tsx)、[从相册加入](../../web/src/family/fromLibrary.ts)、[图库选择窗](../../web/src/family/LibraryPicker.tsx)、[加入宝宝频道](../../web/src/photos/ChannelPicker.tsx)、[接口契约](../../api/paths/family.yaml)
+- 代码：[`internal/family`](../../internal/family/family.go)、[`internal/familyapi`](../../internal/familyapi/handler.go)、[`internal/familyservice`](../../internal/familyservice/service.go)、[相册查询](../../internal/photos/lookup.go)、[共享副本提示](../../internal/photos/hints.go)、[Web 窗口](../../web/src/family/FamilyPanel.tsx)、[从相册加入](../../web/src/family/fromLibrary.ts)、[图库选择窗](../../web/src/family/LibraryPicker.tsx)、[加入宝宝频道](../../web/src/photos/ChannelPicker.tsx)、[桌面提示](../../web/src/family/FamilyNotices.tsx)、[接口契约](../../api/paths/family.yaml)
 - 数据一致性回归：[调查](../investigations/2026-11-05-family-data-integrity.md)、[回归测试](../../internal/family/data_regression_test.go)
-- 测试：[领域测试](../../internal/family/family_test.go)、[从相册加入的领域测试](../../internal/family/photos_test.go)、[接口契约测试](../../internal/httpapi/family_test.go)、[窗口测试](../../web/src/family/FamilyPanel.test.tsx)、[相册窗口测试](../../web/src/photos/PhotosPanel.test.tsx)
+- 测试：[领域测试](../../internal/family/family_test.go)、[从相册加入的领域测试](../../internal/family/photos_test.go)、[接口契约测试](../../internal/httpapi/family_test.go)、[窗口测试](../../web/src/family/FamilyPanel.test.tsx)、[桌面提示测试](../../web/src/family/FamilyNotices.test.tsx)、[相册窗口测试](../../web/src/photos/PhotosPanel.test.tsx)

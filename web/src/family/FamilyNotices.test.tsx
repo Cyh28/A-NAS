@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../test/server";
 import type { FamilyHint } from "./api";
@@ -23,6 +23,8 @@ const comeBack = () =>
   });
 
 describe("FamilyNotices", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("shows a join request sent after the desktop opened, and keeps a dismissed one away", async () => {
     let hints: FamilyHint[] = [];
     const seen: string[][] = [];
@@ -52,5 +54,42 @@ describe("FamilyNotices", () => {
     await comeBack();
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(screen.queryByText(/想以/)).toBeNull();
+  });
+
+  it("tells the server nothing when the notice hides itself, and shows it again when someone wakes the screen", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const seen: string[][] = [];
+    server.use(
+      http.get("/api/v1/family/hints", ({ response }) => response(200).json({ items: [request] })),
+      http.post("/api/v1/family/hints/seen", async ({ request: sent, response }) => {
+        seen.push((await sent.json()).keys);
+        return response(204).empty();
+      }),
+    );
+    const woken = new Set<() => void>();
+    const onWake = (listener: () => void) => {
+      woken.add(listener);
+      return () => woken.delete(listener);
+    };
+    // Another account than above: the hints' cache lives as long as the page.
+    render(<FamilyNotices account="user:dad" onWake={onWake} onOpen={vi.fn()} />);
+    expect(await screen.findByText(/想以/)).toBeTruthy();
+
+    // Nobody is at the local screen: the notice hides itself and stays away
+    // through the next read, and the server still has the hint as untold.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16_000);
+    });
+    expect(screen.queryByText(/想以/)).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(screen.queryByText(/想以/)).toBeNull();
+    expect(seen).toEqual([]);
+
+    // Someone wakes the screen and sees it.
+    act(() => woken.forEach((listener) => listener()));
+    expect(await screen.findByText(/想以/)).toBeTruthy();
+    expect(seen).toEqual([]);
   });
 });

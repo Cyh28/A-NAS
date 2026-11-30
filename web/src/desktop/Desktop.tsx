@@ -423,7 +423,11 @@ export function Desktop({
           </ShellPart>
           <ShellPart name="family hints">
             <Suspense fallback={null}>
-              <FamilyNotices account={session.user.id} onOpen={() => open("family")} />
+              <FamilyNotices
+                account={session.user.id}
+                onWake={isLocalConsole() ? onLocalConsoleDismissed : undefined}
+                onOpen={() => open("family")}
+              />
             </Suspense>
           </ShellPart>
           {montage && (
