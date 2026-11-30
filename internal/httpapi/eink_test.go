@@ -1,8 +1,12 @@
 package httpapi_test
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
+	"os"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
@@ -48,7 +52,9 @@ func TestEinkScreensKeepToTheContract(t *testing.T) {
 		ServerTime string `json:"server_time"`
 		NextAt     string `json:"next_at"`
 	}
-	decode(t, screen.do(http.MethodGet, "/api/v1/eink/next?fw=0.2.5-s3&bat=35&usb=0&hist=0712a-none-4", "", bearer, http.StatusOK).Body, &answer)
+	first := screen.do(http.MethodGet, "/api/v1/eink/next?fw=0.2.5-s3&bat=35&usb=0&hist=0712a-none-4", "", bearer, http.StatusOK).Body
+	sameFieldsAs(t, "next-full.json", first.Bytes())
+	decode(t, first, &answer)
 	stamp := regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$`)
 	if answer.Action != "full" || answer.Reason != "开机" || !regexp.MustCompile(`^[0-9a-f]{16}:bw$`).MatchString(answer.Key) ||
 		answer.Bin != "/api/v1/eink/screen.bin?h="+answer.Key[:16] || answer.Bar != "/api/v1/eink/screen-bar.bin" ||
@@ -57,7 +63,9 @@ func TestEinkScreensKeepToTheContract(t *testing.T) {
 	}
 	key := answer.Key
 	answer.Bin = "" // absent when nothing is to be drawn
-	decode(t, screen.do(http.MethodGet, "/api/v1/eink/next?shown="+key, "", bearer, http.StatusOK).Body, &answer)
+	again := screen.do(http.MethodGet, "/api/v1/eink/next?shown="+key, "", bearer, http.StatusOK).Body
+	sameFieldsAs(t, "next-none.json", again.Bytes())
+	decode(t, again, &answer)
 	if answer.Action != "none" || answer.Bin != "" {
 		t.Fatalf("nothing changed, yet the answer is %+v", answer)
 	}
@@ -90,4 +98,24 @@ func TestEinkScreensKeepToTheContract(t *testing.T) {
 	owner.do(http.MethodDelete, screenPath, "", nil, http.StatusNoContent)
 	owner.do(http.MethodDelete, screenPath, "", nil, http.StatusNotFound)
 	screen.do(http.MethodGet, "/api/v1/eink/next", "", bearer, http.StatusUnauthorized)
+}
+
+// sameFieldsAs checks an answer has the fields of the sample the firmware
+// reads (internal/eink/testdata/device/README.md).
+func sameFieldsAs(t *testing.T, sample string, body []byte) {
+	t.Helper()
+	fields := func(raw []byte) []string {
+		var answer map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &answer); err != nil {
+			t.Fatal(err)
+		}
+		return slices.Sorted(maps.Keys(answer))
+	}
+	raw, err := os.ReadFile("../eink/testdata/device/" + sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fields(body), fields(raw); !slices.Equal(got, want) {
+		t.Errorf("the answer has fields %v, the firmware's sample %s has %v", got, sample, want)
+	}
 }

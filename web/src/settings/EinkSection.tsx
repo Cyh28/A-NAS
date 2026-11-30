@@ -6,6 +6,7 @@ import { errorText } from "../api/errorMessages";
 import {
   changeScreen,
   type EinkPairedScreen,
+  type EinkPollMinutes,
   type EinkScreen,
   idleDays,
   listScreens,
@@ -247,7 +248,7 @@ function ChangeDialog({
           <select
             className={styles.setInput}
             value={pollMinutes}
-            onChange={(event) => setPollMinutes(Number(event.target.value) as EinkScreen["pollMinutes"])}
+            onChange={(event) => setPollMinutes(Number(event.target.value) as EinkPollMinutes)}
           >
             {polls.map((poll) => (
               <option key={poll.minutes} value={poll.minutes}>

@@ -56,6 +56,37 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+// Night ends at 7:00 on the NAS's clock on the days the clock changes, not
+// seven hours after midnight (8:00 in spring, 6:00 in autumn).
+func TestNightEndsAtSevenOnClockChangeDays(t *testing.T) {
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(month, day, hour, minute int) time.Time {
+		return time.Date(2026, time.Month(month), day, hour, minute, 0, 0, newYork)
+	}
+	const shown, other = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	for _, test := range []struct {
+		name string
+		now  time.Time
+		next time.Time
+	}{
+		{"the evening before spring forward", at(3, 7, 23, 0), at(3, 8, 7, 0)},
+		{"after the spring change", at(3, 8, 3, 30), at(3, 8, 7, 0)},
+		{"the evening before falling back", at(10, 31, 23, 0), at(11, 1, 7, 0)},
+		{"six in the morning after falling back is still night", at(11, 1, 6, 0), at(11, 1, 7, 0)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := Decide(Ask{Now: test.now, Known: true, Shown: shown, Current: other})
+			if got.Action != ActionNone || got.Reason != ReasonNight || !got.NextAt.Equal(test.next) {
+				t.Errorf("Decide = %s %s %s; want none %s %s", got.Action, got.Reason, got.NextAt.Format(time.RFC3339),
+					ReasonNight, test.next.Format(time.RFC3339))
+			}
+		})
+	}
+}
+
 func TestDecideNextAtIsWholeSeconds(t *testing.T) {
 	now := time.Date(2026, 11, 27, 10, 0, 0, 123456789, time.Local)
 	if next := Decide(Ask{Now: now, Known: true, Shown: "a", Current: "a"}).NextAt; next.Nanosecond() != 0 {
