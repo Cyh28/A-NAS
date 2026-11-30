@@ -234,23 +234,18 @@ const familyActions: Record<string, string> = {
   "family.record_restored": "恢复了家庭记录",
   "family.comment_deleted": "删除了家庭留言",
   "family.vaccine_plan_changed": "修改了接种计划",
-  // 家庭待办 keeps its events with the family service's.
-  "family.todo_added": "新建了待办",
-  "family.todo_updated": "修改了待办",
-  "family.todo_done": "把待办标为已处理",
-  "family.todo_ignored": "忽略了待办",
-  "family.todo_reopened": "重新打开了待办",
-  "family.todo_snoozed": "推迟了待办",
 };
 
-// The to-do events with the to-do's title in the sentence.
-const todoNamed: Record<string, (title: Part) => Part[]> = {
-  "family.todo_added": (title) => ["新建了待办", title],
-  "family.todo_updated": (title) => ["修改了待办", title],
-  "family.todo_done": (title) => ["把待办", title, "标为已处理"],
-  "family.todo_ignored": (title) => ["忽略了待办", title],
-  "family.todo_reopened": (title) => ["重新打开了待办", title],
-  "family.todo_snoozed": (title) => ["推迟了待办", title],
+// 家庭待办 keeps its events with the family service's. Their detail is the
+// to-do's title (docs/specs/family-todos.md), which the sentence names between
+// the two halves of its verb: "把待办 交物业费 标为已处理".
+const todoActions: Record<string, [string, string?]> = {
+  "family.todo_added": ["新建了待办"],
+  "family.todo_updated": ["修改了待办"],
+  "family.todo_done": ["把待办", "标为已处理"],
+  "family.todo_ignored": ["忽略了待办"],
+  "family.todo_reopened": ["重新打开了待办"],
+  "family.todo_snoozed": ["推迟了待办"],
 };
 
 // describeSystemUpdate: an administrator's request, such as
@@ -329,10 +324,13 @@ export function describeActivity(event: ActivityEvent, viewerId: string): Descri
       detail.reason ? `原因：${detail.reason}` : "",
       detail.expiresAt ? `${formatDateTime(detail.expiresAt)} 自动结束` : "",
     ].filter(Boolean);
-  // A to-do's events keep its title as their detail (docs/specs/family-todos.md); the
-  // other family events keep ids and kinds there, which are not for reading.
-  if (todoNamed[event.action] && event.detail)
-    return { parts: [actor, ...todoNamed[event.action](name(event.detail))], meta: [] };
+  const todo = todoActions[event.action];
+  if (todo) {
+    const [before, after = ""] = todo;
+    const parts: Part[] = event.detail ? [before, name(event.detail), after] : [before + after];
+    return { parts: [actor, ...parts.filter(Boolean)], meta: [] };
+  }
+  // The other family events keep ids and kinds as their detail, which are not for reading.
   if (familyActions[event.action]) return { parts: [actor, familyActions[event.action]], meta: [] };
   if (workspaceActions[event.action])
     return { parts: [actor, workspaceActions[event.action]], meta: event.detail ? [event.detail] : [] };
