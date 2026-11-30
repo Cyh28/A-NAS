@@ -372,6 +372,8 @@ func (e *Executor) applySambaConfiguration(ctx context.Context) error {
     server min protocol = SMB3_00
     smb encrypt = required
     server signing = mandatory
+    # File Broker changes can leave Windows directory leases stale.
+    smb3 directory leases = no
     unix extensions = no
     interfaces = %s
     bind interfaces only = yes

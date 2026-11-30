@@ -35,6 +35,7 @@
 - 缩略图与预览：HEIC/HEIF 照片可以预览，视频有缩略图（[调查](../investigations/2026-10-14-file-media-previews.md)）；重访视频较多的文件夹时缩略图直接出现，重启产品服务后不重新生成（[缓存调查](../investigations/2026-10-14-file-preview-cache.md)）。
 - 列表跟随当前文件夹（#264）：在几个文件夹与空间之间快速来回点击，列表始终是最后打开的文件夹；在子文件夹中重命名一个条目，它留在原处（[调查](../investigations/2026-10-26-file-listing-navigation-race.md)）。
 - 回收站与对账（#164）：一人在共享空间反复列目录，另一人删除并恢复带子文件夹的文件夹，恢复成功、子条目不变（[调查](../investigations/2026-10-21-stale-reconcile-scan-rewrote-trash-rows.md#后续工作)）。
+- 回收站恢复后原 Windows SMB 会话的可见性（#9）：按 [v1.0.1 实机验收](provision-v1.0.1-experimental-storage.md#功能验收)执行，结果写入[目录租约调查](../investigations/2026-11-30-smb-directory-cache-after-web-restore.md)。
 - 按范围对账（#167）：按[调查的后续工作](../investigations/2026-10-21-whole-space-reconcile-scale.md#后续工作)记录大空间列目录的耗时，核对经 SMB 改名后的打开、影视中心的扫描间隔与复制大文件夹时的其他操作。
 - 会话：本机屏幕退出并重新登录一次，之后跨夜和重启仍保持登录；局域网浏览器登录满 12 小时后回到登录页并提示“登录已过期”（[调查](../investigations/2026-10-09-local-console-disconnected-after-session-expiry.md)）。
 - 会话只在登录时的客户端上有效（#205）：局域网浏览器重新登录一次、本机屏幕保持登录；打开一个应用的网页后桌面仍登录；CSP 下 PDF 预览、终端、VNAS、影视与音乐播放正常。
