@@ -15,6 +15,7 @@ import {
   polls,
   removeScreen,
 } from "../eink/api";
+import { copyText } from "../lib/clipboard";
 import { relativeTime } from "../lib/time";
 import { Banner, Field, Group, Modal, PageHeader, Pill, Row, RowMenu, useSettingsKit } from "./parts";
 import styles from "./settings.module.css";
@@ -140,6 +141,7 @@ function overdue(screen: EinkScreen, now = Date.now()): boolean {
 function PairDialog({ onClose, onPaired }: { onClose: () => void; onPaired: () => void }) {
   const [name, setName] = useState("");
   const [paired, setPaired] = useState<EinkPairedScreen>();
+  const [copied, setCopied] = useState<boolean>();
   const pair = useMutation({
     mutationFn: () => pairScreen(name.trim()),
     onSuccess: (result) => {
@@ -152,15 +154,21 @@ function PairDialog({ onClose, onPaired }: { onClose: () => void; onPaired: () =
       <Modal title={`“${paired.screen.name}”已添加`} onClose={onClose}>
         <div className={styles.setDialogForm}>
           <p>把下面的令牌写进这块屏的配置。关掉这个窗口后再也看不到它；丢了就移除这块屏、重新添加。</p>
+          {/* The whole token wraps in view, so it can be read off and typed in too. */}
           <Field label="设备令牌">
-            <input
-              className={styles.setInput}
+            <textarea
+              className={styles.setEinkToken}
               readOnly
+              rows={2}
               value={paired.token}
               onFocus={(event) => event.target.select()}
             />
           </Field>
+          {copied === false && <Banner tone="error">无法复制，请手动选择令牌。</Banner>}
           <footer>
+            <button type="button" className={styles.setBtn} onClick={() => setCopied(copyText(paired.token))}>
+              {copied ? "已复制" : "复制令牌"}
+            </button>
             <button type="button" className={`${styles.setBtn} primary`} onClick={onClose}>
               已经写好了
             </button>
@@ -219,7 +227,7 @@ function ChangeDialog({
     },
   });
   return (
-    <Modal title={`“${screen.name}”`} busy={rename.isPending} onClose={onClose}>
+    <Modal title={`“${screen.name}”的名字与间隔`} busy={rename.isPending} onClose={onClose}>
       <form
         className={styles.setDialogForm}
         onSubmit={(event) => {

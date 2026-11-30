@@ -31,6 +31,7 @@ describe("Settings → 墨水屏", () => {
     const token = await screen.findByRole("textbox", { name: "设备令牌" });
     expect(token).toHaveValue("TOKENTOKENTOKENTOKENTOKENTOKENTOKENTOKENTOKEN");
     expect(screen.getByText(/关掉这个窗口后再也看不到它/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制令牌" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "已经写好了" }));
 
     expect(screen.queryByRole("textbox", { name: "设备令牌" })).not.toBeInTheDocument();
