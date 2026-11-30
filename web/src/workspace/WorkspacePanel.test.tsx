@@ -151,7 +151,8 @@ describe("共享工作区", () => {
   });
 
   it("takes the drop hint away when the file is dragged out of the window or the drag is given up", async () => {
-    render(<WorkspacePanel userId={reader.id} admin={false} />);
+    const user = userEvent.setup();
+    const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
     const sheet = await row("家庭相册分享 PRD");
     const panel = screen.getByRole("searchbox", { name: "搜索页面" }).closest("header")?.parentElement as HTMLElement;
     const drag = { dataTransfer: { files: [], types: ["Files"] } };
@@ -161,6 +162,17 @@ describe("共享工作区", () => {
     fireEvent.dragLeave(panel, drag);
     expect(screen.getByText("松开以上传为新页面")).toBeTruthy();
     // Off the sheet and out of the window, or given up where it is.
+    fireEvent.dragLeave(sheet, drag);
+    expect(screen.queryByText("松开以上传为新页面")).toBeNull();
+    // A part taken off the page under the file, here a toast that goes, never says it left.
+    await user.upload(container.querySelector<HTMLInputElement>('header input[type="file"]') as HTMLInputElement, [
+      html("甲"),
+    ]);
+    const done = await screen.findByText("已上传“甲”");
+    fireEvent.dragEnter(done, drag);
+    fireEvent.click(within(done.parentElement as HTMLElement).getByRole("button", { name: "关闭提示" }));
+    fireEvent.dragEnter(sheet, drag);
+    expect(screen.getByText("松开以上传为新页面")).toBeTruthy();
     fireEvent.dragLeave(sheet, drag);
     expect(screen.queryByText("松开以上传为新页面")).toBeNull();
     // Something other than files, such as text from the page, is no upload.

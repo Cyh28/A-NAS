@@ -76,9 +76,12 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
   const [dialogOpen, setDialogOpen] = useState<"connect" | "members" | "trash">();
   const [uploading, setUploading] = useState(false);
   const [dropping, setDropping] = useState(false);
-  // inside counts the window's parts a dragged file is over: the drag leaves
-  // the window, or is given up, when the last one says it left.
-  const inside = useRef(0);
+  // entered lists the window's parts a dragged file entered and has not left:
+  // the drag leaves the window, or is given up, when none is left. A part
+  // taken off the page under the file (a sheet's placeholder as its picture
+  // loads, a toast going) never says it left, so only parts still on the
+  // page count, as in react-dropzone; a count would stay at one.
+  const entered = useRef<EventTarget[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const refresh = () => void queries.invalidateQueries({ queryKey: pagesKey });
 
@@ -117,7 +120,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
   };
   const drop = (event: DragEvent) => {
     event.preventDefault();
-    inside.current = 0;
+    entered.current = [];
     setDropping(false);
     const files = acceptHTML(Array.from(event.dataTransfer.files), toast);
     if (files.length) void upload(files);
@@ -129,7 +132,7 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
       ref={root}
       onDragEnter={(event) => {
         if (!carriesFiles(event.dataTransfer)) return;
-        inside.current += 1;
+        entered.current = [...entered.current, event.target];
         setDropping(true);
       }}
       onDragOver={(event) => {
@@ -137,8 +140,12 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
       }}
       onDragLeave={(event) => {
         if (!carriesFiles(event.dataTransfer)) return;
-        inside.current = Math.max(0, inside.current - 1);
-        if (!inside.current) setDropping(false);
+        const still = entered.current.filter((part) => part instanceof Node && part.isConnected);
+        // A part a browser says it entered twice is left twice.
+        const at = still.indexOf(event.target);
+        if (at !== -1) still.splice(at, 1);
+        entered.current = still;
+        if (!still.length) setDropping(false);
       }}
       onDrop={drop}
     >
