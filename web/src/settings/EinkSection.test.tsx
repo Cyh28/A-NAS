@@ -71,6 +71,13 @@ describe("Settings → 墨水屏", () => {
     expect(screen.getByText("该充电了")).toBeInTheDocument();
   });
 
+  it("says when a screen stayed away so long it must be added again", async () => {
+    serve([einkScreen("书房", { createdAt: "2026-01-01T00:00:00Z", seenAt: "2026-02-01T00:00:00Z" })]);
+    render(<EinkSection />);
+    expect(await screen.findByText("超过 90 天没来，请重新添加")).toBeInTheDocument();
+    expect(screen.queryByText("该来没来")).not.toBeInTheDocument();
+  });
+
   it("renames and removes a screen", async () => {
     const screens = serve([einkScreen("客厅")]);
     const user = userEvent.setup();

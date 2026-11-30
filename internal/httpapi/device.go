@@ -10,6 +10,7 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/apiroute"
 	"github.com/zhongwater123/A-NAS/internal/httpjson"
 	"github.com/zhongwater123/A-NAS/internal/serviceproxy"
+	"github.com/zhongwater123/A-NAS/internal/webentry"
 )
 
 // guardDevice lets an e-ink screen read its picture with its device token
@@ -23,6 +24,11 @@ func (h *productHandler) guardDevice(route apiroute.Route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != "" {
 			httpjson.WriteError(w, http.StatusForbidden, "forbidden", "e-ink screens are not called from a browser")
+			return
+		}
+		// Screens hang in the home; the internet entry never serves them (ADR 0041).
+		if _, internet := webentry.Internet(r); internet {
+			httpjson.WriteError(w, http.StatusForbidden, "forbidden", "e-ink screens are served on the home network only")
 			return
 		}
 		client := clientOrigin(r)

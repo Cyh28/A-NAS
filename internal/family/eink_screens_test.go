@@ -91,6 +91,26 @@ func TestRemovingAScreenRevokesItsToken(t *testing.T) {
 	}
 }
 
+func TestAScreenAwayFor90DaysMustBeAddedAgain(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	screen, token, _ := f.store.AddScreen(ctx, mom, "客厅")
+	// Never asked: counted from pairing.
+	f.now = f.now.AddDate(0, 0, ScreenIdleDays)
+	must(f.store.ScreenByToken(ctx, token))
+	must(0, f.store.RecordAsk(ctx, screen.ID, "", f.now, f.now, ScreenReport{}))
+	f.now = f.now.AddDate(0, 0, ScreenIdleDays).Add(-time.Minute)
+	must(f.store.ScreenByToken(ctx, token))
+	f.now = f.now.Add(2 * time.Minute)
+	if _, err := f.store.ScreenByToken(ctx, token); !errors.Is(err, ErrScreenToken) {
+		t.Fatalf("a screen away for more than %d days: err = %v", ScreenIdleDays, err)
+	}
+	// It stays listed, so an administrator sees it and removes it.
+	if names := screenNames(must(f.store.Screens(ctx))); names != "客厅" {
+		t.Fatalf("screens = %s", names)
+	}
+}
+
 func TestRecordAsk(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

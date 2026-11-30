@@ -23,6 +23,12 @@ import (
 // maxScreenName bounds a screen's name in characters, such as 客厅.
 const maxScreenName = 6
 
+// ScreenIdleDays is how long a screen may stay away before its token lapses
+// and it has to be added again (ADR 0041): a forgotten token does not read
+// the screen for ever. Counted from its last question, or from pairing if
+// it never asked.
+const ScreenIdleDays = 90
+
 // ErrScreenToken is returned for a device token no paired screen holds.
 var ErrScreenToken = errors.New("unknown device token")
 
@@ -203,7 +209,17 @@ func (s *Store) ScreenByToken(ctx context.Context, token string) (Screen, error)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Screen{}, ErrScreenToken
 	}
-	return screen, err
+	if err != nil {
+		return Screen{}, err
+	}
+	last := screen.CreatedAt
+	if screen.SeenAt != nil {
+		last = *screen.SeenAt
+	}
+	if s.now().Sub(last) > ScreenIdleDays*24*time.Hour {
+		return Screen{}, ErrScreenToken
+	}
+	return screen, nil
 }
 
 // RecordAsk keeps what a screen said and what it was told: the picture it

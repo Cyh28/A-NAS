@@ -6,6 +6,7 @@ import { errorText } from "../api/errorMessages";
 import {
   type EinkPairedScreen,
   type EinkScreen,
+  idleDays,
   listScreens,
   lowBattery,
   overdueAfterMs,
@@ -63,7 +64,11 @@ function Screens() {
         {screens.data?.length === 0 && <div className={styles.setRow}>还没有配对的墨水屏</div>}
         {screens.data?.map((screen) => (
           <Row key={screen.id} label={screen.name} detail={describe(screen)}>
-            {overdue(screen) && <Pill tone="warning">该来没来</Pill>}
+            {lapsed(screen) ? (
+              <Pill tone="danger">超过 {idleDays} 天没来，请重新添加</Pill>
+            ) : (
+              overdue(screen) && <Pill tone="warning">该来没来</Pill>
+            )}
             {(screen.report?.battery ?? 100) <= lowBattery && <Pill tone="danger">该充电了</Pill>}
             <RowMenu
               label={`更多操作：${screen.name}`}
@@ -118,6 +123,12 @@ function describe(screen: EinkScreen): string {
   if (report?.fail) parts.push(`上次失败：${report.fail}`);
   if (report?.history) parts.push(`最近醒来：${report.history}`);
   return parts.join(" · ");
+}
+
+// lapsed tells a screen whose token no longer works: away more than idleDays
+// since it last asked, or since it was added if it never did.
+function lapsed(screen: EinkScreen, now = Date.now()): boolean {
+  return now - Date.parse(screen.seenAt ?? screen.createdAt) > idleDays * 24 * 60 * 60 * 1000;
 }
 
 function overdue(screen: EinkScreen, now = Date.now()): boolean {
