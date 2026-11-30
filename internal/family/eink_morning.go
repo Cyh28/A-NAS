@@ -98,39 +98,40 @@ func (p MorningPage) Key() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// ScreenYesterday tells what happened to the shared to-dos on the family's
-// calendar day before today: which were marked done, and how many were
-// added and are still open. Ignored ones are neither.
+// ScreenYesterday tells what happened to the shared to-dos yesterday, by the
+// NAS's calendar. Those marked done are read from the activity log, once
+// each in the order they were first marked, so one opened again this
+// morning still counts; a medical one is counted without its title. Those
+// added are counted if they are still open.
 func (s *Store) ScreenYesterday(ctx context.Context) (Yesterday, error) {
 	now := s.now()
 	start := time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, now.Location())
-	end := start.AddDate(0, 0, 1)
-	within := func(at time.Time) bool { return !at.Before(start) && at.Before(end) }
-	rows, err := s.db.QueryContext(ctx, "SELECT "+todoColumns+
-		" FROM todos WHERE viewer_id = '' AND (closed_at >= ? OR created_at >= ?) ORDER BY closed_at, created_at, id",
-		formatTime(start), formatTime(start))
+	from, until := formatTime(start), formatTime(start.AddDate(0, 0, 1))
+	rows, err := s.db.QueryContext(ctx, `SELECT t.title, t.category FROM audit_events a JOIN todos t ON t.id = a.resource_id
+WHERE a.resource_type = 'todo' AND a.action = 'family.todo_done' AND a.occurred_at >= ? AND a.occurred_at < ?
+  AND t.viewer_id = ''
+GROUP BY t.id ORDER BY min(a.occurred_at), t.id`, from, until)
 	if err != nil {
 		return Yesterday{}, err
 	}
 	defer func() { _ = rows.Close() }()
 	yesterday := Yesterday{Done: []string{}}
 	for rows.Next() {
-		todo, err := scanTodo(rows)
-		if err != nil {
+		var title, category string
+		if err := rows.Scan(&title, &category); err != nil {
 			return Yesterday{}, err
 		}
-		switch {
-		case todo.Status == TodoDone && todo.ClosedAt != nil && within(*todo.ClosedAt):
-			title := todo.Title
-			if todo.Category == "medical" {
-				title = ""
-			}
-			yesterday.Done = append(yesterday.Done, title)
-		case todo.Status == TodoOpen && within(todo.CreatedAt):
-			yesterday.Added++
+		if category == "medical" {
+			title = ""
 		}
+		yesterday.Done = append(yesterday.Done, title)
 	}
-	return yesterday, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Yesterday{}, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM todos
+WHERE viewer_id = '' AND status = ? AND created_at >= ? AND created_at < ?`, TodoOpen, from, until).Scan(&yesterday.Added)
+	return yesterday, err
 }
 
 // solarTerms are the days the 24 solar terms fall on in Beijing time,

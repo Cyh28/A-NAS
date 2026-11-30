@@ -122,17 +122,25 @@ func TestScreenYesterday(t *testing.T) {
 	dropped := must(f.store.AddTodo(ctx, mom, TodoFields{Title: "修热水器"}))
 	f.now = f.now.Add(-24 * time.Hour) // the day before
 	early := must(f.store.AddTodo(ctx, mom, TodoFields{Title: "交电费", Category: "bill"}))
+	lock := must(f.store.AddTodo(ctx, mom, TodoFields{Title: "修门锁"}))
+	f.now = time.Date(2026, 10, 28, 19, 0, 0, 0, time.Local)
+	must(f.store.SetTodoStatus(ctx, mom, lock.ID, TodoDone)) // done twice yesterday, counted once
+	f.now = f.now.Add(30 * time.Minute)
+	must(f.store.SetTodoStatus(ctx, mom, lock.ID, TodoOpen))
 	f.now = time.Date(2026, 10, 28, 20, 0, 0, 0, time.Local)
 	must(f.store.SetTodoStatus(ctx, mom, paid.ID, TodoDone))
 	f.now = f.now.Add(5 * time.Minute) // done in this order, listed in it
 	must(f.store.SetTodoStatus(ctx, mom, checkup.ID, TodoDone))
 	must(f.store.SetTodoStatus(ctx, mom, dropped.ID, TodoIgnored))
+	f.now = f.now.Add(time.Hour)
+	must(f.store.SetTodoStatus(ctx, mom, lock.ID, TodoDone))
 	f.now = time.Date(2026, 10, 29, 7, 0, 0, 0, time.Local) // today
 	must(f.store.SetTodoStatus(ctx, mom, early.ID, TodoDone))
+	must(f.store.SetTodoStatus(ctx, mom, lock.ID, TodoOpen)) // opened again this morning: still done yesterday
 	must(f.store.AddTodo(ctx, mom, TodoFields{Title: "交网费"}))
 
 	got := must(f.store.ScreenYesterday(ctx))
-	want := Yesterday{Done: []string{"交燃气费", ""}, Added: 1}
+	want := Yesterday{Done: []string{"修门锁", "交燃气费", ""}, Added: 1}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("yesterday = %+v, want %+v", got, want)
 	}
