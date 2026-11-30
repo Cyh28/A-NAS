@@ -450,9 +450,8 @@ func (e *Executor) applySambaConfiguration(ctx context.Context) error {
 }
 
 // SambaFreeCommand tells SMB clients what is free on the data volume beyond
-// the reserve every A-NAS writer keeps (internal/capacity), so that Windows
-// refuses a copy that would eat into it before it starts, as the Web does
-// (#181). The a-nas package installs it (deploy/samba/dfree.sh).
+// the write reserve (internal/capacity) for client-side space checks (#181).
+// The a-nas package installs it (deploy/samba/dfree.sh).
 const SambaFreeCommand = "/usr/lib/a-nas/smb-dfree"
 
 // sambaListeningSettings are the settings smbd reads only when it starts:
