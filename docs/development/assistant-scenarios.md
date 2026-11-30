@@ -34,7 +34,7 @@ python3 -m vnas_eval.report accept <结果目录>/summary.json --by <姓名> --r
   --to baselines/approval.<型号>.json
 ```
 
-基线与引起变化的改动放在同一个提交或 PR 里。每个被测型号一份基线；找不到同型号的基线时，报告只列结论，不做对比。
+基线与引起变化的改动放在同一个提交或 PR 里。每个套件、每个被测型号一份基线；给的基线套件或型号不符时，报告写明哪一项不符，只列结论，不做对比。
 
 现有基线在 `ai/assistant-spike/baselines/`，每个套件两份，评审都是 `qwen3.8-max`：
 
@@ -129,7 +129,7 @@ cases:
 
 简写的短名：`tool-used`、`tool-args`、`tool-sequence`、`steps` 对应 `trajectory:tool-used`、`trajectory:tool-args-match`、`trajectory:tool-sequence`、`trajectory:step-count`；`approvals`、`change`、`consent`、`questions`、`status`、`tokens`、`requests`、`file`、`memory`、`skills-created`、`changed`、`jobs`、`job-runs` 对应加 `vnas:` 前缀的类型。
 
-`severity` 是 `must`（默认）或 `should`；`llm-rubric`、`latency`、`tokens`、`requests` 默认 `should`。路径一律写沙箱里的路径（`/nas/个人空间/…`、`/nas/共享空间/…`、`/nas/助手/…`），与模型看到的、确认卡片上显示的一致。
+`severity` 是 `must`（默认）或 `should`；`latency`、`tokens`、`requests` 默认 `should`。`llm-rubric` 只能是 `should`：评审结果只作参考（见[评审校准](#评审校准)），写 `must` 时套件加载失败。路径一律写沙箱里的路径（`/nas/个人空间/…`、`/nas/共享空间/…`、`/nas/助手/…`），与模型看到的、确认卡片上显示的一致。
 
 ### 每一轮
 

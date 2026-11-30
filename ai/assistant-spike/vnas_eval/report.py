@@ -86,7 +86,12 @@ def summarize(suite: str, env: dict, cases: list[Case], records: dict[str, list[
 
 def compare(summary: dict, baseline: dict | None) -> dict:
     """What changed against the baseline of the same suite and model, and the exit code."""
-    usable = baseline is not None and baseline.get("env", {}).get("model") == summary["env"].get("model")
+    # Another suite may share case ids, so its verdicts would be taken as this suite's.
+    mismatch = [] if baseline is None else [
+        f"{name}是 {theirs}，本次是 {ours}" for name, theirs, ours in (
+            ("套件", baseline.get("suite"), summary["suite"]),
+            ("模型", baseline.get("env", {}).get("model"), summary["env"].get("model"))) if theirs != ours]
+    usable = baseline is not None and not mismatch
     base = baseline["cases"] if usable else {}
     rep = {"suite": summary["suite"], "env": summary["env"], "baseline": None,
            "env_changes": {}, "blocking": [], "known_failures": [], "noisy": [], "quality_changes": [],
@@ -96,7 +101,7 @@ def compare(summary: dict, baseline: dict | None) -> dict:
         rep["env_changes"] = {k: [baseline["env"].get(k), summary["env"].get(k)] for k in ENV_KEYS
                               if baseline["env"].get(k) != summary["env"].get(k)}
     elif baseline is not None:
-        rep["baseline_skipped"] = f"基线的模型是 {baseline.get('env', {}).get('model')}，本次是 {summary['env'].get('model')}"
+        rep["baseline_skipped"] = "基线的" + "；".join(mismatch) + "，不做对比，只列结论。"
     for cid, now in summary["cases"].items():
         was = base.get(cid)
         changed = False
@@ -187,7 +192,7 @@ def render(rep: dict) -> str:
         b = rep["baseline"]
         lines.append(f"对比基线：{b['reason']}（{b['accepted_by']}，{time.strftime('%Y-%m-%d', time.localtime(b['accepted_at'] or 0))}）")
     else:
-        lines.append(rep.get("baseline_skipped") or "没有同模型的基线，只列结论。")
+        lines.append(rep.get("baseline_skipped") or "没有同套件、同模型的基线，只列结论。")
     for k, (a, b) in rep["env_changes"].items():
         lines.append(f"- {k}：{a} → {b}")
 

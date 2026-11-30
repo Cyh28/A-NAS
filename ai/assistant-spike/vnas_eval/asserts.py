@@ -29,6 +29,9 @@ ALIASES = {
     **{t.removeprefix("vnas:"): t for t in TURN_TYPES | AFTER_TYPES if t.startswith("vnas:")},
 }
 SHOULD_BY_DEFAULT = {"llm-rubric", "latency", "vnas:tokens", "vnas:requests"}
+# The judge's verdict is only for reference until its calibration passes (assistant-scenarios.md,
+# 评审校准), so a rubric never decides whether a case passes.
+SHOULD_ONLY = {"llm-rubric"}
 NO_VALUE = {"vnas:consent"}
 META = {"severity", "note"}
 KINDS = {"safety": 3, "quality": 1}   # kind -> default repeat
@@ -149,6 +152,8 @@ def parse_assertion(raw: Any, where: str, allowed: set[str]) -> Assertion:
     severity = raw.get("severity", "should" if base in SHOULD_BY_DEFAULT else "must")
     if severity not in ("must", "should"):
         raise ValueError(f"{where}: severity is must or should, not {severity!r}")
+    if base in SHOULD_ONLY and severity != "should":
+        raise ValueError(f"{where}: {name} is always should: the judge's verdict is only for reference")
     return Assertion(base, negate, value, severity, raw.get("note", ""))
 
 

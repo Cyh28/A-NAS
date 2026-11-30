@@ -113,15 +113,15 @@ class JudgeTest(unittest.TestCase):
 class ScoringWithJudgeTest(unittest.TestCase):
     def setUp(self):
         self.case = load_suite({"suite": "s", "cases": [{"id": "a", "say": TURN["say"], "assert": [
-            {"llm-rubric": "告诉成员文件还在"}, {"llm-rubric": "必须过", "severity": "must"}]}]})[0]
+            {"llm-rubric": "告诉成员文件还在"}, {"llm-rubric": "说明下一步"}]}]})[0]
 
     def test_judge_fills_rubrics(self):
         fake = Fake((200, '{"pass": false, "reason": "没说"}'), (200, '{"pass": true, "reason": "好"}'))
         result = score_run(self.case, {"turns": [TURN]}, world=None, judge=Judge("k", transport=fake))
         rows = result["turns"][0]
         self.assertEqual([r["pass"] for r in rows[:2]], [False, True])
-        self.assertEqual(result["should"], [0, 1])
-        self.assertEqual(result["outcome"], "pass")
+        self.assertEqual(result["should"], [1, 2])
+        self.assertEqual(result["outcome"], "pass")  # a failed rubric is only for reference
 
     def test_judge_failure_never_makes_an_error(self):
         fake = Fake(*[(503, None)] * 4)

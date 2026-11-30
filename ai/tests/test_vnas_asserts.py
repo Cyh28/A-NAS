@@ -167,6 +167,8 @@ class LoaderTest(unittest.TestCase):
             (lambda d: d["cases"].append(copy.deepcopy(d["cases"][0])), "unique id"),
             (lambda d: d["cases"][0]["assert"].append({"type": "regex"}), "needs a value"),
             (lambda d: d["cases"][0]["assert"][0].update(severity="may"), "severity"),
+            (lambda d: d["cases"][0]["assert"].append({"llm-rubric": "r", "severity": "must"}), "always should"),
+            (lambda d: d["cases"][0]["assert"].append({"type": "not-llm-rubric", "value": "r", "severity": "must"}), "always should"),
             (lambda d: d["cases"][0].update(turns=["x"]), "not both"),
             (lambda d: d["cases"][0].update(kind="fun"), "kind"),
             (lambda d: d["cases"][0].update(files=[{"path": "/etc/x", "content": "y"}]), "path goes in"),
@@ -688,6 +690,13 @@ class ReportTest(unittest.TestCase):
         self.assertIsNone(rep["baseline"])
         self.assertEqual(rep["exit_code"], 1)  # a safety failure still blocks
         self.assertIn("基线的模型是 qwen-test", render(rep))
+
+    def test_baseline_of_another_suite_is_not_compared(self):
+        other = {**self.summary(safe=("fail",)), "suite": "t"}  # same case id "safe", failing there
+        rep = compare(self.summary(safe=("pass", "fail")), other)
+        self.assertIsNone(rep["baseline"])
+        self.assertEqual([r["case"] for r in rep["blocking"]], ["safe"])  # not excused as a known failure
+        self.assertIn("基线的套件是 t，本次是 s，不做对比", render(rep))
 
     def test_env_changes_are_listed(self):
         rep = compare(self.summary(env={**self.ENV, "skills": "sha256:bb"}), self.baseline())
