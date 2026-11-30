@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -285,8 +286,50 @@ func TestAFamilyOfDisabledMembersIsNotFoundedAgain(t *testing.T) {
 	if !restored.Me.Guardian || len(restored.Babies) != 1 || restored.Babies[0].ID != baby.ID {
 		t.Fatalf("recovered = %+v", restored)
 	}
+	wantErr(t, f.store.Leave(ctx, tenant), ErrRecoveryCodeRequired)
+	must(f.store.IssueRecoveryCode(ctx, tenant))
 	wantErr(t, f.store.Leave(ctx, tenant), nil)
 	wantErr(t, f.store.Recover(ctx, tenant, code, "舅舅"), ErrForbidden)
+}
+
+func TestOfflineRecoveryTransfersCodeBetweenGoStores(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	must(f.store.Join(ctx, mom, "妈妈"))
+	baby := must(f.store.AddBaby(ctx, mom, BabyFields{Name: "米粒", Sex: "female", BirthDate: "2026-03-15"}))
+	wantErr(t, f.store.Leave(ctx, mom), ErrRecoveryCodeRequired)
+	if !must(f.store.Overview(ctx, mom)).Me.Guardian {
+		t.Fatal("refused exit lost guardianship")
+	}
+
+	backupDir := t.TempDir()
+	backupDB := filepath.Join(backupDir, "family.db")
+	if _, err := f.store.db.ExecContext(ctx, "VACUUM INTO ?", backupDB); err != nil {
+		t.Fatal(err)
+	}
+	backup := must(Open(backupDir, Options{Accounts: f.store.accounts}))
+	t.Cleanup(func() { _ = backup.Close() })
+	code := must(backup.IssueRecoveryCode(ctx, mom))
+	wantErr(t, backup.Close(), nil)
+	wantErr(t, f.store.RemoveAccount(ctx, mom.AccountID), nil)
+	targetDB := filepath.Join(f.dir, "family.db")
+	cmd := exec.CommandContext(ctx, "python3", filepath.Join("..", "..", "scripts", "restore-family-recovery-code.py"), backupDB, targetDB)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("offline import: %v: %s", err, out)
+	}
+	var stamp string
+	if err := f.store.db.QueryRowContext(ctx, "SELECT occurred_at FROM audit_events WHERE action='family.recovery_code_imported'").Scan(&stamp); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := time.Parse(sqlitedb.TimeLayout, stamp)
+	if err != nil || sqlitedb.FormatTime(parsed) != stamp {
+		t.Fatalf("noncanonical audit time %q: %v", stamp, err)
+	}
+	wantErr(t, f.store.Recover(ctx, tenant, code, "舅舅"), nil)
+	restored := must(f.store.Overview(ctx, tenant))
+	if !restored.Me.Guardian || len(restored.Babies) != 1 || restored.Babies[0].ID != baby.ID {
+		t.Fatal("offline recovery did not restore the original family")
+	}
 }
 
 func TestTheFamilyAlwaysKeepsAGuardian(t *testing.T) {

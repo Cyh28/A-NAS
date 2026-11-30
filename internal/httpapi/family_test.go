@@ -227,6 +227,12 @@ func TestFamilyCenterKeepsToTheContract(t *testing.T) {
 	alice.do(http.MethodPost, "/api/v1/family/recovery-code", "", nil, http.StatusForbidden)
 	owner.do(http.MethodPost, "/api/v1/family/recovery-code", "", nil, http.StatusOK)
 	owner.do(http.MethodDelete, "/api/v1/family/recovery-code", "", nil, http.StatusNoContent)
+	blocked := owner.do(http.MethodPost, "/api/v1/family/leave", "", nil, http.StatusConflict)
+	var failure struct{ Error struct{ Code string } }
+	decode(t, blocked.Body, &failure)
+	if failure.Error.Code != "recovery_code_required" {
+		t.Fatalf("leave after revocation: %s", failure.Error.Code)
+	}
 	issued := owner.do(http.MethodPost, "/api/v1/family/recovery-code", "", nil, http.StatusOK)
 	if issued.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("recovery response is cacheable")

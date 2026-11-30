@@ -2,6 +2,7 @@ package family
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"slices"
@@ -485,15 +486,24 @@ func (s *Store) Remove(ctx context.Context, actor Actor, accountID string) error
 }
 
 // Leave takes the caller out of the family. The last guardian must first
-// hand the role to someone else unless nobody else is left.
+// hand the role to another active member, or keep a usable code when leaving alone.
 func (s *Store) Leave(ctx context.Context, actor Actor) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		family, me, err := s.requireMember(ctx, tx, actor)
 		if err != nil {
 			return err
 		}
-		if me.Guardian && family.activeGuardians() == 1 && family.activeMembers() > 1 {
-			return ErrLastGuardian
+		if me.Guardian && family.activeGuardians() == 1 {
+			if family.activeMembers() > 1 {
+				return ErrLastGuardian
+			}
+			var hasCode bool
+			if err := tx.QueryRowContext(ctx, "SELECT length(recovery_hash) IS ? FROM family WHERE id = 1", sha256.Size).Scan(&hasCode); err != nil {
+				return err
+			}
+			if !hasCode {
+				return ErrRecoveryCodeRequired
+			}
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM members WHERE account_id = ?", actor.AccountID); err != nil {
 			return err

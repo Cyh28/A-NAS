@@ -62,7 +62,7 @@ export function Members({ baby }: { baby: FamilyBaby }) {
                 title: "退出家庭？",
                 message:
                   overview.members.length === 1 && overview.me.guardian
-                    ? "你添加的内容会留在频道里。如果这是最后一个家庭账号，退出后需要恢复码才能重新进入。请先在宝宝侧栏保存家庭恢复码。"
+                    ? "你是最后一位在用的家长。退出前请确认已保存有效的家庭恢复码。家庭记录会保留。"
                     : "你添加的内容会留在频道里。之后可以再申请加入。",
                 confirm: "退出",
                 danger: true,

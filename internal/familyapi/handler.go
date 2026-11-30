@@ -159,6 +159,8 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusConflict, "changed", "someone saved a change first")
 	case errors.Is(err, family.ErrConflict):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", "the request conflicts with the current state")
+	case errors.Is(err, family.ErrRecoveryCodeRequired):
+		httpjson.WriteError(w, http.StatusConflict, "recovery_code_required", "save a family recovery code before leaving")
 	case errors.Is(err, family.ErrLastGuardian):
 		httpjson.WriteError(w, http.StatusConflict, "last_guardian", "the family needs at least one guardian")
 	case errors.Is(err, family.ErrRequestChanged):

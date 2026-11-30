@@ -170,6 +170,7 @@ export const CustomVaccineCode = "custom";
 const familyMessages: Record<string, string> = {
   not_family_member: "加入家庭后才能看到这里",
   forbidden: "只有家长或添加它的人可以这样做",
+  recovery_code_required: "退出前，请在宝宝侧栏打开「家庭恢复码」，生成并保存新码。",
   last_guardian: "家庭里至少要有一位家长，请先把另一位家人设为家长",
   request_changed: "申请已变更，请核对最新申请后再同意",
   already_in_channel: "这些照片都已在频道中",

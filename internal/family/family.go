@@ -45,7 +45,8 @@ var (
 	// joining twice.
 	ErrConflict = errors.New("conflicts with the current state")
 	// ErrLastGuardian refuses to leave the family without a guardian.
-	ErrLastGuardian = errors.New("the family needs at least one guardian")
+	ErrLastGuardian         = errors.New("the family needs at least one guardian")
+	ErrRecoveryCodeRequired = errors.New("the last active guardian needs a recovery code before leaving")
 	// ErrRequestChanged means the approval referred to an older revision.
 	ErrRequestChanged = errors.New("the join request changed")
 	// ErrInChannel refuses a photo record whose photos are all in the

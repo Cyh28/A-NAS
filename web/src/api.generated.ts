@@ -1769,7 +1769,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Leave the family; what the caller added stays. The last guardian must name another first (last_guardian) */
+        /** Leave and retain family content. The last active guardian must appoint another active member (last_guardian), or hold a valid recovery code when leaving alone (recovery_code_required) */
         post: operations["leaveFamily"];
         delete?: never;
         options?: never;
