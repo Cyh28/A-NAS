@@ -1,6 +1,6 @@
 # API 契约开发
 
-更新时间：2026-10-27
+更新时间：2026-11-30
 
 修改产品 API、重新生成客户端或补充响应校验时阅读本文。
 
@@ -31,6 +31,17 @@ Web 客户端只经 [`api.ts`](../../web/src/api/client.ts) 的 `client`（opena
 - 桌面外壳在窗口错误边界之外读取的响应（登录、状态栏、通知、头像、壁纸、应用快捷方式、VNAS、分享提醒、传输提示与问题反馈），由客户端中间件按契约校验，不符合的响应让这次调用以 `malformed_response` 失败，而不是让桌面空白（[10-07 的空白桌面](../investigations/2026-10-07-blank-disk-plan-ui-crash.md)；测试见 [`client.test.ts`](../../web/src/api/client.test.ts)）。校验只管形状（类型、必有字段、枚举与 `null`），格式与字符串长度留给服务端：服务端按字符数限制昵称，生成的校验只能按 UTF-16 单元计数。外壳新读取一个接口时，把操作加进 `validators.mjs` 的列表并运行 `make api`；这些响应在 Go 侧也要有契约测试，用 `openapitest.Check` 校验请求与响应（如 `internal/httpapi/shell_contract_test.go`）。
 
 Web 测试由 [MSW](https://mswjs.io/) 应答产品 API（[`test/server.ts`](../../web/src/test/server.ts)）。处理器用 openapi-msw 按 `api.generated.ts` 的路径与类型编写，按领域放在 [`test/handlers/`](../../web/src/test/handlers/shell.ts)，测试数据也以生成的类型声明：路径不在契约中、状态码或响应形状不对时无法通过类型检查，外壳的响应在运行时还会被客户端拒绝。没有处理器应答的请求让发出它的测试失败（[`test/setup.ts`](../../web/src/test/setup.ts)）。jsdom 的 `FormData` 进不了 Node 的 `Request`，[`test/forms.ts`](../../web/src/test/forms.ts) 为处理器留下原表单（`formOf`）；带进度的上传与 tus 在测试中替换 `XMLHttpRequest` 或 tus-js-client。
+
+## 服务端的契约测试
+
+`internal/httpapi` 的测试把请求与它得到的响应交给 [`openapitest.Check`](../../internal/openapitest/openapitest.go) 按契约校验，契约没有声明的状态码也算失败。校验过的操作与状态码被记下来。
+
+每次完整运行之后，[`TestMain`](../../internal/httpapi/main_test.go) 把“没有任何经校验的 2xx 响应的操作”与 [`testdata/unchecked-operations.txt`](../../internal/httpapi/testdata/unchecked-operations.txt) 对比，不一致就让这次运行失败：
+
+- 不在清单里的操作没有经校验的成功响应：它是新加的，或者丢了原来的测试。给它写一个成功响应经过 `openapitest.Check` 的测试，不往清单里加行。
+- 清单里的操作现在有了经校验的成功响应，或已经从契约删除：把它从清单删掉，以后再丢掉测试就会被发现。
+
+清单只减不增。它在 2026-11-30 有 146 个操作；10-27 是 89 个，这份对比当时只是一份不让运行失败的报告，而 `go test ./...` 不显示通过的包的输出，五周里没有人看到它变长（[#307](https://github.com/zhongwater123/A-NAS/issues/307)）。只跑一部分测试（`-run`、`-skip`、`-list`）时校验到的操作变少，不做对比。
 
 ## 关联
 
