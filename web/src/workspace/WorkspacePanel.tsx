@@ -82,28 +82,38 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
   const picker = useRef<HTMLInputElement>(null);
   const refresh = () => void queries.invalidateQueries({ queryKey: pagesKey });
 
-  // Each file is a page of its own, uploaded in turn. A tab opens only from
-  // the member's click, so each new page offers one.
+  // Each file is a page of its own, uploaded in turn. A batch ends in one
+  // toast for the pages and one for the files that did not become pages, each
+  // with its reason: a toast apiece would push the first ones out of the
+  // window's three before they could be read. A tab opens only from the
+  // member's click, so a single new page offers one.
   const upload = async (files: File[]) => {
     setUploading(true);
+    const pages: Array<{ id: string; title: string }> = [];
+    const refused: string[] = [];
     try {
       for (const file of files) {
-        const refused = await refusal(file);
-        if (refused) {
-          toast({ text: refused, tone: "error" });
+        const reason = await refusal(file);
+        if (reason) {
+          refused.push(`${file.name}：${reason}`);
           continue;
         }
         try {
-          const page = await createPage(file);
+          pages.push(await createPage(file));
           refresh();
-          toast({ text: `已上传“${page.title}”`, action: { label: "打开", run: () => openPage(page.id) } });
         } catch (error) {
-          toast({ text: `${file.name}：${errorText(error, "workspace")}`, tone: "error" });
+          refused.push(`${file.name}：${errorText(error, "workspace")}`);
         }
       }
     } finally {
       setUploading(false);
     }
+    const [first] = pages;
+    if (pages.length === 1)
+      toast({ text: `已上传“${first.title}”`, action: { label: "打开", run: () => openPage(first.id) } });
+    else if (pages.length) toast({ text: `已上传 ${pages.length} 个页面` });
+    if (refused.length === 1) toast({ text: refused[0], tone: "error" });
+    else if (refused.length) toast({ text: `${refused.length} 个文件没有上传`, tone: "error", details: refused });
   };
   const drop = (event: DragEvent) => {
     event.preventDefault();
@@ -384,7 +394,9 @@ function PageCard({
         toast={kit.toast}
         onFiles={([file]) =>
           void refusal(file).then((refused) =>
-            refused ? kit.toast({ text: refused, tone: "error" }) : uploadVersion(file, page.latest.version),
+            refused
+              ? kit.toast({ text: `${file.name}：${refused}`, tone: "error" })
+              : uploadVersion(file, page.latest.version),
           )
         }
       />

@@ -1,7 +1,7 @@
 import { RotateCw, TriangleAlert } from "lucide-react";
 import type { Ref } from "react";
 
-import { errorText } from "../api/errorMessages";
+import { errorCodeText, errorText } from "../api/errorMessages";
 import type { Kit } from "./kit";
 import { isHTML } from "./words";
 import styles from "./workspace.module.css";
@@ -28,20 +28,30 @@ export function acceptHTML(files: File[], toast: Kit["toast"]): File[] {
   return pages;
 }
 
-// The service keeps a page of at most 20 MiB that reads as UTF-8
-// (internal/workspace checkContent).
-const maxPageBytes = 20 << 20;
+// The service keeps a page of at most this many bytes that reads as UTF-8
+// (internal/workspace MaxPageBytes and checkContent). Both sides' tests read
+// internal/workspace/testdata/page-limit.json.
+export const maxPageBytes = 20 << 20;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+const said = (code: string) => errorCodeText(code, "workspace") ?? errorText(undefined);
 
 // refusal is why the service would refuse a file as a page, said before the
 // file is sent and naming what to do; undefined when it would take it.
 export async function refusal(file: File): Promise<string | undefined> {
-  if (!file.size) return `“${file.name}”是空文件`;
-  if (file.size > maxPageBytes) return `“${file.name}”超过 20 MB`;
+  if (!file.size) return said("empty_page");
+  if (file.size > maxPageBytes) return said("request_too_large");
+  let bytes: ArrayBuffer;
   try {
-    utf8.decode(await file.arrayBuffer());
+    bytes = await file.arrayBuffer();
   } catch {
-    return `“${file.name}”不是 UTF-8 编码：在编辑器里另存为 UTF-8 再上传`;
+    // Moved, deleted or on a drive taken away since it was chosen.
+    return said("file_unreadable");
+  }
+  try {
+    utf8.decode(bytes);
+  } catch {
+    return said("not_utf8");
   }
   return undefined;
 }

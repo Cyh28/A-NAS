@@ -105,7 +105,7 @@ describe("共享工作区", () => {
     await row("家庭相册分享 PRD");
     const input = container.querySelector<HTMLInputElement>('header input[type="file"]');
     await user.upload(input as HTMLInputElement, [html("甲"), html("乙")]);
-    await screen.findByText("已上传“乙”");
+    await screen.findByText("已上传 2 个页面");
     const panel = screen.getByRole("searchbox", { name: "搜索页面" }).closest("header")?.parentElement as HTMLElement;
     const notes = new File(["notes"], "notes.txt", { type: "text/plain" });
     fireEvent.drop(panel, { dataTransfer: { files: [html("丙"), notes], types: ["Files"] } });
@@ -123,15 +123,31 @@ describe("共享工作区", () => {
     const gbk = new File([new Uint8Array([0x3c, 0x70, 0x3e, 0xd0, 0xe8, 0xc7, 0xf3])], "需求.html", {
       type: "text/html",
     });
-    await user.upload(input as HTMLInputElement, [new File([], "空.html", { type: "text/html" }), gbk]);
-    expect(await screen.findByText("“空.html”是空文件")).toBeTruthy();
-    expect(await screen.findByText("“需求.html”不是 UTF-8 编码：在编辑器里另存为 UTF-8 再上传")).toBeTruthy();
+    // Moved away after it was chosen.
+    const gone = html("搬走了");
+    gone.arrayBuffer = () => Promise.reject(new DOMException("gone", "NotReadableError"));
+    const big = html("大");
+    Object.defineProperty(big, "size", { value: (20 << 20) + 1 });
+    const files = [new File([], "空.html", { type: "text/html" }), gbk, gone, big, html("好")];
+    await user.upload(input as HTMLInputElement, files);
+    // One toast for the page and one for the rest, each reason kept, however many.
+    expect(await screen.findByText("已上传“好”")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "原因" }));
+    expect(screen.getByText("4 个文件没有上传")).toBeTruthy();
+    const reasons = [
+      "空.html：文件是空的",
+      "需求.html：不是 UTF-8 编码，在编辑器里另存为 UTF-8 再上传",
+      "搬走了.html：无法读取本地文件，可能已被移动或删除",
+      "大.html：页面不能超过 20 MB",
+    ];
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(expect.arrayContaining(reasons));
+    expect(store.uploads.map((upload) => upload.name)).toEqual(["好.html"]);
     // A new version is checked the same way.
     await user.click(within(prd).getByRole("button", { name: "更多操作：家庭相册分享 PRD" }));
     await user.click(await screen.findByRole("menuitem", { name: "上传新版本…" }));
     await user.upload(prd.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement, gbk);
-    await waitFor(() => expect(screen.getAllByText(/“需求.html”不是 UTF-8 编码/)).toHaveLength(2));
-    expect(store.uploads).toEqual([]);
+    await waitFor(() => expect(screen.getAllByText(reasons[1])).toHaveLength(2));
+    expect(store.uploads.map((upload) => upload.name)).toEqual(["好.html"]);
   });
 
   it("takes the drop hint away when the file is dragged out of the window or the drag is given up", async () => {
