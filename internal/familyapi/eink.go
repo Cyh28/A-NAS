@@ -207,7 +207,7 @@ func deviceAsk(query url.Values) (shown string, dirty, pressed bool) {
 }
 
 // fonts are read once, on the first picture: Noto Sans CJK from Debian's
-// fonts-noto-cjk, which the a-nas package depends on.
+// fonts-noto-cjk, which the a-nas-host package depends on.
 var fonts = sync.OnceValues(func() (*eink.Fonts, error) { return eink.LoadFonts(eink.FontDir) })
 
 // drawer finds the fonts or tells the screen pictures are unavailable, in
