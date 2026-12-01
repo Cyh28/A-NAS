@@ -49,6 +49,10 @@ type api struct {
 	handler http.Handler
 	// full stands for a data volume at its reserve.
 	full *atomic.Bool
+	// store and photos are what handler serves: the module's store and the
+	// scoring folder.
+	store  *scoring.Store
+	photos string
 }
 
 func (a api) call(token, method, path string, body any) *httptest.ResponseRecorder {
@@ -123,7 +127,7 @@ func setup(t *testing.T) api {
 		"bob-token":   {UserID: "user:bob", Username: "bob", Role: accounts.RoleMember},
 		"carol-token": {UserID: "user:carol", Username: "carol", Role: accounts.RoleMember},
 	}
-	return api{t: t, handler: scoringapi.Start(ctx, store, directory, "test", nil), full: full}
+	return api{t: t, handler: scoringapi.Start(ctx, store, directory, "test", nil), full: full, store: store, photos: photos}
 }
 
 type batchList struct {
@@ -343,7 +347,7 @@ func TestAdministratorsMakeCustomDimensionsThatBatchesScore(t *testing.T) {
 			Custom bool   `json:"custom"`
 		} `json:"items"`
 	}](t, a.call("admin-token", http.MethodGet, dimensions, nil))
-	if len(catalogue.Items) != 9 || catalogue.Items[0].ID != "overall" || catalogue.Items[8].ID != "custom_1" || !catalogue.Items[8].Custom {
+	if len(catalogue.Items) != 10 || catalogue.Items[0].ID != "composition" || catalogue.Items[9].ID != "custom_1" || !catalogue.Items[9].Custom {
 		t.Fatalf("catalogue: %+v", catalogue)
 	}
 	if code := a.call("admin-token", http.MethodPost, scoringapi.AdminPrefix+"/batches",
@@ -355,7 +359,7 @@ func TestAdministratorsMakeCustomDimensionsThatBatchesScore(t *testing.T) {
 		t.Fatalf("choosing alice: %d", code)
 	}
 	batches := a.call("alice-token", http.MethodGet, scoringapi.PathPrefix+"/batches", nil)
-	if !strings.Contains(batches.Body.String(), `"dimensions":[{"id":"custom_1","name":"色彩和谐","description":"颜色是否协调","custom":true},{"id":"composition","name":"构图","description":"画面安排得好不好，主体清不清楚","custom":false}]`) {
+	if !strings.Contains(batches.Body.String(), `"dimensions":[{"id":"custom_1","name":"色彩和谐","description":"颜色是否协调","custom":true},{"id":"composition","name":"构图","description":"画面安排得好不好：层次、引导，边缘干不干净","custom":false}]`) {
 		t.Fatalf("alice's batches: %s", batches.Body)
 	}
 }
