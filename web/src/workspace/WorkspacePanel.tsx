@@ -328,6 +328,20 @@ function PageCard({
       setBusy(false);
     }
   };
+  // newVersion checks a chosen file and uploads it. The sheet is busy from
+  // the start: reading a large file takes a moment, and a second file chosen
+  // meanwhile would go on the same base and be refused as a conflict with the
+  // first.
+  const newVersion = async (file: File) => {
+    setBusy(true);
+    const read = await readPage(file);
+    if ("refused" in read) {
+      setBusy(false);
+      kit.toast({ text: `${file.name}：${read.refused}`, tone: "error" });
+      return;
+    }
+    await uploadVersion(read.page, page.latest.version);
+  };
   const rename = async () => {
     const title = await kit.prompt({
       title: "改名",
@@ -407,18 +421,7 @@ function PageCard({
           ...(canDelete ? [{ label: "删除…", run: () => void remove() }] : []),
         ]}
       />
-      <HTMLPicker
-        ref={upload}
-        disabled={busy}
-        toast={kit.toast}
-        onFiles={([file]) =>
-          void readPage(file).then((read) =>
-            "refused" in read
-              ? kit.toast({ text: `${file.name}：${read.refused}`, tone: "error" })
-              : uploadVersion(read.page, page.latest.version),
-          )
-        }
-      />
+      <HTMLPicker ref={upload} disabled={busy} toast={kit.toast} onFiles={([file]) => void newVersion(file)} />
     </li>
   );
 }

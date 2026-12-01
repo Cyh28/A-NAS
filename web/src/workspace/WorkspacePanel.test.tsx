@@ -180,6 +180,28 @@ describe("共享工作区", () => {
     expect(store.uploads.map((upload) => upload.name)).toEqual(["好.html"]);
   });
 
+  it("keeps a sheet busy while the file for its new version is read", async () => {
+    const user = userEvent.setup();
+    render(<WorkspacePanel userId={reader.id} admin={false} />);
+    const prd = await row("家庭相册分享 PRD");
+    const file = html("PRD");
+    const read = file.arrayBuffer.bind(file);
+    let finish!: () => void;
+    file.arrayBuffer = () =>
+      new Promise((resolve) => {
+        finish = () => void read().then(resolve);
+      });
+    await user.click(within(prd).getByRole("button", { name: "更多操作：家庭相册分享 PRD" }));
+    await user.click(await screen.findByRole("menuitem", { name: "上传新版本…" }));
+    const input = prd.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, file);
+    // A second file chosen while this one is read would go on the same version.
+    await waitFor(() => expect(input.disabled).toBe(true));
+    finish();
+    expect(await screen.findByText("“家庭相册分享 PRD”已保存为 v3")).toBeTruthy();
+    expect(input.disabled).toBe(false);
+  });
+
   it("takes the drop hint away when the file is dragged out of the window or the drag is given up", async () => {
     const user = userEvent.setup();
     const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
