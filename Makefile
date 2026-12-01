@@ -202,7 +202,10 @@ ops-check:
 	grep -Eqx 'u a-nas-kiosk - "[^"]+" /nonexistent /usr/sbin/nologin' deploy/sysusers.d/a-nas-kiosk.conf
 	! grep -rFq /home/anas-dev deploy/systemd/system deploy/site deploy/debian deploy/tmpfiles.d deploy/sysusers.d
 	grep -Fqx 'ExecStart=/usr/lib/a-nas/anas-host-agent' deploy/systemd/system/anas-host-agent.service
-	grep -Fqx 'ReadWritePaths=/etc /var/lib/a-nas /var/lib/a-nas-update /var/lib/samba /srv/a-nas /run/a-nas /run/samba /sys/devices' deploy/systemd/system/anas-host-agent.service
+	grep -Fqx 'ReadWritePaths=/etc /var/lib/a-nas /var/lib/a-nas-update /var/lib/samba /srv/a-nas /run/a-nas /sys/devices' deploy/systemd/system/anas-host-agent.service
+	@# smbd creates /run/samba only once it runs; the Host Agent starts without it (docs/investigations/2026-11-30-host-agent-needs-run-samba-before-smbd.md).
+	grep -Fqx 'ReadWritePaths=-/run/a-nas-assistant -/run/samba' deploy/systemd/system/anas-host-agent.service
+	grep -Fqx 'd /run/samba 0755 root root -' deploy/tmpfiles.d/a-nas.conf
 	grep -Fqx 'User=a-nas' deploy/systemd/system/anas-api.service
 	grep -Fqx 'ExecStart=/usr/lib/a-nas/anas-api' deploy/systemd/system/anas-api.service
 	grep -Fqx 'Environment=ANAS_HOST_AGENT_GROUP=a-nas' deploy/systemd/system/anas-host-agent.service
@@ -417,16 +420,24 @@ secrets-check:
 	$(GITLEAKS) git --log-opts=HEAD --redact=100 --no-banner --verbose .
 
 # internal/webui's tests serve the built Web UI.
+# -count=1: every test runs. Without it go test answers "ok (cached)" for a
+# package whose sources have not changed since a run the build cache remembers,
+# and CI restores that cache: on 2026-11-30 its two required test jobs each
+# reported 37 of 97 packages from a cache saved four days earlier. A cached
+# result knows nothing of what the sources do not show: the runner's tools and
+# kernel, the date, a test that fails one time in ten. To repeat one package
+# while working on it, call go test yourself.
 test: web-build
-	$(GO) test ./...
+	$(GO) test -count=1 ./...
 
 # CI runs this beside `make check`. It leaves out internal/webui, which only
 # serves the built Web assets and runs no goroutines: `make test` covers it
 # after `make web-build`, so this run needs no Node.js. The list is taken first,
 # so that a package go list cannot load fails the run instead of dropping out.
+# -count=1 as for make test.
 race-test:
 	packages="$$($(GO) list ./...)" && \
-	$(GO) test -race -p $(RACE_PARALLEL) $$(printf '%s\n' "$$packages" | grep -v '/internal/webui$$')
+	$(GO) test -race -count=1 -p $(RACE_PARALLEL) $$(printf '%s\n' "$$packages" | grep -v '/internal/webui$$')
 
 # Ruff as ai/requirements-dev.txt pins it: another version may judge differently.
 ai-lint:
