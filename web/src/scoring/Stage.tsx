@@ -12,6 +12,7 @@ import {
 
 import { requestKey } from "../api/requestKey";
 import type { ScoringScores } from "../api.generated";
+import { useWindowFullscreen } from "../desktop/windowFullscreen";
 import { Spinner } from "../ui/workspace";
 import {
   claimImageURL,
@@ -193,18 +194,6 @@ function useHidden() {
   return hidden;
 }
 
-// useFullscreen tells whether the window fills the screen, through the
-// browser's full screen like the media center's player.
-function useFullscreen() {
-  const [full, setFull] = useState(() => Boolean(document.fullscreenElement));
-  useEffect(() => {
-    const update = () => setFull(Boolean(document.fullscreenElement));
-    document.addEventListener("fullscreenchange", update);
-    return () => document.removeEventListener("fullscreenchange", update);
-  }, []);
-  return full;
-}
-
 // Stage shows a rater one photo at a time, whole and never cropped, on a
 // neutral wall with nothing else of it: no name, no file details, no one
 // else's scores. Below it the ruler sets a score from 0 to 5 in hundredths
@@ -275,7 +264,8 @@ export function Stage({
   // The step the guide goes back to after the bubble on 情绪.
   const resumeStep = useRef<CoachStep>("free");
   const hidden = useHidden();
-  const fullscreen = useFullscreen();
+  // The window's full screen, the one its title bar also offers.
+  const { full: fullscreen, toggle: toggleFullscreen } = useWindowFullscreen();
   const root = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
@@ -347,6 +337,11 @@ export function Stage({
     root.current?.focus({ preventScroll: true });
   });
   useEffect(() => start(), []);
+  // Filled from the window's title bar, the focus is left on its button, out
+  // of sight: the stage takes it back for its keys.
+  useEffect(() => {
+    if (fullscreen && !root.current?.contains(document.activeElement)) root.current?.focus({ preventScroll: true });
+  }, [fullscreen]);
   // The rater's own latest scores, from before this window too.
   useEffect(() => {
     let live = true;
@@ -768,16 +763,6 @@ export function Stage({
   const clickPhoto = (event: MouseEvent<HTMLElement>) => {
     if (zoom) setZoom(undefined);
     else startZoom("click", { x: event.clientX, y: event.clientY });
-  };
-
-  const toggleFullscreen = () => {
-    if (document.fullscreenElement) {
-      void document.exitFullscreen?.().catch(() => undefined);
-      return;
-    }
-    // The whole window fills the screen, so that its notices show there too.
-    const target = root.current?.closest<HTMLElement>("[data-scoring-window]") ?? root.current;
-    void target?.requestFullscreen?.().catch(() => undefined);
   };
 
   const track = (event: PointerEvent<HTMLDivElement>) => {
