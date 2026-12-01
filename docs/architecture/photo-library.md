@@ -98,6 +98,16 @@ HEIC、动态照片和普通视频经 `photos.Options.Media` 使用隔离 FFmpeg
 
 对象路径不是资源身份。备份和恢复必须同时覆盖对象、目录以及二者的校验清单。实现见 [`internal/photos`](../../internal/photos/photos.go)。
 
+### 断点续传
+
+行为见[规格](../specs/photo-library.md#断点续传)。
+
+- **接口**：`photosapi` 用 tusd 的 `pkg/handler` 接 `/api/v1/photos/uploads`，与传输中心的 `/api/v1/uploads` 共用 [`internal/tusupload`](../../internal/tusupload/tusupload.go) 的协议设置与错误形状（[ADR 0019](../adr/0019-resume-uploads-over-tus-with-broker-held-files.md)）。相册服务在产品服务的套接字代理后面，看不到浏览器用的主机名和协议，所以上传地址（`Location`）只给路径，tus-js-client 按创建地址补全。
+- **分片在哪**：`photos` 子卷的 `uploads/<id>.part`，不放 `staging/`：对账与重启会清掉不在写入中的 staging 文件，而等网络的上传要留着。已收到多少就是这个文件的长度，不另存偏移。
+- **导入**：最后一个分片到达后，把分片文件改名进 `staging/`，读一遍算 SHA-256、判格式、查大小上限（与流式写入共用一套检查），视频再经 FFmpeg Worker 读取，然后走单请求上传的同一条路径（实况 MOV 配对、导入资产）。导入在后台运行，`Close` 等它结束；途中停止的上传在下次打开 Catalog 时记为 `interrupted`，因为它的 staging 文件已被对账删除。
+- **Catalog**：第 23 次迁移加 `uploads` 表（状态、结果资产、失败原因，按发起成员查）与 `assets.modified_ms`（原文件修改时间，Unix 毫秒），以及按图库、名称、修改时间查未删除资产的部分索引，带回滚。`ExpireUploads` 随每小时的维护运行，删除过期的上传与没有上传行的分片文件。
+- **复用**：带 `reuse` 的上传在导入前按对象 ID 找图库里成员看得到的未删除资产，有就返回它。这一步与导入不在同一把锁里，两段相同的内容同时上传时可能各建一个资产，结果只是多一个重复组成员。
+
 ## 后台任务与资源隔离
 
 `anas-photos` 的所有进程内完整图片解码共用一个可取消的槽位（已有依赖 `golang.org/x/sync/semaphore`），从解码前持有到缩放、裁剪、编码完成，覆盖缩略图、AI 预取、助手视图、图库外图片搜索和人脸/宠物头像。每次重新读取文件头检查[预算](../specs/photo-library.md)，因此历史原图也不能绕过。FFmpeg Worker 调用在槽位外进行，只在处理其返回的 JPEG 时进入槽位，避免等待外部 Worker 时阻塞本机解码。
@@ -253,4 +263,5 @@ USB 存储识别与挂载、账号删除和备份目前都不是已有产品能�
 - [本地照片 AI 模型与 Runtime 研究](../research/photo-ai-model-runtime-selection.md)
 - [领域语言](../../CONTEXT.md)
 - 代码：[`internal/photos`](../../internal/photos/photos.go)；Policy 见 [`policy.go`](../../internal/photos/policy.go)，缩略图任务见 [`jobs.go`](../../internal/photos/jobs.go)，崩溃对账见 [`reconcile.go`](../../internal/photos/reconcile.go)；接口见 [`internal/photosapi`](../../internal/photosapi/handler.go) 与 [`api/openapi.yaml`](../../api/openapi.yaml)
+- 断点续传：[`uploads.go`](../../internal/photos/uploads.go)、[`photosapi/uploads.go`](../../internal/photosapi/uploads.go)、[`internal/tusupload`](../../internal/tusupload/tusupload.go)、网页的[上传队列](../../web/src/transfers/store.ts)与[相册上传](../../web/src/photos/uploads.tsx)；测试 [`uploads_test.go`](../../internal/photos/uploads_test.go)、[`photosapi/uploads_test.go`](../../internal/photosapi/uploads_test.go)
 - 测试：[权限矩阵](../../internal/photos/policy_test.go)、[生命周期](../../internal/photos/service_test.go)、[缩略图与 EXIF](../../internal/photos/media_test.go)、[迁移](../../internal/photos/migrate_test.go)、[崩溃对账](../../internal/photos/reconcile_test.go)、[跨成员泄漏与重复提示](../../internal/photos/leak_test.go)、[API](../../internal/photosapi/handler_test.go)、[端到端冒烟](../../scripts/smoke-photo-service.sh)

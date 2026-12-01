@@ -47,7 +47,7 @@ vi.mock("../api/client", async (original) => ({
 
 import { APIError } from "../api/client";
 import { transfersHandlers } from "../test/handlers/transfers";
-import { server } from "../test/server";
+import { http, server } from "../test/server";
 import type { Transfer } from "./api";
 import { classifyUploadError, TransferStore, type UploadTarget } from "./store";
 
@@ -201,6 +201,49 @@ describe("the upload queue", () => {
     // The folder went away while b was being sent.
     tus.uploads[2].fail("PATCH", 404, "not_found");
     expect(phases().slice(1)).toEqual(["failed", "running", "running", "failed"]);
+  });
+
+  it("sends files to another destination resumably, apart from the NAS's transfer list", async () => {
+    const terminated: string[] = [];
+    server.use(
+      http.delete("/api/v1/photos/uploads/{uploadId}", ({ params, response }) => {
+        terminated.push(params.uploadId);
+        return response(204).empty();
+      }),
+    );
+    const photos: UploadTarget = {
+      spaceId: "",
+      spaceKind: "private",
+      folders: [],
+      parentId: "",
+      label: "相册 · 我的图库",
+      destination: { endpoint: "/api/v1/photos/uploads", metadata: { libraryId: "library:mine", reuse: "true" } },
+    };
+    store.enqueue([{ file: file("a.mp4") }, { file: file("b.mp4") }], photos);
+    const [a, b] = store.getSnapshot().uploads;
+    expect(tus.uploads[0].options).toMatchObject({ endpoint: "/api/v1/photos/uploads", uploadUrl: null });
+    expect(tus.uploads[0].options.metadata).toEqual({
+      filename: "a.mp4",
+      lastModified: "1760000000000",
+      libraryId: "library:mine",
+      reuse: "true",
+    });
+    tus.uploads[0].created("up-a");
+    tus.uploads[1].created("up-b");
+    // Offline, it waits and resumes at the destination's address.
+    tus.uploads[0].fail("PATCH", 0);
+    window.dispatchEvent(new Event("online"));
+    expect(tus.uploads[2].options).toMatchObject({ endpoint: null, uploadUrl: "/api/v1/photos/uploads/up-a" });
+    const settled = store.settled(a.key);
+    tus.uploads[2].options.onSuccess();
+    expect(await settled).toMatchObject({ phase: "completed", transferId: "up-a" });
+    // Pausing and canceling ask the destination, never the transfer list.
+    store.pause(b.key);
+    store.cancel(b.key);
+    await vi.waitFor(() => expect(terminated).toEqual(["up-b"]));
+    expect(await store.settled(b.key)).toMatchObject({ phase: "canceled" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 
   it("pauses, resumes and cancels on the NAS as well", async () => {

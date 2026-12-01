@@ -52,3 +52,13 @@ func (s *Service) QueueWindows(ctx context.Context, object string) error {
 func (s *Service) QueueDescribe(ctx context.Context, object string) error {
 	return s.withTx(ctx, func(tx *sql.Tx) error { return s.queueDescribe(ctx, tx, object) })
 }
+
+// WaitUploads waits for the imports of resumable uploads already started.
+func (s *Service) WaitUploads() { s.uploadWork.Wait() }
+
+// SetUploadState puts an upload in state, as a stop during its import
+// leaves it.
+func (s *Service) SetUploadState(ctx context.Context, id, state string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE uploads SET state = ? WHERE id = ?", state, id)
+	return err
+}

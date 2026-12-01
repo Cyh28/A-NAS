@@ -150,6 +150,8 @@ func TestStoredBoxesRoundTrip(t *testing.T) {
 // with migration 17's stored Down when it opens the Catalog; the statements
 // that undo older migrations by hand come after it.
 var undoMontageGrants = []string{
+	migrations[22].Down,
+	"DELETE FROM schema_downgrades WHERE version = 23",
 	migrations[21].Down,
 	"DELETE FROM schema_downgrades WHERE version = 22",
 	"DROP TABLE montage_films",
@@ -393,5 +395,65 @@ func TestDescriptionReleaseMigrationRoundTrips(t *testing.T) {
 	}
 	if columns, rows, release := state(); columns != 1 || rows != 1 || release != "" {
 		t.Fatalf("after migrating again: %d columns, %d rows, release %q", columns, rows, release)
+	}
+}
+
+// Migration 23 adds resumable uploads and the original's modification time;
+// its Down drops both and keeps the assets, and going forward again leaves
+// the time unrecorded.
+func TestUploadsMigrationRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "photos")
+	service, err := Open(root, Options{DisableCapacityReserve: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = service.Close() }()
+	var library string
+	if err := service.db.QueryRowContext(ctx, "SELECT id FROM libraries WHERE kind = 'shared'").Scan(&library); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		"INSERT INTO objects(id, size_bytes, media_type, created_at) VALUES('" + zeroObjectID + "', 1, 'video/mp4', '')",
+		"INSERT INTO assets(id, library_id, object_id, name, uploaded_by, imported_at, modified_ms) VALUES('photo:a', '" + library + "', '" + zeroObjectID + "', 'a.mp4', 'user:alice', '', 1764565200123)",
+		"INSERT INTO uploads(id, user_id, library_id, name, size_bytes, state, created_at, updated_at) VALUES('u', 'user:alice', '" + library + "', 'b.mp4', 2, 'receiving', '', '')",
+	} {
+		if _, err := service.db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	state := func() (columns, uploads, assets int, modified sql.NullInt64) {
+		t.Helper()
+		if err := service.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('assets') WHERE name = 'modified_ms'").Scan(&columns); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('uploads', 'assets_file_key')").Scan(&uploads); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM assets").Scan(&assets); err != nil {
+			t.Fatal(err)
+		}
+		if columns == 1 {
+			if err := service.db.QueryRowContext(ctx, "SELECT modified_ms FROM assets").Scan(&modified); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return columns, uploads, assets, modified
+	}
+	if columns, uploads, assets, modified := state(); columns != 1 || uploads != 2 || assets != 1 || modified.Int64 != 1764565200123 {
+		t.Fatalf("migrated: %d columns, %d schema objects, %d assets, modified %v", columns, uploads, assets, modified)
+	}
+	older := sqlitedb.Schema{Name: "the photo catalog", Steps: migrations[:22], WithoutDown: migrationsWithoutDown}
+	if err := sqlitedb.Migrate(ctx, service.db, older); err != nil {
+		t.Fatalf("the older build's migration: %v", err)
+	}
+	if columns, uploads, assets, _ := state(); columns != 0 || uploads != 0 || assets != 1 {
+		t.Fatalf("after going back: %d columns, %d schema objects, %d assets", columns, uploads, assets)
+	}
+	if err := migrate(ctx, service.db); err != nil {
+		t.Fatal(err)
+	}
+	if columns, uploads, assets, modified := state(); columns != 1 || uploads != 2 || assets != 1 || modified.Valid {
+		t.Fatalf("after migrating again: %d columns, %d schema objects, %d assets, modified %v", columns, uploads, assets, modified)
 	}
 }

@@ -2,6 +2,7 @@ import { call, client, rawBody, uploadForm } from "../api/client";
 import type {
   operations,
   PhotoAsset,
+  PhotoFileKey,
   PhotoLabelCounts,
   PhotoSearchResults,
   PhotoTagCounts,
@@ -19,7 +20,10 @@ export type {
   PhotoText,
   PhotoTextChange,
   PhotoTimeline as PhotoPage,
+  PhotoUploadStatus,
 } from "../api.generated";
+
+import type { UploadDestination } from "../transfers/store";
 export type PhotoTrash = NonNullable<PhotoAsset["trash"]>;
 // A face or pet in a photo; personId is absent while it is nobody yet.
 export type PhotoAssetPerson = NonNullable<PhotoAsset["people"]>[number];
@@ -194,6 +198,45 @@ export function uploadPhoto(
     signal,
   );
 }
+// Resumable uploads go through the transfer center's queue (transferStore)
+// to this destination; the library is then asked what each became.
+// directoryId is the virtual directory, empty for the library root; reuse
+// returns a photo or video of the library with the same bytes instead of
+// adding a duplicate.
+export const photoUploadEndpoint = "/api/v1/photos/uploads";
+export const photoDestination = (
+  libraryId: string,
+  options: { directoryId?: string; reuse?: boolean } = {},
+): UploadDestination => ({
+  endpoint: photoUploadEndpoint,
+  metadata: { libraryId, directoryId: options.directoryId ?? "", reuse: String(Boolean(options.reuse)) },
+});
+export const getPhotoUpload = (uploadId: string) =>
+  call(client.GET("/api/v1/photos/uploads/{uploadId}", { params: { path: { uploadId } } }));
+// waitForPhotoUpload asks until the library has imported a finished upload:
+// done carries the asset it became, failed the reason.
+export async function waitForPhotoUpload(uploadId: string, signal?: AbortSignal, every = 1000) {
+  for (;;) {
+    const status = await getPhotoUpload(uploadId);
+    if (status.state === "done" || status.state === "failed") return status;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, every);
+      signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      });
+    });
+  }
+}
+// matchPhotoAssets finds, for at most 200 files, a photo or video of the
+// library uploaded with the same name, size and modification time; in order,
+// assetId is absent where there is none.
+export const matchPhotoAssets = async (libraryId: string, files: PhotoFileKey[]) =>
+  (
+    await call(
+      client.POST("/api/v1/photos/libraries/{libraryId}/asset-matches", { ...library(libraryId), body: { files } }),
+    )
+  ).items;
 export const getPhoto = (assetId: string) => call(client.GET("/api/v1/photos/assets/{assetId}", asset(assetId)));
 export const renamePhoto = (assetId: string, name: string) =>
   call(client.PATCH("/api/v1/photos/assets/{assetId}", { ...asset(assetId), body: { name } }));

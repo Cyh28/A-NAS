@@ -23,6 +23,13 @@ type ImportRequest struct {
 	Content       io.Reader
 	MotionContent io.Reader
 	MotionName    string
+	// ModifiedMS is the original file's modification time in Unix
+	// milliseconds, kept to find the asset by later (MatchAssets); 0 when
+	// unknown.
+	ModifiedMS int64
+	// reuse returns an available asset of the library with the same bytes
+	// instead of importing another (UploadRequest.Reuse).
+	reuse bool
 	// recorded runs in the transaction that creates the asset, so that what
 	// it records commits with the asset or not at all (SaveFilm).
 	recorded func(ctx context.Context, tx *sql.Tx, assetID string) error
@@ -49,6 +56,8 @@ func (s *Service) Import(ctx context.Context, p Principal, request ImportRequest
 type UploadResult struct {
 	Asset     *Asset
 	Completed []Asset
+	// Reused is set when Asset already held the same bytes (ImportRequest.reuse).
+	Reused bool
 }
 
 // Upload imports an original uploaded on its own. A Live Photo's MOV whose
@@ -65,10 +74,28 @@ func (s *Service) Upload(ctx context.Context, p Principal, request ImportRequest
 		return UploadResult{}, err
 	}
 	defer s.discardStaging(staged.name)
+	return s.uploadStaged(ctx, p, lib, name, request, staged)
+}
+
+// uploadStaged imports a staged original uploaded on its own.
+func (s *Service) uploadStaged(ctx context.Context, p Principal, lib library, name string, request ImportRequest, staged stagedObject) (UploadResult, error) {
 	if video := staged.video; video != nil && video.liveID != "" && video.clip && strings.EqualFold(filepath.Ext(name), ".mov") {
 		completed, err := s.completeLivePhotos(ctx, p, lib, name, staged, video.liveID, video.duration)
 		if !errors.Is(err, ErrNoLiveStill) {
 			return UploadResult{Completed: completed}, err
+		}
+	}
+	if request.reuse {
+		existing, err := s.sameContent(ctx, p, lib, staged.id)
+		if err != nil {
+			return UploadResult{}, err
+		}
+		if existing != "" {
+			asset, err := s.Get(ctx, p, existing)
+			if err != nil {
+				return UploadResult{}, err
+			}
+			return UploadResult{Asset: &asset, Reused: true}, nil
 		}
 	}
 	asset, err := s.importStaged(ctx, p, lib, name, request, staged)
@@ -180,9 +207,9 @@ func (s *Service) importStaged(ctx context.Context, p Principal, lib library, na
 			takenAt = formatTime(metadata.takenAt)
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO assets(id, library_id, directory_id, object_id, name, uploaded_by, imported_at, taken_at)
-			 VALUES(?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)`,
-			assetID, lib.id, request.DirectoryID, staged.id, name, p.UserID, now, takenAt); err != nil {
+			`INSERT INTO assets(id, library_id, directory_id, object_id, name, uploaded_by, imported_at, taken_at, modified_ms)
+			 VALUES(?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, 0))`,
+			assetID, lib.id, request.DirectoryID, staged.id, name, p.UserID, now, takenAt, max(request.ModifiedMS, 0)); err != nil {
 			return err
 		}
 		if companion != nil {
