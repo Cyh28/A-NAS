@@ -32,7 +32,10 @@ beforeEach(() => {
   ident.stop.mockClear();
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const owner = "user:owner",
   alice = "user:alice";
@@ -40,10 +43,16 @@ const owner = "user:owner",
 // The splash is all a BootSplash renders, when it plays.
 const splashIn = (container: HTMLElement) => container.firstElementChild as HTMLElement | null;
 
+const signedOut = () =>
+  HttpResponse.json(apiError("authentication_required", "authentication is required"), { status: 401 });
+
 describe("boot splash", () => {
-  it("plays once per account and hands over to the desktop when the ident ends", () => {
+  it("plays once per account, counted from its first frame, and hands over to the desktop when it ends", () => {
     const { container, unmount } = render(<BootSplash userId={owner} />);
     expect(splashIn(container)?.querySelector("canvas")).not.toBeNull();
+    expect(localStorage.getItem(bootIdentSeenKey(owner))).toBeNull();
+
+    act(() => ident.hooks!.onShow());
     expect(localStorage.getItem(bootIdentSeenKey(owner))).toBe("1");
 
     act(() => ident.hooks!.onFade(0.4));
@@ -58,11 +67,34 @@ describe("boot splash", () => {
     expect(splashIn(render(<BootSplash userId={owner} />).container)).toBeNull();
   });
 
+  it("does not count an ident that ends before its first frame", () => {
+    const { container } = render(<BootSplash userId={owner} />);
+    act(() => ident.hooks!.onDone());
+    expect(splashIn(container)).toBeNull();
+    expect(shouldPlayBootIdent(owner)).toBe(true);
+  });
+
   it("still plays for another account in the same browser", () => {
     localStorage.setItem(bootIdentSeenKey(owner), "1");
     expect(shouldPlayBootIdent(alice)).toBe(true);
     expect(splashIn(render(<BootSplash userId={alice} />).container)).not.toBeNull();
+    act(() => ident.hooks!.onShow());
     expect(localStorage.getItem(bootIdentSeenKey(alice))).toBe("1");
+  });
+
+  it("plays every time when the browser keeps no storage", () => {
+    // Seen before the storage fails, so only a failing read lets it play.
+    localStorage.setItem(bootIdentSeenKey(owner), "1");
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    expect(shouldPlayBootIdent(owner)).toBe(true);
+    const { container } = render(<BootSplash userId={owner} />);
+    act(() => ident.hooks!.onShow());
+    expect(splashIn(container)).not.toBeNull();
   });
 
   it("skips on a pointer or any key without letting keys reach the page", () => {
@@ -92,27 +124,50 @@ describe("boot splash", () => {
     expect(splashIn(render(<BootSplash userId={owner} />).container)).toBeNull();
     expect(localStorage.getItem(bootIdentSeenKey(owner))).toBeNull();
   });
+});
 
+describe("boot splash on the desktop", () => {
   it("opens the desktop after signing in, never the sign-in page", async () => {
     serveDesktop();
     server.use(
-      http.get("/api/v1/session", ({ response }) =>
-        response.untyped(
-          HttpResponse.json(apiError("authentication_required", "authentication is required"), { status: 401 }),
-        ),
-      ),
+      http.get("/api/v1/session", ({ response }) => response.untyped(signedOut())),
       http.post("/api/v1/session", ({ response }) => response(200).json(session)),
     );
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("heading", { name: "欢迎回来" });
+    const signIn = await screen.findByRole("form", { name: "登录" });
     expect(ident.hooks).toBeUndefined();
 
     await user.type(screen.getByLabelText("账号"), "owner");
     await user.type(screen.getByLabelText("密码"), "correct horse battery staple");
     await user.click(screen.getByRole("button", { name: "登录" }));
     await screen.findByRole("region", { name: "桌面应用" });
+    expect(signIn.isConnected).toBe(false);
     expect(ident.hooks).toBeDefined();
-    expect(localStorage.getItem(bootIdentSeenKey(session.user.id))).toBe("1");
+  });
+
+  it("does not play when a page opens with the session of an account that has seen it", async () => {
+    localStorage.setItem(bootIdentSeenKey(session.user.id), "1");
+    serveDesktop();
+    render(<App />);
+    await screen.findByRole("region", { name: "桌面应用" });
+    expect(ident.hooks).toBeUndefined();
+  });
+
+  it("waits until a member whose password was reset has set a new one", async () => {
+    serveDesktop({ session: { ...session, user: { ...session.user, mustChangePassword: true } } });
+    server.use(http.post("/api/v1/session/password", ({ response }) => response(204).empty()));
+    const user = userEvent.setup();
+    render(<App />);
+    const form = await screen.findByRole("form", { name: "设置新密码" });
+    expect(ident.hooks).toBeUndefined();
+
+    await user.type(screen.getByLabelText("当前密码"), "temporary password 1");
+    await user.type(screen.getByLabelText("新密码"), "member chosen password");
+    await user.type(screen.getByLabelText("确认新密码"), "member chosen password");
+    await user.click(screen.getByRole("button", { name: "保存新密码" }));
+    await screen.findByRole("region", { name: "桌面应用" });
+    expect(form.isConnected).toBe(false);
+    expect(ident.hooks).toBeDefined();
   });
 });

@@ -29,6 +29,14 @@ export function BootSplash({ userId }: { userId: string }) {
   useEffect(() => {
     if (!active || !canvasRef.current) return;
     const player = startBootIdent(canvasRef.current, {
+      // Counted as seen from its first frame: skipping it after that still counts.
+      onShow: () => {
+        try {
+          localStorage.setItem(bootIdentSeenKey(userId), "1");
+        } catch {
+          // Storage can be unavailable; the ident then plays again on the next load.
+        }
+      },
       onFade: (opacity) => {
         if (shellRef.current) shellRef.current.style.opacity = String(opacity);
       },
@@ -37,12 +45,6 @@ export function BootSplash({ userId }: { userId: string }) {
     if (!player) {
       setActive(false);
       return;
-    }
-    // Counted as seen once it starts: skipping it still counts.
-    try {
-      localStorage.setItem(bootIdentSeenKey(userId), "1");
-    } catch {
-      // Storage can be unavailable; the ident then plays again on the next load.
     }
     playerRef.current = player;
     // Keys must not reach the desktop underneath while the ident is up.

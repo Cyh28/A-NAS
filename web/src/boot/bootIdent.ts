@@ -648,6 +648,8 @@ export function crtParams(t: number, now: number): CrtParams {
 // Playback
 
 export interface BootIdentHooks {
+  // onShow follows the first frame drawn: from then on the viewer has seen the ident.
+  onShow(): void;
   onFade(opacity: number): void;
   onDone(): void;
 }
@@ -664,14 +666,16 @@ export function startBootIdent(canvas: HTMLCanvasElement, hooks: BootIdentHooks)
   try {
     scene = createIdentScene();
     renderer = scene && createRenderer(canvas);
-  } catch {
+  } catch (error) {
+    console.warn("A-NAS boot ident cannot start", error);
     return null;
   }
   if (!scene || !renderer) return null;
 
   let origin = performance.now(),
     frame = 0,
-    running = true;
+    running = true,
+    shown = false;
   const fit = () => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.min(1600, Math.round(canvas.getBoundingClientRect().width * dpr)));
@@ -695,10 +699,15 @@ export function startBootIdent(canvas: HTMLCanvasElement, hooks: BootIdentHooks)
     try {
       scene.draw(t, now);
       renderer.render(scene.canvas, scene.glow, crtParams(t, now), now);
-    } catch {
+    } catch (error) {
+      console.warn("A-NAS boot ident stopped", error);
       return finish();
     }
     if (renderer.lost) return finish();
+    if (!shown) {
+      shown = true;
+      hooks.onShow();
+    }
     hooks.onFade(1 - progress(t, BOOT_TIMELINE.fadeStart, BOOT_TIMELINE.end));
     frame = requestAnimationFrame(tick);
   };
