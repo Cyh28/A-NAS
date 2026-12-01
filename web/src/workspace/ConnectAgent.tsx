@@ -5,7 +5,7 @@ import { errorText } from "../api/errorMessages";
 import { copyText } from "../lib/clipboard";
 import { namesDeviceByAddress } from "../lib/deviceHost";
 import { Modal } from "../ui/modal";
-import { defaultAgentName, promptFor } from "./agentPrompt";
+import { defaultAgentName, promptFor, sayings } from "./agentPrompt";
 import { useAgentTokens } from "./agentTokens";
 import { type AgentKind, type AgentToken, createAgentToken } from "./api";
 import { kindLabel } from "./words";
@@ -22,7 +22,9 @@ const kinds = [
 // connect itself to the workspace, with a token made for that agent and shown
 // only here, then waits for the agent's first call. Agents reach the device
 // only at an address (namesDeviceByAddress), so a desktop opened by name
-// makes no token.
+// makes no token. A member whose agent is connected already learns first
+// that any new conversation of it has the workspace: some came here to
+// connect again, unsure that one would.
 export function ConnectAgent({
   account,
   container,
@@ -38,6 +40,7 @@ export function ConnectAgent({
   const [created, setCreated] = useState<Created>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const connected = (useAgentTokens(account).data ?? []).filter((token) => token.lastUsedAt);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
@@ -63,6 +66,11 @@ export function ConnectAgent({
         <Prompt account={account} created={created} onClose={onClose} />
       ) : (
         <form className={styles.wsForm} aria-label="连接 agent" onSubmit={(event) => void submit(event)}>
+          {connected.length > 0 && (
+            <Sayings
+              lead={`已连接${connected.map((token) => `“${token.name}”上的 ${kindLabel[token.kind]}`).join("、")}，${connected.length > 1 ? "它们" : "它"}的每个新对话都能用共享工作区，不用回到连接时的那个对话。可以这样说：`}
+            />
+          )}
           <fieldset className={styles.wsField}>
             <legend>agent</legend>
             <div className={styles.wsKinds}>
@@ -142,6 +150,11 @@ function Prompt({ account, created, onClose }: { account: string; created: Creat
         <pre aria-label="提示词">{created.prompt}</pre>
       </div>
       <p className={styles.wsFaint}>里面的令牌只显示这一次，只能用于共享工作区。</p>
+      {connected && (
+        <Sayings
+          lead={`在 ${kindLabel[created.kind]} 里开一个新对话就能用，以后每个新对话都能用，不用回到这个对话。可以这样说：`}
+        />
+      )}
       <footer className={styles.wsDialogFoot}>
         <p className={`${styles.wsWaiting} ${connected ? styles.done : ""}`} role="status">
           {connected ? (
@@ -160,6 +173,20 @@ function Prompt({ account, created, onClose }: { account: string; created: Creat
           完成
         </button>
       </footer>
+    </div>
+  );
+}
+
+// Sayings is what to say to a connected agent, in any of its conversations.
+function Sayings({ lead }: { lead: string }) {
+  return (
+    <div className={styles.wsSayings}>
+      <p>{lead}</p>
+      <ul>
+        {sayings.map((saying) => (
+          <li key={saying}>{saying}</li>
+        ))}
+      </ul>
     </div>
   );
 }
