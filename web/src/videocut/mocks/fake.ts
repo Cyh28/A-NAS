@@ -203,6 +203,7 @@ export class VenusFake {
       createdAt: at,
       updatedAt: at,
       fileCount: files.length,
+      filesRead: files.length,
       progress: { files: 8, uploaded: 8, analysed: 8, skipped: 0, percent: 100, slow: false },
       film: { duration: filmSeconds() },
       coverAssetId: "sample-asset:1",
@@ -396,6 +397,7 @@ export class VenusFake {
           if (read.length === project.files.length) continue;
           project.files = read;
           project.fileCount = read.length;
+          project.filesRead = read.length;
           this.autoAspect(project);
           break;
         }
@@ -424,6 +426,7 @@ export class VenusFake {
       createdAt: at,
       updatedAt: at,
       fileCount: 0,
+      filesRead: 0,
       progress: { files: 0, uploaded: 0, analysed: 0, skipped: 0, percent: 0, slow: false },
       settings: {
         song: this.builtinSong(catalog.defaults.song),
@@ -487,6 +490,7 @@ export class VenusFake {
     }
     project.files = next;
     project.fileCount = next.length;
+    project.filesRead = next.filter((file) => file.read).length;
     if (project.state === "importing" && isRead(next)) project.state = "pending";
     this.autoAspect(project);
   }
@@ -513,6 +517,7 @@ export class VenusFake {
     if (files.length === stored.project.files.length) throw new FakeError(404, "not_found");
     stored.project.files = files;
     stored.project.fileCount = files.length;
+    stored.project.filesRead = files.filter((file) => file.read).length;
     if (stored.project.state === "importing" && isRead(files)) stored.project.state = "pending";
     this.autoAspect(stored.project);
     this.touch(stored);
@@ -980,6 +985,21 @@ function reorder(parts: VideoCutPart[], shots: VideoCutShot[], from: number, to:
 }
 
 function summaryOf(project: VideoCutProject): VideoCutProjectSummary {
-  const { id, name, sample, state, createdAt, updatedAt, fileCount, progress, failure, film, coverAssetId } = project;
-  return { id, name, sample, state, createdAt, updatedAt, fileCount, progress, failure, film, coverAssetId };
+  const { id, name, sample, state, createdAt, updatedAt, fileCount, filesRead, progress, failure, film } = project;
+  const { coverAssetId, coverAt } = project;
+  return {
+    id,
+    name,
+    sample,
+    state,
+    createdAt,
+    updatedAt,
+    fileCount,
+    filesRead,
+    progress,
+    failure,
+    film,
+    coverAssetId,
+    coverAt,
+  };
 }

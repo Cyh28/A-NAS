@@ -9189,6 +9189,8 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             fileCount: number;
+            /** @description Files of the list read, or failed to be: 导入中 38/112 on the card. */
+            filesRead: number;
             progress: components["schemas"]["VideoCutProgress"];
             failure?: components["schemas"]["VideoCutFailure"];
             film?: components["schemas"]["VideoCutFilm"];
@@ -9298,6 +9300,7 @@ export interface components {
         };
         VideoCutProject: {
             id: string;
+            /** @description From the selected files' days (11-02至11-07·6天), worked out again as they change and fixed once generating is asked for. */
             name: string;
             sample: boolean;
             state: components["schemas"]["VideoCutProjectState"];
@@ -9306,6 +9309,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             fileCount: number;
+            filesRead: number;
             progress: components["schemas"]["VideoCutProgress"];
             failure?: components["schemas"]["VideoCutFailure"];
             /** @description The last export's failure; the state is ready again. */

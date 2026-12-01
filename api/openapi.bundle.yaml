@@ -19048,6 +19048,7 @@ components:
         - createdAt
         - updatedAt
         - fileCount
+        - filesRead
         - progress
       properties:
         id:
@@ -19070,6 +19071,11 @@ components:
           type: integer
           minimum: 0
           maximum: 200
+        filesRead:
+          type: integer
+          minimum: 0
+          maximum: 200
+          description: 'Files of the list read, or failed to be: 导入中 38/112 on the card.'
         progress:
           $ref: '#/components/schemas/VideoCutProgress'
         failure:
@@ -19301,6 +19307,7 @@ components:
         - createdAt
         - updatedAt
         - fileCount
+        - filesRead
         - progress
         - settings
         - files
@@ -19310,6 +19317,7 @@ components:
           minLength: 1
         name:
           type: string
+          description: From the selected files' days (11-02至11-07·6天), worked out again as they change and fixed once generating is asked for.
         sample:
           type: boolean
         state:
@@ -19321,6 +19329,10 @@ components:
           type: string
           format: date-time
         fileCount:
+          type: integer
+          minimum: 0
+          maximum: 200
+        filesRead:
           type: integer
           minimum: 0
           maximum: 200

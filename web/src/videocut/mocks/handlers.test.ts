@@ -314,7 +314,7 @@ describe("VenusFake for the start and prepare pages", () => {
     const fake = stepped();
     const { project } = fake.create("k", [file("a.mp4")]);
     fake.addFiles(project.id, [file("new.mp4", false)]);
-    expect(project.state).toBe("pending");
+    expect(project).toMatchObject({ state: "pending", fileCount: 2, filesRead: 1 });
     expect(refused(() => fake.generate(project.id, "g"))).toMatchObject({ status: 409, code: "files_unread" });
     fake.addFiles(project.id, [file("new.mp4")]);
     expect(project.files[1].selected).toBe(true);

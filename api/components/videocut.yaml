@@ -141,7 +141,7 @@ schemas:
   VideoCutProjectSummary:
     type: object
     additionalProperties: false
-    required: [id, name, sample, state, createdAt, updatedAt, fileCount, progress]
+    required: [id, name, sample, state, createdAt, updatedAt, fileCount, filesRead, progress]
     properties:
       id: { type: string, minLength: 1 }
       name: { type: string }
@@ -150,6 +150,7 @@ schemas:
       createdAt: { type: string, format: date-time }
       updatedAt: { type: string, format: date-time }
       fileCount: { type: integer, minimum: 0, maximum: 200 }
+      filesRead: { type: integer, minimum: 0, maximum: 200, description: "Files of the list read, or failed to be: 导入中 38/112 on the card." }
       progress: { $ref: "#/schemas/VideoCutProgress" }
       failure: { $ref: "#/schemas/VideoCutFailure" }
       film: { $ref: "#/schemas/VideoCutFilm" }
@@ -164,15 +165,16 @@ schemas:
   VideoCutProject:
     type: object
     additionalProperties: false
-    required: [id, name, sample, state, createdAt, updatedAt, fileCount, progress, settings, files]
+    required: [id, name, sample, state, createdAt, updatedAt, fileCount, filesRead, progress, settings, files]
     properties:
       id: { type: string, minLength: 1 }
-      name: { type: string }
+      name: { type: string, description: "From the selected files' days (11-02至11-07·6天), worked out again as they change and fixed once generating is asked for." }
       sample: { type: boolean }
       state: { $ref: "#/schemas/VideoCutProjectState" }
       createdAt: { type: string, format: date-time }
       updatedAt: { type: string, format: date-time }
       fileCount: { type: integer, minimum: 0, maximum: 200 }
+      filesRead: { type: integer, minimum: 0, maximum: 200 }
       progress: { $ref: "#/schemas/VideoCutProgress" }
       failure: { $ref: "#/schemas/VideoCutFailure" }
       exportFailure: { $ref: "#/schemas/VideoCutExportFailure", description: "The last export's failure; the state is ready again." }
