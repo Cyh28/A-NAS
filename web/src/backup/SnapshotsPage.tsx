@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formatBytes } from "../lib/bytes";
+import { spaceLabel } from "../lib/spaces";
 import { rowGestures } from "../ui/rowGestures";
 import { Dialog, EmptyState, EntryIcon, Notice, Spinner } from "../ui/workspace";
 import workspaceStyles from "../ui/workspace.module.css";
@@ -28,7 +29,7 @@ import {
 } from "./api";
 import { useBackup } from "./BackupCenter";
 import styles from "./backup.module.css";
-import { formatClock, formatCount, formatDateTime, formatDay, restoredSnapshotName, spaceLabel } from "./format";
+import { formatClock, formatCount, formatDateTime, formatDay, restoredSnapshotName } from "./format";
 import { OriginBadge, SpaceSwitcher } from "./parts";
 
 interface Crumb {
