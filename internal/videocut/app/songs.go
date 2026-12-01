@@ -109,9 +109,7 @@ type keptSelection struct {
 }
 
 // SongTitle is a song's title as VideoCut keeps it: trimmed, and
-// at most maxTitleRunes long. The Product Service cuts a title the same way
-// before it sends it (protocol.CopySong), so that a long one fits the
-// header it travels in.
+// at most maxTitleRunes long.
 func SongTitle(title string) string {
 	title = strings.TrimSpace(title)
 	if runes := []rune(title); len(runes) > maxTitleRunes {

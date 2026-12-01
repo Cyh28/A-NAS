@@ -75,14 +75,6 @@ export function videocutHandlers(fake: VenusFake, http: OpenApiHttpHandlers<path
     http.patch("/api/v1/videocut/projects/{projectId}/settings", ({ params, request, response }) =>
       answer(async () => response(200).json(fake.settings(params.projectId, await request.json()))),
     ),
-    http.put("/api/v1/videocut/projects/{projectId}/song", ({ params, request, response }) =>
-      answer(async () => {
-        const { trackId } = await request.json();
-        return response(200).json(
-          fake.chooseSong(params.projectId, { source: "library", id: trackId, title: "音乐库里的歌" }),
-        );
-      }),
-    ),
     http.get("/api/v1/videocut/projects/{projectId}/song", ({ params, response }) =>
       answer(() => response(200).json(fake.songStructure(params.projectId))),
     ),

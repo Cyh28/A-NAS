@@ -511,7 +511,7 @@ videocut/
 - 配乐页用音乐功能现有的列表接口，列出成员在音乐库里能看到的歌，也可以上传一首。
 - 上传走现有的文件上传，存进本人个人空间的“音乐”文件夹。音乐库只在打开音乐窗口或点“重新扫描”时扫描，所以配乐页上传后自己调 `POST /api/v1/music/library/scan`，再轮询音乐库的状态，扫到后从列表里选。成员自定义过音乐文件夹、又没包含“音乐”时，上传的歌不会出现，页面提示去音乐里加上这个文件夹。
 
-**复制一份**
+**复制一份**（首版做法。Venus 初版不接成员音乐库，`PUT /projects/{id}/song` 与 anas-api 的复制已删除，[#770](https://github.com/zhongwater123/A-NAS/issues/770)；歌改由浏览器导入或从内置曲库选，见[开始页与准备页](venus-start-prepare.md#3-设置与曲库)）
 - 成员选定一首时（会话还在），页面调 `PUT /projects/{id}/song`，带上歌曲编号。评审人建议在点“开始”时复制；这里提前到选歌时，因为试听要先有分析结果，两者都在成员在场时。
 - 这条请求在 anas-api 里有自己的处理：它用音乐功能播放时的同一条路径，经文件代理以成员身份打开文件，流式交给剪辑中心。剪辑中心按内容摘要存成 `videocut/songs/<sha256>/audio`。
 - 音乐功能读文件要成员在线的会话（[ADR 0018](../adr/0018-index-music-in-place-through-the-file-broker.md)），所以在成员在场时复制。剪辑中心离线时不用再读成员的空间，文件代理也不用加新的授权路径。
@@ -746,7 +746,7 @@ videocut/
 | POST | `/jobs/{id}/retry` | 空间不足时腾出空间后，从停下的步骤重试 |
 | POST | `/jobs/{id}/replan` | 规划没有完成而失败（`plan_failed`）、或 VNAS 还没接手时重新规划；失败的任务只在是项目最新的、项目没有别的任务在跑时接着 |
 | GET | `/notices` | 桌面提示：等待规划与正在规划的任务、需要处理的任务、刚存进相册的成片、刚失败的任务 |
-| PUT | `/projects/{id}/song` | `{trackId}`：从音乐库复制这首歌并开始分析（见“配乐”） |
+| PUT | `/projects/{id}/song` | `{trackId}`：从音乐库复制这首歌并开始分析（见“配乐”）。Venus 初版已删（#770） |
 | GET | `/projects/{id}/song`、`/projects/{id}/song/audio` | 分析进度、节拍、段落、副歌与默认选段，以及复制自音乐库的哪一首（`trackId`）；试听副本，支持 Range |
 | GET | `/hero`、`/hero/poster` | 设备上的主页背景片与封面（剪辑中心数据目录下的 `hero/hero.mp4`、`hero.jpg`），不属于软件；没有时回答 404，页面改为轮播成员自己的视频 |
 | POST | `/versions/{id}/confirm` | 确认这一版（#596，以下各行见“出片后的二次编辑”） |
@@ -762,7 +762,7 @@ videocut/
 
 成片是相册资产，播放与下载都走相册现有的接口。
 
-规划的领取与报告（`claim`、`started`、`abandon`、`end`）只在剪辑的助手套接字上，浏览器调不到。首版的 `generate`、`replan`、`drop-assets`、`retry-analysis` 与 `recut`（#596）这五条由 anas-api 先经文件代理登记规划授权再转发（Venus 里是 `POST /projects/{id}/generate`、`/resume` 与 `/retry` 三条，`internal/videocut/protocol` 的 `PlanningRoutes`；续传之后接着生成，而“开始生成”登记的授权到那时可能已超过 7 天）（见“规划授权”），登记不了时回答 503 `assistant_unavailable`，请求不转发；`PUT /projects/{id}/song` 由 anas-api 经文件代理读出歌曲再交给剪辑中心（见“配乐”）。所以这六条在 anas-api 里有自己的处理，不只是透传。
+规划的领取与报告（`claim`、`started`、`abandon`、`end`）只在剪辑的助手套接字上，浏览器调不到。首版的 `generate`、`replan`、`drop-assets`、`retry-analysis` 与 `recut`（#596）这五条由 anas-api 先经文件代理登记规划授权再转发（Venus 里是 `POST /projects/{id}/generate`、`/resume` 与 `/retry` 三条，`internal/videocut/protocol` 的 `PlanningRoutes`；续传之后接着生成，而“开始生成”登记的授权到那时可能已超过 7 天）（见“规划授权”），登记不了时回答 503 `assistant_unavailable`，请求不转发。所以这几条在 anas-api 里有自己的处理，不只是透传。首版还有 `PUT /projects/{id}/song` 由 anas-api 经文件代理读出歌曲再交给剪辑中心，Venus 初版不接成员音乐库，已删除（#770）。
 
 ## 网页
 
@@ -882,7 +882,7 @@ web/src/videocut/
 契约里定下、规格没写的做法：
 
 - **上传**：网页用相册现有的上传把勾选的文件传进成员的个人图库，再用 `POST /projects/{id}/assets` 带上 `fileId` 交给项目，服务端从这时开始分析这一段。成片页“添加素材 · 本机文件”走同一个接口，不带 `fileId`。上传是否沿用传输中心的 tus 断点续传（T4）待后端确认。
-- **配乐**：内置的三首在 `PATCH /projects/{id}/settings` 里选；音乐库的歌沿用首版的 `PUT /projects/{id}/song`，由 anas-api 经文件代理读出再交给剪辑中心；导入的歌用 `POST /projects/{id}/song/import` 直接上传。
+- **配乐**：内置曲库的歌在 `PATCH /projects/{id}/settings` 里选；导入的歌用 `POST /projects/{id}/song/import` 直接上传。初版不接成员音乐库，首版的 `PUT /projects/{id}/song` 已删除（[开始页与准备页](venus-start-prepare.md#3-设置与曲库)）。
 - **导出**（T8 的默认做法）：渲染好的文件存在项目里，`GET /projects/{id}/film` 带 `Content-Disposition: attachment` 下载，支持 Range。
 - **报到**：沿用规格的默认做法，每 30 秒一次，2 分钟收不到即判定。
 

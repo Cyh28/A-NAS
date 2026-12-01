@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import { http, server } from "../../test/server";
-import { SAMPLE_ID, VenusFake } from "./fake";
+import { CUSTOM_STYLE, catalog, type FakeError, SAMPLE_ID, VenusFake } from "./fake";
 import { videocutHandlers } from "./handlers";
 
 const METHODS = new Set(["get", "put", "post", "patch", "delete", "head", "options", "trace"]);
@@ -248,5 +248,280 @@ describe("VenusFake behind the stand-ins", () => {
     // Next is the beat the replace took out, as the list leads with it.
     expect(removed.shots[2].beat).toBe(original);
     expect(fake.candidates(id, 3).items[0].beat).not.toBe(put);
+  });
+});
+
+// The rules of the start and prepare pages (#770, docs/architecture/venus-start-prepare.md#接口变更).
+describe("VenusFake for the start and prepare pages", () => {
+  const file = (name: string, read = true, width = 1920, height = 1080) => ({
+    name,
+    size: 1000,
+    modifiedAt: "2026-11-20T08:00:00Z",
+    read,
+    ...(read ? { duration: 8, width, height } : {}),
+  });
+  const failed = (name: string) => ({ ...file(name, false), read: true, readFailed: true });
+  const refused = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return error as FakeError;
+    }
+    throw new Error("not refused");
+  };
+  // uploading is a project whose selected files the page uploads itself.
+  const uploading = (fake: VenusFake, key: string, names = ["a.mp4", "b.mp4"]) => {
+    const { project } = fake.create(
+      key,
+      names.map((name) => file(name)),
+    );
+    fake.generate(project.id, `${key}:g`);
+    return project;
+  };
+  const stepped = () => new VenusFake({ uploadsArrive: false, advanceOnRead: false });
+
+  it("counts a file whose reading failed as read, and takes its 勾选 and 星标", () => {
+    const fake = stepped();
+    const { project } = fake.create("k", [file("a.mp4"), file("b.mp4", false)]);
+    const [, b] = project.files;
+    fake.select(project.id, [{ fileId: b.id, starred: true }]);
+    expect(project.state).toBe("importing");
+    fake.addFiles(project.id, [failed("b.mp4")]);
+    expect(project.state).toBe("pending");
+    expect(project.files[1]).toMatchObject({ read: true, readFailed: true, selected: false, starred: false });
+    // It cannot be chosen while so, and a refused change changes nothing.
+    for (const change of [{ selected: true }, { starred: true }]) {
+      expect(refused(() => fake.select(project.id, [{ fileId: b.id, ...change }]))).toMatchObject({
+        status: 400,
+        code: "validation_failed",
+      });
+    }
+    // Read again, it stays unselected until the page selects it.
+    fake.addFiles(project.id, [file("b.mp4")]);
+    expect(project.files[1]).toMatchObject({ read: true, readFailed: false, selected: false });
+    fake.select(project.id, [{ fileId: b.id, selected: true }]);
+    expect(project.files[1].selected).toBe(true);
+  });
+
+  it("selects nothing of a list whose every file failed, so generating is refused", () => {
+    const fake = stepped();
+    const { project } = fake.create("k", [failed("a.mp4")]);
+    expect(project).toMatchObject({ state: "pending", files: [{ selected: false }] });
+    expect(refused(() => fake.generate(project.id, "g"))).toMatchObject({ status: 422, code: "nothing_selected" });
+  });
+
+  it("stays pending when files are added, and refuses generating until they are read", () => {
+    const fake = stepped();
+    const { project } = fake.create("k", [file("a.mp4")]);
+    fake.addFiles(project.id, [file("new.mp4", false)]);
+    expect(project.state).toBe("pending");
+    expect(refused(() => fake.generate(project.id, "g"))).toMatchObject({ status: 409, code: "files_unread" });
+    fake.addFiles(project.id, [file("new.mp4")]);
+    expect(project.files[1].selected).toBe(true);
+    expect(fake.generate(project.id, "g").state).toBe("uploading");
+  });
+
+  it("keeps a file read when it is told again before it is read", () => {
+    const fake = stepped();
+    const { project } = fake.create("k", [file("a.mp4")]);
+    fake.addFiles(project.id, [file("a.mp4", false)]);
+    expect(project).toMatchObject({ state: "pending", files: [{ read: true, duration: 8 }] });
+  });
+
+  describe("报到", () => {
+    it("drops an importing project two minutes without one, counting POST .../files as one", () => {
+      const fake = stepped();
+      const { project } = fake.create("k", [file("a.mp4", false), file("b.mp4", false)]);
+      fake.elapse(90);
+      fake.addFiles(project.id, [file("a.mp4")]);
+      fake.elapse(90);
+      expect(fake.project(project.id).state).toBe("importing");
+      fake.heartbeat(project.id);
+      fake.elapse(119);
+      expect(fake.project(project.id).state).toBe("importing");
+      fake.elapse(1);
+      expect(refused(() => fake.project(project.id))).toMatchObject({ status: 404 });
+    });
+
+    it("takes only the unread files of a pending project, keeping the rest as they were", () => {
+      const fake = stepped();
+      const { project } = fake.create("k", [file("a.mp4"), file("b.mp4")]);
+      const [a, b] = project.files;
+      fake.select(project.id, [
+        { fileId: a.id, starred: true },
+        { fileId: b.id, selected: false },
+      ]);
+      fake.settings(project.id, { builtinSong: "builtin:road" });
+      // Nothing to report for while every file is read.
+      fake.elapse(600);
+      fake.addFiles(project.id, [file("c.mp4", false), file("d.mp4", false)]);
+      fake.elapse(120);
+      const after = fake.project(project.id);
+      expect(after).toMatchObject({ state: "pending", fileCount: 2, settings: { song: { id: "builtin:road" } } });
+      expect(after.files.map((f) => [f.name, f.selected, f.starred])).toEqual([
+        ["a.mp4", true, true],
+        ["b.mp4", false, false],
+      ]);
+      expect(fake.generate(project.id, "g").state).toBe("uploading");
+    });
+
+    it("interrupts an uploading project two minutes without one, counting generate, resume and assets as one", () => {
+      const fake = stepped();
+      const { project } = fake.create("k", [file("a.mp4"), file("b.mp4")]);
+      const [a, b] = project.files;
+      // Pending with every file read needs none; generating is the first.
+      fake.elapse(600);
+      fake.generate(project.id, "g");
+      fake.elapse(119);
+      expect(project.state).toBe("uploading");
+      fake.addVideo(project.id, "a1", "photo:a", a.id);
+      fake.elapse(119);
+      expect(project.state).toBe("uploading");
+      fake.elapse(1);
+      expect(project.state).toBe("upload_interrupted");
+      fake.resume(project.id);
+      fake.elapse(119);
+      expect(project.state).toBe("uploading");
+      fake.heartbeat(project.id);
+      fake.elapse(119);
+      expect(project.state).toBe("uploading");
+      fake.addVideo(project.id, "a2", "photo:b", b.id);
+      fake.step(project.id);
+      expect(project.state).toBe("generating");
+    });
+  });
+
+  describe("an interrupted upload", () => {
+    it("keeps the videos given to it, and goes on only on resume", () => {
+      const fake = stepped();
+      const project = uploading(fake, "k");
+      const [a, b] = project.files;
+      fake.interrupt(project.id);
+      fake.addVideo(project.id, "a1", "photo:a", a.id);
+      fake.addVideo(project.id, "a2", "photo:b", b.id);
+      fake.step(project.id);
+      expect(project).toMatchObject({ state: "upload_interrupted", progress: { uploaded: 2 } });
+      expect(fake.assetsOf(project.id).map((asset) => asset.fileId)).toEqual([a.id, b.id]);
+      // Every selected file is there: resume goes straight on.
+      expect(fake.resume(project.id).state).toBe("generating");
+    });
+
+    it("is uploading again on resume while files are missing", () => {
+      const fake = stepped();
+      const project = uploading(fake, "k");
+      fake.interrupt(project.id);
+      fake.addVideo(project.id, "a1", "photo:a", project.files[0].id);
+      expect(fake.resume(project.id).state).toBe("uploading");
+      expect(refused(() => fake.resume(project.id))).toMatchObject({ status: 409, code: "project_state" });
+    });
+  });
+
+  describe("配乐不可用", () => {
+    it("changes the snapshot's song while uploading, and nothing else, without stopping the upload", () => {
+      const fake = stepped();
+      const project = uploading(fake, "k");
+      expect(refused(() => fake.settings(project.id, { builtinSong: "builtin:road" }))).toMatchObject({
+        code: "project_state",
+      });
+      fake.songUnusable(project.id);
+      expect(project.state).toBe("uploading");
+      expect(refused(() => fake.settings(project.id, { builtinSong: "builtin:road", aspect: "9:16" }))).toMatchObject({
+        status: 409,
+        code: "project_state",
+      });
+      expect(project.settings).toMatchObject({ aspect: "16:9", song: { status: "unusable" } });
+      fake.settings(project.id, { builtinSong: "builtin:road" });
+      expect(project).toMatchObject({
+        state: "uploading",
+        settings: { song: { id: "builtin:road", status: "ready" } },
+      });
+      // Back to a usable song, the snapshot is fixed again.
+      expect(refused(() => fake.settings(project.id, { builtinSong: "builtin:home" }))).toMatchObject({
+        code: "project_state",
+      });
+    });
+
+    it("fails once every file is in, and retries with another song without counting it", () => {
+      const fake = new VenusFake({ advanceOnRead: false });
+      const project = uploading(fake, "k");
+      fake.songUnusable(project.id);
+      fake.step(project.id);
+      expect(project).toMatchObject({
+        state: "failed",
+        progress: { uploaded: 2, analysed: 2 },
+        failure: { step: "generate", reason: "song_unusable", retries: 0 },
+      });
+      // Still unusable: refused, and nothing changes.
+      expect(refused(() => fake.retry(project.id))).toMatchObject({ status: 422, code: "song_unusable" });
+      expect(project).toMatchObject({ state: "failed", failure: { reason: "song_unusable" } });
+      // An imported song may take its place too.
+      fake.chooseSong(project.id, { source: "imported", id: "song:mine", title: "mine" });
+      expect(fake.retry(project.id)).toMatchObject({ state: "generating", progress: { uploaded: 2 } });
+      fake.fail(project.id, "generate", "busy");
+      expect(project.failure?.retries).toBe(0);
+    });
+
+    it("fails a queued project when its turn comes, leaving the place to others", () => {
+      const fake = new VenusFake({ advanceOnRead: false });
+      const first = uploading(fake, "k1");
+      fake.step(first.id);
+      expect(first.state).toBe("generating");
+      const second = uploading(fake, "k2", ["c.mp4"]);
+      fake.step(second.id);
+      expect(second.state).toBe("queued");
+      fake.songUnusable(second.id);
+      fake.step(second.id);
+      expect(second.state).toBe("queued");
+      while (first.state === "generating") fake.step(first.id);
+      fake.step(second.id);
+      expect(second).toMatchObject({ state: "failed", failure: { reason: "song_unusable" } });
+    });
+  });
+
+  describe("settings", () => {
+    it("sets the aspect by the selected files until the member chooses one", () => {
+      const fake = stepped();
+      const { project } = fake.create("k", [
+        file("a.mp4", true, 1080, 1920),
+        file("b.mp4", true, 1080, 1920),
+        file("c.mp4", true, 1920, 1080),
+      ]);
+      expect(project.settings).toMatchObject({ aspect: "9:16", aspectMode: "auto" });
+      // As many each way: landscape.
+      fake.select(project.id, [{ fileId: project.files[0].id, selected: false }]);
+      expect(project.settings.aspect).toBe("16:9");
+      fake.settings(project.id, { aspect: "9:16" });
+      fake.select(project.id, [{ fileId: project.files[1].id, selected: false }]);
+      expect(project.settings).toMatchObject({ aspect: "9:16", aspectMode: "manual" });
+      fake.settings(project.id, { aspectMode: "auto" });
+      expect(project.settings).toMatchObject({ aspect: "16:9", aspectMode: "auto" });
+    });
+
+    it("takes the four presets and custom with its words, and no other style", () => {
+      const fake = stepped();
+      const { project } = fake.create("k", [file("a.mp4")]);
+      expect(catalog.styles.map((style) => style.label)).toEqual(["智能推荐", "人物优先", "风景优先", "时间顺序"]);
+      expect(project.settings.style).toBe("smart");
+      fake.settings(project.id, { style: CUSTOM_STYLE, styleText: "多拍孩子" });
+      expect(project.settings).toMatchObject({ style: "custom", styleText: "多拍孩子" });
+      expect(refused(() => fake.settings(project.id, { style: "natural" }))).toMatchObject({ status: 400 });
+    });
+
+    it("has three pinned songs, fast to slow, and the rest by mood", () => {
+      expect(catalog.songs.filter((song) => song.pinned)).toHaveLength(3);
+      expect(new Set(catalog.songs.map((song) => song.mood)).size).toBeGreaterThan(1);
+      for (const song of catalog.songs) expect(song.highlightStart + 15).toBeLessThanOrEqual(song.duration);
+    });
+  });
+
+  it("lists the most recently changed first, the sample last, with the cover's frame", () => {
+    const fake = new VenusFake({ advanceOnRead: false });
+    const older = fake.create("k1", [file("a.mp4")]).project;
+    const newer = fake.create("k2", [file("b.mp4")]).project;
+    expect(fake.list().items.map((item) => item.id)).toEqual([newer.id, older.id, SAMPLE_ID]);
+    fake.select(older.id, [{ fileId: older.files[0].id, starred: true }]);
+    expect(fake.list().items.map((item) => item.id)).toEqual([older.id, newer.id, SAMPLE_ID]);
+    const made = fake.made("k3", [file("c.mp4")]);
+    expect(made).toMatchObject({ coverAssetId: expect.any(String), coverAt: 0 });
   });
 });

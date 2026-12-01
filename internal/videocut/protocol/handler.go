@@ -77,9 +77,6 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		method, path, _ := strings.Cut(pattern, " ")
 		h.mux.HandleFunc(method+" "+PathPrefix+path, h.withUser(serve))
 	}
-	// The Product Service copies a song here itself (CopySong); the browser
-	// never reaches this route, so it is not one of the API's endpoints.
-	h.mux.ServeMux.HandleFunc("PUT "+PathPrefix+"/projects/{projectID}/song", h.withUser(notImplemented))
 	h.mux.HandleFunc(PathPrefix+"/", func(w http.ResponseWriter, _ *http.Request) {
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
 	})

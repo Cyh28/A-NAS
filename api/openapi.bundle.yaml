@@ -4578,7 +4578,7 @@ paths:
   /api/v1/videocut/catalog:
     get:
       operationId: getVideoCutCatalog
-      summary: The three songs VideoCut has, the aspects and styles a film can take, and what a new project starts with (M4)
+      summary: The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4)
       responses:
         '200':
           description: The catalog
@@ -4624,7 +4624,7 @@ paths:
   /api/v1/videocut/projects:
     get:
       operationId: listVideoCutProjects
-      summary: The caller's projects, newest first, and last the sample every member has (M1-1)
+      summary: The caller's projects, the most recently changed first, and last the sample every member has (M1-1)
       responses:
         '200':
           description: The projects
@@ -4640,7 +4640,7 @@ paths:
           $ref: '#/components/responses/ProductError'
     post:
       operationId: createVideoCutProject
-      description: 'Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog''s defaults as its settings. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422).'
+      description: 'Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog''s defaults as its settings. A file whose reading failed (readFailed) counts as read and is not selected. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422). Making it counts as the project''s first 报到.'
       parameters:
         - $ref: '#/components/parameters/CSRFToken'
       requestBody:
@@ -4724,7 +4724,7 @@ paths:
   /api/v1/videocut/projects/{projectId}/files:
     post:
       operationId: addVideoCutProjectFiles
-      description: 'Add files to the list, or what the browser has read of files already in it, told by name, size and modification time: 继续选择 on the start page, and each file as it is read. Only while importing or pending (project_state, 409); past 200 files is too_many_files (422).'
+      description: 'Add files to the list, or what the browser has read of files already in it, told by name, size and modification time: 继续选择 on the start page, 添加素材 on the prepare page, and each file as it is read or fails to be. An importing project is pending once every file is read; a pending one stays pending, though generating waits for the new files (files_unread). A file told with readFailed loses its 勾选 and 星标; told again without it, it is read and stays unselected until the page selects it. Only while importing or pending (project_state, 409); past 200 files is too_many_files (422). It counts as a 报到.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -4789,7 +4789,7 @@ paths:
   /api/v1/videocut/projects/{projectId}/selection:
     patch:
       operationId: updateVideoCutSelection
-      summary: 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422), and changes nothing
+      summary: 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422); selecting or starring a file whose reading failed is validation_failed (400). Either changes nothing
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -4843,7 +4843,8 @@ paths:
   /api/v1/videocut/projects/{projectId}/settings:
     patch:
       operationId: updateVideoCutSettings
-      summary: The aspect, the style, or one of the catalog's songs (M4), saved as they change, while importing or pending (project_state, 409). An id the catalog does not have is validation_failed (400)
+      summary: The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)
+      description: 'While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again. style is a preset of the catalog or custom, with styleText. Once generating was asked for, it changes nothing but the song of the settings'' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -4859,13 +4860,22 @@ paths:
                 aspect:
                   type: string
                   minLength: 1
+                aspectMode:
+                  type: string
+                  enum:
+                    - auto
+                    - manual
                 style:
                   type: string
                   minLength: 1
+                styleText:
+                  type: string
+                  maxLength: 10000
+                  description: The words of 自定义; kept whatever the style.
                 builtinSong:
                   type: string
                   minLength: 1
-                  description: A song of the catalog; songs of the music library and imported ones have their own operations.
+                  description: A song of the catalog; an imported one has its own operation.
       responses:
         '200':
           description: The project
@@ -4884,50 +4894,6 @@ paths:
         '501':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/song:
-    put:
-      operationId: putVideoCutSong
-      description: Choose a track of the caller's music library as the project's song, while importing or pending. The Product Service opens the track through the File Broker as the caller and streams it to VideoCut, which keeps a copy and analyses it in the background. Another member's track answers not_found, as a missing one; one the caller may no longer open is forbidden (403). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422).
-      parameters:
-        - $ref: '#/components/parameters/VideoCutProjectID'
-        - $ref: '#/components/parameters/CSRFToken'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required:
-                - trackId
-              properties:
-                trackId:
-                  type: string
-                  minLength: 1
-                  maxLength: 256
-                  description: A track of GET /api/v1/music/tracks.
-      responses:
-        '200':
-          description: The project with the song
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/VideoCutProject'
-        '400':
-          $ref: '#/components/responses/ProductError'
-        '403':
-          $ref: '#/components/responses/ProductError'
-        '404':
-          $ref: '#/components/responses/ProductError'
-        '409':
-          $ref: '#/components/responses/ProductError'
-        '413':
-          $ref: '#/components/responses/ProductError'
-        '422':
-          $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
-        '503':
-          $ref: '#/components/responses/ProductError'
     get:
       operationId: getVideoCutSongStructure
       summary: The film's parts and slots as the project's song makes them, before the timeline is made (M5-1, M6-3, M6-4). A song still being analysed is song_not_ready (409)
@@ -4949,7 +4915,8 @@ paths:
   /api/v1/videocut/projects/{projectId}/song/import:
     post:
       operationId: importVideoCutSong
-      summary: Import a song file from the browser as the project's song (M4-1 导入), while importing or pending. Limits as for a track of the music library; a file with no audio is not_audio (422)
+      summary: Import a song file from the browser as the project's song (M4-1 导入)
+      description: 'While importing or pending, and after as PATCH .../settings changes the snapshot''s song: while that song is unusable (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422); a file with no audio is not_audio (422). The song is analysed in the background (song.status).'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5023,7 +4990,7 @@ paths:
   /api/v1/videocut/projects/{projectId}/heartbeat:
     post:
       operationId: reportVideoCutProject
-      description: '报到: the page that has an importing or uploading project open says so every 30 seconds (docs/specs/venus.md#网页报到). An importing project two minutes without it is dropped; an uploading one two minutes without it or an upload becomes upload_interrupted. Other states take it and change nothing.'
+      description: '报到 (docs/specs/venus.md#网页报到), every 30 seconds. While importing, or pending with files not read yet, the page reports only while its reading queue still has a file of the project: after a reload it has none and does not. While uploading, the desktop''s upload of the project reports while a selected file has not been given to the project yet (POST .../assets), closed VideoCut window or not; the upload''s own progress is not a report. Making the project, POST .../files, .../generate, .../resume and .../assets count as one too. Two minutes without: an importing project is dropped; a pending one loses the files not read yet, and keeps the rest, its selection and settings; an uploading one becomes upload_interrupted. A report changes no state.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5037,7 +5004,7 @@ paths:
   /api/v1/videocut/projects/{projectId}/generate:
     post:
       operationId: generateVideoCutFilm
-      description: '开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading. Only while pending (project_state, 409), with a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. The same requestKey again returns the project (200).'
+      description: '开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading, and its name is fixed. Only while pending (project_state, 409), with every file of the list read (files_unread, 409), a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. Should it be found unusable after, the snapshot''s song may still be changed (PATCH .../settings). The same requestKey again returns the project (200).'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5077,8 +5044,8 @@ paths:
   /api/v1/videocut/projects/{projectId}/resume:
     post:
       operationId: resumeVideoCutUpload
-      summary: Go on uploading an upload_interrupted project once its files are chosen again; it is uploading again. Other states are project_state (409)
-      description: 'Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.'
+      summary: Go on uploading an upload_interrupted project; it is uploading again. Other states are project_state (409)
+      description: 'Called once the files are chosen again after a reload, and by the tab that still has them once the network is back. Only this takes the project back to uploading: files given to it while interrupted were kept, and if every selected file has been, it goes straight on to queued or generating. Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5103,6 +5070,7 @@ paths:
     post:
       operationId: retryVideoCutProject
       summary: Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)
+      description: 'After song_unusable it queues or arranges the film with the snapshot''s new song: nothing is uploaded or analysed again, and it does not count as a retry. While that song is still unusable it is song_unusable (422), and the project stays as it was.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5118,6 +5086,8 @@ paths:
         '404':
           $ref: '#/components/responses/ProductError'
         '409':
+          $ref: '#/components/responses/ProductError'
+        '422':
           $ref: '#/components/responses/ProductError'
         '501':
           $ref: '#/components/responses/ProductError'
@@ -5144,7 +5114,7 @@ paths:
           $ref: '#/components/responses/ProductError'
     post:
       operationId: addVideoCutProjectAsset
-      description: Give the project a video the browser uploaded to the caller's photo library, and start its analysis. With fileId it is that file of the list, while uploading (project_state, 409); without, a video added on the film page (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed. The same requestKey again changes nothing more. A video the caller cannot see is assets_unavailable (422).
+      description: 'Give the project a video the browser uploaded to the caller''s photo library, and start its analysis. With fileId it is that file of the list, while uploading or upload_interrupted (project_state, 409): while interrupted the video is kept and the state waits for POST .../resume. Without, it is a video added on the film page (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed. The same requestKey again changes nothing more. A video the caller cannot see is assets_unavailable (422). It counts as a 报到.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -18883,6 +18853,9 @@ components:
         - id
         - title
         - duration
+        - mood
+        - highlightStart
+        - pinned
       properties:
         id:
           type: string
@@ -18892,6 +18865,17 @@ components:
         duration:
           type: number
           minimum: 0
+        mood:
+          type: string
+          minLength: 1
+          description: '情绪, as shown: the 音乐库 dialog groups the songs by it.'
+        highlightStart:
+          type: number
+          minimum: 0
+          description: 'Seconds into the song its 15-second highlight starts at: 试听 plays from there, 整首 from the start.'
+        pinned:
+          type: boolean
+          description: 'Shown on the page without opening 音乐库: one fast, one middling and one slow.'
     VideoCutCatalogItem:
       type: object
       additionalProperties: false
@@ -18915,8 +18899,9 @@ components:
       properties:
         songs:
           type: array
-          maxItems: 3
-          description: The three songs VideoCut has (M4-1).
+          minItems: 1
+          maxItems: 20
+          description: The songs VideoCut has (M4-1), 10 to 20 once all are in.
           items:
             $ref: '#/components/schemas/VideoCutCatalogSong'
         aspects:
@@ -18927,6 +18912,7 @@ components:
         styles:
           type: array
           minItems: 1
+          description: 'The presets (M4-4): 智能推荐, 人物优先, 风景优先, 时间顺序. 自定义 is not one of them: its id is custom.'
           items:
             $ref: '#/components/schemas/VideoCutCatalogItem'
         defaults:
@@ -18958,7 +18944,7 @@ components:
         - exporting
         - exported
         - failed
-      description: 导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机). importing until every file of the list was read in the browser; pending once all were, until generating is asked for.
+      description: 导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机). importing until every file of the list was read in the browser, or failed to be; pending once all were, until generating is asked for. Files added while pending leave it pending.
     VideoCutProgress:
       type: object
       additionalProperties: false
@@ -19009,7 +18995,8 @@ components:
         - corrupt_file
         - busy
         - too_few_assets
-      description: '网络中断, 文件损坏, 服务繁忙, 素材不足: the only four the page names.'
+        - song_unusable
+      description: '网络中断, 文件损坏, 服务繁忙, 素材不足, 配乐不可用: the only five the page names. song_unusable: every file was uploaded and analysed while the imported song still could not be used; its step is generate.'
     VideoCutFailure:
       type: object
       additionalProperties: false
@@ -19031,7 +19018,7 @@ components:
           type: integer
           minimum: 0
           maximum: 3
-          description: Retries made; at 3 the page says to contact us and offers none.
+          description: Retries made; at 3 the page says to contact us and offers none. A retry after song_unusable does not count.
     VideoCutFilm:
       type: object
       additionalProperties: false
@@ -19092,6 +19079,10 @@ components:
         coverAssetId:
           type: string
           description: The video whose frame is the card's cover, once one is uploaded; before that the page shows the first frame it read.
+        coverAt:
+          type: number
+          minimum: 0
+          description: 'Seconds into coverAssetId of the cover''s frame: 0, its first frame, until the film is made; then the film''s first frame, where its first shot plays from.'
     VideoCutProjectList:
       type: object
       additionalProperties: false
@@ -19100,7 +19091,7 @@ components:
       properties:
         items:
           type: array
-          description: The caller's projects, newest first, then the sample.
+          description: The caller's projects, the most recently changed (updatedAt) first, then the sample.
           maxItems: 1000
           items:
             $ref: '#/components/schemas/VideoCutProjectSummary'
@@ -19133,7 +19124,10 @@ components:
           format: date-time
         read:
           type: boolean
-          description: Whether the browser has read it; the rest is there once it has.
+          description: 'Whether the browser has read it, or failed to: either way it counts as read. The rest is there once it has read it.'
+        readFailed:
+          type: boolean
+          description: The browser could not read it (读取失败). It is read too, but never selected, starred or uploaded; reading it again and telling it without readFailed undoes it.
         duration:
           type: number
           minimum: 0
@@ -19171,9 +19165,8 @@ components:
       type: string
       enum:
         - builtin
-        - library
         - imported
-      description: One of the three songs VideoCut has, a track of the member's music library, or a song imported to this project.
+      description: One of the catalog's songs, or a song imported to this project.
     VideoCutProjectSong:
       type: object
       additionalProperties: false
@@ -19200,12 +19193,13 @@ components:
             - analysing
             - ready
             - unusable
-          description: 'unusable: no beats in it. The page says to choose another and chooses the one before again.'
+          description: 'unusable: no beats in it, or its analysis failed. Before generating, the page says why and chooses the one before again. Found after generating was asked for, only the song is marked: the project goes on uploading, and the member may choose another song for the snapshot until the film is arranged (docs/specs/venus.md#作品状态机).'
     VideoCutSettings:
       type: object
       additionalProperties: false
       required:
         - aspect
+        - aspectMode
         - style
       properties:
         song:
@@ -19213,9 +19207,19 @@ components:
         aspect:
           type: string
           description: An aspect's id from the catalog.
+        aspectMode:
+          type: string
+          enum:
+            - auto
+            - manual
+          description: 'auto: the server sets aspect by the selected files, landscape or portrait by which are more, landscape when as many. manual once the member chose an aspect: it is not changed for them again.'
         style:
           type: string
-          description: A style's id from the catalog.
+          description: 'A style''s id from the catalog, or custom: styleText then says what the member wants.'
+        styleText:
+          type: string
+          maxLength: 10000
+          description: '自定义: the member''s own words for the style; empty, it is as 智能推荐.'
         filmDuration:
           type: number
           minimum: 0
@@ -19229,6 +19233,7 @@ components:
         - size
         - modifiedAt
         - read
+        - readFailed
         - selected
         - starred
         - upload
@@ -19247,6 +19252,10 @@ components:
           format: date-time
         read:
           type: boolean
+          description: Read in the browser, or failed to be.
+        readFailed:
+          type: boolean
+          description: '读取失败: the browser could not read it. Never selected or starred while so; once read again it stays unselected until the page selects it.'
         duration:
           type: number
           minimum: 0
@@ -19261,7 +19270,7 @@ components:
           format: date-time
         selected:
           type: boolean
-          description: '勾选: chosen to be uploaded and made a film of. New files are.'
+          description: '勾选: chosen to be uploaded and made a film of. New files are, unless reading them failed.'
         starred:
           type: boolean
           description: '星标: the film puts it in. Five at most.'
@@ -19326,9 +19335,12 @@ components:
           $ref: '#/components/schemas/VideoCutFilm'
         coverAssetId:
           type: string
+        coverAt:
+          type: number
+          minimum: 0
         settings:
           $ref: '#/components/schemas/VideoCutSettings'
-          description: From uploading on, the snapshot taken when generating was asked for.
+          description: From uploading on, the snapshot taken when generating was asked for; only its song may change after, while the song is unusable.
         files:
           type: array
           maxItems: 200

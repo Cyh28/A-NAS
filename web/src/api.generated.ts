@@ -2652,7 +2652,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The three songs VideoCut has, the aspects and styles a film can take, and what a new project starts with (M4) */
+        /** The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4) */
         get: operations["getVideoCutCatalog"];
         put?: never;
         post?: never;
@@ -2686,10 +2686,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's projects, newest first, and last the sample every member has (M1-1) */
+        /** The caller's projects, the most recently changed first, and last the sample every member has (M1-1) */
         get: operations["listVideoCutProjects"];
         put?: never;
-        /** @description Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog's defaults as its settings. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422). */
+        /** @description Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog's defaults as its settings. A file whose reading failed (readFailed) counts as read and is not selected. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422). Making it counts as the project's first 报到. */
         post: operations["createVideoCutProject"];
         delete?: never;
         options?: never;
@@ -2724,7 +2724,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Add files to the list, or what the browser has read of files already in it, told by name, size and modification time: 继续选择 on the start page, and each file as it is read. Only while importing or pending (project_state, 409); past 200 files is too_many_files (422). */
+        /** @description Add files to the list, or what the browser has read of files already in it, told by name, size and modification time: 继续选择 on the start page, 添加素材 on the prepare page, and each file as it is read or fails to be. An importing project is pending once every file is read; a pending one stays pending, though generating waits for the new files (files_unread). A file told with readFailed loses its 勾选 and 星标; told again without it, it is read and stays unselected until the page selects it. Only while importing or pending (project_state, 409); past 200 files is too_many_files (422). It counts as a 报到. */
         post: operations["addVideoCutProjectFiles"];
         delete?: never;
         options?: never;
@@ -2762,7 +2762,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422), and changes nothing */
+        /** 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422); selecting or starring a file whose reading failed is validation_failed (400). Either changes nothing */
         patch: operations["updateVideoCutSelection"];
         trace?: never;
     };
@@ -2779,7 +2779,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** The aspect, the style, or one of the catalog's songs (M4), saved as they change, while importing or pending (project_state, 409). An id the catalog does not have is validation_failed (400) */
+        /**
+         * The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)
+         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again. style is a preset of the catalog or custom, with styleText. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.
+         */
         patch: operations["updateVideoCutSettings"];
         trace?: never;
     };
@@ -2792,8 +2795,7 @@ export interface paths {
         };
         /** The film's parts and slots as the project's song makes them, before the timeline is made (M5-1, M6-3, M6-4). A song still being analysed is song_not_ready (409) */
         get: operations["getVideoCutSongStructure"];
-        /** @description Choose a track of the caller's music library as the project's song, while importing or pending. The Product Service opens the track through the File Broker as the caller and streams it to VideoCut, which keeps a copy and analyses it in the background. Another member's track answers not_found, as a missing one; one the caller may no longer open is forbidden (403). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422). */
-        put: operations["putVideoCutSong"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2810,7 +2812,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a song file from the browser as the project's song (M4-1 导入), while importing or pending. Limits as for a track of the music library; a file with no audio is not_audio (422) */
+        /**
+         * Import a song file from the browser as the project's song (M4-1 导入)
+         * @description While importing or pending, and after as PATCH .../settings changes the snapshot's song: while that song is unusable (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422); a file with no audio is not_audio (422). The song is analysed in the background (song.status).
+         */
         post: operations["importVideoCutSong"];
         delete?: never;
         options?: never;
@@ -2844,7 +2849,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description 报到: the page that has an importing or uploading project open says so every 30 seconds (docs/specs/venus.md#网页报到). An importing project two minutes without it is dropped; an uploading one two minutes without it or an upload becomes upload_interrupted. Other states take it and change nothing. */
+        /** @description 报到 (docs/specs/venus.md#网页报到), every 30 seconds. While importing, or pending with files not read yet, the page reports only while its reading queue still has a file of the project: after a reload it has none and does not. While uploading, the desktop's upload of the project reports while a selected file has not been given to the project yet (POST .../assets), closed VideoCut window or not; the upload's own progress is not a report. Making the project, POST .../files, .../generate, .../resume and .../assets count as one too. Two minutes without: an importing project is dropped; a pending one loses the files not read yet, and keeps the rest, its selection and settings; an uploading one becomes upload_interrupted. A report changes no state. */
         post: operations["reportVideoCutProject"];
         delete?: never;
         options?: never;
@@ -2861,7 +2866,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description 开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading. Only while pending (project_state, 409), with a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. The same requestKey again returns the project (200). */
+        /** @description 开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading, and its name is fixed. Only while pending (project_state, 409), with every file of the list read (files_unread, 409), a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. Should it be found unusable after, the snapshot's song may still be changed (PATCH .../settings). The same requestKey again returns the project (200). */
         post: operations["generateVideoCutFilm"];
         delete?: never;
         options?: never;
@@ -2879,8 +2884,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Go on uploading an upload_interrupted project once its files are chosen again; it is uploading again. Other states are project_state (409)
-         * @description Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.
+         * Go on uploading an upload_interrupted project; it is uploading again. Other states are project_state (409)
+         * @description Called once the files are chosen again after a reload, and by the tab that still has them once the network is back. Only this takes the project back to uploading: files given to it while interrupted were kept, and if every selected file has been, it goes straight on to queued or generating. Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.
          */
         post: operations["resumeVideoCutUpload"];
         delete?: never;
@@ -2898,7 +2903,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409) */
+        /**
+         * Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)
+         * @description After song_unusable it queues or arranges the film with the snapshot's new song: nothing is uploaded or analysed again, and it does not count as a retry. While that song is still unusable it is song_unusable (422), and the project stays as it was.
+         */
         post: operations["retryVideoCutProject"];
         delete?: never;
         options?: never;
@@ -2916,7 +2924,7 @@ export interface paths {
         /** The project's videos in the photo library and how their analysis stands: 添加素材 · 已导入素材 (M7-4) lists the analysed ones */
         get: operations["listVideoCutProjectAssets"];
         put?: never;
-        /** @description Give the project a video the browser uploaded to the caller's photo library, and start its analysis. With fileId it is that file of the list, while uploading (project_state, 409); without, a video added on the film page (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed. The same requestKey again changes nothing more. A video the caller cannot see is assets_unavailable (422). */
+        /** @description Give the project a video the browser uploaded to the caller's photo library, and start its analysis. With fileId it is that file of the list, while uploading or upload_interrupted (project_state, 409): while interrupted the video is kept and the state waits for POST .../resume. Without, it is a video added on the film page (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed. The same requestKey again changes nothing more. A video the caller cannot see is assets_unavailable (422). It counts as a 报到. */
         post: operations["addVideoCutProjectAsset"];
         delete?: never;
         options?: never;
@@ -9098,15 +9106,22 @@ export interface components {
             id: string;
             title: string;
             duration: number;
+            /** @description 情绪, as shown: the 音乐库 dialog groups the songs by it. */
+            mood: string;
+            /** @description Seconds into the song its 15-second highlight starts at: 试听 plays from there, 整首 from the start. */
+            highlightStart: number;
+            /** @description Shown on the page without opening 音乐库: one fast, one middling and one slow. */
+            pinned: boolean;
         };
         VideoCutCatalogItem: {
             id: string;
             label: string;
         };
         VideoCutCatalog: {
-            /** @description The three songs VideoCut has (M4-1). */
+            /** @description The songs VideoCut has (M4-1), 10 to 20 once all are in. */
             songs: components["schemas"]["VideoCutCatalogSong"][];
             aspects: components["schemas"]["VideoCutCatalogItem"][];
+            /** @description The presets (M4-4): 智能推荐, 人物优先, 风景优先, 时间顺序. 自定义 is not one of them: its id is custom. */
             styles: components["schemas"]["VideoCutCatalogItem"][];
             /** @description What a new project starts with. */
             defaults: {
@@ -9117,7 +9132,7 @@ export interface components {
             };
         };
         /**
-         * @description 导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机). importing until every file of the list was read in the browser; pending once all were, until generating is asked for.
+         * @description 导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机). importing until every file of the list was read in the browser, or failed to be; pending once all were, until generating is asked for. Files added while pending leave it pending.
          * @enum {string}
          */
         VideoCutProjectState: "importing" | "pending" | "uploading" | "upload_interrupted" | "queued" | "generating" | "ready" | "exporting" | "exported" | "failed";
@@ -9138,10 +9153,10 @@ export interface components {
             slow: boolean;
         };
         /**
-         * @description 网络中断, 文件损坏, 服务繁忙, 素材不足: the only four the page names.
+         * @description 网络中断, 文件损坏, 服务繁忙, 素材不足, 配乐不可用: the only five the page names. song_unusable: every file was uploaded and analysed while the imported song still could not be used; its step is generate.
          * @enum {string}
          */
-        VideoCutFailureReason: "network" | "corrupt_file" | "busy" | "too_few_assets";
+        VideoCutFailureReason: "network" | "corrupt_file" | "busy" | "too_few_assets" | "song_unusable";
         VideoCutFailure: {
             /**
              * @description The step that failed, which a retry goes back to.
@@ -9149,7 +9164,7 @@ export interface components {
              */
             step: "upload" | "analysis" | "generate";
             reason: components["schemas"]["VideoCutFailureReason"];
-            /** @description Retries made; at 3 the page says to contact us and offers none. */
+            /** @description Retries made; at 3 the page says to contact us and offers none. A retry after song_unusable does not count. */
             retries: number;
         };
         VideoCutFilm: {
@@ -9179,9 +9194,11 @@ export interface components {
             film?: components["schemas"]["VideoCutFilm"];
             /** @description The video whose frame is the card's cover, once one is uploaded; before that the page shows the first frame it read. */
             coverAssetId?: string;
+            /** @description Seconds into coverAssetId of the cover's frame: 0, its first frame, until the film is made; then the film's first frame, where its first shot plays from. */
+            coverAt?: number;
         };
         VideoCutProjectList: {
-            /** @description The caller's projects, newest first, then the sample. */
+            /** @description The caller's projects, the most recently changed (updatedAt) first, then the sample. */
             items: components["schemas"]["VideoCutProjectSummary"][];
         };
         /** @description Unique per member: the same key again repeats the same request and nothing more; with another request it is a conflict. */
@@ -9193,8 +9210,10 @@ export interface components {
             size: number;
             /** Format: date-time */
             modifiedAt: string;
-            /** @description Whether the browser has read it; the rest is there once it has. */
+            /** @description Whether the browser has read it, or failed to: either way it counts as read. The rest is there once it has read it. */
             read: boolean;
+            /** @description The browser could not read it (读取失败). It is read too, but never selected, starred or uploaded; reading it again and telling it without readFailed undoes it. */
+            readFailed?: boolean;
             /** @description Seconds. */
             duration?: number;
             /** @description As shown, after rotation. */
@@ -9216,10 +9235,10 @@ export interface components {
             at: string;
         };
         /**
-         * @description One of the three songs VideoCut has, a track of the member's music library, or a song imported to this project.
+         * @description One of the catalog's songs, or a song imported to this project.
          * @enum {string}
          */
-        VideoCutSongSource: "builtin" | "library" | "imported";
+        VideoCutSongSource: "builtin" | "imported";
         VideoCutProjectSong: {
             source: components["schemas"]["VideoCutSongSource"];
             id: string;
@@ -9227,7 +9246,7 @@ export interface components {
             /** @description Seconds of the whole song. */
             duration?: number;
             /**
-             * @description unusable: no beats in it. The page says to choose another and chooses the one before again.
+             * @description unusable: no beats in it, or its analysis failed. Before generating, the page says why and chooses the one before again. Found after generating was asked for, only the song is marked: the project goes on uploading, and the member may choose another song for the snapshot until the film is arranged (docs/specs/venus.md#作品状态机).
              * @enum {string}
              */
             status: "analysing" | "ready" | "unusable";
@@ -9236,8 +9255,15 @@ export interface components {
             song?: components["schemas"]["VideoCutProjectSong"];
             /** @description An aspect's id from the catalog. */
             aspect: string;
-            /** @description A style's id from the catalog. */
+            /**
+             * @description auto: the server sets aspect by the selected files, landscape or portrait by which are more, landscape when as many. manual once the member chose an aspect: it is not changed for them again.
+             * @enum {string}
+             */
+            aspectMode: "auto" | "manual";
+            /** @description A style's id from the catalog, or custom: styleText then says what the member wants. */
             style: string;
+            /** @description 自定义: the member's own words for the style; empty, it is as 智能推荐. */
+            styleText?: string;
             /** @description 长度 (M4-3), read only: the song's verse and chorus, once its analysis is done. */
             filmDuration?: number;
         };
@@ -9247,13 +9273,16 @@ export interface components {
             size: number;
             /** Format: date-time */
             modifiedAt: string;
+            /** @description Read in the browser, or failed to be. */
             read: boolean;
+            /** @description 读取失败: the browser could not read it. Never selected or starred while so; once read again it stays unselected until the page selects it. */
+            readFailed: boolean;
             duration?: number;
             width?: number;
             height?: number;
             /** Format: date-time */
             takenAt?: string;
-            /** @description 勾选: chosen to be uploaded and made a film of. New files are. */
+            /** @description 勾选: chosen to be uploaded and made a film of. New files are, unless reading them failed. */
             selected: boolean;
             /** @description 星标: the film puts it in. Five at most. */
             starred: boolean;
@@ -9283,7 +9312,8 @@ export interface components {
             exportFailure?: components["schemas"]["VideoCutExportFailure"];
             film?: components["schemas"]["VideoCutFilm"];
             coverAssetId?: string;
-            /** @description From uploading on, the snapshot taken when generating was asked for. */
+            coverAt?: number;
+            /** @description From uploading on, the snapshot taken when generating was asked for; only its song may change after, while the song is unusable. */
             settings: components["schemas"]["VideoCutSettings"];
             files: components["schemas"]["VideoCutProjectFile"][];
         };
@@ -15620,8 +15650,12 @@ export interface operations {
             content: {
                 "application/json": {
                     aspect?: string;
+                    /** @enum {string} */
+                    aspectMode?: "auto" | "manual";
                     style?: string;
-                    /** @description A song of the catalog; songs of the music library and imported ones have their own operations. */
+                    /** @description The words of 自定义; kept whatever the style. */
+                    styleText?: string;
+                    /** @description A song of the catalog; an imported one has its own operation. */
                     builtinSong?: string;
                 };
             };
@@ -15666,45 +15700,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             501: components["responses"]["ProductError"];
-        };
-    };
-    putVideoCutSong: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-CSRF-Token": components["parameters"]["CSRFToken"];
-            };
-            path: {
-                projectId: components["parameters"]["VideoCutProjectID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @description A track of GET /api/v1/music/tracks. */
-                    trackId: string;
-                };
-            };
-        };
-        responses: {
-            /** @description The project with the song */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VideoCutProject"];
-                };
-            };
-            400: components["responses"]["ProductError"];
-            403: components["responses"]["ProductError"];
-            404: components["responses"]["ProductError"];
-            409: components["responses"]["ProductError"];
-            413: components["responses"]["ProductError"];
-            422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
-            503: components["responses"]["ProductError"];
         };
     };
     importVideoCutSong: {
@@ -15902,6 +15897,7 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
+            422: components["responses"]["ProductError"];
             501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };

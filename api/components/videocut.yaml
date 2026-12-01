@@ -14,11 +14,14 @@ schemas:
     enum: [importing, pending, uploading, upload_interrupted, queued, generating, ready, exporting, exported, failed]
     description: >-
       导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机).
-      importing until every file of the list was read in the browser; pending once all were, until generating is asked for.
+      importing until every file of the list was read in the browser, or failed to be; pending once all were, until
+      generating is asked for. Files added while pending leave it pending.
   VideoCutFailureReason:
     type: string
-    enum: [network, corrupt_file, busy, too_few_assets]
-    description: "网络中断, 文件损坏, 服务繁忙, 素材不足: the only four the page names."
+    enum: [network, corrupt_file, busy, too_few_assets, song_unusable]
+    description: >-
+      网络中断, 文件损坏, 服务繁忙, 素材不足, 配乐不可用: the only five the page names. song_unusable: every file was
+      uploaded and analysed while the imported song still could not be used; its step is generate.
   VideoCutFailure:
     type: object
     additionalProperties: false
@@ -26,7 +29,7 @@ schemas:
     properties:
       step: { type: string, enum: [upload, analysis, generate], description: "The step that failed, which a retry goes back to." }
       reason: { $ref: "#/schemas/VideoCutFailureReason" }
-      retries: { type: integer, minimum: 0, maximum: 3, description: "Retries made; at 3 the page says to contact us and offers none." }
+      retries: { type: integer, minimum: 0, maximum: 3, description: "Retries made; at 3 the page says to contact us and offers none. A retry after song_unusable does not count." }
   VideoCutExportFailure:
     type: object
     additionalProperties: false
@@ -60,7 +63,8 @@ schemas:
       name: { type: string, minLength: 1, maxLength: 255 }
       size: { type: integer, minimum: 1, description: "Bytes. More than 4 GB is file_too_large (422), not validation_failed, so the page can say why." }
       modifiedAt: { type: string, format: date-time }
-      read: { type: boolean, description: "Whether the browser has read it; the rest is there once it has." }
+      read: { type: boolean, description: "Whether the browser has read it, or failed to: either way it counts as read. The rest is there once it has read it." }
+      readFailed: { type: boolean, description: "The browser could not read it (读取失败). It is read too, but never selected, starred or uploaded; reading it again and telling it without readFailed undoes it." }
       duration: { type: number, minimum: 0, description: Seconds. }
       width: { type: integer, minimum: 1, description: "As shown, after rotation." }
       height: { type: integer, minimum: 1 }
@@ -68,30 +72,31 @@ schemas:
   VideoCutProjectFile:
     type: object
     additionalProperties: false
-    required: [id, name, size, modifiedAt, read, selected, starred, upload, analysis]
+    required: [id, name, size, modifiedAt, read, readFailed, selected, starred, upload, analysis]
     properties:
       id: { type: string, minLength: 1 }
       name: { type: string }
       size: { type: integer, minimum: 1 }
       modifiedAt: { type: string, format: date-time }
-      read: { type: boolean }
+      read: { type: boolean, description: "Read in the browser, or failed to be." }
+      readFailed: { type: boolean, description: "读取失败: the browser could not read it. Never selected or starred while so; once read again it stays unselected until the page selects it." }
       duration: { type: number, minimum: 0 }
       width: { type: integer, minimum: 1 }
       height: { type: integer, minimum: 1 }
       takenAt: { type: string, format: date-time }
-      selected: { type: boolean, description: "勾选: chosen to be uploaded and made a film of. New files are." }
+      selected: { type: boolean, description: "勾选: chosen to be uploaded and made a film of. New files are, unless reading them failed." }
       starred: { type: boolean, description: "星标: the film puts it in. Five at most." }
       upload: { type: string, enum: [none, done], description: "done once its video is in the photo library and the project has it." }
       assetId: { type: string, description: "The photo library's video, once uploaded." }
       analysis: { type: string, enum: [none, running, done, skipped] }
-  VideoCutSongSource: { type: string, enum: [builtin, library, imported], description: "One of the three songs VideoCut has, a track of the member's music library, or a song imported to this project." }
+  VideoCutSongSource: { type: string, enum: [builtin, imported], description: "One of the catalog's songs, or a song imported to this project." }
   VideoCutSongRef:
     type: object
     additionalProperties: false
     required: [source, id]
     properties:
       source: { $ref: "#/schemas/VideoCutSongSource" }
-      id: { type: string, minLength: 1, description: "A builtin song's id from the catalog, the track's id, or the imported song's id." }
+      id: { type: string, minLength: 1, description: "A builtin song's id from the catalog, or the imported song's id." }
   VideoCutProjectSong:
     type: object
     additionalProperties: false
@@ -101,15 +106,29 @@ schemas:
       id: { type: string, minLength: 1 }
       title: { type: string }
       duration: { type: number, minimum: 0, description: "Seconds of the whole song." }
-      status: { type: string, enum: [analysing, ready, unusable], description: "unusable: no beats in it. The page says to choose another and chooses the one before again." }
+      status:
+        type: string
+        enum: [analysing, ready, unusable]
+        description: >-
+          unusable: no beats in it, or its analysis failed. Before generating, the page says why and chooses the one
+          before again. Found after generating was asked for, only the song is marked: the project goes on uploading,
+          and the member may choose another song for the snapshot until the film is arranged
+          (docs/specs/venus.md#作品状态机).
   VideoCutSettings:
     type: object
     additionalProperties: false
-    required: [aspect, style]
+    required: [aspect, aspectMode, style]
     properties:
       song: { $ref: "#/schemas/VideoCutProjectSong" }
       aspect: { type: string, description: "An aspect's id from the catalog." }
-      style: { type: string, description: "A style's id from the catalog." }
+      aspectMode:
+        type: string
+        enum: [auto, manual]
+        description: >-
+          auto: the server sets aspect by the selected files, landscape or portrait by which are more, landscape when
+          as many. manual once the member chose an aspect: it is not changed for them again.
+      style: { type: string, description: "A style's id from the catalog, or custom: styleText then says what the member wants." }
+      styleText: { type: string, maxLength: 10000, description: "自定义: the member's own words for the style; empty, it is as 智能推荐." }
       filmDuration: { type: number, minimum: 0, description: "长度 (M4-3), read only: the song's verse and chorus, once its analysis is done." }
   VideoCutFilm:
     type: object
@@ -135,12 +154,13 @@ schemas:
       failure: { $ref: "#/schemas/VideoCutFailure" }
       film: { $ref: "#/schemas/VideoCutFilm" }
       coverAssetId: { type: string, description: "The video whose frame is the card's cover, once one is uploaded; before that the page shows the first frame it read." }
+      coverAt: { type: number, minimum: 0, description: "Seconds into coverAssetId of the cover's frame: 0, its first frame, until the film is made; then the film's first frame, where its first shot plays from." }
   VideoCutProjectList:
     type: object
     additionalProperties: false
     required: [items]
     properties:
-      items: { type: array, description: "The caller's projects, newest first, then the sample.", maxItems: 1000, items: { $ref: "#/schemas/VideoCutProjectSummary" } }
+      items: { type: array, description: "The caller's projects, the most recently changed (updatedAt) first, then the sample.", maxItems: 1000, items: { $ref: "#/schemas/VideoCutProjectSummary" } }
   VideoCutProject:
     type: object
     additionalProperties: false
@@ -158,7 +178,8 @@ schemas:
       exportFailure: { $ref: "#/schemas/VideoCutExportFailure", description: "The last export's failure; the state is ready again." }
       film: { $ref: "#/schemas/VideoCutFilm" }
       coverAssetId: { type: string }
-      settings: { $ref: "#/schemas/VideoCutSettings", description: "From uploading on, the snapshot taken when generating was asked for." }
+      coverAt: { type: number, minimum: 0 }
+      settings: { $ref: "#/schemas/VideoCutSettings", description: "From uploading on, the snapshot taken when generating was asked for; only its song may change after, while the song is unusable." }
       files: { type: array, maxItems: 200, items: { $ref: "#/schemas/VideoCutProjectFile" } }
   VideoCutCatalogItem:
     type: object
@@ -170,19 +191,22 @@ schemas:
   VideoCutCatalogSong:
     type: object
     additionalProperties: false
-    required: [id, title, duration]
+    required: [id, title, duration, mood, highlightStart, pinned]
     properties:
       id: { type: string, minLength: 1 }
       title: { type: string }
       duration: { type: number, minimum: 0 }
+      mood: { type: string, minLength: 1, description: "情绪, as shown: the 音乐库 dialog groups the songs by it." }
+      highlightStart: { type: number, minimum: 0, description: "Seconds into the song its 15-second highlight starts at: 试听 plays from there, 整首 from the start." }
+      pinned: { type: boolean, description: "Shown on the page without opening 音乐库: one fast, one middling and one slow." }
   VideoCutCatalog:
     type: object
     additionalProperties: false
     required: [songs, aspects, styles, defaults]
     properties:
-      songs: { type: array, maxItems: 3, description: "The three songs VideoCut has (M4-1).", items: { $ref: "#/schemas/VideoCutCatalogSong" } }
+      songs: { type: array, minItems: 1, maxItems: 20, description: "The songs VideoCut has (M4-1), 10 to 20 once all are in.", items: { $ref: "#/schemas/VideoCutCatalogSong" } }
       aspects: { type: array, minItems: 1, items: { $ref: "#/schemas/VideoCutCatalogItem" } }
-      styles: { type: array, minItems: 1, items: { $ref: "#/schemas/VideoCutCatalogItem" } }
+      styles: { type: array, minItems: 1, description: "The presets (M4-4): 智能推荐, 人物优先, 风景优先, 时间顺序. 自定义 is not one of them: its id is custom.", items: { $ref: "#/schemas/VideoCutCatalogItem" } }
       defaults:
         type: object
         additionalProperties: false
