@@ -38,6 +38,7 @@ const failures =
 export const sayings = [
   "“把 report.html 上传到共享工作区”",
   "“把共享工作区里《页面标题》的标题改成……”",
+  "“把《页面标题》下载到这个文件夹，我在这里改，改好再传回去”",
   "在页面里点“选取”选中元素，再说“把这个改小”",
 ];
 const done = (fresh: string) =>

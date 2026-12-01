@@ -4,6 +4,7 @@ import { type FormEvent, type RefObject, useState } from "react";
 import { errorText } from "../api/errorMessages";
 import { copyText } from "../lib/clipboard";
 import { namesDeviceByAddress } from "../lib/deviceHost";
+import { relativeTime } from "../lib/time";
 import { Modal } from "../ui/modal";
 import { defaultAgentName, promptFor, sayings } from "./agentPrompt";
 import { useAgentTokens } from "./agentTokens";
@@ -22,9 +23,10 @@ const kinds = [
 // connect itself to the workspace, with a token made for that agent and shown
 // only here, then waits for the agent's first call. Agents reach the device
 // only at an address (namesDeviceByAddress), so a desktop opened by name
-// makes no token. A member whose agent is connected already learns first
-// that any new conversation of it has the workspace: some came here to
-// connect again, unsure that one would.
+// makes no token. A member whose agent has used the workspace learns first
+// when it last did and that any new conversation of it can: some came here
+// to connect again, unsure that one would. A token says only that it was
+// used, not that the agent still has it configured, hence the way out.
 export function ConnectAgent({
   account,
   container,
@@ -40,7 +42,7 @@ export function ConnectAgent({
   const [created, setCreated] = useState<Created>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const connected = (useAgentTokens(account).data ?? []).filter((token) => token.lastUsedAt);
+  const used = (useAgentTokens(account).data ?? []).filter((token) => token.lastUsedAt);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
@@ -66,9 +68,9 @@ export function ConnectAgent({
         <Prompt account={account} created={created} onClose={onClose} />
       ) : (
         <form className={styles.wsForm} aria-label="连接 agent" onSubmit={(event) => void submit(event)}>
-          {connected.length > 0 && (
+          {used.length > 0 && (
             <Sayings
-              lead={`已连接${connected.map((token) => `“${token.name}”上的 ${kindLabel[token.kind]}`).join("、")}，${connected.length > 1 ? "它们" : "它"}的每个新对话都能用共享工作区，不用回到连接时的那个对话。可以这样说：`}
+              lead={`${used.map((token) => `“${token.name}”上的 ${kindLabel[token.kind]} ${relativeTime(token.lastUsedAt ?? "")}用过共享工作区`).join("，")}。${used.length > 1 ? "它们" : "它"}的每个新对话都能用，不用回到连接时的那个对话；新对话里没有共享工作区时，再连接一次。可以这样说：`}
             />
           )}
           <fieldset className={styles.wsField}>

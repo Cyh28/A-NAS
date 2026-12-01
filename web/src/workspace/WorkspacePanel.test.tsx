@@ -436,7 +436,7 @@ describe("共享工作区", () => {
     expect(within(dialog).getByText("“把 report.html 上传到共享工作区”")).toBeTruthy();
   });
 
-  it("tells a member whose agent is connected that any new conversation of it has the workspace", async () => {
+  it("tells a member whose agent has used the workspace that any new conversation of it can", async () => {
     const user = userEvent.setup();
     const at = new Date().toISOString();
     store.tokens = [
@@ -446,10 +446,10 @@ describe("共享工作区", () => {
     render(<WorkspacePanel userId={reader.id} admin={false} />);
     await user.click(screen.getByRole("button", { name: "连接 agent" }));
     const dialog = await screen.findByRole("dialog", { name: "连接 agent" });
-    // Only the agent that has called counts as connected.
+    // Only the agent that has called, and when it last did: its configuration may be gone since.
     expect(
       await within(dialog).findByText(
-        "已连接“办公电脑”上的 Claude Code，它的每个新对话都能用共享工作区，不用回到连接时的那个对话。可以这样说：",
+        "“办公电脑”上的 Claude Code 刚刚用过共享工作区。它的每个新对话都能用，不用回到连接时的那个对话；新对话里没有共享工作区时，再连接一次。可以这样说：",
       ),
     ).toBeTruthy();
     expect(within(dialog).getByText("在页面里点“选取”选中元素，再说“把这个改小”")).toBeTruthy();
