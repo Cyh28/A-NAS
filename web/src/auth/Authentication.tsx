@@ -3,7 +3,7 @@ import { FormEvent, useState } from "react";
 
 import { errorText } from "../api/errorMessages";
 import type { Session } from "../api.generated";
-import { isLocalConsole } from "../desktop/LocalConsoleScreenSaver";
+import { isLocalConsole } from "../lib/localConsole";
 import { AuthError, AuthField, AuthHero, AuthStage, AuthSubmit } from "./AuthStage";
 import { passwordProblem, passwordRuleText, usernameProblem, usernameRuleText } from "./accountRules";
 import { login, setupAdministrator } from "./api";
@@ -86,7 +86,17 @@ export function Authentication({
       <form className={styles.authPanel} autoComplete="off" onSubmit={(event) => void submit(event)}>
         <AuthHero
           eyebrow={setup ? "FIRST SIGN-ON" : "SIGN ON"}
-          title={setup ? "启用 A-NAS" : "欢迎回来"}
+          title={
+            setup ? (
+              // At the headline's size a browser breaks the line after the
+              // name's hyphen, as "启用 A-" over "NAS"; the name stays whole.
+              <>
+                启用 <span className={styles.authName}>A-NAS</span>
+              </>
+            ) : (
+              "欢迎回来"
+            )
+          }
           lede={setup ? "创建本机管理员账号以启用设备" : "登录以继续使用你的家庭存储"}
         />
         <div className={styles.authFields}>

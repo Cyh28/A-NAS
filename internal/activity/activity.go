@@ -21,6 +21,9 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb"
 )
 
+// SystemActor identifies actions performed by the device in activity responses.
+const SystemActor = "system"
+
 // Category groups actions for the activity log's filters.
 type Category string
 
@@ -31,24 +34,27 @@ const (
 	CategoryStorage Category = "storage"
 	CategoryPhoto   Category = "photo"
 	CategoryFamily  Category = "family"
+	// CategoryWorkspace is the shared workspace (ADR 0040).
+	CategoryWorkspace Category = "workspace"
 	// CategorySystem is the device itself, such as a system update.
 	CategorySystem Category = "system"
 	CategoryOther  Category = "other"
 )
 
 // Categories lists the categories a client may filter by.
-var Categories = []Category{CategorySession, CategoryAccount, CategoryFile, CategoryStorage, CategoryPhoto, CategoryFamily, CategorySystem}
+var Categories = []Category{CategorySession, CategoryAccount, CategoryFile, CategoryStorage, CategoryPhoto, CategoryFamily, CategoryWorkspace, CategorySystem}
 
 // categoryPrefixes maps each category to the action prefixes that belong to
 // it. "photos.viewing" (an account action) must not match "photo.".
 var categoryPrefixes = map[Category][]string{
-	CategorySession: {"session."},
-	CategoryAccount: {"user.", "space.viewing", "photos.viewing"},
-	CategoryFile:    {"file.", "snapshot."},
-	CategoryStorage: {"storage."},
-	CategoryPhoto:   {"photo."},
-	CategoryFamily:  {"family."},
-	CategorySystem:  {"system."},
+	CategorySession:   {"session."},
+	CategoryAccount:   {"user.", "space.viewing", "photos.viewing"},
+	CategoryFile:      {"file.", "snapshot."},
+	CategoryStorage:   {"storage."},
+	CategoryPhoto:     {"photo."},
+	CategoryFamily:    {"family."},
+	CategoryWorkspace: {"workspace."},
+	CategorySystem:    {"system."},
 }
 
 // CategoryOf returns the category of an action.
@@ -130,8 +136,11 @@ func TimeBound(value time.Time) string { return value.UTC().Format(cursorLayout)
 // Subject limits events to those done by any of ActorIDs or done to any of
 // ResourceIDs.
 type Subject struct {
-	ActorIDs    []string
-	ResourceIDs []string
+	// SystemAction and SystemRecipient together include system events of one action addressed to that account.
+	SystemAction    string
+	SystemRecipient string
+	ActorIDs        []string
+	ResourceIDs     []string
 }
 
 // Reveal says which events' names the viewer may see: their own, and those in
@@ -341,6 +350,10 @@ FROM audit_events)`
 		if len(q.Subject.ActorIDs) > 0 {
 			alternatives = append(alternatives, "actor IN ("+sqlitedb.Placeholders(len(q.Subject.ActorIDs))+")")
 			arguments = append(arguments, values(q.Subject.ActorIDs)...)
+		}
+		if q.Subject.SystemAction != "" && q.Subject.SystemRecipient != "" {
+			alternatives = append(alternatives, "(actor = ? AND action = ? AND resource_id = ?)")
+			arguments = append(arguments, SystemActor, q.Subject.SystemAction, q.Subject.SystemRecipient)
 		}
 		if len(q.Subject.ResourceIDs) > 0 {
 			alternatives = append(alternatives, "resource_id IN ("+sqlitedb.Placeholders(len(q.Subject.ResourceIDs))+")")

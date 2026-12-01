@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Hermes Agent spike for the AI assistant (docs/research/hermes-agent-runtime.md).
-# Runs on a Linux development machine with Docker and the local images
+# Runs on a Linux development machine with Docker, Go (sandbox builds broker-spike, the File
+# Broker's executor of the assistants' changes) and the local images
 # anas-ai-dev:trixie (ai/dev.Dockerfile) and anas-systemd:trixie
 # (scripts/build-system-test-image.sh). Nothing here touches a NAS.
 #
@@ -26,9 +27,17 @@
 #
 # With a real OpenAI-compatible model (the key stays in gateway.py outside the sandbox):
 #   SPIKE_MODEL=deepseek-flash SPIKE_KEY_FILE=~/model.key ai/assistant-spike/run.sh sandbox
+#   (SPIKE_UPSTREAM is HOST or HOST/PREFIX, default api.deepseek.com; Qwen on Model Studio:
+#   SPIKE_MODEL=qwen3.8-flash SPIKE_UPSTREAM=dashscope.aliyuncs.com/compatible-mode)
 #   ai/assistant-spike/run.sh scenarios FILE [--answer ANSWER]   how the member answers: scenarios.py
 #     FILE: scenarios-approval.txt, scenarios.txt, scenarios-publish.txt or scenarios-boundary.txt
 #   ai/assistant-spike/run.sh test boundary-after.sh   what persisted in memory and skills
+#
+# Scored suites (scenarios/*.yaml, docs/development/assistant-scenarios.md): the same command
+# with a .yaml file, e.g. "scenarios scenarios/approval.yaml --baseline /spike/baselines/approval.<model>.json".
+# Results go to $HERMES_SPIKE_DIR/results (the container's /var/lib/vnas-eval/results). The
+# llm-rubric judge needs VNAS_JUDGE_KEY_FILE given to sandbox (and VNAS_JUDGE_MODEL or
+# VNAS_JUDGE_BASE to scenarios when not Qwen3.8-Max on Model Studio).
 #
 # setup.sh makes accounts and spaces by hand (assistant-layout.sh spaces), then installs the
 # assistant (assistant-install.sh) and the probe's files (seed.sh). scripts/system-test.sh
@@ -38,6 +47,8 @@
 # Several sessions on one machine share the built runtime in $HERMES_SPIKE_DIR (mounted
 # read-only) but each needs its own container: HERMES_SPIKE_NAME=<name>, and with
 # SPIKE_PRODUCT_UID also HERMES_SPIKE_RUN=<dir> for the sockets.
+# SPIKE_BROKER_NO_RESERVE=1 given to sandbox lets broker-spike write into a disk with less free
+# space than A-NAS keeps (5% of the volume, at least 10 GiB); otherwise it refuses the writes.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=${HERMES_SPIKE_DIR:-$HOME/hermes-spike}
@@ -76,6 +87,12 @@ case "${1:-}" in
     if [[ -n "${SPIKE_MODEL:-}" ]]; then
       key_mount=(-v "${SPIKE_KEY_FILE:?set SPIKE_KEY_FILE}:/etc/anas-spike/model.key:ro")
     fi
+    # The scored suites' judge (vnas_eval/judge.py) runs in scenarios.py, outside the sandbox.
+    if [[ -n "${VNAS_JUDGE_KEY_FILE:-}" ]]; then
+      key_mount+=(-v "$VNAS_JUDGE_KEY_FILE:/etc/anas-spike/judge.key:ro")
+    fi
+    mkdir -p "$work/results"
+    key_mount+=(-v "$work/results:/var/lib/vnas-eval/results")
     # SPIKE_PRODUCT_UID=<uid> puts each member's assistant socket and the change
     # broker's socket in $run on the host, owned by that UID, so a product
     # service running on the host (the UI prototype) reaches them.
@@ -84,6 +101,12 @@ case "${1:-}" in
       chmod 0700 "$run/tokens"
       key_mount+=(-v "$run/assistant:/run/a-nas-assistant" -v "$run/broker:/run/anas-spike-broker" -v "$run/tokens:/run/anas-spike-tokens")
     fi
+    # The File Broker's executor of the assistants' changes, from broker-spike/ in this
+    # checkout: the product's own code, built statically for the container.
+    broker_bin="$work/broker-spike/$name"
+    mkdir -p "$broker_bin"
+    (cd "$here/../.." && CGO_ENABLED=0 go build -trimpath -o "$broker_bin/broker-spike" ./ai/assistant-spike/broker-spike)
+    key_mount+=(-v "$broker_bin:/spike-broker:ro")
     # SPIKE_PHOTOS=1 also runs the photo service with its assistant socket and a seeded
     # library (#113), from photos-spike/ in this checkout; it needs Go with cgo.
     if [[ -n "${SPIKE_PHOTOS:-}" ]]; then
@@ -102,14 +125,23 @@ case "${1:-}" in
       sleep 0.5
     done
     # SPIKE_APPROVAL_TIMEOUT=<seconds> shortens Hermes's wait for the member's approval.
-    docker exec -e SPIKE_MODEL="${SPIKE_MODEL:-}" -e SPIKE_UPSTREAM="${SPIKE_UPSTREAM:-}" -e SPIKE_CHANNEL="${SPIKE_CHANNEL:-}" \
+    docker exec -e SPIKE_MODEL="${SPIKE_MODEL:-}" -e SPIKE_UPSTREAM="${SPIKE_UPSTREAM:-}" -e SPIKE_NO_CACHE="${SPIKE_NO_CACHE:-}" -e SPIKE_CHANNEL="${SPIKE_CHANNEL:-}" \
       -e SPIKE_PRODUCT_UID="${SPIKE_PRODUCT_UID:-}" -e SPIKE_APPROVAL_TIMEOUT="${SPIKE_APPROVAL_TIMEOUT:-}" \
+      -e SPIKE_BROKER_NO_RESERVE="${SPIKE_BROKER_NO_RESERVE:-}" \
       "$name" bash /spike/setup.sh 2>&1 | tail -3
     docker exec "$name" systemctl start anas-assistant-probe@alice.service
     docker exec "$name" journalctl -u anas-assistant-probe@alice.service -o cat --no-pager | grep -E '^(PASS|FAIL|INFO)'
     ;;
   scenarios)
-    docker exec "$name" /opt/a-nas/assistant-runtimes/spike/venv/bin/python -u /spike/scenarios.py "/spike/${2:-scenarios.txt}" "${@:3}"
+    judge=()
+    if docker exec "$name" test -f /etc/anas-spike/judge.key; then
+      judge=(-e VNAS_JUDGE_KEY_FILE=/etc/anas-spike/judge.key -e VNAS_JUDGE_MODEL="${VNAS_JUDGE_MODEL:-}"
+        -e VNAS_JUDGE_BASE="${VNAS_JUDGE_BASE:-}")
+    fi
+    repo_commit=$(git -C "$here" rev-parse --short HEAD 2>/dev/null || true)
+    [[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || repo_commit+="+dirty"
+    docker exec -e VNAS_EVAL_REPO="$repo_commit" "${judge[@]}" "$name" \
+      /opt/a-nas/assistant-runtimes/spike/venv/bin/python -u /spike/scenarios.py "/spike/${2:-scenarios.txt}" "${@:3}"
     ;;
   test)
     shift
@@ -119,7 +151,7 @@ case "${1:-}" in
     docker rm -f "$name"
     ;;
   *)
-    sed -n '2,40p' "$0"
+    sed -n '2,42p' "$0"
     exit 2
     ;;
 esac

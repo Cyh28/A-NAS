@@ -1,84 +1,82 @@
-// 家庭中心 tells a member once, on the desktop, what needs them: a baby's
-// vaccine doses coming due and, for guardians, someone asking to join. The
-// server remembers what each member was told, so a hint shows once across
-// devices. Accounts outside the family are told nothing.
-import { ChevronRight, HeartHandshake, X } from "lucide-react";
+// 家庭中心 tells a member, on the desktop, what needs them: a baby's vaccine
+// doses coming due and, for guardians, someone asking to join. Closing the
+// notice or following it to the window tells the server, which then shows
+// that hint on no device again. A notice that hides itself, perhaps on a
+// screen nobody was looking at, stays hidden on this page alone and comes
+// back on the next visit; on the local console, whose page never leaves, it
+// comes back when someone wakes the screen, as 待办's do. Accounts outside the
+// family are told nothing.
+import { QueryClient, useQuery } from "@tanstack/react-query";
+import { HeartHandshake } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { nameOf, usePeople } from "../people/people";
+import { DeskNotice } from "../ui/DeskNotice";
 import { type FamilyHint, listHints, markHintsSeen } from "./api";
 import styles from "./notices.module.css";
 
-const HIDE_MS = 15_000;
+// The hints are read after signing in, once a minute while the page is in
+// view and whenever it comes back into view (TanStack Query, #271): a
+// guardian whose desktop stays open, as on the local screen, hears of a join
+// request without reloading. A hidden page asks nothing.
+const hintsClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnReconnect: false } } });
+// Without a QueryClientProvider nothing mounts the client, and an unmounted
+// client does not hear the page come back into view.
+hintsClient.mount();
+const POLL_MS = 60_000;
+const noHints: FamilyHint[] = [];
 
-export function FamilyNotices({ onOpen }: { onOpen: () => void }) {
-  const [hints, setHints] = useState<FamilyHint[]>([]);
-  const [held, setHeld] = useState(false);
+export function FamilyNotices({
+  account,
+  onWake,
+  onOpen,
+}: {
+  account: string;
+  /** On the local console, subscribes to someone waking the screen; the desktop passes it in. */
+  onWake?: (listener: () => void) => () => void;
+  onOpen: () => void;
+}) {
   const people = usePeople();
-
-  useEffect(() => {
-    let live = true;
-    listHints().then(
-      (items) => {
-        if (live) setHints(items);
+  // The key carries the account, so the next account signed in on this page
+  // never sees what the last one was told.
+  const key = ["family", account, "hints"] as const;
+  const hints =
+    useQuery(
+      {
+        queryKey: key,
+        queryFn: ({ signal }) => listHints(signal),
+        refetchInterval: POLL_MS,
+        refetchIntervalInBackground: false,
       },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
+      hintsClient,
+    ).data ?? noHints;
+  // Hints that hid themselves on this page; the server has not been told.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => onWake?.(() => setHidden(new Set())), [onWake]);
 
+  const showing = hints.filter((hint) => !hidden.has(hint.key));
+  const hide = () => setHidden((current) => new Set([...current, ...showing.map((hint) => hint.key)]));
   const dismiss = () => {
-    const keys = hints.map((hint) => hint.key);
-    setHints([]);
+    const keys = showing.map((hint) => hint.key);
+    // A read on its way would bring the hints back before the server hears
+    // they were seen.
+    void hintsClient.cancelQueries({ queryKey: key });
+    hintsClient.setQueryData(key, (current?: FamilyHint[]) => current?.filter((hint) => !keys.includes(hint.key)));
     if (keys.length) void markHintsSeen(keys).catch(() => undefined);
   };
 
-  useEffect(() => {
-    if (!hints.length || held) return;
-    const timer = window.setTimeout(dismiss, HIDE_MS);
-    return () => window.clearTimeout(timer);
-  });
-
-  if (!hints.length) return null;
-  const lines = summarize(hints, (username) => nameOf(people, username));
+  if (!showing.length) return null;
   return (
-    // Pointing at the hint or focusing it keeps it up.
-    <div
-      className={styles.fnHolder}
-      data-vnas-overlay=""
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
-    >
-      <section className={styles.fnToast} role="status" aria-label="家庭中心提醒">
-        <span className={styles.fnMark} aria-hidden="true">
-          <HeartHandshake />
-        </span>
-        <div className={styles.fnCopy}>
-          <small>家庭中心</small>
-          {lines.map((line) => (
-            <strong key={line}>{line}</strong>
-          ))}
-          <button
-            type="button"
-            className={styles.fnOpen}
-            onClick={() => {
-              dismiss();
-              onOpen();
-            }}
-          >
-            去看看
-            <ChevronRight />
-          </button>
-        </div>
-        <button type="button" className={styles.fnClose} aria-label="关闭" onClick={dismiss}>
-          <X />
-        </button>
-      </section>
-    </div>
+    <DeskNotice
+      className={styles.fnNotice}
+      label="家庭中心提醒"
+      source="家庭中心"
+      icon={<HeartHandshake />}
+      lines={summarize(showing, (username) => nameOf(people, username))}
+      onOpen={onOpen}
+      onDismiss={dismiss}
+      onHide={hide}
+    />
   );
 }
 
