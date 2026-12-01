@@ -2,7 +2,13 @@ import { FolderLock, Images, KeyRound, type LucideIcon, Trash2, Undo2, UserCheck
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import type { DeletionChoice, User } from "../api.generated";
-import { passwordProblem, passwordRuleText, usernameProblem, usernameRuleText } from "../auth/accountRules";
+import {
+  keepCanonicalUsername,
+  passwordProblem,
+  passwordRuleText,
+  usernameProblem,
+  usernameRuleText,
+} from "../auth/accountRules";
 import { calendarDate } from "../lib/time";
 import { displayName, fullName } from "../people/people";
 import { PasswordInput } from "./AccountSection";
@@ -376,6 +382,7 @@ function UserDialogView({
                 required
                 autoFocus
                 autoComplete="username"
+                onInput={keepCanonicalUsername}
                 autoCapitalize="none"
                 spellCheck={false}
               />

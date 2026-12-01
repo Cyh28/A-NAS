@@ -26,7 +26,7 @@
 
 - Given：访问者在自己的浏览器中登录，浏览器开着密码保存。
 - When：登录成功。
-- Then：浏览器按自己的设置提示保存账号和密码，下次在登录页由浏览器填入，或在点开账号框时列出已保存的账号供选择，访问者点“登录”即可；会话仍是 12 小时。在“我的账号”中修改密码，或按管理员的要求设置新密码后，浏览器可以更新已保存的那一条：两个表单都带着当前账号名。管理员在“用户与权限”中添加成员或重置成员密码时，表单带着那个成员的账号名，浏览器只会把这个密码记在成员名下，不会换掉管理员自己保存的密码。本机屏幕的 Chromium 按策略关闭了密码管理，不保存密码（[`a-nas.json`](../../deploy/chromium/policies/managed/a-nas.json)）。
+- Then：浏览器按自己的设置提示保存账号和密码，下次在登录页由浏览器填入，或在点开账号框时列出已保存的账号供选择，访问者点“登录”即可；会话仍是 12 小时。账号框在输入时就写成 NAS 保存的样子（小写、不含空格），浏览器存下的账号名与改密码的表单所带的一致，改密码后更新的是同一条。在“我的账号”中修改密码，或按管理员的要求设置新密码后，浏览器可以更新已保存的那一条：两个表单都带着当前账号名。管理员在“用户与权限”中添加成员或重置成员密码时，表单带着那个成员的账号名，浏览器只会把这个密码记在成员名下，不会换掉管理员自己保存的密码。本机屏幕的 Chromium 按策略关闭了密码管理，不保存密码（[`a-nas.json`](../../deploy/chromium/policies/managed/a-nas.json)）。
 
 ### 使用全部功能
 
@@ -79,7 +79,7 @@
 
 - Host 校验：[`localorigin` 测试](../../internal/localorigin/localorigin_test.go)覆盖 IP 字面量放行与域名拒绝；[终端测试](../../internal/terminal/terminal_test.go)覆盖经入口以 IP 访问时可建立会话、以域名访问时被拒绝。
 - 会话：[`TestProductAPIKeepsLocalConsoleSessionsUntilSignOut`](../../internal/httpapi/product_test.go)覆盖带转发头的登录只得到 12 小时会话。
-- 记住密码：[桌面测试](../../web/src/App.test.tsx)覆盖登录表单不关闭自动填写、账号与密码框标为 `username` 与 `current-password`，设置新密码的表单带着账号名；[设置测试](../../web/src/settings/SettingsPanel.test.tsx)覆盖“修改密码”的表单带着账号名，添加成员与重置成员密码的表单带着成员的账号名。浏览器是否提示保存、下次是否填入，尚未在真实浏览器中确认。
+- 记住密码：[桌面测试](../../web/src/App.test.tsx)覆盖登录表单不关闭自动填写、账号与密码框标为 `username` 与 `current-password`、输入的账号名随即写成小写且去掉空格，设置新密码的表单带着账号名；[设置测试](../../web/src/settings/SettingsPanel.test.tsx)覆盖“修改密码”的表单带着账号名，添加成员与重置成员密码的表单带着成员的账号名。浏览器是否提示保存、下次是否填入，尚未在真实浏览器中确认。
 - 登录限制：[`TestProductAPIMakesAClientThatKeepsFailingToSignInWait`](../../internal/httpapi/product_test.go)覆盖第 6 次返回 `429` 与 `Retry-After: 30`、其他客户端照常登录；[登录测试](../../internal/accounts/signin_test.go)覆盖等待翻倍到 15 分钟、换账号名的客户端在 20 次后等待且不再写审计、每次尝试恰好一次密码校验、同时至多 2 个校验。
 - 并发与内存边界：[并发登录测试](../../internal/accounts/signin_test.go)覆盖同一账号与轮换账号的并发失败、退避结束后的再次突发请求，以及哈希和审计次数；[内部边界测试](../../internal/accounts/signin_internal_test.go)覆盖超长账号名、首次诱饵初始化、取消排队与客户端状态释放。复现与原因见[登录退避调查](../investigations/2026-11-04-sign-in-admission-and-memory.md)。
 - 会话绑定：[`TestProductAPIAcceptsSessionsOnlyFromTheClientThatSignedIn`](../../internal/httpapi/product_test.go)覆盖应用容器经 Caddy 重放、其他局域网地址、回环与局域网互用、本机会话经 Caddy 均返回 `401`，以及应用加的同名 Cookie 排在前面时仍用本人的会话；[账号测试](../../internal/accounts/session_client_test.go)覆盖 IPv6 /64、IPv4 映射地址与规则生效前的旧会话。

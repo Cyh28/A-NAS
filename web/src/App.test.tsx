@@ -181,6 +181,28 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(setups).toEqual([{ username: "owner", password: "correct horse battery staple" }]);
   });
 
+  it("signs in with the account name as the NAS stores it, however it is typed", async () => {
+    const logins: unknown[] = [];
+    serveDesktop();
+    server.use(
+      http.get("/api/v1/session", ({ response }) => response.untyped(sessionExpired())),
+      http.post("/api/v1/session", async ({ request, response }) => {
+        logins.push(await request.json());
+        return response(200).json(session);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    const name = await screen.findByLabelText<HTMLInputElement>("账号");
+    // What a browser saves is what the password-change forms name later.
+    await user.type(name, " Owner");
+    expect(name.value).toBe("owner");
+    await user.type(screen.getByLabelText("密码"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    expect(await screen.findByRole("region", { name: "桌面应用" })).toBeTruthy();
+    expect(logins).toEqual([{ username: "owner", password: "correct horse battery staple" }]);
+  });
+
   it("asks for a session that lasts until sign-out on the local console", async () => {
     window.history.replaceState(null, "", "/?local-console=1");
     try {

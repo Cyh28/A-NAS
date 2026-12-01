@@ -5,7 +5,13 @@ import { errorText } from "../api/errorMessages";
 import type { Session } from "../api.generated";
 import { isLocalConsole } from "../lib/localConsole";
 import { AuthError, AuthField, AuthHero, AuthStage, AuthSubmit } from "./AuthStage";
-import { passwordProblem, passwordRuleText, usernameProblem, usernameRuleText } from "./accountRules";
+import {
+  keepCanonicalUsername,
+  passwordProblem,
+  passwordRuleText,
+  usernameProblem,
+  usernameRuleText,
+} from "./accountRules";
 import { login, setupAdministrator } from "./api";
 import styles from "./auth.module.css";
 
@@ -113,6 +119,7 @@ export function Authentication({
             name="username"
             required
             autoComplete="username"
+            onInput={keepCanonicalUsername}
             autoCapitalize="none"
             spellCheck={false}
             hint={setup ? usernameRuleText : undefined}

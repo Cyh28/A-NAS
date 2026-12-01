@@ -1319,7 +1319,8 @@ describe("Settings", () => {
     await user.type(within(form).getByLabelText("初始密码"), "carol password 1");
     await user.click(within(form).getByRole("button", { name: "创建成员" }));
     expect(await screen.findByText("已添加成员 carol。")).toBeTruthy();
-    expect(members.sent.created).toEqual([{ username: "Carol", password: "carol password 1" }]);
+    // The account field is written as the NAS stores the name while it is typed.
+    expect(members.sent.created).toEqual([{ username: "carol", password: "carol password 1" }]);
   });
 
   it("asks for confirmation before disabling a member", async () => {
