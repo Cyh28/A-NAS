@@ -35,6 +35,7 @@
 
 **约束**：
 
+- 桌面的 CSP 原来是 `script-src 'self'`，不许编译 WebAssembly，mediainfo.js 在页面里跑不起来；2026-12-01 用户决定加 `'wasm-unsafe-eval'`（[局域网访问规格](../specs/lan-web-access.md)），随本功能一起合入。
 - 实验 NAS 经局域网 HTTP 访问，不是安全上下文。WebCodecs 和 File System Access API 都用不了，所以首帧只能用 `<video>` 解码，刷新后也拿不回本机文件。
 - 浏览器的 `<video>` 只能解码浏览器支持的编码。Windows 上的 HEVC 依赖系统扩展。
 - 剪辑服务的请求体上限是 64 KiB；带文件清单的建项目与报读放宽到 256 KiB：200 段、文件名各 255 个汉字时约 200 KiB（[#771](https://github.com/zhongwater123/A-NAS/issues/771)）。
