@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,10 +52,14 @@ type service struct {
 	// another service does; closedUnder is set if its store closed first.
 	stuck       bool
 	closedUnder atomic.Bool
+	// stop ends Run and returns what it returned; later calls return the
+	// same.
+	stop func() error
 }
 
 // start runs a service whose API answers /quick at once and /slow once
-// release closes, each saying whether its store was still open.
+// release closes, each saying whether its store was still open; /wait
+// answers once its context ends, as an MCP subscriptions/listen stream does.
 func start(t *testing.T, stuck bool) *service {
 	t.Helper()
 	// Unix socket paths are short; t.TempDir can exceed the limit.
@@ -82,6 +87,12 @@ func start(t *testing.T, stuck bool) *service {
 			},
 			API: func(opened *store) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/wait" {
+						_, _ = io.WriteString(w, "waiting\n")
+						_ = http.NewResponseController(w).Flush()
+						s.entered <- struct{}{}
+						<-r.Context().Done()
+					}
 					if r.URL.Path == "/slow" {
 						s.entered <- struct{}{}
 						<-s.release
@@ -115,9 +126,12 @@ func start(t *testing.T, stuck bool) *service {
 			RetryInterval: 10 * time.Millisecond,
 		})
 	}()
-	t.Cleanup(func() {
+	s.stop = sync.OnceValue(func() error {
 		cancel()
-		if err := <-done; err != nil {
+		return <-done
+	})
+	t.Cleanup(func() {
+		if err := s.stop(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -134,9 +148,14 @@ func (s *service) get(path, token string) (int, string) {
 }
 
 func (s *service) request(path, token string) (int, string, error) {
+	return s.requestWithin(5*time.Second, path, token)
+}
+
+// requestWithin gives up on the request after timeout, never when it is 0.
+func (s *service) requestWithin(timeout time.Duration, path, token string) (int, string, error) {
 	client := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", s.socket)
-	}}, Timeout: 5 * time.Second}
+	}}, Timeout: timeout}
 	request, _ := http.NewRequest(http.MethodGet, "http://service"+path, nil)
 	if token != "" {
 		request.Header.Set(serviceproxy.SessionHeader, token)
@@ -217,6 +236,37 @@ func TestTakingAStoreOutOfServiceWaitsForItsRequests(t *testing.T) {
 		t.Fatalf("the request in progress found its store %s", body)
 	}
 	eventually(t, "the store closes after the request", first.closed.Load)
+}
+
+// Stopping ends a request that waits on its context, such as an agent's MCP
+// subscriptions/listen stream, rather than waiting the whole grace for it
+// and cutting it off, which failed the workspace service's stop on
+// 2026-12-01. The request has no time limit of its own here.
+func TestStoppingEndsRequestsThatWaitOnTheirContext(t *testing.T) {
+	s := start(t, false)
+	s.waitFor(http.StatusOK)
+	type answer struct {
+		status int
+		body   string
+		err    error
+	}
+	waiting := make(chan answer, 1)
+	go func() {
+		status, body, err := s.requestWithin(0, "/wait", "alice-session")
+		waiting <- answer{status, body, err}
+	}()
+	<-s.entered
+	began := time.Now()
+	if err := s.stop(); err != nil {
+		t.Fatalf("stopping with a request waiting: %v", err)
+	}
+	// The grace is 15 seconds; the rest is room for a loaded machine.
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("stopping waited %v for the request", took)
+	}
+	if got := <-waiting; got.err != nil || got.status != http.StatusOK || got.body != "waiting\nopen" {
+		t.Fatalf("the waiting request ended with %d %q %v", got.status, got.body, got.err)
+	}
 }
 
 func eventually(t *testing.T, what string, done func() bool) {

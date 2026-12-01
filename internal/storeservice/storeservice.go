@@ -13,6 +13,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -69,7 +70,8 @@ type Config[S io.Closer] struct {
 	Authenticate func(http.Handler) http.Handler
 }
 
-// shutdownGrace is how long stopping waits for open requests.
+// shutdownGrace is how long stopping waits for open requests, whose
+// contexts end as it begins.
 const shutdownGrace = 15 * time.Second
 
 // Run serves the service on SocketPath until ctx ends.
@@ -125,10 +127,18 @@ func Run[S io.Closer](parent context.Context, config Config[S]) error {
 		}
 	}
 	routes.Handle("/", authenticate(served))
+	// Shutdown waits for the requests in progress but does not end them. A
+	// request that waits on its context until the client leaves, such as an
+	// agent's MCP subscriptions/listen stream, would hold stopping for the
+	// whole grace and then be cut off, so every request's context ends once
+	// stopping begins and the socket accepts no more.
+	requests, endRequests := context.WithCancel(context.Background())
+	defer endRequests()
 	server := &http.Server{
-		Handler:           routes,
+		Handler: routes, BaseContext: func(net.Listener) context.Context { return requests },
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 1 << 20,
 	}
+	server.RegisterOnShutdown(endRequests)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	supervised := make(chan struct{})
