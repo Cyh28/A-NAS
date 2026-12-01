@@ -31,8 +31,13 @@ type answer struct {
 
 // answering answers the commands whose line starts with a key of answers,
 // and passes every other one on to the fake host. A line is the command's
-// base name and its arguments, as the fake hosts record them. seen, when
-// set, hears every line first.
+// base name and its arguments, as the fake hosts record them. Where several
+// keys start a line, the longest answers. seen, when set, hears every line
+// first.
+//
+// A command that is answered does not reach the fake host, so the host's
+// calls and ran know nothing of it: a test that has to know whether such a
+// command ran listens with seen.
 type answering struct {
 	Commands
 	answers map[string]answer
@@ -44,10 +49,15 @@ func (h answering) Run(ctx context.Context, name string, args ...string) ([]byte
 	if h.seen != nil {
 		h.seen(line)
 	}
-	for prefix, reply := range h.answers {
-		if strings.HasPrefix(line, prefix) {
-			return []byte(reply.output), reply.err
+	longest, answered := "", false
+	for prefix := range h.answers {
+		if strings.HasPrefix(line, prefix) && (!answered || len(prefix) > len(longest)) {
+			longest, answered = prefix, true
 		}
+	}
+	if answered {
+		reply := h.answers[longest]
+		return []byte(reply.output), reply.err
 	}
 	return h.Commands.Run(ctx, name, args...)
 }
@@ -116,8 +126,9 @@ func fromNetwork(t *testing.T, s *ImageService, dir string) func() []string {
 	}
 }
 
-// tooFull is a system disk with less free than the margin an update leaves.
-func tooFull(string) (int64, error) { return 1 << 30, nil }
+// tooFull is a system disk with a byte less free than the margin an update
+// leaves: no update fits, whatever the margin is.
+func tooFull(string) (int64, error) { return spaceMargin - 1, nil }
 
 // leftAlone fails unless a request left the state as it was and ran no
 // command of the host.
@@ -520,9 +531,14 @@ func TestImageRequestTheStateHasNothingForChangesNothing(t *testing.T) {
 		}, RequestDownload},
 		{"a check while a base waits for its restart", waiting, RequestCheck},
 		{"going back while a base waits for its restart", waiting, RequestRevert},
-		// The push cannot be taken: taking it would leave a failed check in
-		// place of the restart that waits.
-		{"a tick with a push while a base waits for its restart", func(t *testing.T, s *ImageService, host *fakeImage) {
+		// A push that comes in meanwhile is not taken. One that fits would
+		// be copied without a change to the state; one the disk has no room
+		// for would leave a failed check in place of the restart that waits.
+		{"a tick with a push that fits while a base waits for its restart", func(t *testing.T, s *ImageService, host *fakeImage) {
+			waiting(t, s, host)
+			publish(t, s.Staging, "1004", "1.0.4", "1003", nil)
+		}, RequestTick},
+		{"a tick with a push the disk has no room for while a base waits for its restart", func(t *testing.T, s *ImageService, host *fakeImage) {
 			waiting(t, s, host)
 			publish(t, s.Staging, "1004", "1.0.4", "1003", nil)
 			s.FreeBytes = tooFull
@@ -538,6 +554,10 @@ func TestImageRequestTheStateHasNothingForChangesNothing(t *testing.T) {
 			host.calls = nil
 			after := runImage(t, s, tc.request, "owner")
 			leftAlone(t, before, after, host.calls)
+			// Release 1004 is the push of the last two cases: none of its
+			// files is among the device's update files.
+			gone(t, filepath.Join(s.Updates, "product", releaseFileName("1004")))
+			gone(t, filepath.Join(s.Updates, "product", productFile("1004")))
 		})
 	}
 }
@@ -632,10 +652,12 @@ func TestImageInstallCutOffWithNoProductMergedGoesBack(t *testing.T) {
 	}
 }
 
-// "Back to the version before" does nothing once what it goes back to is
-// gone: the product's file, or the other base, which the write of a newer
-// base replaces (docs/specs/system-update.md, 保留).
-func TestImageRevertWithoutTheProductBeforeChangesNothing(t *testing.T) {
+// "Back to the version before" switches nothing and runs no command once
+// what it goes back to is gone: the product's file, or the other base, which
+// the write of a newer base replaces (docs/specs/system-update.md, 保留).
+// All it changes is that the state no longer names a version before, so the
+// page stops offering to go back.
+func TestImageRevertWithoutTheProductBeforeOnlyStopsOfferingIt(t *testing.T) {
 	s, host := newImageService(t)
 	host.versions["1002"] = "1.0.2"
 	publish(t, s.Staging, "1002", "1.0.2", "1001", nil)
@@ -657,7 +679,7 @@ func TestImageRevertWithoutTheProductBeforeChangesNothing(t *testing.T) {
 	}
 }
 
-func TestImageRevertWithoutTheBaseBeforeChangesNothing(t *testing.T) {
+func TestImageRevertWithoutTheBaseBeforeOnlyStopsOfferingIt(t *testing.T) {
 	s, host := newImageService(t)
 	installBase(t, s, host, "owner")
 	runImage(t, s, RequestRestart, "owner")
@@ -702,6 +724,40 @@ func runs1002(t *testing.T, s *ImageService, host *fakeImage) {
 	}
 }
 
+// A power cut after the switch back failed, and before the product that ran
+// was put back, leaves the reason in the state: the next run puts that
+// product back and does not try the one before again.
+//
+// This test stands before the next one on purpose. Without the check it
+// holds (reverting, "The switch back failed before"), the next test never
+// returns, and the package ends in go test's timeout: this one has failed by
+// then and says why.
+func TestImageNextRunFinishesARevertWhoseSwitchFailedBeforeACut(t *testing.T) {
+	s, host := installed1002(t)
+	state, err := s.Store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Phase, state.Reverting, state.Target, state.From, state.By = PhaseRollingBack, true, "1.0.1", "1.0.2", "owner"
+	state.Problem = &Problem{Code: ProblemCheck, Detail: "FAIL anas-api.service is failed"}
+	state.Image.TargetProduct, state.Image.TargetBase, state.Image.FromBase = "1001", "1001", "1001"
+	if err := s.Store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	// What the cut left merged is the product before.
+	if problem := s.useProduct(context.Background(), "1001", "1001", "1.0.2"); problem != nil {
+		t.Fatal(problem)
+	}
+	state = runImage(t, s, RequestTick, "")
+	if state.Phase != PhaseUpToDate || state.Current != "1.0.2" || state.Reverting || state.Target != "" {
+		t.Fatalf("state = %+v, want back on 1.0.2", state)
+	}
+	if record := state.Records[0]; record.Kind != RecordFailed || record.Version != "1.0.1" || record.Problem == nil || record.Problem.Code != ProblemCheck {
+		t.Fatalf("record = %+v, want going back to 1.0.1 recorded as not done, with its reason", record)
+	}
+	runs1002(t, s, host)
+}
+
 // Going back to a product that fails its check puts back the one that ran;
 // when that one fails its check too, the page says going back went wrong
 // (docs/specs/system-update.md, 回到上一版本).
@@ -731,35 +787,6 @@ func TestImageRevertWhoseProductFailsItsCheckPutsBackWhatRan(t *testing.T) {
 			runs1002(t, s, host)
 		})
 	}
-}
-
-// A power cut after the switch back failed, and before the product that ran
-// was put back, leaves the reason in the state: the next run puts that
-// product back and does not try the one before again.
-func TestImageNextRunFinishesARevertWhoseSwitchFailedBeforeACut(t *testing.T) {
-	s, host := installed1002(t)
-	state, err := s.Store.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	state.Phase, state.Reverting, state.Target, state.From, state.By = PhaseRollingBack, true, "1.0.1", "1.0.2", "owner"
-	state.Problem = &Problem{Code: ProblemCheck, Detail: "FAIL anas-api.service is failed"}
-	state.Image.TargetProduct, state.Image.TargetBase, state.Image.FromBase = "1001", "1001", "1001"
-	if err := s.Store.Save(state); err != nil {
-		t.Fatal(err)
-	}
-	// What the cut left merged is the product before.
-	if problem := s.useProduct(context.Background(), "1001", "1001", "1.0.2"); problem != nil {
-		t.Fatal(problem)
-	}
-	state = runImage(t, s, RequestTick, "")
-	if state.Phase != PhaseUpToDate || state.Current != "1.0.2" || state.Reverting || state.Target != "" {
-		t.Fatalf("state = %+v, want back on 1.0.2", state)
-	}
-	if record := state.Records[0]; record.Kind != RecordFailed || record.Version != "1.0.1" || record.Problem == nil || record.Problem.Code != ProblemCheck {
-		t.Fatalf("record = %+v, want going back to 1.0.1 recorded as not done, with its reason", record)
-	}
-	runs1002(t, s, host)
 }
 
 func TestImageRevertStopsWhenTheDatabasesAreNotCopied(t *testing.T) {
@@ -827,7 +854,12 @@ func TestImageInstallCutOffPutsBackTheDatabasesTheProductBeforeNeeds(t *testing.
 		t.Fatal(err)
 	}
 	host.merged = ""
-	writeFile(t, filepath.Join(s.Backups, "20261117T120000Z-1.0.1", "system-disk", "control.db"), "the copy")
+	backup := filepath.Join(s.Backups, "20261117T120000Z-1.0.1")
+	writeFile(t, filepath.Join(backup, "system-disk", "control.db"), "the copy")
+	// Made as the install began, by the service's clock and not the test's.
+	if err := os.Chtimes(backup, s.now(), s.now()); err != nil {
+		t.Fatal(err)
+	}
 	// 1001 fails its check until its databases are back.
 	host.failing["1001"] = true
 	restored := ""
@@ -866,8 +898,9 @@ func TestDiskSpaceStopsAnInstall(t *testing.T) {
 }
 
 // The page offers to go back from the last check's answer; the source may
-// have dropped that version since.
-func TestRevertToAVersionTheSourceDroppedChangesNothing(t *testing.T) {
+// have dropped that version since. Then apt installs nothing, and the state
+// no longer names a version before.
+func TestRevertToAVersionTheSourceDroppedOnlyStopsOfferingIt(t *testing.T) {
 	host := newFakeHost()
 	service, _ := newService(t, host)
 	run(t, service, RequestCheck)
@@ -999,9 +1032,9 @@ func TestARollbackPutsBackTheCopyOfTheDatabasesMadeForThisInstall(t *testing.T) 
 	}}
 	earlier := now.Add(-time.Hour)
 	for name, made := range map[string]time.Time{
-		"20261113T110000Z-1": earlier,    // the copy of an install before this one
-		"20261113T120000Z-1": time.Now(), // the copy of this install
-		"20261113T130000Z-0": time.Now(), // the copy of another version
+		"20261113T110000Z-1": earlier, // the copy of an install before this one
+		"20261113T120000Z-1": *now,    // the copy of this install, by the service's clock
+		"20261113T130000Z-0": *now,    // the copy of another version
 		"20261113T110000Z-7": earlier,
 	} {
 		directory := filepath.Join(service.Backups, name)
@@ -1032,8 +1065,12 @@ func TestARollbackPutsBackTheCopyOfTheDatabasesMadeForThisInstall(t *testing.T) 
 // they do not, no journal is deleted and nothing is copied.
 func TestRestoringTheDatabasesNeedsTheServicesStopped(t *testing.T) {
 	host := newFakeHost()
-	host.fails = map[string]error{"systemctl stop anas-api anas-photos anas-shares anas-family anas-host-agent": exitStatus(1)}
 	service, _ := newService(t, host)
+	// Named by the first of the services, so that the test holds when
+	// another joins them.
+	service.Commands = answering{Commands: host, answers: map[string]answer{
+		"systemctl stop anas-api": {"Failed to stop anas-api.service: Transaction is destructive.\n", exitStatus(1)},
+	}}
 	err := service.restoreDatabases(context.Background(), "20261118T000000Z-1")
 	if err == nil || !strings.Contains(err.Error(), "stop the services") || host.ran("sh -c") {
 		t.Fatalf("err = %v, calls = %v; want the restore stopped before it changed anything", err, host.calls)
