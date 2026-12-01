@@ -423,9 +423,11 @@ func TestAnAgentMovesWholePagesThroughOneTimeLinks(t *testing.T) {
 		return response.StatusCode, string(answer)
 	}
 	// The agent is told where the new version will open and to check what
-	// was stored against its file.
-	if want := server.URL + workspace.PageTabPath + page.ID + "?version=2"; !strings.Contains(said, want) || !strings.Contains(said, "sha256") {
-		t.Fatalf("the upload's answer lacks %s or the check: %s", want, said)
+	// was stored against its file. A whole page records nothing of what
+	// changed, so the answer promises no marks.
+	if want := server.URL + workspace.PageTabPath + page.ID + "?version=2"; !strings.Contains(said, want) || !strings.Contains(said, "sha256") ||
+		strings.Contains(said, "change marked") {
+		t.Fatalf("the upload's answer lacks %s or the check, or promises marks: %s", want, said)
 	}
 	rewrite := []byte("<title>新版式</title>")
 	sum := sha256.Sum256(rewrite)
