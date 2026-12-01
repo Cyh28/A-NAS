@@ -123,11 +123,13 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 | `workspace_context` | 无 | 成员正在看的页面、版本与最新版本；选中元素：标签、文字、尺寸、计算样式、源码行号与原文（脚本生成的给最近的源码祖先与 DOM）、作用在它上面的样式规则的行号与原文；选中区域的截图（JPEG） |
 | `workspace_list_pages` | 可选的关键字 | 页面 ID、标题、最新版本、最后保存者与时间，以及页面链接的写法 |
 | `workspace_read_page` | 页面、可选版本、起始行 | 一段源码（不超过 4 万字符），说明版本、总行数与下一段的起始行；大段 base64 折叠为 `data:…;base64,…（48 KB，#3）` |
-| `workspace_edit_page` | 页面、基线版本、若干处原文与新文、说明 | 新版本号、改动的行、页面的链接；基线不是最新时说明“已在 vN 之上保存” |
+| `workspace_edit_page` | 页面、基线版本、若干处原文与新文、说明 | 回执：新版本号、保存时间、谁经哪个 agent、改动的行、之前的版本都保留、打开这一版并标出改动的链接；基线不是最新时说明“已在 vN 之上保存” |
 | `workspace_checkout` | 页面、可选版本 | 一次性下载地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`） |
-| `workspace_upload` | 页面（为空即新建）、基线版本、说明 | 一次性上传地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`）；页面的链接，新页面是链接的写法 |
+| `workspace_upload` | 页面（为空即新建）、基线版本、说明 | 一次性上传地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`）；怎样用回答里的 SHA-256 与本地文件比对；新版本的链接，新页面是链接的写法。上传的回答（`WorkspaceTransferSaved`）是页面、版本、保存时间、存下的大小与 SHA-256（存储层不改写内容，所以就是发出的字节） |
 
-提示词是成员在任何对话里的入口，Claude Code 在成员输入 `/` 时列出它们，所以说明用成员的语言：`fix-selection` 读上下文、按选中的元素做成员要求的修改；`upload-page` 把本机的一个 HTML 文件上传成新页面；`edit-page` 按标题找到页面去改。保存之后的回答（`workspace_edit_page`、`workspace_upload`）带上页面的链接，`workspace_list_pages` 说明链接的写法：agent 连到 NAS 的地址加上 `workspace.PageTabPath` 与页面 ID，这个地址也打开桌面，桌面服务（`internal/webui`）与网页的 `tabURL` 用同一个路径。服务说明另写：成员说把 HTML 文件传到 NAS、放到共享工作区、让大家都能看到，就是上传成新页面；保存后把链接给成员。截图长边不超过 1280，JPEG，每次最多 4 张。Claude Code 对单个工具结果默认限 2.5 万 token、纯文本超过 5 万字符转存为文件，所以读源码分段。
+提示词 `fix-selection`：读上下文、按选中的元素做成员要求的修改。Claude 桌面版输入 `/` 时不列出 MCP 提示词（2026-12-01 实测），所以说法写在连接提示词与对话框里，不靠命令。
+
+保存之后的回答是给成员的回执，数字都来自存储层：版本、保存时间、保存者与 agent、之前的版本都保留，以及打开这一版的链接。链接是 agent 连到 NAS 的地址加上 `workspace.PageTabPath`、页面 ID 与 `?version=`；这个地址也打开桌面，桌面服务（`internal/webui`）与网页的 `tabURL` 用同一个路径；标签页按 `version` 打开那一版，标出它自己的改动（`changed`）。服务说明另写：成员说把 HTML 文件传到 NAS、放到共享工作区、让大家都能看到，就是上传成新页面；按标题指页面时只在恰好一个对得上时动手；成员想自己看着每处改动时，下载到成员的文件夹里改，再按下载的版本上传；保存后把回执告诉成员，没有回答不说已保存。截图长边不超过 1280，JPEG，每次最多 4 张。Claude Code 对单个工具结果默认限 2.5 万 token、纯文本超过 5 万字符转存为文件，所以读源码分段。
 
 ## 源码位置
 
