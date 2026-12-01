@@ -15,6 +15,7 @@ import type { FileEntry, Space } from "../api.generated";
 import { listEntries, listSpaces } from "../files/api";
 import { fileVisualURL } from "../files/preview";
 import { isPreviewableImage } from "../lib/fileTypes";
+import { spaceLabel } from "../lib/spaces";
 import {
   displayURL,
   listPhotoLibraries,
@@ -233,14 +234,14 @@ function FileSource({ onPick }: { onPick: (entry: FileEntry) => void }) {
                 }}
               >
                 {item.kind === "shared" ? <UsersRound /> : <HardDrive />}
-                {spaceName(item)}
+                {spaceLabel(item)}
               </button>
             ))}
           </div>
         )}
         {trail.length > 0 && (
           <nav className={styles.avdCrumbs} aria-label="位置">
-            <button onClick={() => setTrail([])}>{space ? spaceName(space) : "空间"}</button>
+            <button onClick={() => setTrail([])}>{space ? spaceLabel(space) : "空间"}</button>
             {trail.map((entry, index) => (
               <span key={entry.id}>
                 <ChevronRight aria-hidden="true" />
@@ -446,10 +447,6 @@ function Empty({ icon: Icon, title, text }: { icon: LucideIcon; title: string; t
       <p>{text}</p>
     </div>
   );
-}
-
-function spaceName(space: Space): string {
-  return space.kind === "shared" ? "共享空间" : "个人空间";
 }
 
 function byName(left: FileEntry, right: FileEntry): number {

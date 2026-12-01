@@ -1,6 +1,7 @@
 import { errorText } from "../api/errorMessages";
 import type { RestoredEntry, Space, TrashItem, WorkspaceTrashedPage } from "../api.generated";
 import { formatDay } from "../backup/format";
+import { spaceLabel } from "../lib/spaces";
 import { calendarDays } from "../lib/time";
 import type { RestoreConflict } from "./api";
 
@@ -72,13 +73,11 @@ export function expiryOf(
   return { label: `${days} 天后清理`, short: `${days} 天`, tone: days <= 7 ? "soon" : "calm", left };
 }
 
-export const spaceName = (space?: Pick<Space, "kind">) => (space?.kind === "shared" ? "共享空间" : "个人空间");
-
 // locationOf is where restoring puts an item: its original folder, or the
 // space root when that folder is gone.
 export function locationOf(item: TrashItem, space?: Pick<Space, "kind">): { folders: string[]; text: string } {
   const folders = item.originalGone || !item.originalPath ? [] : item.originalPath.split("/");
-  return { folders, text: [spaceName(space), ...folders].join(" / ") };
+  return { folders, text: [spaceLabel(space), ...folders].join(" / ") };
 }
 
 // restoredName suggests a free name beside a taken one: 计划 (恢复).txt,
