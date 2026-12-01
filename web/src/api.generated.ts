@@ -9113,10 +9113,15 @@ export interface components {
         WorkspaceMemberList: {
             items: components["schemas"]["WorkspaceMemberAccount"][];
         };
+        /** @description An upload's receipt. size and sha256 are of the bytes stored, for the agent to check against the file it sent */
         WorkspaceTransferSaved: {
             page: string;
             title?: string;
             version: number;
+            /** Format: date-time */
+            savedAt: string;
+            size: number;
+            sha256: string;
         };
         MontageProjectSummary: {
             id: string;
