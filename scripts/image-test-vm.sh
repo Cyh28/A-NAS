@@ -158,14 +158,45 @@ key_kept() {
   [[ "$(g stat -c "'%a %U'" "$credential")" == "600 root" ]] && g "test -s $credential && ! grep -qF '$test_key' $credential"
 }
 # key_works NAME: the model gateway starts afresh with the saved key, which
-# systemd decrypts with the device's credential key; its journal is in the
-# logs as key-NAME.log when it does not.
-# shellcheck disable=SC2016 # the guest expands these
+# systemd decrypts with the device's credential key and the gateway reads at
+# its start, and is ready for the members' bridges: it answers on its socket,
+# which by then is the members' group's (gateway.py sets that before it
+# serves), refusing a path Hermes never asks for, so nothing reaches DeepSeek.
+# What it said and its journal are in the logs as key-NAME.log when it is not.
 key_works() {
-  g 'systemctl restart anas-assistant-gateway.service &&
-    for _ in $(seq 1 50); do test -S /run/anas-assistant-gw/model.sock && exit 0; sleep 0.2; done; exit 1' && return 0
+  if g systemctl restart anas-assistant-gateway.service && g python3 - >"$L/key-$1.log" 2>&1 <<'PY'; then
+import grp, http.client, os, socket, stat, sys, time
+
+SOCK = "/run/anas-assistant-gw/model.sock"
+
+
+class Gateway(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(SOCK)
+
+
+deadline = time.monotonic() + 10
+while True:
+    try:
+        gateway = Gateway("gateway", timeout=5)
+        gateway.request("POST", "/v1/files", b"", {"Content-Length": "0"})
+        status = gateway.getresponse().status
+        break
+    except (OSError, http.client.HTTPException) as error:
+        if time.monotonic() > deadline:
+            sys.exit(f"no answer on {SOCK} within 10 s: {error!r}")
+        time.sleep(0.2)
+info = os.stat(SOCK)
+mode, group = stat.S_IMODE(info.st_mode), grp.getgrgid(info.st_gid).gr_name
+print(status, oct(mode), group)
+sys.exit(0 if (status, mode, group) == (404, 0o660, "a-nas-users") else 1)
+PY
+    return 0
+  fi
   g 'systemctl status --no-pager anas-assistant-gateway.service; journalctl -b --no-pager -u anas-assistant-gateway -u anas-site | tail -n 60' \
-    >"$L/key-$1.log" 2>&1
+    >>"$L/key-$1.log" 2>&1
   return 1
 }
 credential_key() { g sha256sum /var/lib/systemd/credential.secret; }
