@@ -42,6 +42,13 @@ describe("boot ident timeline", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => null);
     expect(startBootIdent(document.createElement("canvas"), { onFade: vi.fn(), onDone: vi.fn() })).toBeNull();
   });
+
+  it("does not start when the canvas fails while the scene is drawn", () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+      () => ({}) as unknown as CanvasRenderingContext2D,
+    );
+    expect(startBootIdent(document.createElement("canvas"), { onFade: vi.fn(), onDone: vi.fn() })).toBeNull();
+  });
 });
 
 describe("sign-in lockup", () => {
