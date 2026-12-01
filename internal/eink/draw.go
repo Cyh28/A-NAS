@@ -305,10 +305,10 @@ func (f *Fonts) Morning(page MorningPage, until, pose, notice string, now time.T
 // drawNotice puts something someone should look at, such as 需要管理员看一下,
 // in a black tag at the bottom left, where the offline bar would go.
 func (f *Fonts) drawNotice(picture *image.Gray, notice string) {
-	face := f.fit(true, 28, 20, notice, leftWidth-margin*2-160)
-	x1 := margin + width(face, notice) + 24
+	face, words := f.fitLine(true, 28, 20, notice, leftWidth-margin*2-160)
+	x1 := margin + width(face, words) + 24
 	draw.Draw(picture, image.Rect(margin-12, footerY-34, x1, footerY+12), image.NewUniform(black), image.Point{}, draw.Src)
-	text(picture, face, white, margin, footerY, notice)
+	text(picture, face, white, margin, footerY, words)
 }
 
 // BabyPage is what a baby screen says (family.BabyPage).
@@ -335,21 +335,25 @@ func (f *Fonts) Baby(page BabyPage, notice string, now time.Time) *image.Gray {
 	draw.Draw(picture, picture.Bounds(), image.NewUniform(white), image.Point{}, draw.Src)
 	right := Width - margin
 	room := right - margin
+	line := func(bold bool, start, low float64, s string, ink color.Gray, y int) {
+		face, words := f.fitLine(bold, start, low, s, room)
+		text(picture, face, ink, margin, y, words)
+	}
 	if page.Name != "" {
-		text(picture, f.fit(true, 64, 40, page.Name, room), black, margin, 96, page.Name)
+		line(true, 64, 40, page.Name, black, 96)
 		draw.Draw(picture, image.Rect(margin, babyRule, right, babyRule+3), image.NewUniform(black), image.Point{}, draw.Src)
 	}
-	text(picture, f.fit(true, 56, 32, page.Age, room), black, margin, babyAge, page.Age)
+	line(true, 56, 32, page.Age, black, babyAge)
 	if page.Next != "" {
 		ink := black
 		if page.Today {
 			draw.Draw(picture, image.Rect(margin-12, babyNext, right+12, babyNext+76), image.NewUniform(black), image.Point{}, draw.Src)
 			ink = white
 		}
-		text(picture, f.fit(true, 44, 28, page.Next, room), ink, margin, babyNext+54, page.Next)
+		line(true, 44, 28, page.Next, ink, babyNext+54)
 	}
 	if page.Moment != "" {
-		text(picture, f.fit(false, 34, 22, page.Moment, room), black, margin, babyMoment, page.Moment)
+		line(false, 34, 22, page.Moment, black, babyMoment)
 	}
 	if notice != "" {
 		f.drawNotice(picture, notice)

@@ -249,6 +249,13 @@ func TestBabyPicture(t *testing.T) {
 	if bytes.Equal(Pack(picture), Pack(f.Baby(page, "", now.Add(time.Minute)))) {
 		t.Error("the time of the update is not on the picture")
 	}
+	// A moment whose title has the full thirty characters ends in “…” before
+	// the right edge.
+	long := page
+	long.Moment = "两年前的今天：" + strings.Repeat("一二三四五六七八九十", 3)
+	if n := blackIn(f.Baby(long, "", now), image.Rect(Width-margin+1, babyMoment-40, Width, babyMoment+10)); n != 0 {
+		t.Errorf("a long moment runs off the right edge: %d black pixels", n)
+	}
 	none := f.Baby(BabyPage{Age: "还没有添加宝宝", Next: "在家庭中心添加后这里会显示"}, "", now)
 	if blackIn(none, image.Rect(margin, 160, 500, 220)) == 0 || blackIn(none, image.Rect(margin, babyRule, Width-margin, babyRule+3)) != 0 {
 		t.Error("a page without a baby has no words, or a rule under no name")
