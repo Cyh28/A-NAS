@@ -1,0 +1,124 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { http, server } from "../../../test/server";
+import { localImport } from "../../app/localImport";
+import { VenusFake } from "../../mocks/fake";
+import { videocutHandlers } from "../../mocks/handlers";
+import { VideoCutPanel } from "../../VideoCutPanel";
+
+// The picker opens with chooseFiles; here it hands over chosen.
+const picked = vi.hoisted(() => ({ files: [] as File[] }));
+vi.mock("../../../lib/pickedFiles", async (actual) => ({
+  ...(await actual<typeof import("../../../lib/pickedFiles")>()),
+  chooseFiles: (_options: unknown, onChosen: (files: File[]) => void) => onChosen(picked.files),
+}));
+
+let fake: VenusFake;
+let workId: string;
+const file = (name: string, width = 1920, height = 1080) => ({
+  name,
+  size: 1000,
+  modifiedAt: "2026-11-20T08:00:00Z",
+  read: true,
+  duration: 8,
+  width,
+  height,
+  takenAt: "2026-11-02T20:00:00+08:00",
+});
+
+beforeEach(() => {
+  fake = new VenusFake({ advanceOnRead: false });
+  server.use(...videocutHandlers(fake, http));
+  workId = fake.create("k", [file("a.mov"), file("v.mov", 1080, 1920)]).project.id;
+  // jsdom plays nothing.
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue();
+});
+
+afterEach(() => localImport.clear());
+
+async function open() {
+  render(<VideoCutPanel poll={30} />);
+  await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
+  return screen.findByRole("region", { name: "配乐" });
+}
+
+describe("生成设置", () => {
+  it("chooses one of three songs or one of 音乐库, by mood (M4-1)", async () => {
+    const music = await open();
+    const radios = await within(music).findAllByRole("radio");
+    expect(radios.map((radio) => radio.textContent)).toEqual(["夏日", "在路上", "回家"]);
+    expect(radios[0]).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(music).getByRole("button", { name: "音乐库" }));
+    const library = await screen.findByRole("dialog", { name: "音乐库" });
+    const calm = within(library).getByRole("region", { name: "安静" });
+    await userEvent.click(within(calm).getByRole("radio", { name: "初雪" }));
+    expect(await screen.findByText("已选用「初雪」")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() =>
+      expect(within(music).getByRole("radio", { name: "初雪" })).toHaveAttribute("aria-checked", "true"),
+    );
+    expect(fake.project(workId).settings.song?.id).toBe("builtin:snow");
+  });
+
+  it("listens to a song's highlight, or the whole song", async () => {
+    const music = await open();
+    const listen = await within(music).findByRole("button", { name: "试听 夏日" });
+    await userEvent.click(listen);
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+    const audio = music.querySelector("audio") as HTMLAudioElement;
+    expect(audio.src).toContain("/api/v1/videocut/songs/builtin%3Asummer/audio");
+    expect(within(music).getByRole("button", { name: "停止 夏日" })).toBeInTheDocument();
+  });
+
+  it("imports a song, and goes back to the song before when it has no beats", async () => {
+    const music = await open();
+    await within(music).findAllByRole("radio");
+    picked.files = [new File(["x"], "我的歌.flac")];
+    await userEvent.click(within(music).getByRole("button", { name: "导入音乐" }));
+    expect(await screen.findByText("导入失败·不支持的格式，请用MP3、AAC或WAV")).toBeInTheDocument();
+    picked.files = [new File(["x"], "我的歌.mp3")];
+    await userEvent.click(within(music).getByRole("button", { name: "导入音乐" }));
+    expect(await within(music).findByText("我的歌.mp3")).toBeInTheDocument();
+    // Its analysis finds no beats.
+    fake.songUnusable(workId);
+    expect(await screen.findByText("这首歌识别不到节拍，换一首")).toBeInTheDocument();
+    await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe("builtin:summer"));
+  });
+
+  it("sets the aspect by the files until the member chooses one (M4-2)", async () => {
+    await open();
+    const aspect = screen.getByRole("region", { name: "比例" });
+    expect(within(aspect).getByText("已按素材自动选择")).toBeInTheDocument();
+    // One each way: landscape.
+    expect(await within(aspect).findByRole("radio", { name: "横屏 16:9" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(aspect).getByRole("radio", { name: "竖屏 9:16" }));
+    expect(await within(aspect).findByText("手动选择")).toBeInTheDocument();
+    expect(within(aspect).getByRole("radio", { name: "竖屏 9:16" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("shows the film's length, and saves 自定义's words (M4-3, M4-4)", async () => {
+    await open();
+    expect(screen.getByText("主歌 + 副歌·约0:30")).toBeInTheDocument();
+    const style = screen.getByRole("region", { name: "剪辑风格" });
+    expect(await within(style).findByRole("radio", { name: "智能推荐" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(style).getByRole("radio", { name: "自定义" }));
+    const text = await within(style).findByRole("textbox", { name: "自定义" });
+    expect(text).toHaveAttribute("placeholder", "用一句话说想要的剪法，或直接贴脚本");
+    await userEvent.type(text, "先风景后人物");
+    await waitFor(() => expect(fake.project(workId).settings.styleText).toBe("先风景后人物"), { timeout: 3000 });
+    await userEvent.click(within(style).getByRole("radio", { name: "人物优先" }));
+    await waitFor(() => expect(within(style).queryByRole("textbox")).toBeNull());
+  });
+
+  it("reads only once generating was asked for", async () => {
+    fake.generate(workId, "g");
+    fake.interrupt(workId);
+    await open();
+    expect(await screen.findByRole("radio", { name: "竖屏 9:16" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "人物优先" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "音乐库" })).toBeNull();
+  });
+});

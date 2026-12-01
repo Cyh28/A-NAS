@@ -1,7 +1,7 @@
 // The VideoCut API (api/paths/videocut.yaml), called only from app/. Until
 // VideoCut serves an operation it answers 501, and tests and the preview
 // answer it from ../mocks.
-import { call, client } from "../../api/client";
+import { call, client, rawBody } from "../../api/client";
 import { requestKey } from "../../api/requestKey";
 import type { components } from "../../api.generated";
 
@@ -55,7 +55,32 @@ export const updateSelection = (
   files: { fileId: string; selected?: boolean; starred?: boolean }[],
 ) => call(client.PATCH("/api/v1/videocut/projects/{projectId}/selection", { ...project(projectId), body: { files } }));
 
-export const updateSettings = (projectId: string, change: { aspect?: string; style?: string; builtinSong?: string }) =>
+export type SettingsChange = {
+  aspect?: string;
+  aspectMode?: "auto" | "manual";
+  style?: string;
+  styleText?: string;
+  builtinSong?: string;
+};
+
+// importSong sends a song file from the browser as the project's song (M4-1 导入).
+export const importSong = (projectId: string, file: File) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/song/import", {
+      params: { path: { projectId }, query: { name: file.name } },
+      ...rawBody(file),
+      headers: { "Content-Type": "application/octet-stream" },
+    }),
+  );
+
+// songAudioURL is a catalog song, to listen to (试听) with Range.
+export const songAudioURL = (songId: string) => `/api/v1/videocut/songs/${encodeURIComponent(songId)}/audio`;
+
+// projectSongURL is the project's own song, to listen to.
+export const projectSongURL = (projectId: string) =>
+  `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/song/audio`;
+
+export const updateSettings = (projectId: string, change: SettingsChange) =>
   call(client.PATCH("/api/v1/videocut/projects/{projectId}/settings", { ...project(projectId), body: change }));
 
 export const report = (projectId: string) =>

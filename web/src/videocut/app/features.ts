@@ -13,11 +13,13 @@ import {
   getCatalog,
   getSongStructure,
   getTimeline,
+  importSong,
   listCandidates,
   listImported,
   type Project,
   resumeUpload,
   retry,
+  type SettingsChange,
   updateSelection,
   updateSettings,
 } from "../api/client";
@@ -82,12 +84,32 @@ export function useSelection(workId: string) {
   };
 }
 
-/** The song, aspect and style (M4), saved as they change. */
+/**
+ * The song, aspect and style (M4), saved as they change: set answers
+ * whether the server took it, and says a refusal here. importSong sends a
+ * song file of the browser as the project's song.
+ */
 export function useSettings(workId: string) {
-  const mutation = useWorkMutation((change: { aspect?: string; style?: string; builtinSong?: string }) =>
-    updateSettings(workId, change),
+  const toast = useToast();
+  const mutation = useWorkMutation((change: SettingsChange) => updateSettings(workId, change));
+  const imported = useWorkMutation((file: File) => importSong(workId, file));
+  const { mutateAsync: change } = mutation;
+  const { mutateAsync: send } = imported;
+  // The same functions while the page is: an effect may name them.
+  const said = useCallback(
+    (run: Promise<unknown>) =>
+      run.then(
+        () => true,
+        (error: unknown) => {
+          toast(errorText(error, "videocut"));
+          return false;
+        },
+      ),
+    [toast],
   );
-  return { set: mutation.mutateAsync, saving: mutation.isPending };
+  const set = useCallback((to: SettingsChange) => said(change(to)), [said, change]);
+  const importOne = useCallback((file: File) => said(send(file)), [said, send]);
+  return { set, importSong: importOne, saving: mutation.isPending || imported.isPending };
 }
 
 /** 开始生成 (M4-5) and retrying a failed project (M5-3). */

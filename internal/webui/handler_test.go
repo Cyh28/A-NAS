@@ -123,7 +123,7 @@ func TestHandlerKeepsOtherOriginsFromFramingTheDesktop(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 	var scripts string
-	for _, directive := range strings.Split(recorder.Header().Get("Content-Security-Policy"), ";") {
+	for directive := range strings.SplitSeq(recorder.Header().Get("Content-Security-Policy"), ";") {
 		if name, sources, _ := strings.Cut(strings.TrimSpace(directive), " "); name == "script-src" {
 			scripts = sources
 		}

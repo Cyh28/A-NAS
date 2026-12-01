@@ -386,3 +386,21 @@ func TestDeletingAVenusProjectForgetsIt(t *testing.T) {
 		t.Fatalf("after removing the account: %v %+v", err, items)
 	}
 }
+
+func TestAnAutomaticAspectFollowsTheSelectionUntilGenerating(t *testing.T) {
+	e := newVenusEnv(t)
+	portrait := func(name string) domain.VenusLocalFile {
+		file := localFile(name, 2)
+		width, height := 1080, 1920
+		file.Width, file.Height = &width, &height
+		return file
+	}
+	project := e.create("user:alice", "k", portrait("a.mov"), portrait("b.mov"), localFile("c.mov", 2))
+	if project.Settings.Aspect != domain.VenusPortrait || project.Settings.AspectMode != domain.VenusAspectAuto {
+		t.Fatalf("settings = %+v", project.Settings)
+	}
+	project, err := e.store.SelectVenusFiles(t.Context(), "user:alice", project.ID, []app.VenusSelection{choose(project.Files[0].ID, no(), nil)})
+	if err != nil || project.Settings.Aspect != domain.VenusLandscape {
+		t.Fatalf("one each way: %v %+v", err, project.Settings)
+	}
+}

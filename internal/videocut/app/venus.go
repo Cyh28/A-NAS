@@ -240,8 +240,9 @@ func (s *Store) changeVenus(ctx context.Context, owner, id string, reported bool
 	return answer, err
 }
 
-// keepVenus keeps project, naming it again by its selected files' days
-// while it is importing or pending: generating fixes the name.
+// keepVenus keeps project, naming it again by its selected files' days,
+// and setting an automatic aspect by them, while it is importing or
+// pending: generating fixes both.
 func (s *Store) keepVenus(ctx context.Context, tx *db.Tx, project *venusProject) error {
 	if state := project.state(); state == domain.VenusImporting || state == domain.VenusPending {
 		taken, err := tx.VenusNames(ctx, project.row.Owner, project.row.ID)
@@ -249,12 +250,23 @@ func (s *Store) keepVenus(ctx context.Context, tx *db.Tx, project *venusProject)
 			return err
 		}
 		var days []string
+		var sides [][2]int
 		for _, file := range project.files {
-			if file.Selected && file.Read && !file.ReadFailed && file.TakenAt != "" {
+			if !file.Selected || !file.Read || file.ReadFailed {
+				continue
+			}
+			if file.TakenAt != "" {
 				days = append(days, file.TakenAt)
+			}
+			if file.Width != nil && file.Height != nil {
+				sides = append(sides, [2]int{*file.Width, *file.Height})
 			}
 		}
 		project.row.Name = domain.UniqueVenusName(domain.VenusName(days), func(name string) bool { return taken[name] })
+		// While automatic, the aspect follows the selection (M4-2).
+		if project.settings.AspectMode == domain.VenusAspectAuto && len(sides) > 0 {
+			project.settings.Aspect = domain.VenusAspect(sides)
+		}
 	}
 	settings, err := json.Marshal(project.settings)
 	if err != nil {

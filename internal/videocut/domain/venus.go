@@ -153,6 +153,26 @@ func DefaultVenusSettings() VenusSettings {
 	return VenusSettings{Aspect: VenusLandscape, AspectMode: VenusAspectAuto, Style: VenusStyleSmart}
 }
 
+// VenusAspect is the aspect automatic settings take (M4-2): landscape or
+// portrait by which more of the selected files are, landscape when as many
+// or none says. sides are each file's width and height, as shown.
+func VenusAspect(sides [][2]int) string {
+	landscape, portrait := 0, 0
+	for _, side := range sides {
+		switch {
+		case side[0] <= 0 || side[1] <= 0:
+		case side[1] > side[0]:
+			portrait++
+		default:
+			landscape++
+		}
+	}
+	if portrait > landscape {
+		return VenusPortrait
+	}
+	return VenusLandscape
+}
+
 // VenusProgress is the three bars of 生成中 (VideoCutProgress).
 type VenusProgress struct {
 	Files            int  `json:"files"`

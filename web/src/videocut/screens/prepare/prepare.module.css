@@ -217,3 +217,139 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
   cursor: pointer;
 }
+
+/* 生成设置 (PRD M4). */
+.setting {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.setting h3 {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: 0;
+  font-size: var(--vn-text-13);
+}
+
+.setting h3 small {
+  color: var(--vn-muted);
+  font-size: var(--vn-text-11);
+  font-weight: 400;
+}
+
+.songs {
+  display: grid;
+  gap: 2px;
+}
+
+.song {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto 40px;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 4px var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.song[data-chosen],
+.song[aria-checked="true"] {
+  background: rgba(242, 134, 43, 0.12);
+}
+
+.listen,
+.songTitle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.songTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--vn-raised);
+  color: var(--vn-muted);
+  font-size: var(--vn-text-11);
+}
+
+.settingActions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.library {
+  width: 560px;
+  max-height: 70%;
+  overflow: auto;
+}
+
+.library h4 {
+  margin: var(--space-2) 0 4px;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+/* A segmented control, 24 high (PRD M4-2). */
+.segments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.segments button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--vn-text);
+  font: inherit;
+  font-size: var(--vn-text-12);
+  cursor: pointer;
+}
+
+.segments button[aria-checked="true"] {
+  border-color: var(--vn-brand);
+  color: var(--vn-brand);
+}
+
+.segments button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.shape {
+  width: 14px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-radius: 1px;
+}
+
+.shape[data-portrait] {
+  width: 8px;
+  height: 14px;
+}
+
+.styleText {
+  min-height: 72px;
+  padding: var(--space-2);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: var(--vn-surface);
+  color: var(--vn-text);
+  font: inherit;
+  resize: vertical;
+}

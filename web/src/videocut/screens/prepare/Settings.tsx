@@ -1,0 +1,313 @@
+// 生成设置 (M4-1 to M4-4): the song, the aspect, the film's length and the
+// style, each saved as it changes (useSettings). Once generating was asked
+// for they are the snapshot and read only.
+import { Dialog } from "radix-ui";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+import { chooseFiles } from "../../../lib/pickedFiles";
+import type { Catalog, Project } from "../../api/client";
+import { useCatalog, useSettings } from "../../app/features";
+import { songAudioURL } from "../../app/media";
+import { usePreview } from "../../app/resources";
+import { clock } from "../../lib/time";
+import { messages } from "../../ui/messages";
+import { useToast } from "../../ui/Toast";
+import venus from "../../ui/venus.module.css";
+import { useWindowRoot } from "../../ui/windowRoot";
+import styles from "./prepare.module.css";
+
+type Song = Catalog["songs"][number];
+
+const SONG_FORMATS = /\.(mp3|m4a|wav)$/i;
+const HIGHLIGHT_SECONDS = 15;
+
+const editable = (work: Project) => work.state === "importing" || work.state === "pending";
+
+// useListen plays one song at a time on the page's song preview: 试听 its
+// 15-second highlight, 整首 from the start; the same again stops it.
+function useListen() {
+  const player = usePreview("song");
+  const audio = useRef<HTMLAudioElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [playing, setPlaying] = useState<string>();
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const stop = () => {
+    clearTimeout(timer.current);
+    player.stop();
+    setPlaying(undefined);
+  };
+  const play = (song: Song, whole: boolean) => {
+    const id = `${song.id}:${whole ? "whole" : "highlight"}`;
+    if (playing === id) return stop();
+    const element = audio.current;
+    if (!element) return;
+    clearTimeout(timer.current);
+    element.src = songAudioURL(song.id);
+    element.currentTime = whole ? 0 : song.highlightStart;
+    player.play(element);
+    setPlaying(id);
+    if (!whole) timer.current = setTimeout(stop, HIGHLIGHT_SECONDS * 1000);
+  };
+  const element = <audio ref={audio} onEnded={stop} hidden />;
+  return { play, playing, element };
+}
+
+/** 配乐 (M4-1): three fixed songs, 音乐库 for the rest by mood, and 导入音乐. */
+export function MusicPicker({ work }: { work: Project }) {
+  const catalog = useCatalog().data;
+  const settings = useSettings(work.id);
+  const toast = useToast();
+  const listen = useListen();
+  const [library, setLibrary] = useState(false);
+  const song = work.settings.song;
+  const open = editable(work);
+  // The last catalog song chosen: an imported song found unusable before
+  // generating goes back to it (这首歌识别不到节拍，换一首).
+  const lastGood = useRef<string>(undefined);
+  const told = useRef<string>(undefined);
+  const { set } = settings;
+  useEffect(() => {
+    if (song?.source === "builtin" && song.status === "ready") lastGood.current = song.id;
+    if (song?.status !== "unusable" || !open || !catalog || told.current === song.id) return;
+    told.current = song.id;
+    toast(messages.noBeats);
+    void set({ builtinSong: lastGood.current ?? catalog.defaults.song });
+  }, [song?.id, song?.source, song?.status, open, catalog, toast, set]);
+
+  if (!catalog) return <section className={styles.setting} aria-label={messages.music} />;
+  const pinned = catalog.songs.filter((s) => s.pinned);
+  const chosenBuiltin = song?.source === "builtin" ? catalog.songs.find((s) => s.id === song.id) : undefined;
+  const extra = chosenBuiltin && !chosenBuiltin.pinned ? chosenBuiltin : undefined;
+  const choose = (chosen: Song) => {
+    setLibrary(false);
+    void settings.set({ builtinSong: chosen.id }).then((ok) => {
+      if (ok) toast(messages.chosenSong(chosen.title));
+    });
+  };
+  const importMusic = () =>
+    chooseFiles({ accept: "audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav", multiple: false }, ([file]) => {
+      if (!file) return;
+      if (!SONG_FORMATS.test(file.name)) return toast(messages.songFormat);
+      void settings.importSong(file);
+    });
+  const row = (item: Song, mood = true) => (
+    <SongRow
+      key={item.id}
+      song={item}
+      mood={mood}
+      chosen={song?.source === "builtin" && song.id === item.id}
+      disabled={!open}
+      listen={listen}
+      onChoose={() => choose(item)}
+    />
+  );
+  return (
+    <section className={styles.setting} aria-label={messages.music}>
+      <h3>
+        {messages.music}
+        <small>{messages.musicNote}</small>
+      </h3>
+      {listen.element}
+      <div role="radiogroup" aria-label={messages.music} className={styles.songs}>
+        {pinned.map((item) => row(item))}
+        {extra && row(extra)}
+        {song?.source === "imported" && (
+          <div role="radio" aria-checked className={styles.song} tabIndex={0}>
+            <span className={styles.songTitle}>{song.title}</span>
+            <span className={styles.muted}>
+              {song.status === "analysing"
+                ? messages.analysingBeats
+                : `${messages.importedSong}·${clock(song.duration ?? 0)}`}
+            </span>
+          </div>
+        )}
+      </div>
+      {open && (
+        <div className={styles.settingActions}>
+          <button type="button" className={styles.link} onClick={() => setLibrary(true)}>
+            {messages.library}
+          </button>
+          <button type="button" className={styles.link} onClick={importMusic}>
+            {messages.importMusic}
+          </button>
+        </div>
+      )}
+      {library && (
+        <Library songs={catalog.songs} onClose={() => setLibrary(false)}>
+          {(item) => row(item, false)}
+        </Library>
+      )}
+    </section>
+  );
+}
+
+function SongRow({
+  song,
+  mood,
+  chosen,
+  disabled,
+  listen,
+  onChoose,
+}: {
+  song: Song;
+  mood: boolean;
+  chosen: boolean;
+  disabled: boolean;
+  listen: ReturnType<typeof useListen>;
+  onChoose: () => void;
+}) {
+  const highlight = listen.playing === `${song.id}:highlight`;
+  return (
+    <div className={styles.song} data-chosen={chosen || undefined}>
+      <button
+        type="button"
+        className={styles.listen}
+        aria-label={highlight ? messages.stopListening(song.title) : messages.listen(song.title)}
+        onClick={() => listen.play(song, false)}
+      >
+        {highlight ? "■" : "▶"}
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={chosen}
+        className={styles.songTitle}
+        disabled={disabled}
+        onClick={onChoose}
+      >
+        {song.title}
+      </button>
+      {mood && <span className={styles.tag}>{song.mood}</span>}
+      <button type="button" className={styles.link} onClick={() => listen.play(song, true)}>
+        {messages.whole}
+      </button>
+      <span className={styles.muted}>{clock(song.duration)}</span>
+    </div>
+  );
+}
+
+// Library is 音乐库: every song of the catalog, grouped by mood.
+function Library({
+  songs,
+  onClose,
+  children,
+}: {
+  songs: Song[];
+  onClose: () => void;
+  children: (song: Song) => ReactNode;
+}) {
+  const container = useWindowRoot();
+  const moods = [...new Set(songs.map((song) => song.mood))];
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal container={container?.current}>
+        <Dialog.Overlay className={venus.dialogBackdrop} />
+        <Dialog.Content className={`${venus.dialog} ${styles.library}`} aria-describedby={undefined}>
+          <Dialog.Title>{messages.library}</Dialog.Title>
+          {moods.map((mood) => (
+            <section key={mood} aria-label={mood}>
+              <h4>{mood}</h4>
+              {songs.filter((song) => song.mood === mood).map(children)}
+            </section>
+          ))}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** 比例 (M4-2): by the selected files until the member chooses one. */
+export function AspectPicker({ work }: { work: Project }) {
+  const catalog = useCatalog().data;
+  const settings = useSettings(work.id);
+  const { aspect, aspectMode } = work.settings;
+  return (
+    <section className={styles.setting} aria-label={messages.aspect}>
+      <h3>
+        {messages.aspect}
+        <small>{aspectMode === "auto" ? messages.autoAspect : messages.manualAspect}</small>
+      </h3>
+      <div role="radiogroup" aria-label={messages.aspect} className={styles.segments}>
+        {catalog?.aspects.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="radio"
+            aria-checked={aspect === item.id}
+            disabled={!editable(work)}
+            onClick={() => void settings.set({ aspect: item.id })}
+          >
+            <span className={styles.shape} data-portrait={item.id === "9:16" || undefined} />
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** 成片长度 (M4-3): read only, the song's verse and chorus. */
+export function FilmLength({ work }: { work: Project }) {
+  const length = work.settings.filmDuration;
+  return (
+    <section className={styles.setting} aria-label={messages.filmLength}>
+      <h3>{messages.filmLength}</h3>
+      <p className={styles.muted}>{length ? messages.filmLengthValue(clock(length)) : messages.filmLengthPending}</p>
+    </section>
+  );
+}
+
+const CUSTOM = "custom";
+const SAVE_AFTER = 800;
+
+/** 剪辑风格 (M4-4): the presets and 自定义, whose words are saved as they are written. */
+export function StylePicker({ work }: { work: Project }) {
+  const catalog = useCatalog().data;
+  const settings = useSettings(work.id);
+  const { style, styleText = "" } = work.settings;
+  const [text, setText] = useState(styleText);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const open = editable(work);
+  const write = (value: string) => {
+    setText(value);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void settings.set({ styleText: value }), SAVE_AFTER);
+  };
+  const presets = [...(catalog?.styles ?? []), { id: CUSTOM, label: messages.customStyle }];
+  return (
+    <section className={styles.setting} aria-label={messages.style}>
+      <h3>{messages.style}</h3>
+      <div role="radiogroup" aria-label={messages.style} className={styles.segments}>
+        {presets.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="radio"
+            aria-checked={style === item.id}
+            disabled={!open}
+            onClick={() => void settings.set({ style: item.id })}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {style === CUSTOM && (
+        <textarea
+          className={styles.styleText}
+          aria-label={messages.customStyle}
+          placeholder={messages.customPlaceholder}
+          maxLength={10_000}
+          value={text}
+          disabled={!open}
+          onChange={(event) => write(event.target.value)}
+        />
+      )}
+    </section>
+  );
+}

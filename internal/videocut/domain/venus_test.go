@@ -64,3 +64,20 @@ func TestAVenusFileIsCheckedAsTheContractSays(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAutomaticAspectFollowsMostOfTheSelectedFiles(t *testing.T) {
+	landscape, portrait := [2]int{1920, 1080}, [2]int{1080, 1920}
+	for _, c := range []struct {
+		sides [][2]int
+		want  string
+	}{
+		{[][2]int{portrait, portrait, landscape}, domain.VenusPortrait},
+		{[][2]int{portrait, landscape}, domain.VenusLandscape},
+		{[][2]int{{1080, 1080}}, domain.VenusLandscape},
+		{nil, domain.VenusLandscape},
+	} {
+		if got := domain.VenusAspect(c.sides); got != c.want {
+			t.Errorf("VenusAspect(%v) = %s, want %s", c.sides, got, c.want)
+		}
+	}
+}

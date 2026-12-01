@@ -9,6 +9,7 @@ import { AddFiles } from "./AddFiles";
 import { DayOverview } from "./DayOverview";
 import { ImportStatus } from "./ImportStatus";
 import own from "./prepare.module.css";
+import { AspectPicker, FilmLength, MusicPicker, StylePicker } from "./Settings";
 
 // The prepare page (M3, M4): the files by day on the left (M3-3, M3-4), the
 // settings on the right; the import's progress and failures under the top
@@ -37,10 +38,10 @@ export function PreparePage({ work }: { work: Project }) {
             <AddFiles work={work} />
           </div>
           <div className={styles.column}>
-            <Slot id="M4-1" />
-            <Slot id="M4-2" />
-            <Slot id="M4-3" />
-            <Slot id="M4-4" />
+            <MusicPicker work={work} />
+            <AspectPicker work={work} />
+            <FilmLength work={work} />
+            <StylePicker work={work} />
             <Slot id="M4-5">
               <ActionButton onClick={() => void generate.start()} disabled={generate.starting || !ready}>
                 {messages.startGenerating}
