@@ -9,6 +9,7 @@ import type { RestoredEntry, Space, TrashItem } from "../api.generated";
 import { formatShortDay } from "../backup/format";
 import { listEntries, listSpaces } from "../files/api";
 import { formatBytes } from "../lib/bytes";
+import { spaceLabel } from "../lib/spaces";
 import type { TransferLocation } from "../transfers/api";
 import { useToasts } from "../ui/workspace";
 import workspaceStyles from "../ui/workspace.module.css";
@@ -30,7 +31,6 @@ import {
   restoreSummary,
   sortItems,
   sortLabels,
-  spaceName,
   type TrashSort,
   workspaceBin,
   workspaceName,
@@ -164,7 +164,7 @@ export function TrashPanel({
   const bins = [
     ...spaces
       .filter((space) => all.some((item) => item.spaceId === space.id))
-      .map((space) => ({ id: space.id, label: spaceName(space) })),
+      .map((space) => ({ id: space.id, label: spaceLabel(space) })),
     ...(all.some((item) => item.kind === "page") ? [{ id: workspaceBin, label: workspaceName }] : []),
   ];
   const chosen = visible.filter((item) => selected.has(item.id));
