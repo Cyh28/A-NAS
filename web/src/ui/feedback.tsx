@@ -94,6 +94,7 @@ function Dialog({ request, onClose }: { request: DialogRequest; onClose: (value?
             <span>{request.label}</span>
             <input
               ref={input}
+              className={feedbackStyles.phDialogField}
               value={value}
               maxLength={request.maxLength}
               onChange={(event) => setValue(event.target.value)}
