@@ -74,7 +74,7 @@ export function PageView({
       setLoad({ version: latest.version });
     } else if (latest.savedBy.id === userId) {
       setIncoming(undefined);
-      setLoad({ version: latest.version, highlight: latest.changed, scroll: scrollY });
+      setLoad({ version: latest.version, highlight: changedFrom(latest, load?.version), scroll: scrollY });
     } else {
       setIncoming(latest);
     }
@@ -127,9 +127,11 @@ export function PageView({
     );
   }
 
+  // Another version opens where the reader was, or at what it changed; the
+  // one already shown stays as it is.
   const show = (next: Load) => {
     if (next.version === page.latest.version) setIncoming(undefined);
-    setLoad(next);
+    if (next.version !== load.version || next.highlight) setLoad({ scroll: scrollY, ...next });
   };
   return (
     <Viewer
@@ -299,7 +301,7 @@ function Viewer({
           {blocked.length > 0 && (
             <Issue icon={<Globe size={14} aria-hidden="true" />} label={`${blocked.length} 项外网资源未加载`}>
               {blocked.map((item) => (
-                <li key={`${item.directive} ${item.uri}`}>{item.uri}</li>
+                <li key={item.uri}>{item.uri}</li>
               ))}
             </Issue>
           )}
@@ -357,7 +359,12 @@ function Viewer({
           {incoming && !picking && (
             <div className={`${styles.wsFloat} ${styles.news}`} role="status">
               <span title={arrivalText(incoming)}>{arrivalText(incoming)}</span>
-              <button type="button" className={styles.wsLink} onClick={() => onShow({ version: incoming.version })}>
+              {/* Shown when asked, it points at what it changed, as the reader's own version does (changedFrom). */}
+              <button
+                type="button"
+                className={styles.wsLink}
+                onClick={() => onShow({ version: incoming.version, highlight: changedFrom(incoming, load.version) })}
+              >
                 查看
               </button>
               <button type="button" className={styles.wsNoticeClose} aria-label="关闭提示" onClick={onDismiss}>
@@ -487,10 +494,21 @@ function VersionMenu({
   );
 }
 
+// changedFrom is what to point at when version replaces the one shown: the
+// elements its save changed, which are the whole change only from the version
+// just before it. Over several versions it points at none, rather than at
+// the last save's part as if it were all.
+function changedFrom(version: WorkspaceVersion, shown: number | undefined): number[] | undefined {
+  return shown === version.version - 1 ? version.changed : undefined;
+}
+
+// merge adds the addresses not listed yet. An address counts once whatever
+// kept it out: taking the picture of a picked element fetches the page's
+// images again, which the sandbox refuses under another directive.
 function merge(current: Blocked[], more: Blocked[]): Blocked[] {
   const next = [...current];
   for (const item of more) {
-    if (!next.some((seen) => seen.uri === item.uri && seen.directive === item.directive)) next.push(item);
+    if (!next.some((seen) => seen.uri === item.uri)) next.push(item);
   }
   return next.slice(0, 50);
 }
