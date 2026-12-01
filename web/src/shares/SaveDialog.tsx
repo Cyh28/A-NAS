@@ -74,13 +74,7 @@ export function SaveDialog({
     void listEntries(spaceId, parentId)
       .then((items) => {
         if (stopped) return;
-        setFolders(
-          items
-            .filter(
-              (entry) => entry.kind === "directory" && (entry as FileEntry & { writable?: boolean }).writable !== false,
-            )
-            .sort((a, b) => a.name.localeCompare(b.name, "zh-CN")),
-        );
+        setFolders(items.filter((entry) => entry.kind === "directory"));
         setError("");
       })
       .catch((error) => {

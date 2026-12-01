@@ -170,7 +170,9 @@ describe("A-NAS v1.0.1 desktop", () => {
     );
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "启用 A-NAS" })).toBeTruthy();
+    const headline = await screen.findByRole("heading", { name: "启用 A-NAS" });
+    // The product's name is not broken after its hyphen.
+    expect(getComputedStyle(within(headline).getByText("A-NAS")).whiteSpace).toBe("nowrap");
     expect(screen.queryByLabelText("一次性初始化码")).toBeNull();
     await user.type(screen.getByLabelText("账号"), "owner");
     await user.type(screen.getByLabelText("密码"), "correct horse battery staple");
