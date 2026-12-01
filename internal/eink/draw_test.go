@@ -71,6 +71,27 @@ func TestBoardPicture(t *testing.T) {
 	}
 }
 
+// A title of ten characters beside the longest deadline is cut short with
+// “…” and stops before the deadline.
+func TestLongTitleStaysClearOfItsDeadline(t *testing.T) {
+	f := fonts(t)
+	when := "已过期 365 天"
+	picture := f.Board([]Row{{Text: "一二三四五六七八九十", When: when}}, 0, "", "sleep", time.Date(2026, 11, 27, 10, 5, 0, 0, time.Local))
+	whenX := leftWidth - margin - width(f.face(true, 40), when)
+	if gap := image.Rect(whenX-20, rowTop, whenX-2, rowTop+rowHeight-16); blackIn(picture, gap) != 0 {
+		t.Errorf("the title runs into the deadline: %d black pixels in %v", blackIn(picture, gap), gap)
+	}
+	if blackIn(picture, image.Rect(margin, rowTop, margin+120, rowTop+rowHeight-16)) == 0 {
+		t.Error("the title is missing")
+	}
+	if _, words := f.fitLine(true, 56, 32, "一二三四五六七八九十", whenX-24-margin); words == "一二三四五六七八九十" || []rune(words)[len([]rune(words))-1] != '…' {
+		t.Errorf("the title reads %q", words)
+	}
+	if _, words := f.fitLine(true, 56, 32, "交停车费", 400); words != "交停车费" {
+		t.Errorf("a short title reads %q", words)
+	}
+}
+
 func TestEmptyBoardSaysSo(t *testing.T) {
 	f := fonts(t)
 	picture := f.Board(nil, 0, "都处理完了", "sleep", time.Date(2026, 11, 27, 10, 5, 0, 0, time.Local))

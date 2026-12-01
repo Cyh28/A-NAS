@@ -34,7 +34,7 @@ const (
 )
 
 // FontDir is where Debian's fonts-noto-cjk keeps Noto Sans CJK, which the
-// a-nas package depends on; the screens draw with its Simplified Chinese
+// a-nas-host package depends on; the screens draw with its Simplified Chinese
 // face. Nothing of the font is in the repository.
 const FontDir = "/usr/share/fonts/opentype/noto"
 
@@ -113,6 +113,22 @@ func (f *Fonts) fit(bold bool, start, low float64, s string, room int) font.Face
 			return face
 		}
 	}
+}
+
+// fitLine is fit, with s cut short and ended with “…” when it is still too
+// wide at low, so that it never runs into what stands beside it.
+func (f *Fonts) fitLine(bold bool, start, low float64, s string, room int) (font.Face, string) {
+	face := f.fit(bold, start, low, s, room)
+	if width(face, s) <= room {
+		return face, s
+	}
+	runes := []rune(s)
+	for n := len(runes) - 1; n > 0; n-- {
+		if cut := string(runes[:n]) + "…"; width(face, cut) <= room {
+			return face, cut
+		}
+	}
+	return face, "…"
 }
 
 var (
@@ -197,9 +213,9 @@ func (f *Fonts) Board(rows []Row, more int, empty, pose string, now time.Time) *
 		}
 		when := f.face(true, 40)
 		whenWidth := width(when, row.When)
-		title := f.fit(true, 56, 32, row.Text, leftWidth-margin*2-whenWidth-24)
+		title, words := f.fitLine(true, 56, 32, row.Text, leftWidth-margin*2-whenWidth-24)
 		baseline := top + rowHeight/2 + 12
-		text(picture, title, ink, margin, baseline, row.Text)
+		text(picture, title, ink, margin, baseline, words)
 		text(picture, when, ink, leftWidth-margin-whenWidth, baseline, row.When)
 		if i < len(rows)-1 && !row.Urgent && !rows[i+1].Urgent {
 			for x := margin; x < leftWidth-margin; x += 8 {
