@@ -1146,9 +1146,16 @@ button.net-rates {
   gap: 6px;
   white-space: nowrap;
 }
+/* The source badge appears only on the dark status bar. */
 .status-meta .source-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
   padding: 2px 8px;
-  border-color: rgba(255, 255, 255, 0.2);
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.2);
   color: #fff;
   background: rgba(255, 255, 255, 0.12);
 }
@@ -1157,6 +1164,9 @@ button.net-rates {
 }
 .status-meta .source-badge.live {
   color: #86efac;
+}
+.status-meta .source-badge.pending {
+  color: rgba(255, 255, 255, 0.72);
 }
 .status-meta .source-badge.offline {
   color: #fecdd3;
@@ -1178,36 +1188,6 @@ button.net-rates {
 .status-dot.offline {
   background: var(--red);
   box-shadow: 0 0 0 3px rgba(239, 79, 92, 0.22);
-}
-
-.source-badge {
-  display: inline-flex;
-  align-items: center;
-  width: fit-content;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 700;
-}
-.source-badge {
-  padding: 3px 7px;
-  color: #168678;
-  background: #e4f7f3;
-  border: 1px solid #c6ece5;
-}
-.source-badge.simulated {
-  color: #8c5b14;
-  background: #fff2dc;
-  border-color: #f4d6a6;
-}
-.source-badge.pending {
-  color: #6d7581;
-  background: #eef1f5;
-  border-color: #dfe4ea;
-}
-.source-badge.offline {
-  color: #b4232f;
-  background: #ffe4e6;
-  border-color: #fecdd3;
 }
 
 .window-layer {

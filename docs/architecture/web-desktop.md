@@ -88,6 +88,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
   - `base`：重置与页面默认值；
   - `ui`：`ui/` 的模块与 `styles/utilities.css`；
   - 功能的模块不进任何层，因此总是覆盖 `ui/` 与全局样式，结果与样式表的加载顺序无关；
+  - 所以窗口自己的基础规则（如 `:where(.ws-app) :where(button, input) { font: inherit; color: inherit }`）也压过 `ui/` 部件里的同名属性，不管选择器多具体。`ui/` 部件在窗口里也必须保持的颜色与字体（深色按钮上的白字、提示里的操作色）写在层外，像 `ui/modal.module.css` 与 `ui/feedback.module.css` 那样。层外的规则还要压过窗口的基础规则：多数窗口的基础规则用 `:where()` 写，优先级为 0；相册的 `.ph-app button, .ph-app input` 是一个类加一个元素，所以 `ui/feedback` 层外的规则都比它更具体，打平时结果会取决于哪个样式表后加载；
   - 例外：带 `!important` 的声明按相反的层顺序比较，不要用它覆盖 `ui/` 的规则。
 - **不跨功能借用：** 两个功能需要同样的外观时，把部件与样式移进 `ui/`，不要导入另一个功能的样式文件。功能要调整 `ui/` 部件时，传 `className` 或设置部件读取的 CSS 变量，不要在自己的模块里选择部件的类。
 - **检查：** 改动样式或懒加载后，在 Fake 预览栈中逐窗口核对外观（[fake-preview](../../.agents/skills/fake-preview/SKILL.md)）。
@@ -127,6 +128,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
 - 纯日期（只有 `YYYY-MM-DD`、没有时刻的值，如截止日、出生日）：也在 `lib/time.ts`，按本地日历日解析与计算相差几天。不要写 `new Date("YYYY-MM-DD")`，它按 UTC 零点解析，与本地零点差几个小时，算相差天数时可能差一天。
 - 金额：只有人民币，接口按分传；`lib/money.ts` 用 `Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" })` 显示。
 - 错误文案：`api/errorMessages.ts`（[规格](../specs/web-errors-and-time.md)）。
+- 空间的名称（共享空间、个人空间）：`lib/spaces.ts` 的 `spaceLabel`。功能只在它上面加自己的部分，例如文件管理的“只读查看 · 成员”。
 - 不在功能中另写格式化函数。
 
 ## 测试
