@@ -71,6 +71,27 @@ func TestBoardPicture(t *testing.T) {
 	}
 }
 
+// A title of ten characters beside the longest deadline is cut short with
+// “…” and stops before the deadline.
+func TestLongTitleStaysClearOfItsDeadline(t *testing.T) {
+	f := fonts(t)
+	when := "已过期 365 天"
+	picture := f.Board([]Row{{Text: "一二三四五六七八九十", When: when}}, 0, "", "sleep", "", time.Date(2026, 11, 27, 10, 5, 0, 0, time.Local))
+	whenX := leftWidth - margin - width(f.face(true, 40), when)
+	if gap := image.Rect(whenX-20, rowTop, whenX-2, rowTop+rowHeight-16); blackIn(picture, gap) != 0 {
+		t.Errorf("the title runs into the deadline: %d black pixels in %v", blackIn(picture, gap), gap)
+	}
+	if blackIn(picture, image.Rect(margin, rowTop, margin+120, rowTop+rowHeight-16)) == 0 {
+		t.Error("the title is missing")
+	}
+	if _, words := f.fitLine(true, 56, 32, "一二三四五六七八九十", whenX-24-margin); words == "一二三四五六七八九十" || []rune(words)[len([]rune(words))-1] != '…' {
+		t.Errorf("the title reads %q", words)
+	}
+	if _, words := f.fitLine(true, 56, 32, "交停车费", 400); words != "交停车费" {
+		t.Errorf("a short title reads %q", words)
+	}
+}
+
 func TestEmptyBoardSaysSo(t *testing.T) {
 	f := fonts(t)
 	picture := f.Board(nil, 0, "都处理完了", "sleep", "", time.Date(2026, 11, 27, 10, 5, 0, 0, time.Local))
@@ -183,6 +204,19 @@ func TestMorningPicture(t *testing.T) {
 	}
 	if bytes.Equal(Pack(picture), Pack(f.Morning(page, "9:00 后换回待办", "buried", "", now.Add(time.Minute)))) {
 		t.Error("the time of the update is not on the picture")
+	}
+	// Lines too long at the smallest size end in “…” inside the left column.
+	long := MorningPage{Date: "12月22日", Weekday: "周二",
+		Lines:     []string{"一二三四五六七八九十 已过期 365 天，再加二十个字也放不下的说明", "另有 4 件待办"},
+		Yesterday: "办完一二三四五六七八九十，新来 99 件，还有更多更多更多更多的字"}
+	right := leftWidth - margin
+	for _, area := range []image.Rectangle{
+		image.Rect(right+1, morningLineTop, leftWidth, morningLineTop+morningLinePitch),
+		image.Rect(right+1, morningYesterday-32, leftWidth, morningYesterday+8),
+	} {
+		if n := blackIn(f.Morning(long, "9:00 后换回待办", "sleep", "", now), area); n != 0 {
+			t.Errorf("a long line runs past the left column: %d black pixels in %v", n, area)
+		}
 	}
 	plain := page
 	plain.Term = ""
