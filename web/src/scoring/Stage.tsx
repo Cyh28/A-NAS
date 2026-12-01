@@ -44,6 +44,7 @@ import { Guide } from "./Guide";
 import { Loupe } from "./Loupe";
 import {
   type Answer,
+  fitIn,
   formatCount,
   formatScore,
   hiddenKeys,
@@ -179,15 +180,6 @@ const captionRoom = 40;
 // compareLinger, so a pointer crossing the gaps does not flicker.
 const compareDelay = 110;
 const compareLinger = 160;
-
-// fitIn is the size a photo of width by height is shown at in a box: whole,
-// as large as fits, never enlarged past its own size. With the box not
-// measured yet (or in jsdom) the stylesheet alone keeps the photo inside.
-function fitIn(width: number, height: number, boxWidth: number, boxHeight: number) {
-  if (boxWidth <= 0 || boxHeight <= 0 || width <= 0 || height <= 0) return undefined;
-  const scale = Math.min(boxWidth / width, boxHeight / height, 1);
-  return { inlineSize: Math.round(width * scale), blockSize: Math.round(height * scale) };
-}
 
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
