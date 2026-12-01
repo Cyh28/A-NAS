@@ -28,7 +28,7 @@ import { ConnectAgent } from "./ConnectAgent";
 import type { Kit } from "./kit";
 import { Members } from "./Members";
 import { Presence } from "./Presence";
-import { acceptHTML, Failed, HTMLPicker, refusal } from "./parts";
+import { acceptHTML, Failed, HTMLPicker, readPage } from "./parts";
 import { WorkspaceQueries } from "./queries";
 import { Thumb } from "./Thumb";
 import { Trash } from "./Trash";
@@ -107,13 +107,13 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
     try {
       while (queue.current.length) {
         const file = queue.current.shift() as File;
-        const reason = await refusal(file);
-        if (reason) {
-          refused.push(`${file.name}：${reason}`);
+        const read = await readPage(file);
+        if ("refused" in read) {
+          refused.push(`${file.name}：${read.refused}`);
           continue;
         }
         try {
-          pages.push(await createPage(file));
+          pages.push(await createPage(read.page));
           refresh();
         } catch (error) {
           refused.push(`${file.name}：${errorText(error, "workspace")}`);
@@ -412,10 +412,10 @@ function PageCard({
         disabled={busy}
         toast={kit.toast}
         onFiles={([file]) =>
-          void refusal(file).then((refused) =>
-            refused
-              ? kit.toast({ text: `${file.name}：${refused}`, tone: "error" })
-              : uploadVersion(file, page.latest.version),
+          void readPage(file).then((read) =>
+            "refused" in read
+              ? kit.toast({ text: `${file.name}：${read.refused}`, tone: "error" })
+              : uploadVersion(read.page, page.latest.version),
           )
         }
       />

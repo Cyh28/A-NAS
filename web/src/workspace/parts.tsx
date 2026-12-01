@@ -32,28 +32,41 @@ export function acceptHTML(files: File[], toast: Kit["toast"]): File[] {
 // (internal/workspace MaxPageBytes and checkContent). Both sides' tests read
 // internal/workspace/testdata/page-limit.json.
 export const maxPageBytes = 20 << 20;
-const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 const said = (code: string) => errorCodeText(code, "workspace") ?? errorText(undefined);
 
-// refusal is why the service would refuse a file as a page, said before the
-// file is sent and naming what to do; undefined when it would take it.
-export async function refusal(file: File): Promise<string | undefined> {
-  if (!file.size) return said("empty_page");
-  if (file.size > maxPageBytes) return said("request_too_large");
+// readPage reads a file as the service would take it as a page: the page to
+// send, or why the service would refuse it, said before anything is sent and
+// naming what to do. The page sent is the bytes checked, read once: the file
+// is not read again, and a file changed since cannot slip past the check.
+export async function readPage(file: File): Promise<{ page: File } | { refused: string }> {
+  if (!file.size) return { refused: said("empty_page") };
+  if (file.size > maxPageBytes) return { refused: said("request_too_large") };
   let bytes: ArrayBuffer;
   try {
     bytes = await file.arrayBuffer();
   } catch {
     // Moved, deleted or on a drive taken away since it was chosen.
-    return said("file_unreadable");
+    return { refused: said("file_unreadable") };
   }
+  if (!isUTF8(bytes)) return { refused: said("not_utf8") };
+  return { page: new File([bytes], file.name, { type: file.type, lastModified: file.lastModified }) };
+}
+
+// isUTF8 decodes a slice at a time, so that a 20 MB page is checked without
+// a 20 MB string; the last call says whether the bytes end mid-character.
+const slice = 1 << 20;
+function isUTF8(bytes: ArrayBuffer): boolean {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   try {
-    utf8.decode(bytes);
+    for (let at = 0; at < bytes.byteLength; at += slice) {
+      decoder.decode(new Uint8Array(bytes, at, Math.min(slice, bytes.byteLength - at)), { stream: true });
+    }
+    decoder.decode();
+    return true;
   } catch {
-    return said("not_utf8");
+    return false;
   }
-  return undefined;
 }
 
 // HTMLPicker is the hidden input behind an upload button: one HTML file, or
