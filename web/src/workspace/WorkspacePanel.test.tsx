@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client";
@@ -178,6 +179,33 @@ describe("共享工作区", () => {
     await user.upload(prd.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement, gbk);
     await waitFor(() => expect(screen.getAllByText(reasons[1])).toHaveLength(2));
     expect(store.uploads.map((upload) => upload.name)).toEqual(["好.html"]);
+  });
+
+  it("stops a batch at a failure the files after it would meet too", async () => {
+    const user = userEvent.setup();
+    const sent: string[] = [];
+    server.use(
+      http.post("/api/v1/workspace/pages", ({ query, response }) => {
+        sent.push(query.get("name") ?? "");
+        // The first is too large for the service; then the network goes.
+        return sent.length === 1 ? response(413).json(apiError("request_too_large")) : HttpResponse.error();
+      }),
+    );
+    const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
+    await row("家庭相册分享 PRD");
+    const input = container.querySelector<HTMLInputElement>('header input[type="file"]');
+    await user.upload(input as HTMLInputElement, [html("甲"), html("乙"), html("丙")]);
+    await user.click(await screen.findByRole("button", { name: "原因" }));
+    expect(screen.getByText("3 个文件没有上传")).toBeTruthy();
+    // 丙 is neither read nor sent: it would only have met the same failure.
+    expect(sent).toEqual(["甲.html", "乙.html"]);
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(
+      expect.arrayContaining([
+        "甲.html：页面不能超过 20 MB",
+        "乙.html：网络连接中断，请检查网络后重试",
+        "丙.html：网络连接中断，请检查网络后重试",
+      ]),
+    );
   });
 
   it("keeps a sheet busy while the file for its new version is read", async () => {

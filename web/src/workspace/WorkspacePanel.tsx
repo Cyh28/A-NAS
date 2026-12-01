@@ -55,6 +55,12 @@ export function WorkspacePanel({ userId, admin }: { userId: string; admin: boole
 // name. The tab itself lets go of the desktop as it loads (tab.tsx).
 const openPage = (pageId: string) => window.open(tabURL(pageId), tabName(pageId));
 
+// fileAtFault tells whether the service refused an upload for the file
+// itself (unreadable, too large, not a page it takes), so that the next file
+// may still go.
+const fileAtFault = (error: unknown) =>
+  error instanceof APIError && (error.status === 400 || error.status === 413 || error.status === 422);
+
 function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const shown = useWindowShown(root);
@@ -116,7 +122,12 @@ function Workspace({ userId, admin }: { userId: string; admin: boolean }) {
           pages.push(await createPage(read.page));
           refresh();
         } catch (error) {
-          refused.push(`${file.name}：${errorText(error, "workspace")}`);
+          const reason = errorText(error, "workspace");
+          refused.push(`${file.name}：${reason}`);
+          // Signed out, taken out, a full disk, the service or the network
+          // down: the files still waiting would fail the same way, one full
+          // read and send each, so they stop here with the same reason.
+          if (!fileAtFault(error)) for (const rest of queue.current.splice(0)) refused.push(`${rest.name}：${reason}`);
         }
       }
     } finally {
