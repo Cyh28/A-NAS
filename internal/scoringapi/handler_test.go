@@ -106,11 +106,11 @@ func setup(t *testing.T) api {
 			t.Fatal(err)
 		}
 	}
-	// The test photos are small; any size will do. The data volume is at
-	// its reserve only when a test says so, wherever its folder is.
+	// The data volume is at its reserve only when a test says so, wherever
+	// its folder is.
 	full := &atomic.Bool{}
 	store, err := scoring.Open(t.TempDir(), scoring.Options{
-		PhotosDir: photos, Photos: filesystem.NewRootFileSystem(photos, false), MinLongEdge: 1,
+		PhotosDir: photos, Photos: filesystem.NewRootFileSystem(photos, false),
 		Admits: func(string, int64) (bool, error) { return !full.Load(), nil },
 	})
 	if err != nil {
