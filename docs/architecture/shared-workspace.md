@@ -185,6 +185,7 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 | 共享工作区服务 ↔ Host Agent | `internal/sessionlookup` | 同一份 `sessiondir` 测试数据库 |
 | agent ↔ MCP | Go SDK 从结构体生成的工具 Schema | SDK 客户端经 HTTP 调用的 Go 测试 |
 | 连接提示词的试连 ↔ MCP | `internal/workspacemcp/testdata/connection-check.json` | 链路测试经产品服务发这个请求，令牌随即记为用过；Vitest 核对提示词里 `curl` 与 `Invoke-RestMethod` 两行用的正是它 |
+| 页面上限：窗口发送前的检查（`web/src/workspace/parts.tsx`）↔ 服务的 `MaxPageBytes` 与 `checkContent` | `internal/workspace/testdata/page-limit.json` | Go 测试核对样例与 `MaxPageBytes`；Vitest 核对网页的上限与“页面不能超过 20 MB”这句文案 |
 
 ## 验证
 
