@@ -353,6 +353,13 @@ export function createLocalImport({
       return { matched: matched.length, left: files.length - matched.length };
     },
 
+    /** Forgets every file, as a reload does. */
+    clear() {
+      entries = [];
+      panel = undefined;
+      changed();
+    },
+
     /** Forgets a deleted project's files. */
     dropProject(projectId: string) {
       entries = entries.filter((e) => e.projectId !== projectId);

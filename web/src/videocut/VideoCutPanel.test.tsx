@@ -116,7 +116,7 @@ describe("what the shell tells once", () => {
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
     expect(await screen.findByText("上传中断，重新选择文件继续")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "返回" }));
-    await screen.findByRole("region", { name: "M2-1" });
+    await screen.findByRole("region", { name: "导入" });
     expect(screen.queryByText("上传中断，重新选择文件继续")).toBeNull();
   });
 

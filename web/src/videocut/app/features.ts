@@ -141,7 +141,11 @@ export function useLocalImport() {
     create: make.mutateAsync,
     creating: make.isPending,
     retry: (key: string) => localImport.retry(key, panel),
-    forget: (key: string) => localImport.forget(key),
+    // ×: off the list before 下一步, out of the project's list after.
+    remove: (key: string, fileId?: string) =>
+      panel && fileId ? localImport.skip(panel, fileId, key).then(setWork) : localImport.forget(key),
+    // Generated, the project is no longer the list's: the panel is empty again.
+    leave: (workId: string) => localImport.leavePanel(workId),
   };
 }
 
