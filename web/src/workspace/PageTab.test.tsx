@@ -187,6 +187,12 @@ describe("共享页面的标签页", () => {
     expect((await frame()).getAttribute("src")).toBe(
       "/api/v1/workspace/pages/page_prd/versions/3/view?highlight=2048&scroll=640",
     );
+    // Two versions on, the last one's changes are not all that changed: it keeps the reader's place instead.
+    addVersion(store, "page_prd", { savedBy: other, note: "改标题", changed: [100] });
+    addVersion(store, "page_prd", { savedBy: other, note: "改表格", changed: [4096] });
+    const later = await screen.findByText(/保存了 v5：改表格$|上传了 v5：改表格$/, undefined, { timeout: 6_000 });
+    await user.click(within(later.parentElement as HTMLElement).getByRole("button", { name: "查看" }));
+    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/5/view?scroll=640");
   });
 
   it("opens an older version from the version menu and says so in a notice the member can close", async () => {
