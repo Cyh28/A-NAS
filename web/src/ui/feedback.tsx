@@ -143,16 +143,32 @@ export function useToasts() {
     },
     [],
   );
-  const dismiss = useCallback((id: number) => setToasts((current) => current.filter((toast) => toast.id !== id)), []);
-  // hold keeps a toast whose reasons are being read.
+  // held are the toasts whose reasons the member opened: neither their time
+  // nor newer toasts take them away, only closing them.
+  const held = useRef(new Set<number>());
+  const dismiss = useCallback((id: number) => {
+    held.current.delete(id);
+    setToasts((current) => current.filter((toast) => toast.id !== id));
+  }, []);
   const hold = useCallback((id: number) => {
     window.clearTimeout(timers.current.get(id));
     timers.current.delete(id);
+    held.current.add(id);
   }, []);
   const toast = useCallback(
     (value: Toast) => {
       const id = ++next.current;
-      setToasts((current) => [...current.slice(-2), { ...value, id }]);
+      // Three at most: a new toast takes the place of the oldest ones not
+      // held. Held ones stay, even when that makes more than three.
+      setToasts((current) => {
+        let over = current.length + 1 - 3;
+        const kept = current.filter((item) => {
+          if (over <= 0 || held.current.has(item.id)) return true;
+          over -= 1;
+          return false;
+        });
+        return [...kept, { ...value, id }];
+      });
       const timer = window.setTimeout(
         () => {
           timers.current.delete(id);
