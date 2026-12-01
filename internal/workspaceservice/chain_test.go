@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/hoststate/fake"
 	"github.com/zhongwater123/A-NAS/internal/httpapi"
 	"github.com/zhongwater123/A-NAS/internal/sessiondir"
+	"github.com/zhongwater123/A-NAS/internal/workspace"
 	"github.com/zhongwater123/A-NAS/internal/workspaceservice"
 )
 
@@ -226,6 +228,34 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 	}})
 	if err != nil || !strings.HasPrefix(text(edited), "Saved v2.") {
 		t.Fatalf("the edit: %v %s", err, text(edited))
+	}
+	// The answer hands the member a link that opens the page at the address
+	// the agent reached the NAS at.
+	link := product.URL + workspace.PageTabPath + page.ID
+	if !strings.HasSuffix(text(edited), "The page's link: "+link) {
+		t.Fatalf("the edit's answer has no link to the page: %s", text(edited))
+	}
+
+	// A member's new conversation offers the workspace's commands, in the
+	// member's words.
+	prompts, err := session.ListPrompts(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, prompt := range prompts.Prompts {
+		names = append(names, prompt.Name)
+	}
+	slices.Sort(names)
+	if strings.Join(names, " ") != "edit-page fix-selection upload-page" {
+		t.Fatalf("the prompts: %v", names)
+	}
+	asked, err := session.GetPrompt(ctx, &mcp.GetPromptParams{Name: "edit-page", Arguments: map[string]string{"page": "PRD", "request": "把按钮改小"}})
+	if err != nil || len(asked.Messages) != 1 {
+		t.Fatalf("edit-page: %v %+v", err, asked)
+	}
+	if said := asked.Messages[0].Content.(*mcp.TextContent).Text; !strings.Contains(said, "«PRD»") || !strings.HasSuffix(said, "«把按钮改小»") {
+		t.Fatalf("edit-page says: %s", said)
 	}
 
 	status, body = member.call(t, http.MethodGet, "/api/v1/workspace/pages/"+page.ID, "", nil)
