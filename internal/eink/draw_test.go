@@ -202,6 +202,19 @@ func TestMorningPicture(t *testing.T) {
 	if bytes.Equal(Pack(picture), Pack(f.Morning(page, "9:00 后换回待办", "buried", now.Add(time.Minute)))) {
 		t.Error("the time of the update is not on the picture")
 	}
+	// Lines too long at the smallest size end in “…” inside the left column.
+	long := MorningPage{Date: "12月22日", Weekday: "周二",
+		Lines:     []string{"一二三四五六七八九十 已过期 365 天，再加二十个字也放不下的说明", "另有 4 件待办"},
+		Yesterday: "办完一二三四五六七八九十，新来 99 件，还有更多更多更多更多的字"}
+	right := leftWidth - margin
+	for _, area := range []image.Rectangle{
+		image.Rect(right+1, morningLineTop, leftWidth, morningLineTop+morningLinePitch),
+		image.Rect(right+1, morningYesterday-32, leftWidth, morningYesterday+8),
+	} {
+		if n := blackIn(f.Morning(long, "9:00 后换回待办", "sleep", now), area); n != 0 {
+			t.Errorf("a long line runs past the left column: %d black pixels in %v", n, area)
+		}
+	}
 	plain := page
 	plain.Term = ""
 	if blackIn(f.Morning(plain, "9:00 后换回待办", "buried", now), image.Rect(leftWidth-margin-40, 30, leftWidth-margin-4, 60)) != 0 {

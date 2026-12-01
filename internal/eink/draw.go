@@ -275,8 +275,8 @@ func (f *Fonts) Morning(page MorningPage, until, pose string, now time.Time) *im
 			draw.Draw(picture, image.Rect(margin-12, top, right+20, top+morningLinePitch-8), image.NewUniform(black), image.Point{}, draw.Src)
 			ink = white
 		}
-		face := f.fit(true, 40, 28, line, right-margin)
-		text(picture, face, ink, margin, top+44, line)
+		face, words := f.fitLine(true, 40, 28, line, right-margin)
+		text(picture, face, ink, margin, top+44, words)
 	}
 	for x := margin; x < right; x += 8 {
 		draw.Draw(picture, image.Rect(x, morningYesterday-48, x+3, morningYesterday-46), image.NewUniform(black), image.Point{}, draw.Src)
@@ -284,7 +284,8 @@ func (f *Fonts) Morning(page MorningPage, until, pose string, now time.Time) *im
 	label := f.face(true, 30)
 	text(picture, label, black, margin, morningYesterday, "昨天")
 	start := margin + width(label, "昨天") + 14
-	text(picture, f.fit(false, 30, 22, page.Yesterday, right-start), black, start, morningYesterday, page.Yesterday)
+	yesterday, words := f.fitLine(false, 30, 22, page.Yesterday, right-start)
+	text(picture, yesterday, black, start, morningYesterday, words)
 	small := f.face(false, 24)
 	text(picture, small, black, margin, footerY, until)
 	updated := "更新 " + now.Format("15:04")
