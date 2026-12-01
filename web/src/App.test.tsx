@@ -170,7 +170,9 @@ describe("A-NAS v1.0.1 desktop", () => {
     );
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "启用 A-NAS" })).toBeTruthy();
+    const headline = await screen.findByRole("heading", { name: "启用 A-NAS" });
+    // The product's name is not broken after its hyphen.
+    expect(getComputedStyle(within(headline).getByText("A-NAS")).whiteSpace).toBe("nowrap");
     expect(screen.queryByLabelText("一次性初始化码")).toBeNull();
     await user.type(screen.getByLabelText("账号"), "owner");
     await user.type(screen.getByLabelText("密码"), "correct horse battery staple");
@@ -183,6 +185,7 @@ describe("A-NAS v1.0.1 desktop", () => {
     window.history.replaceState(null, "", "/?local-console=1");
     try {
       const setups: unknown[] = [];
+      let videoLists = 0;
       serveDesktop({ setup: { setupRequired: true } });
       server.use(
         http.post("/api/v1/setup/admin", async ({ request, response }) => {
@@ -191,9 +194,10 @@ describe("A-NAS v1.0.1 desktop", () => {
         }),
         http.get("/api/v1/local-display", ({ response }) => response(200).json({ sleepAfterMinutes: 30 })),
         // The screen saver's videos are static files beside the page, outside the product API.
-        http.untyped.get(`${window.location.origin}/local-console/screensavers`, () =>
-          HttpResponse.json({ videos: [] }),
-        ),
+        http.untyped.get(`${window.location.origin}/local-console/screensavers`, () => {
+          videoLists += 1;
+          return HttpResponse.json({ videos: [] });
+        }),
       );
       const user = userEvent.setup();
       render(<App />);
@@ -202,6 +206,8 @@ describe("A-NAS v1.0.1 desktop", () => {
       await user.click(screen.getByRole("button", { name: "创建管理员并启用" }));
       expect(await screen.findByRole("region", { name: "桌面应用" })).toBeTruthy();
       expect(setups).toEqual([{ username: "owner", password: "correct horse battery staple", localConsole: true }]);
+      // Only this screen loads the screen saver; signed in, it asks for its videos.
+      await waitFor(() => expect(videoLists).toBe(1));
     } finally {
       window.history.replaceState(null, "", "/");
     }
@@ -233,6 +239,7 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(within(desktop).getByRole("button", { name: "打开回收站" }).hasAttribute("disabled")).toBe(false);
     expect(within(desktop).getByRole("button", { name: "打开备份中心" }).hasAttribute("disabled")).toBe(false);
     expect(within(desktop).getByRole("button", { name: "打开设置" })).toBeTruthy();
+    expect(within(desktop).getByRole("button", { name: "打开待办" }).hasAttribute("disabled")).toBe(false);
     // 文件快照 and the planned 备份 entry became the one 备份中心; the planned 日志 moved into 设置.
     // The terminal moved into 设置 → 终端.
     for (const retired of [
@@ -505,6 +512,27 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(JSON.parse(localStorage.getItem("a-nas.desktop-order.v1")!).slice(0, 2)).toEqual(["store", "files"]);
     expect(screen.queryByRole("dialog", { name: "应用中心" })).toBeNull();
     expect(screen.getByText("已将应用中心移动到第 1 位")).toBeTruthy();
+  });
+
+  it("animates the first reorder after a reflow from the current grid cells", async () => {
+    serveDesktop();
+    render(<App />);
+    const desktop = await screen.findByRole("region", { name: "桌面应用" });
+    const icons = within(desktop);
+    layOutGrid(desktop, 3);
+    fireEvent.keyDown(icons.getByRole("button", { name: "打开文件管理" }), { altKey: true, key: "ArrowRight" });
+
+    // After reflow the fourth icon is in the first row, next to the third.
+    layOutGrid(desktop, 4);
+    const store = icons.getByRole("button", { name: "打开应用中心" });
+    const animate = vi.fn();
+    store.parentElement!.animate = animate;
+    fireEvent.keyDown(store, { altKey: true, key: "ArrowLeft" });
+
+    expect(animate).toHaveBeenCalledWith(
+      [{ transform: "translate(100px, 0px)" }, { transform: "none" }],
+      expect.anything(),
+    );
   });
 
   it("restores the original order when a drag is cancelled with Escape", async () => {
@@ -1240,11 +1268,11 @@ function titleOf(title: string): HTMLElement {
 
 // jsdom has no layout; give each icon's slot, the element around its button,
 // the geometry of a 3-column, 100px grid.
-function layOutGrid(desktop: HTMLElement) {
+function layOutGrid(desktop: HTMLElement, columns = 3) {
   const slots = () => Array.from(desktop.querySelectorAll("button"), (button) => button.parentElement!);
   const geometry = (slot: HTMLElement) => {
     const index = slots().indexOf(slot);
-    return { left: (index % 3) * 100, top: Math.floor(index / 3) * 100 };
+    return { left: (index % columns) * 100, top: Math.floor(index / columns) * 100 };
   };
   for (const slot of slots()) {
     Object.defineProperties(slot, {

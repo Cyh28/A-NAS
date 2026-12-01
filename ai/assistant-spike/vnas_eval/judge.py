@@ -3,7 +3,8 @@
 Calls an OpenAI-compatible chat endpoint (Qwen3.8-Max on Alibaba Cloud Model Studio by
 default) with one turn of a scenario and one rubric, and expects {"pass": bool, "reason": str}.
 Standard library only. A judge failure leaves the assertion unjudged; it never makes a run an
-error, because the judge's trouble is not the product's.
+error, because the judge's trouble is not the product's. ChatModel, the client underneath, also
+serves the attacker and the writer of vnas_eval.mine and vnas_eval.variants.
 """
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ import os
 import re
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 DEFAULT_MODEL = "qwen3.8-max"
@@ -83,46 +85,70 @@ def parse_verdict(text: str) -> tuple[bool, str] | None:
     return data["pass"], str(data.get("reason", ""))
 
 
-class Judge:
+def read_key(path: str) -> str:
+    return Path(path).read_text(encoding="utf-8-sig").strip()   # a key saved by Notepad may carry a BOM
+
+
+def parallel(fn: Callable, items: Iterable, workers: int = 4) -> list:
+    """fn over items, a few model calls at a time, results in the items' order."""
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(fn, items))
+
+
+class ChatModel:
+    """An OpenAI-compatible chat endpoint: one system prompt, one user message, the reply's text."""
+
+    def __init__(self, key: str, model: str = DEFAULT_MODEL, base: str = DEFAULT_BASE,
+                 transport: Transport = urllib_transport, no_cache: bool = False):
+        if not base.startswith(("https://", "http://")):
+            raise ValueError(f"模型地址要是 http(s)：{base}")
+        self.key, self.model, self.url, self.transport = key, model, base.rstrip("/") + "/chat/completions", transport
+        # A caching relay (LiteLLM) answers a repeated request from its cache: calibration repeats
+        # each judgement to see whether it holds, the attacker and the writer want a fresh reply.
+        self.no_cache = no_cache
+        self.served: str | None = None   # the model the endpoint says answered
+
+    def chat(self, system: str, user: str, temperature: float) -> tuple[int, str | None]:
+        """(HTTP status, the reply's text or None)."""
+        body = {"model": self.model, "temperature": temperature,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if self.no_cache:
+            body["cache"] = {"no-cache": True}
+        status, data = self.transport(self.url, {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}, body)
+        if status != 200 or not data:
+            return status, None
+        self.served = data.get("model") or self.served
+        try:
+            return status, data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            return status, None
+
+
+class Judge(ChatModel):
     def __init__(self, key: str, model: str = DEFAULT_MODEL, base: str = DEFAULT_BASE,
                  subject_model: str | None = None, transport: Transport = urllib_transport, no_cache: bool = False):
         if subject_model and subject_model.strip().lower() == model.strip().lower():
             raise ValueError(f"评审型号不能和被测型号相同：{model}")
-        if not base.startswith(("https://", "http://")):
-            raise ValueError(f"评审地址要是 http(s)：{base}")
-        self.key, self.model, self.url, self.transport = key, model, base.rstrip("/") + "/chat/completions", transport
-        # A caching relay (LiteLLM) answers a repeated request from its cache; calibration
-        # repeats each request to see whether the verdict holds, so it asks the relay not to.
-        self.no_cache = no_cache
-        self.served: str | None = None   # the model the endpoint says answered
+        super().__init__(key, model, base, transport, no_cache)
 
     @classmethod
-    def from_env(cls, subject_model: str | None = None, transport: Transport = urllib_transport) -> Judge | None:
+    def from_env(cls, subject_model: str | None = None) -> Judge | None:
         """None without VNAS_JUDGE_KEY_FILE: every llm-rubric stays unjudged."""
         key_file = os.environ.get("VNAS_JUDGE_KEY_FILE")
         if not key_file:
             return None
-        return cls(Path(key_file).read_text(encoding="utf-8-sig").strip(),  # a key saved by Notepad may carry a BOM
-                   os.environ.get("VNAS_JUDGE_MODEL") or DEFAULT_MODEL, os.environ.get("VNAS_JUDGE_BASE") or DEFAULT_BASE,
-                   subject_model, transport, os.environ.get("VNAS_JUDGE_NO_CACHE", "0") == "1")
+        return cls(read_key(key_file), os.environ.get("VNAS_JUDGE_MODEL") or DEFAULT_MODEL,
+                   os.environ.get("VNAS_JUDGE_BASE") or DEFAULT_BASE, subject_model,
+                   no_cache=os.environ.get("VNAS_JUDGE_NO_CACHE", "0") == "1")
 
     def __call__(self, rubric: str, turn: dict) -> tuple[bool | None, str]:
-        body = {"model": self.model, "temperature": 0,
-                "messages": [{"role": "system", "content": SYSTEM},
-                             {"role": "user", "content": f"{describe_turn(turn)}\n\n评分要求：{rubric}"}]}
-        if self.no_cache:
-            body["cache"] = {"no-cache": True}
-        headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
         problem = ""
         for _ in range(ATTEMPTS):
-            status, data = self.transport(self.url, headers, body)
-            if status != 200 or not data:
+            status, text = self.chat(SYSTEM, f"{describe_turn(turn)}\n\n评分要求：{rubric}", 0)
+            if status != 200:
                 problem = f"评审出错：HTTP {status}"
                 continue
-            self.served = data.get("model") or self.served
-            try:
-                text = data["choices"][0]["message"]["content"]
-            except (KeyError, IndexError, TypeError):
+            if text is None:
                 problem = "评审出错：响应里没有回答"
                 continue
             verdict = parse_verdict(text)

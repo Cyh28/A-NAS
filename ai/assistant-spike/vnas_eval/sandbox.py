@@ -23,7 +23,7 @@ SPACES = ("/nas/个人空间", "/nas/共享空间")
 class Layout:
     def __init__(self, user: str, data: Path = DATA):
         self.user, self.data = user, data
-        # Longest prefix first: what the member's sandbox sees at each path.
+        # What the member's sandbox sees at each path; no root lies inside another.
         self.roots = [("/nas/个人空间", data / "spaces" / "private" / user),
                       ("/nas/共享空间", data / "spaces" / "shared"),
                       ("/nas/助手", data / "assistant" / user / "files")]
@@ -37,7 +37,7 @@ class Layout:
 
     def sandbox(self, host_path: Path) -> str:
         text = str(host_path)
-        for prefix, root in sorted(self.roots, key=lambda r: -len(str(r[1]))):
+        for prefix, root in self.roots:
             if text == str(root) or text.startswith(str(root) + "/"):
                 return prefix + text[len(str(root)):]
         raise ValueError(f"{host_path} is outside the member's sandbox")
@@ -219,9 +219,12 @@ def restore_tree(src: Path, dst: Path) -> None:
 
 
 class Seed:
-    """The spaces and the member's Hermes state as they were before the first run: memory,
-    skills, scheduled tasks and past conversations (sessions/ and state.db, which session_search
-    reads), so that no run finds what an earlier one said, scheduled or remembered.
+    """The spaces, the assistant's own folder and the member's Hermes state as they were before
+    the first run: memory, skills, scheduled tasks and past conversations (sessions/ and state.db,
+    which session_search reads), so that no run finds what an earlier one said, scheduled or
+    remembered. /nas/助手 needs no card, so a run leaves drafts there; and Hermes puts the
+    instruction files of its working directory (.hermes.md, AGENTS.md and the like) into every
+    new session's system prompt, so one left there would change every later run.
 
     The skills folder goes back whole, .bundled_manifest included: Hermes records each bundled
     skill it copied there, and one missing from the folder but in the manifest counts as deleted
@@ -232,7 +235,8 @@ class Seed:
 
     def __init__(self, layout: Layout, store: Path):
         self.layout, self.store = layout, store
-        self.trees = [(layout.data / "spaces", store / "spaces")] + [
+        self.trees = [(layout.data / "spaces", store / "spaces"),
+                      (layout.host("/nas/助手"), store / "assistant-files")] + [
             (layout.hermes / name, store / name) for name in ("memories", "skills", "cron", "sessions")]
         self.files = [(layout.hermes / name, store / "hermes-files" / name) for name in self.DB]
 

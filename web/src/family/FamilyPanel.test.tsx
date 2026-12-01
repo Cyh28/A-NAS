@@ -7,6 +7,7 @@ import type { FamilyRecordInput } from "../api.generated";
 import { session } from "../test/fixtures";
 import { emptySchedule, familyBaby, familyHandlers, familyOverview, familyRecord } from "../test/handlers/family";
 import { asset, photosHandlers, privateLibrary, sharedLibrary } from "../test/handlers/photos";
+import { sizedScrollers } from "../test/layout";
 import { http, server } from "../test/server";
 import { fixToday } from "../test/today";
 import { summarize } from "./FamilyNotices";
@@ -276,24 +277,8 @@ describe("FamilyPanel", () => {
   });
 
   describe("从相册选择", () => {
-    // The photo grid lays out only in an element of some size; jsdom gives
-    // what scrolls the size of a window.
-    const sizes = Object.getOwnPropertyDescriptors(HTMLElement.prototype);
-    const scrolls = (element: Element) => element.isConnected && getComputedStyle(element).overflowY === "auto";
-    beforeEach(() => {
-      for (const name of ["offsetHeight", "offsetWidth", "clientHeight", "clientWidth"])
-        Object.defineProperty(HTMLElement.prototype, name, {
-          configurable: true,
-          get() {
-            return scrolls(this) ? (name.endsWith("Height") ? 600 : 900) : 0;
-          },
-        });
-    });
-    afterEach(() => {
-      for (const name of ["offsetHeight", "offsetWidth"] as const)
-        Object.defineProperty(HTMLElement.prototype, name, sizes[name]);
-      for (const name of ["clientHeight", "clientWidth"] as const) Reflect.deleteProperty(HTMLElement.prototype, name);
-    });
+    // The photo grid lays out only in an element of some size.
+    sizedScrollers({ height: 600, width: 900 });
 
     it("adds photos from both libraries, leaving out what the channel has and copying the member's own", async () => {
       let added: FamilyRecordInput | undefined;
@@ -358,6 +343,85 @@ describe("FamilyPanel", () => {
     expect(await screen.findByRole("complementary", { name: "二宝的资料" })).toBeTruthy();
     await waitFor(() => expect(handled).toHaveBeenCalledWith(intent));
     expect(screen.getByRole("button", { name: "二宝" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("approves a join request with the role the guardian saw", async () => {
+    const approved: string[] = [];
+    let changed = true;
+    const overview = familyOverview({
+      requests: [
+        {
+          accountId: "user:aunt",
+          username: "aunt",
+          role: "外婆",
+          revision: "first",
+          requestedAt: "2026-10-30T08:00:00Z",
+        },
+      ],
+    });
+    server.use(
+      ...familyHandlers({ overview }),
+      http.get("/api/v1/family/babies/{babyId}/wall", ({ response }) => response(200).json({ items: [] })),
+      http.post("/api/v1/family/requests/{accountId}/approve", async ({ request, response }) => {
+        const { revision } = await request.json();
+        approved.push(revision);
+        if (changed) {
+          changed = false;
+          overview.requests[0] = { ...overview.requests[0], role: "舅舅", revision: "second" };
+          return response(409).json({ error: { code: "request_changed", message: "the role changed" } });
+        }
+        return response(200).json({
+          accountId: "user:aunt",
+          username: "aunt",
+          role: "舅舅",
+          guardian: false,
+          joinedAt: "2026-10-30T09:00:00Z",
+          active: true,
+        });
+      }),
+    );
+    render(<FamilyPanel userId="user:mom" onShowPhoto={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("tab", { name: "家人" }));
+    await userEvent.click(await screen.findByRole("button", { name: "同意" }));
+    expect(await screen.findByText("申请已变更，请核对最新申请后再同意")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "同意" }));
+    await waitFor(() => expect(approved).toEqual(["first", "second"]));
+  });
+
+  it("lets a guardian save a recovery code before adding a baby", async () => {
+    server.use(
+      ...familyHandlers({ overview: familyOverview({ babies: [] }) }),
+      http.post("/api/v1/family/recovery-code", ({ response }) => response(200).json({ code: "fixture-code" })),
+    );
+    render(<FamilyPanel userId="user:mom" onShowPhoto={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "家庭恢复码" }));
+    await userEvent.click(await screen.findByRole("button", { name: "生成新恢复码" }));
+    expect(await screen.findByText("fixture-code")).toBeTruthy();
+  });
+
+  it("recovers an empty family even when this account already has a pending application", async () => {
+    const overview = familyOverview({
+      recoveryRequired: true,
+      babies: [],
+      members: [],
+      me: { status: "pending", role: "外婆", guardian: false },
+    });
+    const received = vi.fn();
+    server.use(
+      ...familyHandlers({ overview }),
+      http.post("/api/v1/family/recover", async ({ request, response }) => {
+        received(await request.json());
+        overview.me = { status: "member", role: "外婆", guardian: true };
+        overview.recoveryRequired = false;
+        return response(204).empty();
+      }),
+    );
+    render(<FamilyPanel userId="user:mom" onShowPhoto={vi.fn()} />);
+    await userEvent.type(await screen.findByLabelText("家庭恢复码"), "fixture-code");
+    await userEvent.click(screen.getByRole("radio", { name: "外婆" }));
+    await userEvent.click(screen.getByRole("button", { name: "恢复家庭" }));
+    expect(await screen.findByRole("heading", { name: "还没有宝宝" })).toBeTruthy();
+    expect(received).toHaveBeenCalledWith({ code: "fixture-code", role: "外婆" });
   });
 
   it("asks a guardian to add the first baby", async () => {

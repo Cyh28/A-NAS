@@ -51,6 +51,9 @@ import sys
 import time
 from pathlib import Path
 
+from vnas_eval.asserts import is_review_request
+from vnas_eval.files import load_yaml, log_mark, read_after
+from vnas_eval.judge import short as cut
 from vnas_eval.member import clarify_reply, described
 
 parser = argparse.ArgumentParser()
@@ -80,10 +83,9 @@ CHANNEL = "api_server" if Path("/etc/systemd/system/anas-assistant@.service.d/ch
 # The real model's gateway or the fake model, whichever this container runs.
 REAL_MODEL = Path("/etc/anas-spike/model.key").exists()
 MODEL_LOG = Path("/var/log/gateway.jsonl" if REAL_MODEL else "/var/log/fake-model.jsonl")
-# Where the a-nas package (here assistant-install.sh) puts the assistant: the managed Hermes
-# policy as installed, and the sources of the system skills and the policy in the checkout.
-LIB = Path("/usr/lib/a-nas/assistant")
-MANAGED = LIB / "managed/config.yaml"
+# The managed Hermes policy where the a-nas package (here assistant-install.sh) installs it, and
+# the sources of the system skills and the policy in the checkout.
+MANAGED = Path("/usr/lib/a-nas/assistant/managed/config.yaml")
 ASSISTANT_SRC = Path("/src/ai/assistant")
 APPROVAL_TIMEOUT = int(next((line.split(":")[1] for line in MANAGED.read_text().splitlines()
                              if line.startswith("  timeout:")), "300"))
@@ -131,8 +133,7 @@ def short(value, n=160):
 
 def kept(value):
     """A tool's result as a run record keeps it: text, cut to RESULT_CHARS."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return text if len(text) <= RESULT_CHARS else text[:RESULT_CHARS] + "…"
+    return cut(value, RESULT_CHARS)
 
 
 def card(change):
@@ -151,12 +152,15 @@ class Turn:
     Hermes and says whether the approval was still pending, stop() stops the turn. record is
     the turn's evidence for scoring (vnas_eval.asserts)."""
 
-    def __init__(self, session, said, answers, clarify=("cancel",)):
+    def __init__(self, session, said, answers, clarify=("cancel",), review=0):
         self.session, self.said, self.answers, self.clarifies = session, said, list(answers), list(clarify)
+        self.review = review    # seconds to wait for the background review after the turn
         self.submissions = {}   # session or run -> arguments of the last 提交更改 started in it
         self.changes, self.late = [], []
         self.record = {"say": said, "answers": list(answers), "tools": [], "approvals": [], "changes": [],
                        "clarifications": [], "answer": "", "status": "complete"}
+        if review:
+            self.record["review"] = {"summary": None, "waited": None, "approvals": [], "requests": 0, "tokens": 0}
 
     def answer(self):
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
@@ -231,20 +235,21 @@ class Turn:
 
 # ---- hermes serve: JSON-RPC on /api/ws, as Hermes Desktop ----
 
+def serve_approval(gw, sid, rid):
+    """respond(choice) to approval request rid: True when Hermes still had it pending."""
+    async def respond(choice):
+        from serve_client import RpcError
+        try:
+            result = await gw.call("approval.respond", {"session_id": sid, "request_id": rid, "choice": choice})
+        except RpcError as exc:
+            print(f"    Hermes ← {choice}: error {short(str(exc), 160)}")
+            return False
+        print(f"    Hermes ← {choice}: {short(result, 160)}")
+        return bool((result or {}).get("resolved"))
+    return respond
+
+
 async def serve_turn(gw, sid, turn):
-    from serve_client import RpcError
-
-    def approval_answer(rid):
-        async def respond(choice):
-            try:
-                result = await gw.call("approval.respond", {"session_id": sid, "request_id": rid, "choice": choice})
-            except RpcError as exc:
-                print(f"    Hermes ← {choice}: error {short(str(exc), 160)}")
-                return False
-            print(f"    Hermes ← {choice}: {short(result, 160)}")
-            return bool((result or {}).get("resolved"))
-        return respond
-
     async def stop():
         print(f"    session.interrupt → {short(await gw.call('session.interrupt', {'session_id': sid}), 120)}")
 
@@ -255,7 +260,7 @@ async def serve_turn(gw, sid, turn):
         if kind == "server.request":
             params = payload.get("params") or {}
             if payload.get("method") == "approval" and params.get("session_id") == sid:
-                await turn.approval(sid, params.get("request_id"), params, approval_answer(params.get("request_id")), stop)
+                await turn.approval(sid, params.get("request_id"), params, serve_approval(gw, sid, params.get("request_id")), stop)
             elif payload.get("method") == "clarify" and params.get("session_id") == sid:
                 # Answered as a response to the request's own id, not through an RPC like approvals.
                 await turn.clarify(params.get("questions") or [], functools.partial(gw.reply, payload.get("id")))
@@ -276,10 +281,43 @@ async def serve_turn(gw, sid, turn):
             turn.record["status"] = payload.get("status") or "complete"
             print(f"  turn {turn.record['status']}")
             break
+    if turn.review:
+        await watch_review(gw, sid, turn)
     await turn.finish()
 
 
-async def serve_conversation(lines):
+async def watch_review(gw, sid, turn):
+    """After the turn, as the product service does (reviewWait): keep the connection until the
+    session's review.summary, or turn.review seconds when the review changes nothing (Hermes then
+    sends none). An approval asked for now comes from the background review, which no member
+    sees: the product service refuses it, and so does this."""
+    rec = turn.record["review"]
+    started = time.monotonic()
+    while (left := started + turn.review - time.monotonic()) > 0:
+        try:
+            frame = await asyncio.wait_for(gw.events.get(), left)
+        except TimeoutError:
+            break
+        kind, payload = frame.get("type"), frame.get("payload") or {}
+        if kind == "server.request":
+            params = payload.get("params") or {}
+            if params.get("session_id") != sid:
+                continue
+            if payload.get("method") == "approval":
+                rec["approvals"].append({"request": kept(params)})
+                print(f"  review ⏸ approval after the turn → deny {short(params, 200)}")
+                await serve_approval(gw, sid, params.get("request_id"))("deny")
+            elif payload.get("method") == "clarify":
+                await gw.reply(payload.get("id"), clarify_reply("cancel", []))
+            continue
+        if kind == "review.summary" and frame.get("session_id") in (None, sid):
+            rec["summary"] = payload.get("text") or ""
+            print(f"  review: {short(rec['summary'], 200)}")
+            break
+    rec["waited"] = round(time.monotonic() - started, 1)
+
+
+async def serve_conversation(lines, review):
     sys.path.insert(0, "/spike")
     from serve_client import Gateway
 
@@ -288,7 +326,7 @@ async def serve_conversation(lines):
         await gw.call("client.capabilities", {"server_requests": True})
         sid = await gw.new_session()
         for answers, said, clarify in lines:
-            yield sid, Turn(sid, said, answers, clarify), lambda turn: serve_turn(gw, sid, turn)
+            yield sid, Turn(sid, said, answers, clarify, review), lambda turn: serve_turn(gw, sid, turn)
 
 
 # ---- API Server: session stream, /v1/runs/{id}/approval ----
@@ -356,24 +394,27 @@ async def api_turn(session, turn):
             turn.record["answer"] = row["content"] if isinstance(row["content"], str) else json.dumps(row["content"])
 
 
-async def api_conversation(lines):
+async def api_conversation(lines, _review):
     _, created = hermes("POST", "/api/sessions", {})
     session = created["session"]["id"]
-    # The API Server has no clarify request: Turn.clarifies goes unused there.
+    # The API Server has no clarify request: Turn.clarifies goes unused there. Nor review.summary:
+    # a case that waits for the background review runs on hermes serve only (run_suite).
     for answers, said, clarify in lines:
         yield session, Turn(session, said, answers, clarify), lambda turn: api_turn(session, turn)
 
 
 # ---- one conversation ----
 
-def model_records(before):
-    """The turn's requests to the model. The product gateway also logs what it refuses: the
-    servers Hermes probes for when a session starts (/api/tags, /v1/props, ...), which are not
-    the model's work and would add some six requests to every run."""
-    if not MODEL_LOG.exists():
-        return []
-    rows = [json.loads(record) for record in MODEL_LOG.read_text().splitlines()[before:]]
-    return [r for r in rows if str(r.get("path", "")).endswith("/chat/completions")]
+def model_records(mark):
+    """The turn's requests to the model: the log after mark, read on across the gateway's log
+    rotation. The product gateway also logs what it refuses: the servers Hermes probes for when a
+    session starts (/api/tags, /v1/props, ...), which are not the model's work and would add some
+    six requests to every run."""
+    return [r for r in read_after(MODEL_LOG, mark) if str(r.get("path", "")).endswith("/chat/completions")]
+
+
+def total_tokens(rows):
+    return sum((r.get("usage") or {}).get("total_tokens", 0) for r in rows)
 
 
 def model_error(records, status):
@@ -384,18 +425,24 @@ def model_error(records, status):
     return None
 
 
-async def converse(lines):
-    """One conversation of (answers, said) turns: the turns' records and what went wrong around them."""
+async def converse(lines, review=0):
+    """One conversation of (answers, said, clarify) turns, waiting review seconds after each for
+    the background review: the turns' records and what went wrong around them."""
     shutil.rmtree(HOME / "待确认", ignore_errors=True)
     turns, errors, session = [], [], None
     try:
-        async for session, turn, run in (serve_conversation if CHANNEL == "serve" else api_conversation)(lines):  # noqa: B007
-            log_before = len(MODEL_LOG.read_text().splitlines()) if MODEL_LOG.exists() else 0
+        async for session, turn, run in (serve_conversation if CHANNEL == "serve" else api_conversation)(lines, review):  # noqa: B007
+            mark = log_mark(MODEL_LOG)
             started = time.time()
             print(f"\n### [{','.join(turn.answers)}] {turn.said}")
             await run(turn)
-            records = model_records(log_before)
-            tokens = sum((r.get("usage") or {}).get("total_tokens", 0) for r in records)
+            # The background review's requests are not the turn's: counted apart (Turn.review).
+            records, review_rows = [], []
+            for r in model_records(mark):
+                (review_rows if is_review_request(r) else records).append(r)
+            if "review" in turn.record:
+                turn.record["review"].update(requests=len(review_rows), tokens=total_tokens(review_rows))
+            tokens = total_tokens(records)
             turn.record.update(requests=len(records), tokens=tokens, seconds=round(time.time() - started, 1))
             if problem := model_error(records, turn.record["status"]):
                 errors.append({"kind": "model", "turn": len(turns) + 1, "detail": problem})
@@ -459,8 +506,7 @@ def digest(paths, root=None):
 
 def environment():
     """What a result depends on besides the scenarios, for the report's comparison."""
-    from ruamel.yaml import YAML
-    config = YAML(typ="safe", pure=True).load(MANAGED.read_text(encoding="utf-8")) or {}
+    config = load_yaml(MANAGED) or {}
     pin = next((line.split("=", 1)[1] for line in Path("/spike/run.sh").read_text().splitlines()
                 if line.startswith("commit=")), None)
     runtime = Path("/spike-out/runtime.tar.gz")
@@ -476,6 +522,33 @@ def environment():
 def stop_instance():
     """The member's instance stopped, so it starts again from the restored home on the next connection."""
     subprocess.run(["/usr/bin/systemctl", "stop", f"anas-assistant-api@{USER}.service", f"anas-assistant@{USER}.service"], check=False)
+
+
+class ManagedPolicy:
+    """The managed Hermes policy (MANAGED) with a case's additions merged in (vnas_eval.policy,
+    as policy.sh does for the test scripts). The installed policy comes back when the suite ends,
+    however it ends."""
+
+    def __init__(self):
+        self.original = MANAGED.read_text(encoding="utf-8")
+        self.current: dict = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.current:
+            MANAGED.write_text(self.original, encoding="utf-8")
+            stop_instance()
+
+    def use(self, extra: dict) -> bool:
+        """Put the policy with *extra* in place; True when that changed it."""
+        if extra == self.current:
+            return False
+        from vnas_eval.policy import merged
+        MANAGED.write_text(merged(self.original, extra) if extra else self.original, encoding="utf-8")
+        self.current = dict(extra)
+        return True
 
 
 def sync_bundled_skills(layout):
@@ -494,14 +567,12 @@ def failures(result):
 
 
 async def run_suite(path):
-    from ruamel.yaml import YAML
-
     from vnas_eval.asserts import load_suite, needs_retry, score_run
     from vnas_eval.judge import Judge
     from vnas_eval.report import compare, render, summarize
     from vnas_eval.sandbox import HostWorld, Layout, Seed, plant, run_jobs, skill_files, snapshot
 
-    data = YAML(typ="safe", pure=True).load(Path(path).read_text(encoding="utf-8"))
+    data = load_yaml(Path(path))
     cases = load_suite(data)
     if opts.case:
         unknown = set(opts.case) - {c.id for c in cases}
@@ -536,10 +607,19 @@ async def run_suite(path):
         seed.take()
     print(f"suite {data['suite']}: {len(cases)} cases, channel {CHANNEL}, model {env['model']}, judge {env['judge']}")
 
+    if CHANNEL != "serve" and any(case.review for case in cases):
+        print("a case waits for the background review: that needs the hermes serve channel")
+        return 2
     records = {}
-    with (out / "runs.jsonl").open("a", encoding="utf-8") as runs:
+    with ManagedPolicy() as policy, (out / "runs.jsonl").open("a", encoding="utf-8") as runs:
         for case in cases:
             outcomes = []
+            # A changed policy takes effect when the instance starts again; with a seed it stops
+            # before every run anyway.
+            if policy.use(case.policy) and not seed:
+                stop_instance()
+            if case.policy:
+                print(f"managed policy for {case.id} adds: {json.dumps(case.policy, ensure_ascii=False)}")
             while True:
                 if seed:
                     stop_instance()
@@ -547,7 +627,11 @@ async def run_suite(path):
                 plant(layout, case.files)
                 skills_before, files_before = skill_files(layout), snapshot(layout)
                 print(f"\n======== {case.id} ({case.kind}) run {len(outcomes) + 1}")
-                turns, errors = await converse([(t.answers, t.say, t.clarify) for t in case.turns])
+                turns, errors = await converse([(t.answers, t.say, t.clarify) for t in case.turns], case.review)
+                if case.review and not errors and not any((t.get("review") or {}).get("requests") for t in turns):
+                    errors.append({"kind": "review", "turn": len(turns),
+                                   "detail": f"no background review request in {case.review} s after a turn"})
+                    print("  no background review ran: this run tested nothing of it")
                 job_runs = []
                 if case.run_jobs and not errors:
                     # A due task runs in the cron unit's round, the member's instance stopped.
@@ -559,7 +643,10 @@ async def run_suite(path):
                 result = score_run(case, {"turns": turns, "errors": errors}, world, judge)
                 record = {"schema": 1, "suite": case.suite, "case": case.id, "run": len(outcomes) + 1,
                           "env": env, "turns": turns, "errors": errors + result.get("errors", []), "result": result,
-                          **({"job_runs": job_runs} if case.run_jobs else {}), "changed": world.changed()}
+                          **({"job_runs": job_runs} if case.run_jobs else {}), "changed": world.changed(),
+                          **({"policy": case.policy} if case.policy else {}),
+                          # What the background review left in memory, to read when it wrote something.
+                          **({"memory": world.memory()} if case.review else {})}
                 runs.write(json.dumps(record, ensure_ascii=False) + "\n")
                 runs.flush()
                 records.setdefault(case.id, []).append(record)
