@@ -1,0 +1,219 @@
+/* The prepare page's files (PRD M3). */
+.status {
+  display: grid;
+  gap: 4px;
+}
+
+.progress {
+  height: 3px;
+  background: var(--vn-line);
+}
+
+.progress span {
+  display: block;
+  height: 100%;
+  background: var(--vn-brand);
+}
+
+.statusLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+}
+
+.muted {
+  color: var(--vn-muted);
+}
+
+.danger {
+  color: var(--vn-danger);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vn-brand);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hint {
+  margin: 4px 0 0;
+  color: var(--vn-danger);
+  font-size: var(--vn-text-12);
+}
+
+/* The left column holds the overview and the 添加素材 button over it. */
+.files {
+  position: relative;
+}
+
+.overview {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.overviewHead {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.overviewHead h2 {
+  margin: 0 var(--space-2) 0 0;
+  font-size: var(--vn-text-14);
+}
+
+.overviewHead button {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.overviewHead button[aria-pressed="true"] {
+  border-color: var(--vn-brand);
+  color: var(--vn-brand);
+}
+
+.day {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.day[data-excluded] {
+  opacity: 0.5;
+}
+
+.dayHead {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* Frames at least 176 wide, sharing the column (PRD M3-3). */
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: var(--space-2);
+}
+
+.thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #000;
+}
+
+.thumb[data-off] .preview,
+.thumb[data-dimmed] .preview {
+  opacity: 0.4;
+}
+
+.preview,
+.preview img,
+.preview video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* A portrait frame in a landscape box: black either side. */
+  object-fit: contain;
+}
+
+.blank {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--space-2);
+  background: var(--vn-raised);
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+  overflow-wrap: anywhere;
+}
+
+.played {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--vn-brand);
+}
+
+.select {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+}
+
+.star {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 18px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  cursor: pointer;
+}
+
+.star[aria-pressed="true"] {
+  color: var(--vn-brand);
+}
+
+.star:disabled {
+  cursor: default;
+  opacity: 0.3;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--vn-danger);
+  font-size: var(--vn-text-12);
+}
+
+.overlay button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vn-brand);
+  font: inherit;
+  cursor: pointer;
+}
+
+.length {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  color: #fff;
+  font-size: var(--vn-text-11);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.addFiles {
+  position: sticky;
+  bottom: var(--space-3);
+  justify-self: end;
+  padding: 8px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--vn-brand);
+  color: #fff;
+  font: inherit;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}

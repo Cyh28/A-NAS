@@ -60,7 +60,7 @@ describe("Venus's shell", () => {
 
     // Pending: the prepare page, with its slots.
     expect(await screen.findByRole("region", { name: "M4-5" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "M3-3" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "按天概览" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "开始生成" }));
 
     // Being made: the film page's 生成中, the parts drawn from the song and no shots yet.

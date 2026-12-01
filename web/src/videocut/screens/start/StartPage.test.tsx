@@ -56,7 +56,7 @@ describe("the start page", () => {
     expect(within(panel).getByText("2段已就绪")).toBeInTheDocument();
     await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
     // The prepare page, of a project made of the list.
-    expect(await screen.findByRole("region", { name: "M3-3" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "按天概览" })).toBeInTheDocument();
     const [made] = fake.list().items;
     expect(made).toMatchObject({ state: "pending", fileCount: 2, filesRead: 2 });
     await userEvent.click(screen.getByRole("button", { name: "返回" }));
@@ -75,7 +75,7 @@ describe("the start page", () => {
     await waitFor(() => expect(next).toBeEnabled());
     expect(within(panel).getByText("导入1/2")).toBeInTheDocument();
     await userEvent.click(next);
-    await screen.findByRole("region", { name: "M3-3" });
+    await screen.findByRole("region", { name: "按天概览" });
     expect(fake.list().items[0]).toMatchObject({ state: "importing", filesRead: 1, fileCount: 2 });
     for (const go of reading.waiting.splice(0)) go();
     await waitFor(() => expect(fake.list().items[0]).toMatchObject({ state: "pending", filesRead: 2 }));

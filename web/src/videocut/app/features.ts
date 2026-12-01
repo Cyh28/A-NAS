@@ -23,7 +23,7 @@ import {
 } from "../api/client";
 import { useToast } from "../ui/Toast";
 import { useLocked } from "./cutStore";
-import { type LocalImport, localImport } from "./localImport";
+import { keyOf, type LocalImport, localImport, MAX_FILES, missingFiles } from "./localImport";
 import { keys, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */
@@ -64,12 +64,20 @@ function useWorkMutation<T = void>(call: (input: T) => Promise<Project>) {
 
 /** 勾选 and 星标 (M3-3), saved as they change. */
 export function useSelection(workId: string) {
+  const toast = useToast();
   const mutation = useWorkMutation((files: { fileId: string; selected?: boolean; starred?: boolean }[]) =>
     updateSelection(workId, files),
   );
   return {
     select: (fileId: string, selected: boolean) => mutation.mutateAsync([{ fileId, selected }]),
     star: (fileId: string, starred: boolean) => mutation.mutateAsync([{ fileId, starred }]),
+    // Several at once, all or none: a whole day, or a star that selects too.
+    // A refusal, as a sixth star, is said here, never thrown at the page.
+    change: (files: { fileId: string; selected?: boolean; starred?: boolean }[]) =>
+      mutation.mutateAsync(files).then(
+        () => undefined,
+        (error: unknown) => toast(errorText(error, "videocut")),
+      ),
     saving: mutation.isPending,
   };
 }
@@ -146,6 +154,28 @@ export function useLocalImport() {
       panel && fileId ? localImport.skip(panel, fileId, key).then(setWork) : localImport.forget(key),
     // Generated, the project is no longer the list's: the panel is empty again.
     leave: (workId: string) => localImport.leavePanel(workId),
+  };
+}
+
+/**
+ * A project's files as this tab has them (M3): each file's local entry
+ * (its first frame, its reading), the files not found here after a reload,
+ * and 添加素材, 重试, 跳过 and 重新选择文件.
+ */
+export function useProjectFiles(work: Project) {
+  const { entries, minutesLeft } = useLocalFiles();
+  const setWork = useSetWork();
+  const own = entries.filter((entry) => entry.projectId === work.id);
+  return {
+    entries: own,
+    minutesLeft: minutesLeft[work.id],
+    entryOf: (file: Project["files"][number]) =>
+      own.find((entry) => entry.key === keyOf(file, Date.parse(file.modifiedAt))),
+    missing: missingFiles(work, entries),
+    add: (files: File[]) => localImport.addToProject(work.id, files, MAX_FILES - work.fileCount),
+    retry: (key: string) => localImport.retry(key, work.id),
+    skip: (fileId: string, key = "") => localImport.skip(work.id, fileId, key).then(setWork),
+    rechoose: (files: File[]) => localImport.rechoose(work, files),
   };
 }
 

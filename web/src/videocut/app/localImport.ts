@@ -78,6 +78,10 @@ interface Entry extends LocalEntry {
 
 interface Snapshot {
   entries: readonly LocalEntry[];
+  // About how many minutes the files a project has still waiting here take
+  // (M3-1): from how fast this tab read them so far, rounded up, at least
+  // one, and never growing while they are read.
+  minutesLeft: Readonly<Record<string, number>>;
   // The project the start page's list became (下一步): 继续选择 adds to it
   // until it is generated.
   panel?: string;
@@ -100,14 +104,41 @@ export function createLocalImport({
 } = {}) {
   let entries: Entry[] = [];
   let panel: string | undefined;
-  let snapshot: Snapshot = { entries };
+  let snapshot: Snapshot = { entries, minutesLeft: {} };
+  // When this tab started reading each project's waiting files, and how
+  // many it had read then.
+  const reading = new Map<string, { since: number; from: number; minutes?: number }>();
   const listeners = new Set<() => void>();
   const projectListeners = new Set<(project: Project) => void>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let ids = 0;
 
+  const unread = (entry: Entry) => entry.state === "waiting" || entry.state === "reading";
+  const estimate = () => {
+    const minutesLeft: Record<string, number> = {};
+    for (const projectId of new Set(entries.map((e) => e.projectId))) {
+      if (!projectId) continue;
+      const own = entries.filter((e) => e.projectId === projectId);
+      const left = own.filter(unread).length;
+      if (left === 0) {
+        reading.delete(projectId);
+        continue;
+      }
+      const read = own.length - left;
+      const base = reading.get(projectId) ?? { since: Date.now(), from: read };
+      reading.set(projectId, base);
+      const done = read - base.from;
+      const seconds = (Date.now() - base.since) / 1000;
+      if (done > 0 && seconds > 0) {
+        const minutes = Math.max(1, Math.ceil(((seconds / done) * left) / 60));
+        base.minutes = Math.min(base.minutes ?? minutes, minutes);
+      }
+      if (base.minutes) minutesLeft[projectId] = base.minutes;
+    }
+    return minutesLeft;
+  };
   const changed = () => {
-    snapshot = { entries, panel };
+    snapshot = { entries, panel, minutesLeft: estimate() };
     for (const listener of listeners) listener();
     keepReporting();
   };
@@ -137,8 +168,6 @@ export function createLocalImport({
     return told;
   };
 
-  const unread = (entry: Entry) => entry.state === "waiting" || entry.state === "reading";
-
   // tell sends what was read of an entry to its project; one the server
   // did not take is told again with the next 报到.
   async function tell(id: number) {
@@ -160,8 +189,9 @@ export function createLocalImport({
 
   // read reads an entry; told says the server needs nothing of it, as for
   // a file chosen again that it has read already.
-  function read(id: number, told = false) {
-    void run(async () => {
+  // It answers whether the file was read, once the server was told.
+  function read(id: number, told = false): Promise<boolean> {
+    return run(async () => {
       const entry = byId(id);
       if (!entry || entry.state !== "waiting") return;
       update(id, { state: "reading" });
@@ -176,8 +206,9 @@ export function createLocalImport({
       // what the server needs.
       const frame = await reader.frame(entry.file).catch(() => undefined);
       update(id, { state: "read", metadata, frame, told });
-    }).then(() => {
-      if (!byId(id)?.told) return tell(id);
+    }).then(async () => {
+      if (!byId(id)?.told) await tell(id);
+      return byId(id)?.state === "read";
     });
   }
 
@@ -224,7 +255,7 @@ export function createLocalImport({
     added.taken = taken.length;
     entries = [...entries, ...taken];
     changed();
-    for (const entry of taken) read(entry.id);
+    for (const entry of taken) void read(entry.id);
     return { added, taken };
   }
 
@@ -307,12 +338,12 @@ export function createLocalImport({
       changed();
     },
 
-    /** 重试: reads a file whose reading failed again; once read it is selected again. */
-    retry(key: string, projectId: string | undefined) {
+    /** 重试: reads a file whose reading failed again; once read it is selected again. It answers whether it read. */
+    async retry(key: string, projectId: string | undefined): Promise<boolean> {
       const entry = find(key, projectId);
-      if (entry?.state !== "failed") return;
+      if (entry?.state !== "failed") return false;
       update(entry.id, { state: "waiting", retried: true, told: false });
-      read(entry.id);
+      return read(entry.id);
     },
 
     /** 跳过: takes a file out of the project's list. */
@@ -349,7 +380,7 @@ export function createLocalImport({
         matched.push({ id: entry.id, serverRead: known.read && !known.readFailed });
       }
       changed();
-      for (const { id, serverRead } of matched) read(id, serverRead);
+      for (const { id, serverRead } of matched) void read(id, serverRead);
       return { matched: matched.length, left: files.length - matched.length };
     },
 
