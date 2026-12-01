@@ -5,8 +5,9 @@ import type { MouseEvent } from "react";
 import type { Space } from "../api.generated";
 import { formatClock, formatDateTime } from "../backup/format";
 import { formatBytes } from "../lib/bytes";
+import { spaceLabel } from "../lib/spaces";
 import { FileGlyph } from "./FileGlyph";
-import { type BinItem, type ExpiryTone, expiryOf, spaceName, splitName, workspaceName } from "./model";
+import { type BinItem, type ExpiryTone, expiryOf, splitName, workspaceName } from "./model";
 import styles from "./trash.module.css";
 
 export function Checkbox({
@@ -78,7 +79,7 @@ export function TrashRow({
   const path =
     item.kind === "page"
       ? `${workspaceName} · ${item.page.versions} 个版本`
-      : [spaceName(space), ...(item.originalPath ? item.originalPath.split("/") : [])].join(" / ");
+      : [spaceLabel(space), ...(item.originalPath ? item.originalPath.split("/") : [])].join(" / ");
   const opens = item.kind === "page" ? "在共享工作区中打开" : "在文件管理中打开";
   return (
     // The checkbox selects by keyboard; a click anywhere else on the row is the same for a pointer.
@@ -103,7 +104,7 @@ export function TrashRow({
       <div className={styles.trMain}>
         <Name item={item} />
         {item.kind !== "page" && item.originalGone ? (
-          <span className={styles.trOrigin} title={`原文件夹已不在，恢复后放在${spaceName(space)}`}>
+          <span className={styles.trOrigin} title={`原文件夹已不在，恢复后放在${spaceLabel(space)}`}>
             <span>{path}</span>
             <em>已不在</em>
           </span>
