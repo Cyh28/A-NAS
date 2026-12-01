@@ -1,8 +1,9 @@
 # 剪辑中心 as Venus (docs/specs/venus.md, ADR 0041). The contract came first
 # (#694): an operation VideoCut does not serve yet answers 501
 # not_implemented, which each such operation declares until it is served
-# (drop its 501 then), and the Web answers it from its MSW stand-ins
-# (web/src/videocut/mocks) until it does. Served only while
+# (drop its 501 then), and the Web's Fake preview answers it from its MSW
+# stand-ins (web/src/videocut/mocks) until it does; the Web's tests use the
+# stand-ins for every operation. Served only while
 # ANAS_VIDEOCUT_ENABLED is on; otherwise every path answers 404. A sample
 # project's id works on every read; anything that changes it is
 # sample_read_only (403).
@@ -42,7 +43,6 @@
       "200": { description: The projects, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProjectList" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
   post:
     operationId: createVideoCutProject
     description: >-
@@ -72,7 +72,6 @@
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}:
   get:
     operationId: getVideoCutProject
@@ -82,7 +81,6 @@
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
   delete:
     operationId: deleteVideoCutProject
     summary: "Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041). The sample is sample_read_only (403)"
@@ -91,7 +89,6 @@
       "204": { description: Deleted }
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/files:
   post:
     operationId: addVideoCutProjectFiles
@@ -120,7 +117,6 @@
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/files/{fileId}:
   delete:
     operationId: deleteVideoCutProjectFile
@@ -134,7 +130,6 @@
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/selection:
   patch:
     operationId: updateVideoCutSelection
@@ -169,7 +164,6 @@
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/settings:
   patch:
     operationId: updateVideoCutSettings
@@ -267,7 +261,6 @@
     responses:
       "204": { description: Noted }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/generate:
   post:
     operationId: generateVideoCutFilm
@@ -296,7 +289,6 @@
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/resume:
   post:
     operationId: resumeVideoCutUpload

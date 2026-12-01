@@ -4,37 +4,45 @@ import { parse } from "yaml";
 
 import { http, server } from "../../test/server";
 import { CUSTOM_STYLE, catalog, type FakeError, SAMPLE_ID, VenusFake } from "./fake";
-import { videocutHandlers } from "./handlers";
+import { operationOf, served, standIns, videocutHandlers } from "./handlers";
 
 const METHODS = new Set(["get", "put", "post", "patch", "delete", "head", "options", "trace"]);
 
-// notServed reads the bundled contract (tests run in web/) for VideoCut's
-// operations that still declare 501: the ones VideoCut does not serve yet,
-// which the stand-ins answer.
-function notServed(): string[] {
+// operations reads the bundled contract (tests run in web/) for Venus's
+// operations, each with whether it still declares 501: VideoCut does not
+// serve it yet. The switch and the desktop's notices are the desktop's.
+function operations(): { operation: string; notServed: boolean }[] {
   const bundle = parse(readFileSync("../api/openapi.bundle.yaml", "utf8")) as {
     paths: Record<string, Record<string, { responses?: Record<string, unknown> }>>;
   };
   return Object.entries(bundle.paths)
-    .filter(([path]) => path.startsWith("/api/v1/videocut/"))
+    .filter(([path]) => path.startsWith("/api/v1/videocut/") && path !== "/api/v1/videocut/notices")
     .flatMap(([path, item]) =>
       Object.entries(item)
-        .filter(([method, operation]) => METHODS.has(method) && operation.responses?.["501"] !== undefined)
-        .map(([method]) => `${method.toUpperCase()} ${path}`),
+        .filter(([method]) => METHODS.has(method))
+        .map(([method, operation]) => ({
+          operation: `${method.toUpperCase()} ${path}`,
+          notServed: operation.responses?.["501"] !== undefined,
+        })),
     );
 }
 
 describe("Venus's stand-ins", () => {
-  it("answer every operation VideoCut does not serve yet, and no other", () => {
-    const served = videocutHandlers(new VenusFake(), http).map(({ info }) => {
-      const path = String(info.path)
-        .replace(window.location.origin, "")
-        .replace(/:(\w+)/g, "{$1}");
-      return `${String(info.method)} ${path}`;
-    });
-    const wanted = notServed();
-    expect(wanted).toContain("POST /api/v1/videocut/projects/{projectId}/timeline/edits");
-    expect(served.sort()).toEqual(wanted.sort());
+  it("answer every operation of the contract, for the tests", () => {
+    const answered = videocutHandlers(new VenusFake(), http).map(operationOf);
+    const all = operations().map(({ operation }) => operation);
+    expect(all).toContain("POST /api/v1/videocut/projects/{projectId}/timeline/edits");
+    expect(answered.sort()).toEqual(all.sort());
+  });
+
+  it("leave to the server, in the Fake preview, just the operations it serves", () => {
+    const declared = operations()
+      .filter(({ notServed }) => !notServed)
+      .map(({ operation }) => operation);
+    expect([...served].sort()).toEqual(declared.sort());
+    const asked = standIns(new VenusFake(), http).map(operationOf);
+    expect(asked.some((operation) => served.has(operation))).toBe(false);
+    expect(asked).toContain("GET /api/v1/videocut/catalog");
   });
 });
 

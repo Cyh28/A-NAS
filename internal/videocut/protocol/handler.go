@@ -44,19 +44,19 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 	routes := map[string]route{
 		"GET /catalog":                                      notImplemented,
 		"GET /songs/{songID}/audio":                         notImplemented,
-		"GET /projects":                                     notImplemented,
-		"POST /projects":                                    notImplemented,
-		"GET /projects/{projectID}":                         notImplemented,
-		"DELETE /projects/{projectID}":                      notImplemented,
-		"POST /projects/{projectID}/files":                  notImplemented,
-		"DELETE /projects/{projectID}/files/{fileID}":       notImplemented,
-		"PATCH /projects/{projectID}/selection":             notImplemented,
+		"GET /projects":                                     h.venusProjects,
+		"POST /projects":                                    h.createVenusProject,
+		"GET /projects/{projectID}":                         h.venusProject,
+		"DELETE /projects/{projectID}":                      h.deleteVenusProject,
+		"POST /projects/{projectID}/files":                  h.addVenusFiles,
+		"DELETE /projects/{projectID}/files/{fileID}":       h.removeVenusFile,
+		"PATCH /projects/{projectID}/selection":             h.selectVenusFiles,
 		"PATCH /projects/{projectID}/settings":              notImplemented,
 		"GET /projects/{projectID}/song":                    notImplemented,
 		"POST /projects/{projectID}/song/import":            notImplemented,
 		"GET /projects/{projectID}/song/audio":              notImplemented,
-		"POST /projects/{projectID}/heartbeat":              notImplemented,
-		"POST /projects/{projectID}/generate":               h.planningNotImplemented,
+		"POST /projects/{projectID}/heartbeat":              h.reportVenus,
+		"POST /projects/{projectID}/generate":               h.generateVenus,
 		"POST /projects/{projectID}/resume":                 h.planningNotImplemented,
 		"POST /projects/{projectID}/retry":                  h.planningNotImplemented,
 		"GET /projects/{projectID}/assets":                  notImplemented,
@@ -111,6 +111,20 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
+	case errors.Is(err, domain.ErrProjectState):
+		httpjson.WriteError(w, http.StatusConflict, "project_state", "the project's state does not allow this")
+	case errors.Is(err, domain.ErrSampleReadOnly):
+		httpjson.WriteError(w, http.StatusForbidden, "sample_read_only", "the sample project cannot be changed")
+	case errors.Is(err, domain.ErrTooManyFiles):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "too_many_files", "a project has at most 200 files")
+	case errors.Is(err, domain.ErrFileTooLarge):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "file_too_large", "a file is larger than 4 GiB")
+	case errors.Is(err, domain.ErrTooManyStars):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "too_many_stars", "at most 5 files are starred")
+	case errors.Is(err, domain.ErrFilesUnread):
+		httpjson.WriteError(w, http.StatusConflict, "files_unread", "a file of the list is not read yet")
+	case errors.Is(err, domain.ErrNothingSelected):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "nothing_selected", "no file is selected")
 	case errors.Is(err, domain.ErrTooManyAssets):
 		httpjson.WriteError(w, http.StatusBadRequest, "too_many_assets", "at most 500 videos at once")
 	case errors.Is(err, domain.ErrInvalid):

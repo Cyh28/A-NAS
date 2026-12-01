@@ -1,9 +1,10 @@
 // The MSW stand-ins for Venus's operations (#694): every operation of
 // api/paths/videocut.yaml but the switch and the desktop's notices, which the
 // desktop's own handlers answer. They are typed by the contract
-// (api.generated.ts) and answer from a VenusFake, so the Web goes through the
-// whole flow without VideoCut. Remove a stand-in once VideoCut serves its
-// operation.
+// (api.generated.ts) and answer from a VenusFake, so the Web's tests go
+// through the whole flow without VideoCut. The Fake preview asks them only
+// for the operations VideoCut does not serve yet (standIns): once it serves
+// one, add it to served and drop its 501 from the contract.
 import { HttpResponse } from "msw";
 import type { OpenApiHttpHandlers } from "openapi-msw";
 
@@ -35,6 +36,33 @@ async function answer(run: () => Response | Promise<Response>): Promise<Response
     }
     throw error;
   }
+}
+
+// served are the operations VideoCut serves, as "METHOD path": the Fake
+// preview leaves them to the server. The contract declares 501 for every
+// other (handlers.test.ts).
+export const served = new Set([
+  "GET /api/v1/videocut/projects",
+  "POST /api/v1/videocut/projects",
+  "GET /api/v1/videocut/projects/{projectId}",
+  "DELETE /api/v1/videocut/projects/{projectId}",
+  "POST /api/v1/videocut/projects/{projectId}/files",
+  "DELETE /api/v1/videocut/projects/{projectId}/files/{fileId}",
+  "PATCH /api/v1/videocut/projects/{projectId}/selection",
+  "POST /api/v1/videocut/projects/{projectId}/heartbeat",
+  "POST /api/v1/videocut/projects/{projectId}/generate",
+]);
+
+// operationOf is a handler's operation as "METHOD path", the contract's way.
+export const operationOf = ({ info }: { info: { method: unknown; path: unknown } }) =>
+  `${String(info.method)} ${String(info.path)
+    .replace(/^https?:\/\/[^/]+/, "")
+    .replace(/:(\w+)/g, "{$1}")}`;
+
+// standIns are the handlers the Fake preview asks first: the operations
+// VideoCut does not serve yet.
+export function standIns(fake: VenusFake, http: OpenApiHttpHandlers<paths>) {
+  return videocutHandlers(fake, http).filter((handler) => !served.has(operationOf(handler)));
 }
 
 export function videocutHandlers(fake: VenusFake, http: OpenApiHttpHandlers<paths>) {

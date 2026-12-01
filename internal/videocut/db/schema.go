@@ -378,5 +378,59 @@ ALTER TABLE jobs DROP COLUMN draft_id;
 ALTER TABLE jobs DROP COLUMN source_version_id;
 ALTER TABLE jobs DROP COLUMN kind;
 `},
+		// 10: Venus's projects (docs/specs/venus.md, ADR 0041): the list of
+		// files the browser read, told by name, size and modification time,
+		// and the state machine; the request keys of creating and
+		// generating. reported_at is the last 报到 or request that counts as
+		// one. The first release's projects and batches stay until Venus
+		// serves everything.
+		{Up: `
+CREATE TABLE venus_projects (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('importing', 'pending', 'uploading', 'upload_interrupted', 'queued',
+        'generating', 'ready', 'exporting', 'exported', 'failed')),
+    settings_json TEXT NOT NULL,
+    reported_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX venus_projects_by_owner ON venus_projects(owner_user_id, updated_at);
+CREATE INDEX venus_projects_reporting ON venus_projects(reported_at) WHERE state IN ('importing', 'pending', 'uploading');
+
+CREATE TABLE venus_files (
+    project_id TEXT NOT NULL REFERENCES venus_projects(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    modified_at TEXT NOT NULL,
+    read INTEGER NOT NULL CHECK (read IN (0, 1)),
+    read_failed INTEGER NOT NULL CHECK (read_failed IN (0, 1)),
+    duration REAL,
+    width INTEGER,
+    height INTEGER,
+    taken_at TEXT NOT NULL DEFAULT '',
+    selected INTEGER NOT NULL CHECK (selected IN (0, 1)),
+    starred INTEGER NOT NULL CHECK (starred IN (0, 1)),
+    asset_id TEXT NOT NULL DEFAULT '',
+    analysis TEXT NOT NULL DEFAULT 'none' CHECK (analysis IN ('none', 'running', 'done', 'skipped')),
+    PRIMARY KEY (project_id, id),
+    UNIQUE (project_id, name, size, modified_at)
+);
+
+CREATE TABLE venus_requests (
+    owner_user_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    request TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES venus_projects(id) ON DELETE CASCADE,
+    PRIMARY KEY (owner_user_id, request_key)
+);
+`, Down: `
+DROP TABLE venus_requests;
+DROP TABLE venus_files;
+DROP TABLE venus_projects;
+`},
 	},
 }

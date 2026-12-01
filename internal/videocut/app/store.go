@@ -171,6 +171,7 @@ func (s *Store) StartWorkers(ctx context.Context) error {
 	}
 	s.soon(s.AnalyzeSongs)
 	s.soon(s.RunJobs)
+	s.soon(s.sweepVenusEvery)
 	return nil
 }
 

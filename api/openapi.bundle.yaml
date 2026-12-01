@@ -4634,8 +4634,6 @@ paths:
                 $ref: '#/components/schemas/VideoCutProjectList'
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
     post:
@@ -4683,8 +4681,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}:
@@ -4702,8 +4698,6 @@ paths:
                 $ref: '#/components/schemas/VideoCutProject'
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
     delete:
@@ -4718,8 +4712,6 @@ paths:
         '403':
           $ref: '#/components/responses/ProductError'
         '404':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/files:
     post:
@@ -4761,8 +4753,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/files/{fileId}:
     delete:
       operationId: deleteVideoCutProjectFile
@@ -4783,8 +4773,6 @@ paths:
         '404':
           $ref: '#/components/responses/ProductError'
         '409':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/selection:
     patch:
@@ -4837,8 +4825,6 @@ paths:
         '409':
           $ref: '#/components/responses/ProductError'
         '422':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/settings:
     patch:
@@ -4999,8 +4985,6 @@ paths:
           description: Noted
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/generate:
     post:
       operationId: generateVideoCutFilm
@@ -5036,8 +5020,6 @@ paths:
         '409':
           $ref: '#/components/responses/ProductError'
         '422':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'

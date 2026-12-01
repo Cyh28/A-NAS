@@ -901,11 +901,11 @@ func TestNoticesTellWaitingFromPlanning(t *testing.T) {
 func TestAPlanningGrantIsNotedOnlyOnTheProductServicesWord(t *testing.T) {
 	env := newPlanEnv(t)
 	api := serviceproxy.Local(protocol.New(env.store, nil))
-	// Generating answers 501 until Venus's generating is served (#694),
-	// having noted the grant.
+	// Going on with an interrupted upload answers 501 until Venus serves it
+	// (#780), having noted the grant.
 	replan := func(said string, browser bool) {
 		t.Helper()
-		request := httptest.NewRequest(http.MethodPost, protocol.PathPrefix+"/projects/project:1/generate", nil)
+		request := httptest.NewRequest(http.MethodPost, protocol.PathPrefix+"/projects/project:1/resume", nil)
 		ctx := accounts.WithUser(request.Context(), accounts.User{ID: "user:alice", Username: "alice"})
 		if browser {
 			request.Header.Set(protocol.AssistantHeader, said)
@@ -915,7 +915,7 @@ func TestAPlanningGrantIsNotedOnlyOnTheProductServicesWord(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		api.ServeHTTP(recorder, request.WithContext(ctx))
 		if recorder.Code != http.StatusNotImplemented {
-			t.Fatalf("generate answered %d %s", recorder.Code, recorder.Body)
+			t.Fatalf("resume answered %d %s", recorder.Code, recorder.Body)
 		}
 	}
 	noted := func() int {

@@ -15434,7 +15434,6 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -15479,7 +15478,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -15504,7 +15502,6 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -15530,7 +15527,6 @@ export interface operations {
             };
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     addVideoCutProjectFiles: {
@@ -15567,7 +15563,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     deleteVideoCutProjectFile: {
@@ -15596,7 +15591,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     updateVideoCutSelection: {
@@ -15636,7 +15630,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     updateVideoCutSettings: {
@@ -15807,7 +15800,6 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     generateVideoCutFilm: {
@@ -15843,7 +15835,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };

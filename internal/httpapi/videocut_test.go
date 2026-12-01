@@ -134,6 +134,63 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	if served != before || grants.registered != 0 {
 		t.Fatal("a request whose planning grant was not registered reached VideoCut")
 	}
+	grants.err = nil
+
+	// The start and prepare pages (#771): a project of the files the
+	// browser read, its list and state, checked against the contract.
+	file := func(name string, read bool) string {
+		if !read {
+			return `{"name":"` + name + `","size":1000,"modifiedAt":"2026-11-20T08:00:00Z","read":false}`
+		}
+		return `{"name":"` + name + `","size":1000,"modifiedAt":"2026-11-20T08:00:00Z","read":true,"duration":8,"width":1920,"height":1080,"takenAt":"2026-11-02T20:00:00+08:00"}`
+	}
+	var project struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		State string `json:"state"`
+		Files []struct {
+			ID string `json:"id"`
+		} `json:"files"`
+	}
+	decode(t, owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("a.mov", true)+`,`+file("b.mov", false)+`]}`, nil, http.StatusCreated).Body, &project)
+	if project.State != "importing" || project.Name != "11-02·1天" || len(project.Files) != 2 {
+		t.Fatalf("created %+v", project)
+	}
+	path := "/api/v1/videocut/projects/" + project.ID
+	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("a.mov", true)+`,`+file("b.mov", false)+`]}`, nil, http.StatusOK)
+	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("c.mov", true)+`]}`, nil, http.StatusConflict)
+	owner.do(http.MethodPost, path+"/generate", `{"requestKey":"g1"}`, nil, http.StatusConflict)
+	owner.do(http.MethodPost, path+"/heartbeat", "", nil, http.StatusNoContent)
+	failed := `{"name":"b.mov","size":1000,"modifiedAt":"2026-11-20T08:00:00Z","read":true,"readFailed":true}`
+	decode(t, owner.do(http.MethodPost, path+"/files", `{"files":[`+failed+`]}`, nil, http.StatusOK).Body, &project)
+	if project.State != "pending" {
+		t.Fatalf("after b failed: %+v", project)
+	}
+	owner.do(http.MethodPatch, path+"/selection", `{"files":[{"fileId":"`+project.Files[1].ID+`","selected":true}]}`, nil, http.StatusBadRequest)
+	owner.do(http.MethodPatch, path+"/selection", `{"files":[{"fileId":"`+project.Files[0].ID+`","starred":true}]}`, nil, http.StatusOK)
+	owner.do(http.MethodPost, path+"/files", `{"files":[{"name":"huge.mov","size":4294967297,"modifiedAt":"2026-11-20T08:00:00Z","read":false}]}`, nil, http.StatusUnprocessableEntity)
+	owner.do(http.MethodDelete, path+"/files/"+project.Files[1].ID, "", nil, http.StatusOK)
+	bob.do(http.MethodGet, path, "", nil, http.StatusNotFound)
+	decode(t, owner.do(http.MethodPost, path+"/generate", `{"requestKey":"g1"}`, nil, http.StatusOK).Body, &project)
+	if project.State != "uploading" || grants.registered == 0 {
+		t.Fatalf("generated %+v, grants %d", project, grants.registered)
+	}
+	owner.do(http.MethodPost, path+"/files", `{"files":[`+file("c.mov", true)+`]}`, nil, http.StatusConflict)
+	var list struct {
+		Items []struct {
+			ID     string `json:"id"`
+			Sample bool   `json:"sample"`
+		} `json:"items"`
+	}
+	decode(t, owner.do(http.MethodGet, "/api/v1/videocut/projects", "", nil, http.StatusOK).Body, &list)
+	if len(list.Items) != 2 || list.Items[0].ID != project.ID || !list.Items[1].Sample {
+		t.Fatalf("list = %+v", list)
+	}
+	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample", "", nil, http.StatusOK)
+	owner.do(http.MethodDelete, "/api/v1/videocut/projects/sample", "", nil, http.StatusForbidden)
+	owner.do(http.MethodDelete, path, "", nil, http.StatusNoContent)
+	owner.do(http.MethodGet, path, "", nil, http.StatusNotFound)
+
 	var notices struct {
 		Items []domain.Notice `json:"items"`
 	}
