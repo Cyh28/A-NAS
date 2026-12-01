@@ -1,6 +1,7 @@
 import { errorText } from "../api/errorMessages";
 import type { FileEntry, Space, Volume } from "../api.generated";
 import { fileTypeLabel, isPDFPreviewable, isPreviewableImage } from "../lib/fileTypes";
+import { spaceLabel as kindLabel } from "../lib/spaces";
 import { FileOrder, FileSort, isPinned } from "./useFileOrder";
 
 export type FileView = "list" | "icons";
@@ -74,7 +75,7 @@ export function browserItem(entry: FileEntry, opens: "双击" | "点按" = "双�
 // spaceLabel names a space in the tree and the breadcrumb; a viewed private
 // space is named by its owner, the way they go by.
 export function spaceLabel(space: Space, ownerName: string): string {
-  return space.kind === "shared" ? "共享空间" : space.viewing ? `只读查看 · ${ownerName}` : "个人空间";
+  return space.kind !== "shared" && space.viewing ? `只读查看 · ${ownerName}` : kindLabel(space);
 }
 
 // volumeUsage reads the data volume's usage; without capacity or free space
