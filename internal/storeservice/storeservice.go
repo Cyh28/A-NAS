@@ -72,7 +72,7 @@ type Config[S io.Closer] struct {
 
 // shutdownGrace is how long stopping waits for open requests, whose
 // contexts end as it begins.
-const shutdownGrace = 15 * time.Second
+var shutdownGrace = 15 * time.Second
 
 // Run serves the service on SocketPath until ctx ends.
 func Run[S io.Closer](parent context.Context, config Config[S]) error {
@@ -157,9 +157,12 @@ func Run[S io.Closer](parent context.Context, config Config[S]) error {
 	}
 	shutdown, stop := context.WithTimeout(context.Background(), shutdownGrace)
 	defer stop()
+	// Only a request that does not follow its context outlasts the grace.
+	// Cutting it off is not a failed stop, as for the Product Service: the
+	// warning is what shows it.
 	if err := server.Shutdown(shutdown); err != nil {
+		config.Logger.Warn("requests still open when stopping were cut off", "error", err)
 		_ = server.Close()
-		return err
 	}
 	return nil
 }

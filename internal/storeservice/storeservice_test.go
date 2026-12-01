@@ -3,9 +3,11 @@
 package storeservice_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -53,8 +55,9 @@ type service struct {
 	stuck       bool
 	closedUnder atomic.Bool
 	// stop ends Run and returns what it returned; later calls return the
-	// same.
+	// same. Read logs only after it.
 	stop func() error
+	logs bytes.Buffer
 }
 
 // start runs a service whose API answers /quick at once and /slow once
@@ -124,6 +127,7 @@ func start(t *testing.T, stuck bool) *service {
 				return errors.New("the data volume is away")
 			},
 			RetryInterval: 10 * time.Millisecond,
+			Logger:        slog.New(slog.NewTextHandler(&s.logs, nil)),
 		})
 	}()
 	s.stop = sync.OnceValue(func() error {
@@ -133,6 +137,9 @@ func start(t *testing.T, stuck bool) *service {
 	t.Cleanup(func() {
 		if err := s.stop(); err != nil {
 			t.Error(err)
+		}
+		if t.Failed() {
+			t.Logf("the service's log:\n%s", s.logs.String())
 		}
 	})
 	return s
@@ -266,6 +273,34 @@ func TestStoppingEndsRequestsThatWaitOnTheirContext(t *testing.T) {
 	}
 	if got := <-waiting; got.err != nil || got.status != http.StatusOK || got.body != "waiting\nopen" {
 		t.Fatalf("the waiting request ended with %d %q %v", got.status, got.body, got.err)
+	}
+}
+
+// A request that does not follow its context is cut off once the grace
+// ends, and stopping still succeeds, as the Product Service's does: a
+// warning shows it, not a failed unit.
+func TestStoppingCutsOffARequestThatOutlastsTheGrace(t *testing.T) {
+	t.Cleanup(storeservice.SetShutdownGrace(100 * time.Millisecond))
+	s := start(t, false)
+	s.waitFor(http.StatusOK)
+	cut := make(chan error, 1)
+	go func() {
+		_, _, err := s.requestWithin(0, "/slow", "alice-session")
+		cut <- err
+	}()
+	<-s.entered
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.stop() }()
+	if err := <-cut; err == nil {
+		t.Fatal("a request past the grace was answered")
+	}
+	// The store closes only after its last request, cut off or not.
+	close(s.release)
+	if err := <-stopped; err != nil {
+		t.Fatalf("stopping after a cut-off: %v", err)
+	}
+	if !strings.Contains(s.logs.String(), "requests still open when stopping were cut off") {
+		t.Fatalf("no warning of the cut-off:\n%s", s.logs.String())
 	}
 }
 
