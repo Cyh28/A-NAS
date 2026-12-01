@@ -1,7 +1,7 @@
 # 在实验 NAS 上验收已部署的功能
 
 状态：draft
-更新时间：2026-11-30
+更新时间：2026-12-01
 
 ## 目的
 
@@ -140,6 +140,10 @@
 - 品杰一组：两个方案与第八版直连 Claude 的成片人工对比，记下差异（[规格](../specs/montage-center.md#剪辑行为迁移)）。
 - 渲染时在相册播放一段需要转码的视频，播放不卡；记下 FFmpeg 切片的内存峰值（2026-11-20 到了 3 GiB 上限）。
 - 配乐分析按[手册](enable-montage-music.md)第 5 步实测。
+
+### 共享工作区
+
+- 停止时结束 agent 的监听流（[调查](../investigations/2026-12-01-workspace-stop-held-by-mcp-listen-streams.md)）：至少一个 Claude Code 会话连着共享工作区时，升级或由设备所有者执行 `systemctl restart anas-workspace`。`journalctl -u anas-workspace` 中从 `Stopping` 到 `Stopped` 不到 1 秒，没有 `Failed with result`；`journalctl -u caddy` 在那一刻没有 `/api/v1/workspace/mcp` 的 `aborting with incomplete response`；重启后该会话仍能调用 `workspace_context`。
 
 ## 验证
 
