@@ -28,9 +28,11 @@ export function BootSplash({ userId }: { userId: string }) {
 
   useEffect(() => {
     if (!active || !canvasRef.current) return;
+    let shown = false;
     const player = startBootIdent(canvasRef.current, {
       // Counted as seen from its first frame: skipping it after that still counts.
       onShow: () => {
+        shown = true;
         try {
           localStorage.setItem(bootIdentSeenKey(userId), "1");
         } catch {
@@ -54,8 +56,16 @@ export function BootSplash({ userId }: { userId: string }) {
       player.skip();
     };
     window.addEventListener("keydown", onKey, true);
+    // Tabs that open together, as when the browser restores them, all start the
+    // ident; the first to draw it records it, and the others, which have shown
+    // nothing yet (a background tab draws no frames), close theirs.
+    const onStorage = (event: StorageEvent) => {
+      if (!shown && event.key === bootIdentSeenKey(userId) && event.newValue !== null) setActive(false);
+    };
+    window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("storage", onStorage);
       player.stop();
       playerRef.current = null;
     };

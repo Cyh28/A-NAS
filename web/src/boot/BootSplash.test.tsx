@@ -82,6 +82,31 @@ describe("boot splash", () => {
     expect(localStorage.getItem(bootIdentSeenKey(alice))).toBe("1");
   });
 
+  it("closes in a tab that has drawn nothing once another tab records it", () => {
+    const { container } = render(<BootSplash userId={owner} />);
+    const stored = (key: string | null) =>
+      act(() => {
+        window.dispatchEvent(new StorageEvent("storage", { key, newValue: key && "1" }));
+      });
+    // Another account's record, or a cleared store, leaves it playing.
+    stored(bootIdentSeenKey(alice));
+    stored(null);
+    expect(splashIn(container)).not.toBeNull();
+
+    stored(bootIdentSeenKey(owner));
+    expect(splashIn(container)).toBeNull();
+    expect(ident.stop).toHaveBeenCalled();
+  });
+
+  it("keeps playing in a tab that has drawn it when another tab records it too", () => {
+    const { container } = render(<BootSplash userId={owner} />);
+    act(() => ident.hooks!.onShow());
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: bootIdentSeenKey(owner), newValue: "1" }));
+    });
+    expect(splashIn(container)).not.toBeNull();
+  });
+
   it("plays every time when the browser keeps no storage", () => {
     // Seen before the storage fails, so only a failing read lets it play.
     localStorage.setItem(bootIdentSeenKey(owner), "1");
