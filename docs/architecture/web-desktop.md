@@ -128,6 +128,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
 - 纯日期（只有 `YYYY-MM-DD`、没有时刻的值，如截止日、出生日）：也在 `lib/time.ts`，按本地日历日解析与计算相差几天。不要写 `new Date("YYYY-MM-DD")`，它按 UTC 零点解析，与本地零点差几个小时，算相差天数时可能差一天。
 - 金额：只有人民币，接口按分传；`lib/money.ts` 用 `Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" })` 显示。
 - 错误文案：`api/errorMessages.ts`（[规格](../specs/web-errors-and-time.md)）。
+- 空间的名称（共享空间、个人空间）：`lib/spaces.ts` 的 `spaceLabel`。功能只在它上面加自己的部分，例如文件管理的“只读查看 · 成员”。
 - 不在功能中另写格式化函数。
 
 ## 测试

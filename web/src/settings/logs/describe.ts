@@ -1,3 +1,4 @@
+import { spaceLabel } from "../../lib/spaces";
 import { calendarDate, calendarDays, relativeUnit } from "../../lib/time";
 import { byText, isProblemCode, problemText, versionLabel } from "../../systemupdate/texts";
 import type { ActivityAccount, ActivityCategory, ActivityEvent, LogLevel } from "./api";
@@ -168,11 +169,12 @@ function scheduleLabel(detail?: string): string | undefined {
   return `${when} · 保留最近 ${keep} 份`;
 }
 
-function spaceLabel(event: ActivityEvent, viewerId: string): string | undefined {
-  if (!event.space) return undefined;
-  if (event.space.kind === "shared") return "共享空间";
-  const owner = event.space.owner;
-  return !owner || owner.id === viewerId ? "个人空间" : `${owner.nickname || owner.username} 的个人空间`;
+function eventSpaceLabel(event: ActivityEvent, viewerId: string): string | undefined {
+  const space = event.space;
+  if (!space) return undefined;
+  const owner = space.owner;
+  if (space.kind === "shared" || !owner || owner.id === viewerId) return spaceLabel(space);
+  return `${owner.nickname || owner.username} 的${spaceLabel(space)}`;
 }
 
 // hiddenIn says whose private space a hidden name was in, then what happened.
@@ -410,7 +412,7 @@ export function describeActivity(event: ActivityEvent, viewerId: string): Descri
   if (event.action === "snapshot.schedule_updated") {
     return {
       parts: [actor, "修改了定时快照"],
-      meta: [spaceLabel(event, viewerId), scheduleLabel(event.detail)].filter(Boolean) as string[],
+      meta: [eventSpaceLabel(event, viewerId), scheduleLabel(event.detail)].filter(Boolean) as string[],
     };
   }
   if (event.action.startsWith("storage.plan.")) {
@@ -423,7 +425,7 @@ export function describeActivity(event: ActivityEvent, viewerId: string): Descri
   }
   const verb = verbOf(event.action);
   if (verb) {
-    const where = spaceLabel(event, viewerId);
+    const where = eventSpaceLabel(event, viewerId);
     const replaced = event.detail?.endsWith(replacedSuffix) ? "替换了同名文件" : "";
     const meta = [where, verb.meta, replaced].filter(Boolean) as string[];
     if (event.redacted)
@@ -469,7 +471,7 @@ export function describeGroup(group: ActivityGroup, viewerId: string): Described
   const [first] = group.events;
   if (group.events.length === 1) return describeActivity(first, viewerId);
   const verb = verbOf(first.action)!;
-  const where = spaceLabel(first, viewerId);
+  const where = eventSpaceLabel(first, viewerId);
   const counted = verb.counted(group.events.length);
   const parts: Part[] = [actorOf(first, viewerId), ...(first.redacted ? hiddenIn(first, counted) : [counted])];
   const names = first.redacted ? [] : (group.events.map(itemName).filter(Boolean) as string[]);

@@ -14,6 +14,7 @@ import {
 import type { FileEntry, Space } from "../api.generated";
 import { BackupCenterIcon } from "../desktop/AppIconArtwork";
 import { listSpaces } from "../files/api";
+import { spaceLabel } from "../lib/spaces";
 import type { TransferLocation } from "../transfers/api";
 import { Dialog, Spinner, type Toast, useToasts } from "../ui/workspace";
 import workspaceStyles from "../ui/workspace.module.css";
@@ -29,7 +30,7 @@ import {
 import styles from "./backup.module.css";
 import { ExternalPage } from "./ExternalPage";
 import { FindPage } from "./FindPage";
-import { defaultSnapshotName, spaceAudience, spaceLabel } from "./format";
+import { defaultSnapshotName, spaceAudience } from "./format";
 import { OverviewPage } from "./OverviewPage";
 import { SpaceIcon } from "./parts";
 import { type Crumb, RestoreDialog, type RestoreRequest } from "./RestoreDialog";
