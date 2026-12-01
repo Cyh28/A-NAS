@@ -43,7 +43,7 @@ GITLEAKS ?= $(GO) tool -modfile=tools/gitleaks/go.mod gitleaks
 # Packages tested at once under the race detector, as on a 4-core CI runner.
 RACE_PARALLEL ?= 4
 
-.PHONY: all api-install api api-check web-install web-typecheck web-lint web-test web-build fmt skills fmt-check docs-check ops-check vendor-check vet go-lint vuln-check secrets-check test race-test ai-lint ai-test ai-sdk-test root-integration-test codec-test system-test release-key-test publish release image image-test build build-binaries packages check check-steps scoring-module clean
+.PHONY: all api-install api api-check web-install web-typecheck web-lint web-test web-build fmt skills fmt-check docs-check ops-check vendor-check vet go-lint vuln-check secrets-check test race-test ai-lint ai-test ai-sdk-test root-integration-test codec-test app-docker-test system-test release-key-test publish release image image-test build build-binaries packages check check-steps scoring-module clean
 
 all: check
 
@@ -452,10 +452,12 @@ ai-lint:
 ai-test:
 	cd ai && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -t .
 
-# The companion's MCP server under the real MCP SDK (ai/tests/test_companion_mcp.py),
-# which make ai-test has not got and the assistant's runtime is not built here
-# for: a virtual environment of its own with the SDK Hermes's lock pins
-# (ai/assistant/companion-mcp-sdk.txt). Without the SDK it fails.
+# The companion's and the desktop's MCP servers under the real MCP SDK
+# (ai/tests/test_companion_mcp.py, test_desktop_mcp.py), which make ai-test has
+# not got and the assistant's runtime is not built here for: a virtual
+# environment of its own with the SDK Hermes's lock pins
+# (ai/assistant/companion-mcp-sdk.txt). Without the SDK it fails. A test that
+# skips without the SDK runs nowhere in make check unless it is named here.
 AI_SDK_VENV ?= $(BUILD_DIR)/companion-mcp-sdk
 AI_SDK_STAMP = $(AI_SDK_VENV)/.installed
 
@@ -467,7 +469,7 @@ $(AI_SDK_STAMP): ai/assistant/companion-mcp-sdk.txt
 	@touch $(AI_SDK_STAMP)
 
 ai-sdk-test: $(AI_SDK_STAMP)
-	cd ai && ANAS_COMPANION_MCP_SDK=required PYTHONDONTWRITEBYTECODE=1 $(abspath $(AI_SDK_VENV))/bin/python -m unittest tests.test_companion_mcp tests.test_worker.ScorerBundleTest
+	cd ai && ANAS_COMPANION_MCP_SDK=required PYTHONDONTWRITEBYTECODE=1 $(abspath $(AI_SDK_VENV))/bin/python -m unittest tests.test_companion_mcp tests.test_desktop_mcp tests.test_worker.ScorerBundleTest
 
 # Modifies accounts, groups, and Samba state: disposable privileged container only.
 root-integration-test:
@@ -478,6 +480,12 @@ root-integration-test:
 # Docker, Go and the image from scripts/build-system-test-image.sh.
 codec-test:
 	scripts/codec-test.sh $(SYSTEM_TEST_IMAGE)
+
+# The app center engine's tests against a real Docker, which no other target
+# compiles (build tag dockerintegration): each must be seen to pass; needs
+# Docker with Compose, Go and the image from scripts/build-system-test-image.sh.
+app-docker-test:
+	scripts/app-docker-test.sh $(SYSTEM_TEST_IMAGE)
 
 # Installs the release with apt from a signed repository into a disposable
 # Debian 13 systemd container, then upgrades, rolls back and upgrades again;
