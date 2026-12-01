@@ -16,6 +16,8 @@
 
 `make check-steps` 执行 `make check` 的检查目标；后者还依赖 Git 写入部署校验清单。开发机上 `make check` 以 `make -k` 运行这些目标，一步失败后继续运行其余各步，一次报出全部失败；CI 把 Makefile 的 `CHECK_FLAGS` 设为空，在第一个失败处停止。直接运行 `make check-steps` 时同样加 `-k`。记录实际目标、失败项和日志位置；纯文档检查或缺依赖跳过的测试不能作为完整门禁证据。
 
+`make test` 与 `make race-test` 带 `-count=1`，每个测试都实际运行。不带它时，源码没变的包由 Go 的构建缓存直接回答 `ok (cached)`，而 CI 每次都恢复这份缓存：2026-11-30 两个必需的测试作业各有 97 个包中的 37 个没有运行，11-27 的一次 `main` 推送是 75 个，结果都来自 11-26 存下的缓存。缓存的结果只认源码，看不到 runner 的工具与内核、当天的日期，也不会再碰一次偶发失败的测试。开发时反复跑一个包，直接用 `go test ./internal/<包>`，缓存照常生效；门禁的日志里出现 `(cached)` 就不是完整的门禁证据。
+
 ### 并行
 
 - `make check-steps` 同时运行 `CHECK_JOBS` 个目标，`CHECK_JOBS=1` 逐个运行；默认值、输出方式与负载上限 `CHECK_LOAD` 见 Makefile 中 `check-steps` 的说明。一个长目标运行期间日志没有新行，它结束时才整段打印。最后列出每个目标的秒数，从慢到快，最后一行是全程（[`scripts/check-times.sh`](../../scripts/check-times.sh)）。
@@ -178,6 +180,16 @@ Web 代码由 Biome 格式化并排列导入（`web/biome.json`：先 Node 与 n
 
 各作业的 Go 版本取自 `.go-version`，Node.js 版本取自 `.nvmrc`；`package.json` 的 `engines` 只是允许的范围。竞态作业不装 Node.js：`make race-test` 不跑只服务前端构建产物的 `internal/webui`，它由 `make check` 覆盖。系统测试的 Debian 13 镜像按构建脚本与 `a-nas-host` 包定义的哈希及所在的周缓存，二者改了或过了一周才重新组装。
 
+Go 的模块与构建缓存三个作业各有一份，键里带日期：`main` 上每天第一次运行在作业结束时保存，其余运行（包括所有 PR）只恢复最新的一份、不保存，所以 PR 不留下自己的缓存。缓存只省编译，测试结果从不取自缓存（`-count=1`，见[运行入口](#运行入口)）。此前用的是 `setup-go` 自带的缓存，它的键只有 `go.sum` 的哈希：`go.sum` 上次变化时存一次，之后一天比一天旧；竞态与系统测试两个作业还共用一把键，而它们的编译方式不同（`-race`、`-trimpath`），系统测试作业每次都从头编译。2026-11-30 在一个实验 PR 上测得（每个测试都运行，改动在一个被别的包引用的包里，各一次运行）：
+
+| 作业 | 旧缓存 | 新缓存，已保存 | 新缓存，第一次（没有可恢复的） |
+|---|---|---|---|
+| 系统测试 | 637 秒 | 474 秒 | 620 秒 |
+| 项目检查 | 436 秒 | 330 秒 | 723 秒 |
+| 竞态测试 | 296 秒 | 241 秒 | 372 秒 |
+
+三份缓存合计约 1.5 GB（项目检查的一份含 golangci-lint 自己的缓存）。仓库的缓存上限是 10 GB，超出时 GitHub 先删最久没用的，旧日期的缓存就这样退出。换 Go 版本后的第一次运行没有可恢复的缓存，是最右一栏。
+
 另有两个每周定时、不在规则集中的工作流：`vuln.yml` 运行 `make vuln-check`，报告此后新发布的公告；`fuzz.yml` 从代码中找出全部 `func Fuzz…`，每个目标跑 5 分钟，失败时上传触发失败的输入，把它放进该包的 `testdata/fuzz/<目标>/` 就成为回归用例。
 
 ## AI Worker 的无模型测试
@@ -220,7 +232,7 @@ docker run --rm --privileged -e ANAS_ROOT_INTEGRATION=1 -e CGO_ENABLED=1 \
 - 检查存储区与套接字的属主、权限和隔离。
 - 注入数据卷故障：把卷建在 device-mapper 设备上，换成 `error` 目标使 Btrfs 转为只读，再懒卸载与重新挂载，并在上传中途强制终止相册服务，确认相册暂停服务、不写系统盘并在卷恢复后自行重新打开。
 
-真实模型测试、运行环境构建和数据集评估见[AI 开发与评估](ai-development.md)。
+真实模型测试、运行环境构建和数据集评估见[AI 开发与评估](ai-development.md)。AI 助手的行为回归（换模型、升级 Hermes、改技能说明之后）见[评分场景](assistant-scenarios.md)。
 
 相册的规模基线（4 名成员、20,000 张，约 5 分钟）与 12 MP 缩略图计时默认跳过，在同一 cgo 容器中加 `-e ANAS_PHOTO_SCALE=1` 运行 `go test -count=1 -timeout 60m -run 'TestScale' -v ./internal/photos/`；结果的解读见[相册技术设计](../architecture/photo-library.md)切片 7。
 
@@ -323,4 +335,5 @@ root 集成测试与相册冒烟都由测试进程直接启动服务，覆盖不
 - [系统测试](../../scripts/system-test.sh)、[助手沙箱的系统测试](../../ai/assistant-spike/system-test.sh)与[沙箱探针](../../ai/assistant-spike/probe.sh)
 - [相册冒烟](../../scripts/smoke-photo-service.sh)
 - [AI 开发与评估](ai-development.md)
+- [AI 助手的评分场景](assistant-scenarios.md)
 - [协议测试](../../ai/tests/test_protocol.py)、[几何测试](../../ai/tests/test_provider_geometry.py)与[启动测试](../../ai/tests/test_worker_startup.py)
