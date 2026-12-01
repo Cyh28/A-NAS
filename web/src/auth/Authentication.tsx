@@ -86,7 +86,11 @@ export function Authentication({
   // manager off by policy (deploy/chromium), as anyone can reach that screen.
   return (
     <AuthStage>
-      <form className={styles.authPanel} onSubmit={(event) => void submit(event)}>
+      <form
+        className={styles.authPanel}
+        aria-label={setup ? "启用 A-NAS" : "登录"}
+        onSubmit={(event) => void submit(event)}
+      >
         <AuthHero
           eyebrow={setup ? "FIRST SIGN-ON" : "SIGN ON"}
           title={
