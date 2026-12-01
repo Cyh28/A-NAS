@@ -40,6 +40,13 @@ export const createProject = (files: LocalFile[]) =>
 export const addFiles = (projectId: string, files: LocalFile[]) =>
   call(client.POST("/api/v1/videocut/projects/{projectId}/files", { ...project(projectId), body: { files } }));
 
+export const removeFile = (projectId: string, fileId: string) =>
+  call(
+    client.DELETE("/api/v1/videocut/projects/{projectId}/files/{fileId}", {
+      params: { path: { projectId, fileId } },
+    }),
+  );
+
 export const deleteProject = (projectId: string) =>
   call(client.DELETE("/api/v1/videocut/projects/{projectId}", project(projectId)));
 

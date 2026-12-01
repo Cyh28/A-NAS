@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext } from "react";
 
 import { APIError } from "../../api/client";
 import { deleteProject, getProject, listProjects, type Project } from "../api/client";
+import { localImport } from "./localImport";
 import { useShown } from "./shown";
 
 // Poll is how often projects are read again: 5 seconds, less in tests.
@@ -57,7 +58,11 @@ export function useRemoveWork() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (workId: string) => deleteProject(workId),
-    onSuccess: () => client.invalidateQueries({ queryKey: keys.works }),
+    onSuccess: (_, workId) => {
+      // Its files read in the browser go with it (资源分级).
+      localImport.dropProject(workId);
+      return client.invalidateQueries({ queryKey: keys.works });
+    },
   });
 }
 

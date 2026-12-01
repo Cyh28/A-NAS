@@ -3,18 +3,16 @@
 // filled in by that feature's issue without changing how pages call it.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { errorText } from "../../api/errorMessages";
 import {
   ask,
-  createProject,
   exportFilm,
   generate,
   getCatalog,
   getSongStructure,
   getTimeline,
-  type LocalFile,
   listCandidates,
   listImported,
   type Project,
@@ -25,6 +23,7 @@ import {
 } from "../api/client";
 import { useToast } from "../ui/Toast";
 import { useLocked } from "./cutStore";
+import { type LocalImport, localImport } from "./localImport";
 import { keys, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */
@@ -111,31 +110,40 @@ export function useUpload(workId: string) {
   return { resume: resume.mutateAsync };
 }
 
-/**
- * The files dropped on the start page, before a project is made of them
- * (M2). Reading them in the browser, their first frames and the 4 readers at
- * a time (resources.ts) are the 导入与上传 feature's; the skeleton keeps the
- * list and makes the project.
- */
-export function useLocalImport() {
-  const [files, setFiles] = useState<File[]>([]);
+/** The files of the start page's list and of projects, as they are read in this tab (localImport.ts). */
+export function useLocalFiles(store: LocalImport = localImport) {
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const setWork = useSetWork();
-  const make = useMutation({
-    mutationFn: () => createProject(files.map(listed)),
-    onSuccess: (work) => {
-      setWork(work);
-      setFiles([]);
-    },
-  });
-  return { files, add: (more: File[]) => setFiles((all) => [...all, ...more]), create: make.mutateAsync };
+  // What the server answers goes to this window's cache while it is open.
+  useEffect(() => store.onProject(setWork), [store, setWork]);
+  return snapshot;
 }
 
-const listed = (file: File): LocalFile => ({
-  name: file.name,
-  size: file.size,
-  modifiedAt: new Date(file.lastModified).toISOString(),
-  read: false,
-});
+/**
+ * The files dropped on the start page (M2), read in the browser 4 at a time
+ * (localImport.ts, 桌面级): files are the list's, add takes more (导入,
+ * 继续选择) and says what it left, create is 下一步. Once the project is
+ * made, the list's files are its own, and 继续选择 adds to it.
+ */
+export function useLocalImport() {
+  const { entries, panel } = useLocalFiles();
+  const setWork = useSetWork();
+  const make = useMutation({
+    mutationFn: () => localImport.create(),
+    onSuccess: setWork,
+  });
+  const listed = entries.filter((entry) => entry.projectId === panel);
+  return {
+    files: listed.map((entry) => entry.file),
+    entries: listed,
+    project: panel,
+    add: (more: File[]) => localImport.addToPanel(more),
+    create: make.mutateAsync,
+    creating: make.isPending,
+    retry: (key: string) => localImport.retry(key, panel),
+    forget: (key: string) => localImport.forget(key),
+  };
+}
 
 /** A sentence to the assistant (M8), about a shot when slot is given. */
 export function useAssistant(workId: string) {
