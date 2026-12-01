@@ -55,13 +55,13 @@ describe("sign-in lockup", () => {
 
   it("does not start when the browser cannot draw on a canvas", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => null);
-    expect(startIdentLockup(document.createElement("canvas"), () => false)).toBeNull();
+    expect(startIdentLockup(document.createElement("canvas"))).toBeNull();
   });
 
   it("draws nothing while paused and carries on when resumed", () => {
     const clears = drawableCanvas();
     const frames = animationFrames();
-    const lockup = startIdentLockup(document.createElement("canvas"), () => false);
+    const lockup = startIdentLockup(document.createElement("canvas"));
     expect(lockup).not.toBeNull();
     expect(frames.queued).toHaveLength(1);
 

@@ -737,9 +737,8 @@ export interface IdentLockup {
   stop(): void;
 }
 
-// `held` keeps the lockup on its first frame while the boot ident still covers
-// the page. Returns null when the browser cannot draw it.
-export function startIdentLockup(canvas: HTMLCanvasElement, held: () => boolean): IdentLockup | null {
+// Returns null when the browser cannot draw the lockup.
+export function startIdentLockup(canvas: HTMLCanvasElement): IdentLockup | null {
   let scene: IdentScene | null, context: CanvasRenderingContext2D | null;
   try {
     scene = createIdentScene();
@@ -789,7 +788,6 @@ export function startIdentLockup(canvas: HTMLCanvasElement, held: () => boolean)
   };
   const tick = (ms: number) => {
     if (!running || paused) return;
-    if (held()) origin = ms;
     if (!attempt(() => paint(lockupTime((ms - origin) / 1000), ms / 1000))) return;
     frame = requestAnimationFrame(tick);
   };
