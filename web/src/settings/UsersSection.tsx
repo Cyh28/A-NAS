@@ -369,11 +369,13 @@ function UserDialogView({
         {dialog.kind === "create" && (
           <>
             <Field label="账号" hint={usernameRuleText}>
+              {/* Marked as the account name, so a browser files the password under the member, not the administrator. */}
               <input
                 className={styles.setInput}
                 name="username"
                 required
                 autoFocus
+                autoComplete="username"
                 autoCapitalize="none"
                 spellCheck={false}
               />
@@ -384,9 +386,13 @@ function UserDialogView({
           </>
         )}
         {dialog.kind === "reset" && (
-          <Field label="新密码" hint={passwordRuleText}>
-            <PasswordInput name="password" autoComplete="new-password" minLength={12} autoFocus />
-          </Field>
+          <>
+            {/* Names the member, so a browser does not take the new password for the administrator's own. */}
+            <input type="text" name="username" autoComplete="username" value={dialog.user.username} readOnly hidden />
+            <Field label="新密码" hint={passwordRuleText}>
+              <PasswordInput name="password" autoComplete="new-password" minLength={12} autoFocus />
+            </Field>
+          </>
         )}
         {dialog.kind === "delete" && (
           <>

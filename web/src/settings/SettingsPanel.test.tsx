@@ -424,6 +424,7 @@ describe("ADR 0008 account safeguards", () => {
     await user.click(screen.getByRole("button", { name: /^密码/ }));
     const form = screen.getByRole("form", { name: "修改密码" });
     // A browser that saved the sign-in updates the entry of the account named here.
+    // The hidden account field has no role or name to find it by.
     expect(form.querySelector<HTMLInputElement>("input[autocomplete=username]")?.value).toBe(owner.user.username);
     expect(form.getAttribute("autocomplete")).toBeNull();
     await user.type(within(form).getByLabelText("当前密码"), "correct horse battery staple");
@@ -1267,6 +1268,9 @@ describe("Settings", () => {
     await user.click(screen.getByRole("button", { name: "alice 的更多操作" }));
     await user.click(screen.getByRole("menuitem", { name: "重置密码…" }));
     const form = screen.getByRole("form", { name: "重置 alice 的密码" });
+    // A browser files alice's new password under alice, not the administrator. The
+    // hidden account field has no role or name to find it by.
+    expect(form.querySelector<HTMLInputElement>("input[autocomplete=username]")?.value).toBe("alice");
     await user.type(within(form).getByLabelText("新密码"), "temporary password 1");
     await user.click(within(form).getByRole("button", { name: "确认重置" }));
     expect(await screen.findByText(/已重置 alice 的密码/)).toBeTruthy();
@@ -1294,6 +1298,8 @@ describe("Settings", () => {
     await user.click(await screen.findByRole("button", { name: "添加成员" }));
     const form = screen.getByRole("form", { name: "添加成员" });
     expect(within(form).getByText(/3–32 位英文字母/)).toBeTruthy();
+    // A browser files the initial password under the new member, not the administrator.
+    expect(within(form).getByLabelText("账号").getAttribute("autocomplete")).toBe("username");
 
     await user.type(within(form).getByLabelText("账号"), "Shared");
     await user.type(within(form).getByLabelText("初始密码"), "carol password 1");
