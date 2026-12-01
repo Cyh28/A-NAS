@@ -644,7 +644,8 @@ describe("ScoringPanel for an administrator", () => {
     expect(await within(dialog).findByRole("button", { name: "空间层次，第 3 项" })).toBeTruthy();
     expect(within(dialog).queryByRole("group", { name: "新的打分项" })).toBeNull();
     expect(made.at(-1)).toEqual({ name: "空间层次", description: "前景、中景、远景是否分明" });
-    expect(within(dialog).getByText("长边不足 2400 像素的照片不加入批次。", { exact: false })).toBeTruthy();
+    expect(within(dialog).queryByText("长边不足 2400 像素", { exact: false })).toBeNull();
+    expect(within(dialog).getByText("子文件夹里，文件名以 0–5 的参考分开头", { exact: false })).toBeTruthy();
     // Five levels, the first card, unless chosen otherwise; they have no
     // decimals to hide.
     const scales = within(dialog).getAllByRole("radio") as HTMLInputElement[];
