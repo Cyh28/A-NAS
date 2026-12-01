@@ -14,6 +14,7 @@ import type { FileEntry, Space } from "../api.generated";
 import { VersionsDialog } from "../backup/VersionsDialog";
 import { nameErrorText, nameProblem } from "../lib/fileNames";
 import { carriesFiles, PickedFile, pickedFromDrop } from "../lib/pickedFiles";
+import { spaceLabel as kindLabel } from "../lib/spaces";
 import { lastPointerWasTouch, touchScreen } from "../lib/touch";
 import { displayName, usePeople } from "../people/people";
 import { endViewing } from "../settings/api";
@@ -210,7 +211,9 @@ export function FilePanel({
     item.entry?.kind === "file" && isViewable(item.name) ? [item.entry] : [],
   );
   const viewingIndex = viewable.findIndex((entry) => entry.id === viewingID);
-  const selectedSpaceLabel = selectedSpace ? spaceLabel(selectedSpace, ownerName(selectedSpace)) : "个人空间";
+  const selectedSpaceLabel = selectedSpace
+    ? spaceLabel(selectedSpace, ownerName(selectedSpace))
+    : kindLabel({ kind: "private" });
   const can = selectionCommands({
     items: selectedItems,
     item: selectedItem,
