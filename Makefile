@@ -172,6 +172,7 @@ vendor-check:
 
 # Shell scripts, the GitHub workflows (actionlint; zizmor for them and
 # Dependabot's configuration, with its online audits when GH_TOKEN is set),
+# what CI takes for a documentation-only change (scripts/test_ci_scope.py),
 # units and installer conventions, Dependabot's groups (tools/depcheck keeps
 # 0.x web packages out of them), and the AI locks: every pin has a hash, and
 # the runtime's leaves out what ai/requirements.excludes names, which a lock
@@ -179,6 +180,7 @@ vendor-check:
 ops-check:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/docker
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/network
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts
 	@have="$$(shellcheck --version 2>/dev/null | sed -n 's/^version: //p')"; \
 	if [ "$$have" != "$(SHELLCHECK_VERSION)" ]; then echo "ops-check needs ShellCheck $(SHELLCHECK_VERSION); found: $${have:-none}" >&2; exit 1; fi
 	shellcheck $(SHELL_SCRIPTS) $(MAINTAINER_SCRIPTS) $(IMAGE_SCRIPTS)
