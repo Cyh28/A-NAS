@@ -423,6 +423,9 @@ describe("ADR 0008 account safeguards", () => {
     expect(within(sections()).getByRole("button", { name: "我的账号" }).getAttribute("aria-current")).toBe("page");
     await user.click(screen.getByRole("button", { name: /^密码/ }));
     const form = screen.getByRole("form", { name: "修改密码" });
+    // A browser that saved the sign-in updates the entry of the account named here.
+    expect(form.querySelector<HTMLInputElement>("input[autocomplete=username]")?.value).toBe(owner.user.username);
+    expect(form.getAttribute("autocomplete")).toBeNull();
     await user.type(within(form).getByLabelText("当前密码"), "correct horse battery staple");
     await user.type(within(form).getByLabelText("新密码"), "administrator chosen password");
     await user.type(within(form).getByLabelText("确认新密码"), "administrator chosen password");

@@ -69,6 +69,7 @@ export default function App() {
         <Authentication mode={mode} error={error} onAuthenticated={authenticated} />
       ) : session.user.mustChangePassword ? (
         <PasswordChange
+          username={session.user.username}
           onChanged={() => setSessionState({ ...session, user: { ...session.user, mustChangePassword: false } })}
           onLogout={signOut}
         />

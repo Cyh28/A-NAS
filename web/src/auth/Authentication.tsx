@@ -81,9 +81,12 @@ export function Authentication({
     }
   };
   const setup = mode === "setup";
+  // The form leaves autocomplete on, so a browser offers to save the account
+  // and fills it in next time. The local console's Chromium keeps its password
+  // manager off by policy (deploy/chromium), as anyone can reach that screen.
   return (
     <AuthStage>
-      <form className={styles.authPanel} autoComplete="off" onSubmit={(event) => void submit(event)}>
+      <form className={styles.authPanel} onSubmit={(event) => void submit(event)}>
         <AuthHero
           eyebrow={setup ? "FIRST SIGN-ON" : "SIGN ON"}
           title={
