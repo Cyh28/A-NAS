@@ -13,6 +13,13 @@ describe("file categories", () => {
   });
 });
 
+it("recognizes the music library's other audio formats in file lists", () => {
+  for (const ext of ["ogg", "OGA", "opus", "APE", "wma", "wv", "aif", "AIFF", "dsf", "dff"]) {
+    expect(fileTypeLabel(`recording.${ext}`)).toBe("音频");
+  }
+  expect(fileCategory("recording.opus.zip")).toBe("archive");
+});
+
 describe("video files", () => {
   it("are the types the server shows a frame of", () => {
     for (const name of ["a.mp4", "b.MKV", "c.rmvb", "d.rm", "e.vob", "f.ogv", "g.asf", "h.divx", "i.m2ts"])
