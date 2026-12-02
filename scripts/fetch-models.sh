@@ -8,9 +8,9 @@
 # checked against its manifest's size and SHA-256 before it takes its place
 # in DIR, in the directories listed below (layout), from which the
 # release content store is filled (scripts/build-content-packages.sh). A file already in place that
-# passes the check is kept. An interrupted download keeps the parts it
-# finished in DIR/.incoming/<sha256>/; a file that fails the check is
-# removed, and the next run downloads it again.
+# passes the check is kept. An interrupted download, or a join that runs out
+# of room, keeps the parts it finished in DIR/.incoming/<sha256>/; a file
+# that fails the check is removed, and the next run downloads it again.
 #
 # --publish uploads the files the given manifests pin from the same layout in
 # DIR, after the same check. It skips a model whose release exists already:
@@ -80,6 +80,8 @@ fetch() {
     echo "$target"
     return
   fi
+  # One that fails the check is replaced: it need not take room meanwhile.
+  rm -f -- "$target"
   mkdir -p -- "$incoming"
   # gh writes an asset under its own name as it downloads, so a part an
   # interruption cut short goes before --skip-existing would keep it.
@@ -97,12 +99,13 @@ fetch() {
   fi
   parts=("$incoming/$2".part-*)
   if [[ -f "${parts[0]}" ]]; then
-    # A failed join (for example a full disk) must not look like a
-    # complete download on the next run. The downloaded parts stay reusable.
-    # Older versions wrote their partial join directly to this name.
-    rm -f -- "$incoming/$2"
-    cat -- "${parts[@]}" >"$incoming/$2.joining"
-    mv -f -- "$incoming/$2.joining" "$incoming/$2"
+    # While the parts are here, the file is joined again, over whatever a join
+    # cut short left; one that fails goes at once, so its room is free.
+    if ! cat -- "${parts[@]}" >"$incoming/$2"; then
+      rm -f -- "$incoming/$2"
+      echo "cannot join $2 (is the disk full?): free some room and run again; the downloaded parts stay" >&2
+      exit 4
+    fi
   elif [[ ! -f "$incoming/$2" ]]; then
     echo "release sha256-$4 in $assets holds no $2" >&2
     exit 4
@@ -112,8 +115,9 @@ fetch() {
     echo "the downloaded $2 does not match its manifest; run again to download it again" >&2
     exit 4
   fi
-  # Reclaim the parts before the target becomes visible: a restart can
-  # then safely take the existing-target fast path.
+  # The parts go before the file takes its place: a run stopped between the
+  # two would leave them in .incoming, which the next run, finding the file
+  # in place, never visits.
   rm -f -- "${parts[@]}"
   mkdir -p -- "$5"
   mv -f -- "$incoming/$2" "$target"

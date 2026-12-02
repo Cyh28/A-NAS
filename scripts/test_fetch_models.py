@@ -1,4 +1,8 @@
-"""An interrupted join leaves the release parts available for an offline retry."""
+"""What scripts/fetch-models.sh does with the parts of a split file when their join is cut short.
+
+gh is a stand-in on PATH that reports no assets and downloads nothing, so each case starts from the parts it puts in
+DIR/.incoming/<sha256>/, as an earlier run would have left them.
+"""
 
 import hashlib
 import json
@@ -9,31 +13,68 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("fetch-models.sh").resolve()
+CONTENT = b"abcxyz"
+SHA256 = hashlib.sha256(CONTENT).hexdigest()
 
 
-class ModelDownloadTest(unittest.TestCase):
-    def test_resume_reuses_parts_after_an_interrupted_join(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            digest = hashlib.sha256(b"abcxyz").hexdigest()
-            manifest = root / "manifest.json"
-            manifest.write_text(json.dumps({
-                "name": "dfine-m-obj365", "file": "model.onnx", "sizeBytes": 6, "sha256": digest,
-            }), encoding="utf-8")
-            incoming = root / ".incoming" / digest
-            incoming.mkdir(parents=True)
-            for number, data in enumerate((b"abc", b"xyz")):
-                (incoming / f"model.onnx.part-{number:02}").write_bytes(data)
-            # Older downloaders joined directly into the final incoming name.
-            (incoming / "model.onnx").write_bytes(b"a")
-            gh = root / "gh"
-            gh.write_text(
-                "#!/bin/sh\ncase $2 in\n"
-                "view) printf '3 model.onnx.part-00\\n3 model.onnx.part-01\\n';;\n"
-                "download) exit 0;;\n*) exit 1;;\nesac\n", encoding="utf-8",
-            )
-            gh.chmod(0o755)
-            subprocess.run(["bash", str(SCRIPT), str(root), str(manifest)], check=True,
-                           env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"}, capture_output=True)
-            self.assertEqual((root / "dfine-obj365/official/model.onnx").read_bytes(), b"abcxyz")
-            self.assertFalse(incoming.exists())
+class FetchModelsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name, "models")
+        self.manifest = Path(directory.name, "manifest.json")
+        self.manifest.write_text(
+            json.dumps({"name": "dfine-m-obj365", "file": "model.onnx", "sizeBytes": len(CONTENT), "sha256": SHA256}),
+            encoding="utf-8",
+        )
+        self.incoming = self.root / ".incoming" / SHA256
+        self.incoming.mkdir(parents=True)
+        for number, data in enumerate((CONTENT[:3], CONTENT[3:])):
+            (self.incoming / f"model.onnx.part-{number:02}").write_bytes(data)
+        bin = Path(directory.name, "bin")
+        bin.mkdir()
+        (bin / "gh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (bin / "gh").chmod(0o755)
+        self.environment = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+
+    def fetch(self):
+        return subprocess.run(
+            ["bash", str(SCRIPT), str(self.root), str(self.manifest)],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def tree(self):
+        return sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*"))
+
+    def test_a_join_cut_short_is_joined_again_from_the_parts(self):
+        # What a join cut short leaves, from this version or an older one.
+        (self.incoming / "model.onnx").write_bytes(b"a")
+        ran = self.fetch()
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual((self.root / "dfine-obj365/official/model.onnx").read_bytes(), CONTENT)
+        self.assertEqual(self.tree(), ["dfine-obj365", "dfine-obj365/official", "dfine-obj365/official/model.onnx"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes into a folder it may not write")
+    def test_a_join_that_fails_keeps_the_parts_and_nothing_else(self):
+        # A folder that takes no new file stands for a full disk.
+        self.incoming.chmod(0o500)
+        self.addCleanup(self.incoming.chmod, 0o700)
+        ran = self.fetch()
+        self.assertEqual(ran.returncode, 4)
+        self.assertIn("free some room and run again", ran.stderr)
+        self.assertEqual(sorted(path.name for path in self.incoming.iterdir()), ["model.onnx.part-00", "model.onnx.part-01"])
+
+    def test_a_file_in_place_that_fails_the_check_is_replaced(self):
+        target = self.root / "dfine-obj365/official/model.onnx"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"an older model")
+        ran = self.fetch()
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(target.read_bytes(), CONTENT)
+
+
+if __name__ == "__main__":
+    unittest.main()

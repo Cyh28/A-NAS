@@ -12,7 +12,7 @@
 scripts/fetch-models.sh /mnt/d/A-NAS-models     # Windows 在 WSL 中运行；macOS 用 ~/A-NAS-models
 ```
 
-脚本需要 jq 和已登录 GitHub 的 gh，账号要能读这个仓库（请仓库所有者加为协作者）。文件放进脚本里 `layout` 给出的目录（下面的模型测试与评估命令用的就是这些目录），逐个核对清单中的大小与 SHA-256；已就位且校验通过的文件跳过。只拉部分模型时，在目录后列出它们的清单。2 GiB 以上的文件超过 GitHub 单个附件的上限，按 1 GiB 分段存放，下载后拼回；中断后重跑，已下完的分段不再下载。2026-11-04 共 8 个文件，约 4.4 GB。发布与真实模型的系统测试用的内容库按哈希存放模型（`models/<SHA-256>/<文件名>`，见 [`scripts/build-content-packages.sh`](../../scripts/build-content-packages.sh)），与这里的目录不同。
+脚本需要 jq 和已登录 GitHub 的 gh，账号要能读这个仓库（请仓库所有者加为协作者）。文件放进脚本里 `layout` 给出的目录（下面的模型测试与评估命令用的就是这些目录），逐个核对清单中的大小与 SHA-256；已就位且校验通过的文件跳过。只拉部分模型时，在目录后列出它们的清单。2 GiB 以上的文件超过 GitHub 单个附件的上限，按 1 GiB 分段存放，下载后拼回；中断后重跑，已下完的分段不再下载，拼接时磁盘写满也一样，腾出空间后重跑。2026-11-04 共 8 个文件，约 4.4 GB。发布与真实模型的系统测试用的内容库按哈希存放模型（`models/<SHA-256>/<文件名>`，见 [`scripts/build-content-packages.sh`](../../scripts/build-content-packages.sh)），与这里的目录不同。
 
 新增或更换模型时，按清单在本机放好文件，再上传：
 
@@ -25,8 +25,6 @@ scripts/fetch-models.sh --publish /mnt/d/A-NAS-models deploy/models/<名称>.jso
 ## 模型交付
 
 新增或更换模型时，提交者在 PR 中链接 `deploy/models/` 下的清单，由清单记录来源、版本、文件大小、SHA-256 和允许的分发范围。自行转换权重时固定转换代码的版本，引入新运行时时说明现有运行时缺少哪项能力。开发服务器上的工作目录可以供评审临时读取。交给发版人员时，提供能按清单重取的 `A-NAS-assets` Release。
-
-多个分片在本地拼接时若磁盘写满，腾出空间后重跑原下载命令即可复用已下载分片；最终文件仍按清单的大小和 SHA-256 校验。
 
 从空目录用 `scripts/fetch-models.sh DIR MANIFEST` 重新拉取，确认大小与哈希通过，再用产品实际的加载器处理一个最小输入。PR 中留下命令、结果及仍待实机验证的项目。进入常规发行版的模型还要说明内容包及安装验证入口。`A-NAS-dist` 用于分发已构建的签名软件源，常规发布渠道见[部署手册](../runbooks/deploy-a-nas-packages.md)。
 
