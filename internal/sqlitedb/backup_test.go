@@ -159,7 +159,14 @@ func TestADailyBackupIsGzippedOnceADayAndTheNewestStay(t *testing.T) {
 		t.Fatalf("the archive holds %q, %v", body, err)
 	}
 
-	// Once a day: a second run leaves the archive as it is.
+	// A crash between publishing the archive and pruning can leave old
+	// dates behind. Retry the same day without copying the database again.
+	for _, day := range []string{"01", "02", "03"} {
+		if err := os.WriteFile(filepath.Join(backups, "a-2026-11-"+day+".db.gz"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room = false
 	before, _ := os.Stat(archive)
 	if err := sqlitedb.BackUpDaily(ctx, backup); err != nil {
 		t.Fatal(err)
@@ -167,6 +174,10 @@ func TestADailyBackupIsGzippedOnceADayAndTheNewestStay(t *testing.T) {
 	if after, _ := os.Stat(archive); !after.ModTime().Equal(before.ModTime()) {
 		t.Fatal("the second run of the day wrote the archive again")
 	}
+	if got := names(); !slices.Equal(got, []string{"a-2026-11-02.db.gz", "a-2026-11-03.db.gz", "a-2026-11-27.db.gz", "b-2026-11-26.db"}) {
+		t.Fatalf("same-day retention retry left %v", got)
+	}
+	room = true
 	for range 3 {
 		backup.Day = backup.Day.AddDate(0, 0, 1)
 		if err := sqlitedb.BackUpDaily(ctx, backup); err != nil {

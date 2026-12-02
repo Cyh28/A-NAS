@@ -96,7 +96,8 @@ func BackUpDaily(ctx context.Context, backup DailyBackup) error {
 	}
 	name := filepath.Join(backup.Dir, backup.Prefix+backup.Day.UTC().Format("2006-01-02")+suffix)
 	if _, err := os.Stat(name); err == nil {
-		return nil
+		// The copy may have completed before the previous cleanup did.
+		return KeepNewest(backup.Dir, backup.Prefix, suffix, backup.Keep)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
