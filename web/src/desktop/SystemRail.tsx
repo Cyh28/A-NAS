@@ -239,7 +239,7 @@ function DismissableLayer({
       if (!inside(event.target)) dismiss(false);
     };
     const key = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") dismiss(true);
+      if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) dismiss(true);
     };
     window.addEventListener("pointerdown", pointer);
     window.addEventListener("keydown", key);
@@ -294,6 +294,7 @@ function Launcher({ apps, onLaunch }: { apps: DesktopApp[]; onLaunch: (app: Desk
       ? Math.max(1, getComputedStyle(grid.current).gridTemplateColumns.split(" ").filter(Boolean).length)
       : 4;
   const searchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && available[0]) {
       event.preventDefault();
       onLaunch(available[0]);
