@@ -19,8 +19,6 @@
 | 开发机 C：macOS、Colima `anas` ARM64 虚拟机 | [macOS 与 Colima](environments/macos.md) |
 | 共享开发服务器：WSL2 Ubuntu 24.04，多人共用 | [共享开发服务器](environments/shared-dev-server.md) |
 
-在 Linux、WSL 或 Colima 虚拟机内运行 `bash scripts/check-dev-env.sh` 时，Node 和 npm 都应使用 Linux 运行时。若脚本报平台不符，检查 PATH 中两个命令的位置。开发机 C 在 macOS 本机运行 Web 检查时使用 Darwin 工具链，见[macOS 运行检查](environments/macos.md#运行检查)。
-
 产品的 Go 服务面向 Linux。Windows/WSL 与 macOS/Colima 在虚拟机自己的目录中安装依赖和构建；具体同步命令见对应环境文档，宿主与虚拟机不共用 `node_modules`。所需版本以 [Go 版本](../../.go-version)、[Go 模块](../../go.mod)、[Web 锁文件](../../web/package-lock.json)、[Makefile](../../Makefile) 和各工具锁文件为准；机器表记录已安装状态。
 
 ## 共享开发服务器

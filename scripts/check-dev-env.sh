@@ -14,8 +14,6 @@ required_tools=(
   gcc
   g++
   make
-  node
-  npm
   cmake
   ninja
   pkg-config
@@ -57,29 +55,9 @@ for tool in "${required_tools[@]}"; do
   fi
 done
 
-# WSL may inherit a Windows Node from PATH. Web dependencies and their
-# native binaries must be installed and run on the same platform.
-platform=$(uname -s)
-if command -v node >/dev/null 2>&1; then
-  if ! node_platform=$(node -p 'process.platform'); then
-    printf '  [missing] working Node.js (node -p failed)\n'
-    missing=1
-  elif [[ $platform == Linux && $node_platform != linux ]]; then
-    printf '  [missing] Linux Node.js (check PATH before installing web dependencies)\n'
-    missing=1
-  fi
-fi
-if command -v npm >/dev/null 2>&1; then
-  # npm exports the path of its own Node to lifecycle commands. A Windows
-  # npm shim may use a sibling node.exe even with Linux node first in PATH.
-  if ! npm_node=$(cd "$project_root/web" && npm exec --offline --call 'node -p process.env.npm_node_execpath'); then
-    printf '  [missing] working npm (offline runtime probe failed)\n'
-    missing=1
-  elif [[ $platform == Linux ]] && [[ $("$npm_node" -p 'process.platform' 2>/dev/null) != linux ]]; then
-    printf '  [missing] Linux npm (check PATH for a Windows npm shim)\n'
-    missing=1
-  fi
-fi
+# node and npm, and that both run a Node built for this system: the Makefile
+# asks the same before npm installs anything.
+bash "$project_root/scripts/check-node-runtime.sh" || missing=1
 
 # make ai-sdk-test builds a virtual environment and runs pip in it. Debian and
 # Ubuntu ship ensurepip in python3-venv, not with python3 itself.
