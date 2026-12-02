@@ -97,6 +97,10 @@ if [[ "${1:-}" == --check ]]; then
   expect "1.0.2~dev20261120.2+g$(git -C "$scratch" rev-parse --short=12 HEAD)" bash "$0" "$scratch"
   in_scratch tag v1.0.2-rc.1
   expect 1.0.2~rc.1 bash "$0" "$scratch"
+  in_scratch tag v1.0.2
+  expect 1.0.2 bash "$0" "$scratch"
+  in_scratch commit --allow-empty -m four
+  expect "1.0.3~dev20261120.1+g$(git -C "$scratch" rev-parse --short=12 HEAD)" bash "$0" "$scratch"
   exit "$failed"
 fi
 
@@ -105,13 +109,23 @@ if ! git -C "$repo" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
   echo 0~dev
   exit 0
 fi
-# A release tag on the commit itself, the newest if there are several.
-while read -r tag; do
-  if version=$(debian_of_tag "$tag"); then
-    echo "$version"
-    exit 0
-  fi
-done < <(git -C "$repo" tag --points-at HEAD --sort=-version:refname --list 'v[0-9]*')
+# git describe may choose any of several tags on the same commit. Resolve
+# that commit to one release everywhere, sorting -prereleases before the
+# final release of the same version, as Debian does.
+newest_release_at() {
+  local tag
+  while read -r tag; do
+    if debian_of_tag "$tag" >/dev/null; then
+      echo "$tag"
+      return 0
+    fi
+  done < <(git -C "$repo" -c versionsort.suffix=- tag --points-at "$1" --sort=-version:refname --list 'v[0-9]*')
+  return 1
+}
+if tag=$(newest_release_at HEAD); then
+  debian_of_tag "$tag"
+  exit 0
+fi
 commit=$(git -C "$repo" rev-parse --short=12 HEAD)
 date=$(TZ=UTC git -C "$repo" log -1 --format=%cd --date=format-local:%Y%m%d HEAD)
 # The newest release tag the commit follows on its first-parent line. git
@@ -121,7 +135,7 @@ tag=
 excluded=()
 while candidate=$(git -C "$repo" describe --tags --first-parent --abbrev=0 --match 'v[0-9]*' "${excluded[@]}" HEAD 2>/dev/null); do
   if debian_of_tag "$candidate" >/dev/null; then
-    tag=$candidate
+    tag=$(newest_release_at "$candidate^{commit}")
     break
   fi
   excluded+=(--exclude "$candidate")

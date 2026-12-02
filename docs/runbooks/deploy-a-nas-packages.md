@@ -34,6 +34,8 @@ A-NAS 以签名软件源中的 Debian 软件包发布（[ADR 0034](../adr/0034-r
 
 ## 步骤
 
+正式标签与 RC 标签落在同一提交时，构建取正式版本号。下一次开发构建从这个正式版本递增补丁号，可用 `bash scripts/release-version.sh --check` 核对排序。
+
 1. 开发机：在要部署的提交上跑完门禁，再写进软件源。工作区必须干净；版本由提交与它的 release 标签得出（[`scripts/release-version.sh`](../../scripts/release-version.sh)）。
    ```bash
    make check
