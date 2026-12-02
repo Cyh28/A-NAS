@@ -8,12 +8,15 @@ model:
   # thinking switch itself and leaves out the json_schema response_format DeepSeek rejects
   # (HTTP 400 on every new session's title otherwise; docs/development/assistant-scenarios.md).
   # provider goes with default: another vendor's model under provider: deepseek gets
-  # DeepSeek's thinking and response_format handling and may answer 400. The unit
-  # (anas-assistant@.service) repeats base_url as DEEPSEEK_BASE_URL for the auxiliary calls
-  # Hermes makes outside a turn; change both together.
+  # DeepSeek's thinking and response_format handling and may answer 400.
+  # The gateway's address is set once, as DEEPSEEK_BASE_URL in the unit
+  # (anas-assistant@.service, and the units derived from it). Hermes expands ${...} in the
+  # managed config against the process environment only (hermes_cli/config.py
+  # _merge_managed_overlay), and the auxiliary calls it makes outside a turn read the
+  # variable directly, so the conversation and those calls go to the same address.
   provider: deepseek
   default: deepseek-flash
-  base_url: http://127.0.0.1:18001/v1
+  base_url: ${DEEPSEEK_BASE_URL}
   api_mode: chat_completions
   # The gateway outside the sandbox adds the administrator's key. A named provider reads its
   # key from the environment, so the unit sets DEEPSEEK_API_KEY to this placeholder too.
