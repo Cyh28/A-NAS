@@ -24,9 +24,13 @@ import {
   updateSettings,
 } from "../api/client";
 import { useToast } from "../ui/Toast";
+import { photoAlbum } from "./album";
 import { useLocked } from "./cutStore";
 import { keyOf, type LocalImport, localImport, MAX_FILES, missingFiles } from "./localImport";
 import { venusUpload } from "./venusUpload";
+
+venusUpload.setAlbum(photoAlbum);
+
 import { keys, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */

@@ -1,5 +1,8 @@
 // Sentences more than one page says, and the shell's own.
 export const shared = {
+  // The transfer center's name for Venus's uploads (#780).
+  uploadLabel: "剪辑 · 素材",
+  noLibrary: "没有找到你的个人图库",
   title: "剪辑中心",
   back: "返回",
   download: "下载",

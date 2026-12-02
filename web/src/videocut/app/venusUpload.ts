@@ -6,8 +6,8 @@
 // another in order of when they were shot, and each is given once the
 // library made it. While a project has files left it reports for it
 // (报到) every 30 seconds; when the network is back and the project was
-// interrupted, it resumes it. The photo library's part (Album) arrives
-// with #779; until then the Fake preview and the tests use a stand-in.
+// interrupted, it resumes it. The photo library's part (Album) is
+// album.ts, on #779's endpoints; the tests set a stand-in.
 import { APIError } from "../../api/client";
 import { requestKey } from "../../api/requestKey";
 import { getProject, giveVideo, type Project, report, resumeUpload } from "../api/client";
@@ -194,5 +194,5 @@ export function createVenusUpload({
 
 export type VenusUpload = ReturnType<typeof createVenusUpload>;
 
-/** The desktop's Venus upload: one for the tab (桌面级). */
+/** The desktop's Venus upload: one for the tab (桌面级). The photo library's part is set by album.ts. */
 export const venusUpload = createVenusUpload();
