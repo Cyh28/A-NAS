@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,13 +16,14 @@ import (
 func TestCloseCancelsPendingMaintenance(t *testing.T) {
 	dir := t.TempDir()
 	started := make(chan struct{})
+	markStarted := sync.OnceFunc(func() { close(started) })
 	release := make(chan struct{})
 	defer close(release)
 	s, err := Open(filepath.Join(dir, "db"), filepath.Join(dir, "content"), Options{
 		Backend: &testBackend{},
 		Active:  func(context.Context, string) (bool, error) { return true, nil },
 		ActiveAccounts: func(ctx context.Context) (map[string]bool, error) {
-			close(started)
+			markStarted()
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
