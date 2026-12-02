@@ -73,8 +73,14 @@ func (h *handler) uploadLiveVideo(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		if err != nil {
+		// A body over the limit is told as that; any other one that cannot
+		// be read as parts is the sender's mistake, not a failure here.
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			h.fail(w, r, err)
+			return
+		}
+		if err != nil {
+			httpjson.WriteError(w, http.StatusBadRequest, "invalid_multipart", "multipart upload is invalid")
 			return
 		}
 		if part.FormName() != "file" {

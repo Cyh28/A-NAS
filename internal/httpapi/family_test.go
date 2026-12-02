@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
@@ -27,6 +29,26 @@ func decode(t *testing.T, body *bytes.Buffer, target any) {
 	t.Helper()
 	if err := json.Unmarshal(body.Bytes(), target); err != nil {
 		t.Fatalf("decode %s: %v", body.String(), err)
+	}
+}
+
+// sendUnreadableParts sends, as the client, a multipart/form-data body whose
+// first part has a header line that is none, and fails unless the answer is
+// that the request is not valid. The contract does not allow such a request,
+// so it does not go through do, which checks the request too.
+func sendUnreadableParts(t *testing.T, c *contractClient, method, path string) {
+	t.Helper()
+	request := httptest.NewRequest(method, "http://127.0.0.1:8080"+path, strings.NewReader("--x\r\nnot a header\r\n\r\nvalue\r\n--x--\r\n"))
+	request.AddCookie(c.cookie)
+	request.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	request.Header.Set("X-CSRF-Token", c.csrf)
+	if c.forwardedFor != "" {
+		request.Header.Set("X-Forwarded-For", c.forwardedFor)
+	}
+	recorder := httptest.NewRecorder()
+	c.handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("%s %s with a body that cannot be read as parts = %d %s, want 422", method, path, recorder.Code, recorder.Body)
 	}
 }
 
@@ -123,6 +145,9 @@ func TestFamilyCenterKeepsToTheContract(t *testing.T) {
 	owner.do(http.MethodPatch, babyPath, `{"name":"小米粒","sex":"female","birthDate":"2026-03-15","version":1}`, nil, http.StatusConflict)
 	body, contentType := multipartFile(t, "avatar.png", tinyPNG(t))
 	owner.do(http.MethodPut, babyPath+"/avatar", body, map[string]string{"Content-Type": contentType}, http.StatusOK)
+	// A body that cannot be read as parts is a request that is not valid: it
+	// was answered as a failure of the server (500) until 2026-12-02.
+	sendUnreadableParts(t, owner, http.MethodPut, babyPath+"/avatar")
 	alice.do(http.MethodGet, babyPath+"/avatar", "", nil, http.StatusOK)
 	owner.do(http.MethodDelete, babyPath+"/avatar", "", nil, http.StatusOK)
 	alice.do(http.MethodGet, babyPath+"/avatar", "", nil, http.StatusNotFound)
@@ -201,6 +226,7 @@ func TestFamilyCenterKeepsToTheContract(t *testing.T) {
 	alice.do(http.MethodGet, "/api/v1/family/records/"+recording.ID+"/audio", "", map[string]string{"Range": "bytes=0-9"}, http.StatusPartialContent)
 	body, contentType = familyForm(t, nil, "clip.mp4", "video/mp4", []byte("not audio"))
 	alice.do(http.MethodPost, babyPath+"/recordings", body, map[string]string{"Content-Type": contentType}, http.StatusUnprocessableEntity)
+	sendUnreadableParts(t, alice, http.MethodPost, babyPath+"/recordings")
 
 	// The desktop tells each member once.
 	var hints struct {

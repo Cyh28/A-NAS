@@ -138,6 +138,17 @@ func (h *handler) withActor(next route) http.HandlerFunc {
 	}
 }
 
+// unreadableParts is what reading the next part of a multipart body failed
+// with, as fail tells it: a body over its limit stays that, and any other
+// that cannot be read as parts is a request that is not valid, the sender's
+// mistake and not a failure here.
+func unreadableParts(err error) error {
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		return err
+	}
+	return errors.Join(family.ErrInvalid, err)
+}
+
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var bodyLimit *http.MaxBytesError
 	switch {
@@ -378,7 +389,7 @@ func readUpload(w http.ResponseWriter, r *http.Request, field string, limit int6
 			return nil, family.ErrInvalid
 		}
 		if err != nil {
-			return nil, err
+			return nil, unreadableParts(err)
 		}
 		if part.FormName() != field {
 			continue
@@ -431,7 +442,7 @@ func (h *handler) addRecording(w http.ResponseWriter, r *http.Request, actor fam
 			return
 		}
 		if err != nil {
-			h.fail(w, r, err)
+			h.fail(w, r, unreadableParts(err))
 			return
 		}
 		if part.FormName() == "file" {
