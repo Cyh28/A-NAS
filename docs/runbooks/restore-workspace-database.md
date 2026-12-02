@@ -48,9 +48,10 @@
    state=$(systemctl is-active anas-workspace.service)
    case "$state" in inactive|failed) ;; *) echo "服务是 $state，停止恢复"; exit 1;; esac
    replaced="$stage/original"
-   mkdir -m 0700 -- "$replaced" || exit 1
+   ws() { runuser -u a-nas-workspace -- "$@"; }
+   ws mkdir -m 0700 -- "$replaced" || exit 1
    for f in workspace.db workspace.db-wal workspace.db-shm; do
-     if [ -e "$f" ]; then mv -- "$f" "$replaced/" || exit 1; fi
+     if [ -e "$f" ]; then ws mv -T -- "$f" "$replaced/$f" || exit 1; fi
    done
    ```
    - 完成标准：原文件已移入 `$stage/original`；任一移动失败，保持服务停止，把已经移走的文件逐个移回原位再启动。
@@ -58,7 +59,7 @@
 4. 将已校验的库在同一数据卷内改名到运行位置。
 
    ```sh
-   mv -- "$stage/workspace.db" workspace.db || exit 1
+   ws mv -T -- "$stage/workspace.db" workspace.db || exit 1
    ```
    - 完成标准：`stat -c '%U %G %a' workspace.db` 输出 `a-nas-workspace a-nas-workspace 600`。
 
@@ -78,7 +79,7 @@
 
 ## 回滚或恢复
 
-- 结果不对时按第 2 步停服务并核对状态。在本轮 `$stage` 下新建私有目录，先把恢复后生成的 `workspace.db`、`workspace.db-wal`、`workspace.db-shm` 中存在的文件逐个移进去。将 `$stage/original` 中的原文件全部移回工作目录，核对属主与权限，再按第 5 步启动和验证。
+- 结果不对时按第 2 步停服务并核对状态。以下目录和文件操作同第 3 步使用 `ws` 以工作区账号执行。在本轮 `$stage` 下新建私有目录，先把恢复后生成的 `workspace.db`、`workspace.db-wal`、`workspace.db-shm` 中存在的文件逐个移进去。将 `$stage/original` 中的原文件全部移回工作目录，核对属主与权限，再按第 5 步启动和验证。
 - 确认恢复无误后，由管理员核对第 1 步记下的目录及其中的原库，决定保留到何时。
 
 ## 关联
