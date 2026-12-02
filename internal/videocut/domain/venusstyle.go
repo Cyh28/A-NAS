@@ -10,9 +10,9 @@ import "strings"
 // for more of a kind, never for that kind alone. 智能推荐 says nothing: the
 // model chooses as it would.
 var venusStyleWords = map[string]string{
-	"people":        "多用有人物的镜头，风景镜头照样可以用。",
-	"scenery":       "多用风景镜头，有人物的镜头照样可以用。",
-	"chronological": "镜头尽量按拍摄时间的先后排列。",
+	VenusStylePeople:        "多用有人物的镜头，风景镜头照样可以用。",
+	VenusStyleScenery:       "多用风景镜头，有人物的镜头照样可以用。",
+	VenusStyleChronological: "镜头尽量按拍摄时间的先后排列。",
 }
 
 // VenusStylePrompt is what the planning prompt says of the chosen style:

@@ -14,13 +14,16 @@ func TestTheStyleIsWordsForThePlanningModel(t *testing.T) {
 			t.Errorf("%s says %q", style.ID, said)
 		}
 	}
-	if said := domain.VenusStylePrompt(domain.VenusSettings{Style: "people"}); !strings.Contains(said, "照样") {
-		t.Errorf("人物优先 asks for more people, not people alone: %q", said)
+	// 人物优先 and 风景优先 ask for more of a kind, never for that kind alone.
+	for _, style := range []string{domain.VenusStylePeople, domain.VenusStyleScenery} {
+		if said := domain.VenusStylePrompt(domain.VenusSettings{Style: style}); !strings.Contains(said, "多用") || !strings.Contains(said, "照样") {
+			t.Errorf("%s asks for that kind alone: %q", style, said)
+		}
 	}
-	if said := domain.VenusStylePrompt(domain.VenusSettings{Style: "custom", StyleText: "  先风景后人物\n"}); said != "先风景后人物" {
+	if said := domain.VenusStylePrompt(domain.VenusSettings{Style: domain.VenusStyleCustom, StyleText: "  先风景后人物\n"}); said != "先风景后人物" {
 		t.Errorf("custom = %q", said)
 	}
-	if said := domain.VenusStylePrompt(domain.VenusSettings{Style: "custom", StyleText: " "}); said != "" {
+	if said := domain.VenusStylePrompt(domain.VenusSettings{Style: domain.VenusStyleCustom, StyleText: " "}); said != "" {
 		t.Errorf("an empty custom box is 智能推荐, said %q", said)
 	}
 }

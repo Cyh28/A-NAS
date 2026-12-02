@@ -101,7 +101,7 @@ type VenusCatalog struct {
 // The aspects (M4-2) and style presets (M4-4) a film can take.
 var (
 	VenusAspects = []VenusCatalogItem{{VenusLandscape, "横屏 16:9"}, {VenusPortrait, "竖屏 9:16"}}
-	VenusStyles  = []VenusCatalogItem{{VenusStyleSmart, "智能推荐"}, {"people", "人物优先"}, {"scenery", "风景优先"}, {"chronological", "时间顺序"}}
+	VenusStyles  = []VenusCatalogItem{{VenusStyleSmart, "智能推荐"}, {VenusStylePeople, "人物优先"}, {VenusStyleScenery, "风景优先"}, {VenusStyleChronological, "时间顺序"}}
 )
 
 // VenusBuiltinSong is a song of the catalog with what a project needs of it.

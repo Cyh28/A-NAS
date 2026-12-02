@@ -150,11 +150,14 @@ type VenusSettings struct {
 // The aspects and style presets a film can take (M4-2, M4-4); 自定义 is
 // VenusStyleCustom.
 const (
-	VenusLandscape   = "16:9"
-	VenusPortrait    = "9:16"
-	VenusAspectAuto  = "auto"
-	VenusStyleSmart  = "smart"
-	VenusStyleCustom = "custom"
+	VenusLandscape          = "16:9"
+	VenusPortrait           = "9:16"
+	VenusAspectAuto         = "auto"
+	VenusStyleSmart         = "smart"
+	VenusStylePeople        = "people"
+	VenusStyleScenery       = "scenery"
+	VenusStyleChronological = "chronological"
+	VenusStyleCustom        = "custom"
 )
 
 // DefaultVenusSettings are what a new project starts with.
