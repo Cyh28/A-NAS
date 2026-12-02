@@ -141,7 +141,7 @@ func (h *handler) withActor(next route) http.HandlerFunc {
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var bodyLimit *http.MaxBytesError
 	switch {
-	case errors.As(err, &bodyLimit), errors.Is(err, family.ErrTooLarge), errors.Is(err, avatar.ErrTooLarge):
+	case errors.As(err, &bodyLimit), errors.Is(err, httpjson.ErrTooLarge), errors.Is(err, family.ErrTooLarge), errors.Is(err, avatar.ErrTooLarge):
 		httpjson.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the upload is too large")
 	case errors.Is(err, family.ErrNoSpace):
 		httpjson.WriteError(w, http.StatusInsufficientStorage, "insufficient_storage", "not enough space")
@@ -151,7 +151,7 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusForbidden, "forbidden", "this is not yours to change")
 	case errors.Is(err, family.ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
-	case errors.Is(err, family.ErrInvalid):
+	case errors.Is(err, family.ErrInvalid), errors.Is(err, httpjson.ErrInvalid):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "the request is not valid")
 	case errors.Is(err, avatar.ErrUnsupported):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "unsupported_image", "the picture is not a JPEG, PNG, GIF or WebP image")
@@ -368,9 +368,9 @@ func readUpload(w http.ResponseWriter, r *http.Request, field string, limit int6
 	if err != nil || mediaType != "multipart/form-data" {
 		return nil, family.ErrInvalid
 	}
-	reader, err := r.MultipartReader()
+	reader, err := httpjson.MultipartReader(r)
 	if err != nil {
-		return nil, family.ErrInvalid
+		return nil, err
 	}
 	for {
 		part, err := reader.NextPart()
@@ -418,9 +418,9 @@ func (h *handler) addRecording(w http.ResponseWriter, r *http.Request, actor fam
 		httpjson.WriteError(w, http.StatusUnsupportedMediaType, "invalid_request", "send the recording as multipart/form-data")
 		return
 	}
-	reader, err := r.MultipartReader()
+	reader, err := httpjson.MultipartReader(r)
 	if err != nil {
-		h.fail(w, r, family.ErrInvalid)
+		h.fail(w, r, err)
 		return
 	}
 	var input family.RecordingInput
