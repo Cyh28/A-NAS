@@ -1,0 +1,26 @@
+package domain
+
+import "strings"
+
+// The style a member chose is words for the planning model, not a rule of
+// its own (2026-12-02, #778; docs/specs/venus-start-prepare.md, 剪辑风格):
+// each preset is a sentence, and 自定义 is what the member wrote.
+
+// venusStyleWords are the presets' sentences. 人物优先 and 风景优先 ask
+// for more of a kind, never for that kind alone. 智能推荐 says nothing: the
+// model chooses as it would.
+var venusStyleWords = map[string]string{
+	"people":        "多用有人物的镜头，风景镜头照样可以用。",
+	"scenery":       "多用风景镜头，有人物的镜头照样可以用。",
+	"chronological": "镜头尽量按拍摄时间的先后排列。",
+}
+
+// VenusStylePrompt is what the planning prompt says of the chosen style:
+// the preset's sentence, the member's words for 自定义, and nothing for
+// 智能推荐 or 自定义 left empty.
+func VenusStylePrompt(settings VenusSettings) string {
+	if settings.Style == VenusStyleCustom {
+		return strings.TrimSpace(settings.StyleText)
+	}
+	return venusStyleWords[settings.Style]
+}
