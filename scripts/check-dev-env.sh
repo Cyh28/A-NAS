@@ -14,6 +14,8 @@ required_tools=(
   gcc
   g++
   make
+  node
+  npm
   cmake
   ninja
   pkg-config
@@ -23,7 +25,7 @@ required_tools=(
   sqlite3
   ansible
 )
-optional_tools=(node npm docker rustc cargo)
+optional_tools=(docker rustc cargo)
 missing=0
 warnings=0
 # Free space below which the script warns: the Web and AI dependencies, the
@@ -54,6 +56,19 @@ for tool in "${required_tools[@]}"; do
     missing=1
   fi
 done
+
+# WSL may inherit a Windows Node from PATH. Web dependencies and their
+# native binaries must be installed and run on the same platform.
+if [[ $(uname -s) == Linux ]] && command -v node >/dev/null 2>&1; then
+  if [[ $(node -p 'process.platform' 2>/dev/null) != linux ]]; then
+    printf '  [missing] Linux Node.js (check PATH before installing web dependencies)\n'
+    missing=1
+  fi
+fi
+if command -v npm >/dev/null 2>&1 && ! npm --version >/dev/null 2>&1; then
+  printf '  [missing] working npm (npm --version failed)\n'
+  missing=1
+fi
 
 # make ai-sdk-test builds a virtual environment and runs pip in it. Debian and
 # Ubuntu ship ensurepip in python3-venv, not with python3 itself.
