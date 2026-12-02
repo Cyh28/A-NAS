@@ -3,18 +3,28 @@
 package mediatype
 
 import (
+	_ "embed"
+	"encoding/json"
 	"path"
 	"strings"
 )
 
-// videoExtensions are the containers FFmpeg reads that A-NAS treats as
-// videos. The web uploader keeps the same list (web/src/media/uploads.ts).
-// F4V is Flash's MP4 and plays like one.
-var videoExtensions = map[string]bool{
-	".mp4": true, ".m4v": true, ".mkv": true, ".webm": true, ".mov": true, ".avi": true, ".wmv": true,
-	".flv": true, ".f4v": true, ".ts": true, ".m2ts": true, ".mts": true, ".mpg": true, ".mpeg": true, ".rmvb": true,
-	".rm": true, ".3gp": true, ".vob": true, ".ogv": true, ".asf": true, ".divx": true,
-}
+// The scanner, Web uploader and file preview read the same extension list.
+//
+//go:embed video-extensions.json
+var extensionList []byte
+
+var videoExtensions = func() map[string]bool {
+	var extensions []string
+	if err := json.Unmarshal(extensionList, &extensions); err != nil {
+		panic(err)
+	}
+	known := make(map[string]bool, len(extensions))
+	for _, extension := range extensions {
+		known[extension] = true
+	}
+	return known
+}()
 
 // IsVideo reports whether name has a video's extension, in any case.
 func IsVideo(name string) bool { return videoExtensions[strings.ToLower(path.Ext(name))] }
