@@ -342,6 +342,14 @@ describe("MediaCenter", () => {
     await waitFor(() => expect(favorites).toEqual(["video:heat"]));
     expect(screen.getByRole("region", { name: "最近添加" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "盗火线" })).toBeNull();
+
+    // A still card plays on Enter; on its menu, Enter opens the menu only.
+    within(screen.getByRole("region", { name: "继续观看" }))
+      .getByRole("button", { name: "沙丘的更多操作" })
+      .focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("menu")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "播放 沙丘" })).toBeNull();
   });
 
   it("lists history by day and removes entries", async () => {
