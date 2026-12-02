@@ -7,7 +7,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { chooseFiles } from "../../../lib/pickedFiles";
 import type { Catalog, Project } from "../../api/client";
 import { useCatalog, useSettings } from "../../app/features";
-import { songAudioURL } from "../../app/media";
+import { projectSongURL, songAudioURL } from "../../app/media";
 import { usePreview } from "../../app/resources";
 import { clock } from "../../lib/time";
 import { messages } from "../../ui/messages";
@@ -38,6 +38,16 @@ export const songChangeable = (work: Project) =>
 // plays the whole song, 播放中, with 停止. Another row puts this one back.
 type Listening = { id: string; mode: "highlight" | "heard" | "whole" };
 
+// Listenable is a row's song to listen to: a song of the catalog, or the
+// project's imported one, whose highlight follows the same rule (M4-1).
+type Listenable = { id: string; url: string; highlightStart: number };
+
+const ofCatalog = (song: Song): Listenable => ({
+  id: song.id,
+  url: songAudioURL(song.id),
+  highlightStart: song.highlightStart,
+});
+
 // useListen plays one song at a time on the page's song preview. It shows
 // no progress, only the row's words.
 function useListen() {
@@ -55,12 +65,12 @@ function useListen() {
     player.stop();
     setListening(undefined);
   };
-  const start = (song: Song, mode: "highlight" | "whole") => {
+  const start = (song: Listenable, mode: "highlight" | "whole") => {
     const element = audio.current;
     if (!element) return;
     clearTimeout(timer.current);
     waiting.current = mode === "highlight" ? song.id : undefined;
-    element.src = songAudioURL(song.id);
+    element.src = song.url;
     element.currentTime = mode === "whole" ? 0 : song.highlightStart;
     player.play(element);
     setListening({ id: song.id, mode });
@@ -75,10 +85,10 @@ function useListen() {
     }, HIGHLIGHT_SECONDS * 1000);
   };
   // 试听 again while its highlight plays stops it.
-  const highlight = (song: Song) =>
+  const highlight = (song: Listenable) =>
     listening?.id === song.id && listening.mode === "highlight" ? stop() : start(song, "highlight");
-  const whole = (song: Song) => start(song, "whole");
-  const of = (song: Song) => (listening?.id === song.id ? listening.mode : undefined);
+  const whole = (song: Listenable) => start(song, "whole");
+  const of = (song: Listenable) => (listening?.id === song.id ? listening.mode : undefined);
   const element = <audio ref={audio} onPlaying={playing} onEnded={stop} hidden />;
   return { highlight, whole, stop, of, element };
 }
@@ -96,7 +106,8 @@ export function MusicPicker({ work }: { work: Project }) {
   const before = editable(work);
   const open = before || songChangeable(work);
   // The last catalog song chosen: an imported song found unusable before
-  // generating goes back to it (这首歌识别不到节拍，换一首).
+  // generating goes back to it (这首歌识别不到节拍，换一首). A song gone from
+  // the catalog, as when it is replaced, goes to the catalog's default.
   const lastGood = useRef<string>(undefined);
   const told = useRef<string>(undefined);
   const { set } = settings;
@@ -104,6 +115,12 @@ export function MusicPicker({ work }: { work: Project }) {
     if (song?.source === "builtin" && song.status === "ready") lastGood.current = song.id;
     if (song?.status !== "unusable" || !before || !catalog || told.current === song.id) return;
     told.current = song.id;
+    if (song.source === "builtin") {
+      const fallback = catalog.songs.find((s) => s.id === catalog.defaults.song);
+      toast(messages.songGone(fallback?.title ?? ""));
+      void set({ builtinSong: catalog.defaults.song });
+      return;
+    }
     toast(messages.noBeats);
     void set({ builtinSong: lastGood.current ?? catalog.defaults.song });
   }, [song?.id, song?.source, song?.status, before, catalog, toast, set]);
@@ -129,7 +146,10 @@ export function MusicPicker({ work }: { work: Project }) {
   const row = (item: Song) => (
     <SongRow
       key={item.id}
-      song={item}
+      song={ofCatalog(item)}
+      title={item.title}
+      tag={item.mood}
+      length={clock(item.duration)}
       chosen={song?.source === "builtin" && song.id === item.id}
       disabled={!open}
       listen={listen}
@@ -147,16 +167,27 @@ export function MusicPicker({ work }: { work: Project }) {
         {pinned.map((item) => row(item))}
         {extra && row(extra)}
         {song?.source === "imported" && (
-          <div role="radio" aria-checked className={styles.song} tabIndex={0}>
-            <span className={styles.songTitle}>{song.title}</span>
-            <span className={styles.muted}>
-              {song.status === "analysing"
+          <SongRow
+            // 试听 once its highlight is known, as allin1 finds it.
+            song={
+              song.highlightStart === undefined
+                ? undefined
+                : { id: `imported:${song.id}`, url: projectSongURL(work.id), highlightStart: song.highlightStart }
+            }
+            title={song.title}
+            tag={messages.importedSong}
+            note={
+              song.status === "analysing"
                 ? messages.analysingBeats
                 : song.status === "unusable"
                   ? messages.unusableSong
-                  : `${messages.importedSong}·${clock(song.duration ?? 0)}`}
-            </span>
-          </div>
+                  : undefined
+            }
+            length={clock(song.duration ?? 0)}
+            chosen
+            disabled={!open}
+            listen={listen}
+          />
         )}
       </div>
       {open && (
@@ -178,30 +209,45 @@ export function MusicPicker({ work }: { work: Project }) {
   );
 }
 
+// SongRow is a song's row: 试听 (when there is a song to listen to yet),
+// the title to choose it by, its category, what it is doing and its
+// length. note says what an imported song is waiting for.
 function SongRow({
   song,
+  title,
+  tag,
+  note,
+  length,
   chosen,
   disabled,
   listen,
   onChoose,
 }: {
-  song: Song;
+  song: Listenable | undefined;
+  title: string;
+  tag: string;
+  note?: string;
+  length: string;
   chosen: boolean;
   disabled: boolean;
   listen: ReturnType<typeof useListen>;
-  onChoose: () => void;
+  onChoose?: () => void;
 }) {
-  const mode = listen.of(song);
+  const mode = song && listen.of(song);
   return (
     <div className={styles.song} data-chosen={chosen || undefined}>
-      <button
-        type="button"
-        className={styles.listen}
-        aria-label={mode === "highlight" ? messages.stopListening(song.title) : messages.listen(song.title)}
-        onClick={() => listen.highlight(song)}
-      >
-        {mode === "highlight" ? "■" : "▶"}
-      </button>
+      {song ? (
+        <button
+          type="button"
+          className={styles.listen}
+          aria-label={mode === "highlight" ? messages.stopListening(title) : messages.listen(title)}
+          onClick={() => listen.highlight(song)}
+        >
+          {mode === "highlight" ? "■" : "▶"}
+        </button>
+      ) : (
+        <span />
+      )}
       <button
         type="button"
         role="radio"
@@ -210,13 +256,14 @@ function SongRow({
         disabled={disabled}
         onClick={onChoose}
       >
-        {song.title}
+        {title}
       </button>
-      <span className={styles.tag}>{song.mood}</span>
+      <span className={styles.tag}>{tag}</span>
       <span className={styles.listening}>
+        {note && <span className={styles.muted}>{note}</span>}
         {mode === "highlight" && <span className={styles.muted}>{messages.listening}</span>}
         {mode === "whole" && <span className={styles.muted}>{messages.playing}</span>}
-        {(mode === "highlight" || mode === "heard") && (
+        {song && (mode === "highlight" || mode === "heard") && (
           <button type="button" className={styles.link} onClick={() => listen.whole(song)}>
             {messages.whole}
           </button>
@@ -227,7 +274,7 @@ function SongRow({
           </button>
         )}
       </span>
-      <span className={styles.muted}>{clock(song.duration)}</span>
+      <span className={styles.muted}>{length}</span>
     </div>
   );
 }

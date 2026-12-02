@@ -9401,8 +9401,10 @@ export interface components {
             title: string;
             /** @description Seconds of the whole song. */
             duration?: number;
+            /** @description Seconds into the song its 15-second highlight starts at, once it is ready: 试听 plays from there, for an imported song by the same rule as the catalog's. */
+            highlightStart?: number;
             /**
-             * @description unusable: no beats in it, or its analysis failed. Before generating, the page says why and chooses the one before again. Found after generating was asked for, only the song is marked: the project goes on uploading, and the member may choose another song for the snapshot until the film is arranged (docs/specs/venus.md#作品状态机).
+             * @description unusable: no beats in it, its analysis failed, or a song of the catalog the catalog installed no longer has. Before generating, the page says why and chooses the one before again, or the catalog's default for a song gone from it. Found after generating was asked for, only the song is marked: the project goes on uploading, and the member may choose another song for the snapshot until the film is arranged (docs/specs/venus.md#作品状态机).
              * @enum {string}
              */
             status: "analysing" | "ready" | "unusable";

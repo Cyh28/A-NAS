@@ -128,6 +128,7 @@ func (s *Store) importedSong(ctx context.Context, q venusQueryer, project *venus
 	if err != nil {
 		return err
 	}
+	song.HighlightStart = nil
 	switch structure := row.analysis.Structure; {
 	case structure != nil:
 		span, ok := domain.VenusFilmSpan(*structure)
@@ -137,12 +138,34 @@ func (s *Store) importedSong(ctx context.Context, q venusQueryer, project *venus
 		}
 		length := span.Seconds()
 		song.Status, project.settings.FilmDuration = domain.VenusSongReady, &length
+		// 试听 plays its highlight as it would a song of the catalog's.
+		highlight := domain.VenusHighlight(*structure, row.Duration)
+		song.HighlightStart = &highlight
 	case row.State == SongUnusable:
 		song.Status, project.settings.FilmDuration = domain.VenusSongUnusable, nil
 	default:
 		song.Status, project.settings.FilmDuration = domain.VenusSongAnalysing, nil
 	}
 	return nil
+}
+
+// catalogSong brings a song of the catalog up to the catalog installed now
+// (2026-12-02 user decision). One it no longer has, as when the catalog
+// is replaced, is unusable: before generating the page chooses the
+// catalog's default instead and says so; after, the member changes it
+// (songChangeable). Without a catalog the song is left as it is: a catalog
+// that failed to load says nothing of its songs.
+func (s *Store) catalogSong(project *venusProject) {
+	song := project.settings.Song
+	if song == nil || song.Source != domain.VenusSongBuiltin || s.catalog == nil {
+		return
+	}
+	found, ok := s.catalog.Song(song.ID)
+	if !ok {
+		song.Status, song.HighlightStart = domain.VenusSongUnusable, nil
+		return
+	}
+	project.settings.Song = found.ProjectSong()
 }
 
 // OpenVenusSong opens owner's project id's song to listen to: a song of the

@@ -78,6 +78,11 @@ func TestAnImportedSongIsReadyOnceAllin1FoundItsVerseAndChorus(t *testing.T) {
 	if project.Settings.Song.Status != "ready" || project.Settings.FilmDuration == nil || *project.Settings.FilmDuration != 80 {
 		t.Fatalf("analysed = %+v, length %v", project.Settings.Song, project.Settings.FilmDuration)
 	}
+	// 试听 plays its highlight as a song of the catalog's: the beat at its
+	// first chorus.
+	if highlight := project.Settings.Song.HighlightStart; highlight == nil || *highlight != 40 {
+		t.Fatalf("highlight = %v, want 40", highlight)
+	}
 	audio, err := e.store.OpenVenusSong(t.Context(), "user:alice", project.ID)
 	if err != nil {
 		t.Fatal(err)

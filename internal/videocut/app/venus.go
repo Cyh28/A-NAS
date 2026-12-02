@@ -195,10 +195,12 @@ func (s *Store) readVenus(ctx context.Context, q venusQueryer, owner, id string)
 	if err := json.Unmarshal([]byte(row.Settings), &project.settings); err != nil {
 		return nil, fmt.Errorf("project %s settings: %w", id, err)
 	}
-	// An imported song is read as its analysis stands now.
+	// An imported song is read as its analysis stands now, a song of the
+	// catalog as the catalog installed now has it.
 	if err := s.importedSong(ctx, q, project); err != nil {
 		return nil, err
 	}
+	s.catalogSong(project)
 	return project, nil
 }
 

@@ -106,12 +106,19 @@ schemas:
       id: { type: string, minLength: 1 }
       title: { type: string }
       duration: { type: number, minimum: 0, description: "Seconds of the whole song." }
+      highlightStart:
+        type: number
+        minimum: 0
+        description: >-
+          Seconds into the song its 15-second highlight starts at, once it is ready: 试听 plays from there, for an
+          imported song by the same rule as the catalog's.
       status:
         type: string
         enum: [analysing, ready, unusable]
         description: >-
-          unusable: no beats in it, or its analysis failed. Before generating, the page says why and chooses the one
-          before again. Found after generating was asked for, only the song is marked: the project goes on uploading,
+          unusable: no beats in it, its analysis failed, or a song of the catalog the catalog installed no longer has.
+          Before generating, the page says why and chooses the one before again, or the catalog's default for a song
+          gone from it. Found after generating was asked for, only the song is marked: the project goes on uploading,
           and the member may choose another song for the snapshot until the film is arranged
           (docs/specs/venus.md#作品状态机).
   VideoCutSettings:

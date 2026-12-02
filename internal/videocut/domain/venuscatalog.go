@@ -114,8 +114,9 @@ type VenusBuiltinSong struct {
 
 // ProjectSong is the song as a project's settings name it.
 func (s VenusBuiltinSong) ProjectSong() *VenusSong {
-	duration := s.Duration
-	return &VenusSong{Source: VenusSongBuiltin, ID: s.ID, Title: s.Title, Duration: &duration, Status: VenusSongReady}
+	duration, highlight := s.Duration, s.HighlightStart
+	return &VenusSong{Source: VenusSongBuiltin, ID: s.ID, Title: s.Title, Duration: &duration, Status: VenusSongReady,
+		HighlightStart: &highlight}
 }
 
 // The sources and states of a project's song (VideoCutProjectSong).

@@ -2,10 +2,14 @@ package app_test
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-audio/wav"
 
 	"github.com/zhongwater123/A-NAS/internal/videocut/app"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
@@ -41,9 +45,12 @@ func TestTheDemoCatalogIsServedWithItsSongs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = audio.File.Close() }()
-	head := make([]byte, 4)
-	if _, err := audio.File.Read(head); err != nil || string(head) != "RIFF" || audio.ContentType != "audio/wav" {
-		t.Fatalf("audio = %q %s %v", head, audio.ContentType, err)
+	// A WAV of the song's length.
+	decoder := wav.NewDecoder(audio.File)
+	length, err := decoder.Duration()
+	if err != nil || audio.ContentType != "audio/wav" ||
+		math.Abs(length.Seconds()-catalog.Songs[2].Duration) > 0.01 {
+		t.Fatalf("audio = %v %v %s, want %v s", length, err, audio.ContentType, catalog.Songs[2].Duration)
 	}
 	if _, err := e.store.OpenCatalogSong("../catalog.json"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("a song not in the catalog: %v", err)
@@ -130,5 +137,45 @@ func TestTheSettingsChangeAsTheMemberChoosesUntilGenerating(t *testing.T) {
 	}
 	if _, err := set(app.VenusSettingsChange{Style: text("smart")}); !errors.Is(err, domain.ErrProjectState) {
 		t.Fatalf("after generating: %v", err)
+	}
+}
+
+func TestASongTheCatalogNoLongerHasIsUnusable(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, app.CatalogDir)
+	if err := app.WriteDemoCatalog(dir); err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	store := openStore(t, root, newLibrary(), c.now)
+	e := &venusEnv{t: t, store: store, clock: c}
+	owner := "user:alice"
+	project := e.create(owner, "k", localFile("a.mov", 2))
+	if song := project.Settings.Song; song.ID != "demo-fast" || song.Status != "ready" || song.HighlightStart == nil {
+		t.Fatalf("song = %+v", song)
+	}
+	// The catalog is replaced by one without demo-fast.
+	data, err := os.ReadFile(filepath.Join(dir, app.CatalogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := strings.ReplaceAll(string(data), `"demo-fast"`, `"demo-quick"`)
+	if err := os.WriteFile(filepath.Join(dir, app.CatalogFile), []byte(replaced), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.store = openStore(t, root, newLibrary(), c.now)
+	if song := e.project(owner, project.ID).Settings.Song; song.ID != "demo-fast" || song.Status != "unusable" || song.HighlightStart != nil {
+		t.Fatalf("a song gone from the catalog = %+v", song)
+	}
+	if _, err := e.store.GenerateVenus(t.Context(), owner, project.ID, "g"); !errors.Is(err, domain.ErrVenusSongUnusable) {
+		t.Fatalf("generating with it: %v", err)
+	}
+	quick := "demo-quick"
+	changed, err := e.store.SetVenusSettings(t.Context(), owner, project.ID, app.VenusSettingsChange{BuiltinSong: &quick})
+	if err != nil || changed.Settings.Song.Status != "ready" || changed.Settings.Song.HighlightStart == nil {
+		t.Fatalf("the catalog's song instead: %v %+v", err, changed.Settings.Song)
 	}
 }

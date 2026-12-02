@@ -130,6 +130,10 @@ type VenusSong struct {
 	Title    string   `json:"title"`
 	Duration *float64 `json:"duration,omitempty"`
 	Status   string   `json:"status"`
+	// HighlightStart is where 试听 plays its 15 seconds from, once the song
+	// is ready: the catalog's, or for an imported song by the same rule
+	// (VenusHighlight).
+	HighlightStart *float64 `json:"highlightStart,omitempty"`
 }
 
 // VenusSettings are a project's settings (VideoCutSettings): from

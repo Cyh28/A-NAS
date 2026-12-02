@@ -48,6 +48,7 @@ export const prepare = {
   analysingBeats: "分析节拍中",
   importedSong: "导入",
   noBeats: "这首歌识别不到节拍，换一首",
+  songGone: (title: string) => `原来的配乐已不在曲库里，换成了「${title}」`,
   songFormat: "导入失败·不支持的格式，请用MP3、AAC或WAV",
   chosenSong: (title: string) => `已选用「${title}」`,
   aspect: "比例",

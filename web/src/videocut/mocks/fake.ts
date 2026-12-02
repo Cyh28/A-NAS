@@ -173,7 +173,14 @@ export class VenusFake {
   private builtinSong(id: string): VideoCutProjectSong {
     const song = catalog.songs.find((s) => s.id === id);
     if (!song) throw new FakeError(400, "validation_failed");
-    return { source: "builtin", id: song.id, title: song.title, duration: song.duration, status: "ready" };
+    return {
+      source: "builtin",
+      id: song.id,
+      title: song.title,
+      duration: song.duration,
+      status: "ready",
+      highlightStart: song.highlightStart,
+    };
   }
 
   private makeSample(): Stored {
@@ -632,7 +639,8 @@ export class VenusFake {
   chooseSong(id: string, song: Omit<VideoCutProjectSong, "status">): VideoCutProject {
     const stored = this.writable(id);
     if (!songChangeable(stored.project)) this.inState(stored, "importing", "pending");
-    stored.project.settings.song = { ...song, status: "ready" };
+    // allin1 finds its highlight at once here.
+    stored.project.settings.song = { ...song, status: "ready", highlightStart: 20 };
     this.touch(stored);
     return stored.project;
   }
@@ -643,6 +651,7 @@ export class VenusFake {
     const { project } = this.find(id);
     if (!project.settings.song) throw new FakeError(404, "not_found");
     project.settings.song.status = "unusable";
+    delete project.settings.song.highlightStart;
     return project;
   }
 

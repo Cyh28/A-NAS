@@ -118,6 +118,11 @@ describe("生成设置", () => {
     picked.files = [new File(["x"], "我的歌.mp3")];
     await userEvent.click(within(music).getByRole("button", { name: "导入音乐" }));
     expect(await within(music).findByText("我的歌.mp3")).toBeInTheDocument();
+    // Analysed, 试听 plays its highlight from the project's song.
+    await userEvent.click(await within(music).findByRole("button", { name: "试听 我的歌.mp3" }));
+    const audio = music.querySelector("audio") as HTMLAudioElement;
+    expect(audio.src).toContain(`/api/v1/videocut/projects/${encodeURIComponent(workId)}/song/audio`);
+    expect(audio.currentTime).toBe(20);
     // Its analysis finds no beats.
     fake.songUnusable(workId);
     expect(await screen.findByText("这首歌识别不到节拍，换一首")).toBeInTheDocument();
@@ -126,6 +131,15 @@ describe("生成设置", () => {
     await userEvent.click(within(music).getByRole("button", { name: "导入音乐" }));
     expect(await within(music).findByText("我的歌.mp3")).toBeInTheDocument();
     fake.songUnusable(workId);
+    await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe("builtin:summer"));
+  });
+
+  it("goes to the catalog's default from a song the catalog no longer has, and says so", async () => {
+    const settings = fake.project(workId).settings;
+    // The catalog was replaced: the project's song is not in it.
+    settings.song = { source: "builtin", id: "builtin:gone", title: "旧歌", duration: 90, status: "unusable" };
+    await open();
+    expect(await screen.findByText("原来的配乐已不在曲库里，换成了「夏日」")).toBeInTheDocument();
     await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe("builtin:summer"));
   });
 

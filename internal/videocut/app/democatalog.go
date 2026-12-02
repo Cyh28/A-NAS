@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -9,6 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/go-audio/audio"
+	"github.com/go-audio/wav"
 
 	"github.com/zhongwater123/A-NAS/internal/atomicfile"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
@@ -64,7 +66,7 @@ func WriteDemoCatalog(dir string) error {
 	for _, song := range demoSongs {
 		structure, duration := demoStructure(song.bpm)
 		file := song.id + ".wav"
-		if err := atomicfile.Write(filepath.Join(dir, file), demoWAV(structure, duration), 0o600); err != nil {
+		if err := writeDemoWAV(filepath.Join(dir, file), structure, duration); err != nil {
 			return err
 		}
 		catalog.Songs = append(catalog.Songs, domain.VenusCatalogEntry{ID: song.id, Title: song.title, File: file,
@@ -111,14 +113,15 @@ func demoStructure(bpm float64) (videocutcompute.Structure, float64) {
 	return structure, round(float64(at) * beat)
 }
 
-// demoWAV is a mono 16-bit WAV of the clicks.
-func demoWAV(structure videocutcompute.Structure, duration float64) []byte {
-	samples := make([]int16, int(duration*demoRate))
+// writeDemoWAV writes the clicks at path as a mono 16-bit WAV, in place
+// of the file there once it is whole.
+func writeDemoWAV(path string, structure videocutcompute.Structure, duration float64) (err error) {
+	samples := make([]int, int(duration*demoRate))
 	click := func(at, pitch float64) {
 		first := int(at * demoRate)
 		for i := 0; i < demoRate/20 && first+i < len(samples); i++ {
 			t := float64(i) / demoRate
-			samples[first+i] += int16(9000 * math.Exp(-t*60) * math.Sin(2*math.Pi*pitch*t))
+			samples[first+i] += int(9000 * math.Exp(-t*60) * math.Sin(2*math.Pi*pitch*t))
 		}
 	}
 	for _, beat := range structure.Beats {
@@ -128,21 +131,19 @@ func demoWAV(structure videocutcompute.Structure, duration float64) []byte {
 		}
 		click(beat, pitch)
 	}
-	out := make([]byte, 44+2*len(samples))
-	copy(out, "RIFF")
-	binary.LittleEndian.PutUint32(out[4:], uint32(36+2*len(samples)))
-	copy(out[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(out[16:], 16)
-	binary.LittleEndian.PutUint16(out[20:], 1)
-	binary.LittleEndian.PutUint16(out[22:], 1)
-	binary.LittleEndian.PutUint32(out[24:], demoRate)
-	binary.LittleEndian.PutUint32(out[28:], demoRate*2)
-	binary.LittleEndian.PutUint16(out[32:], 2)
-	binary.LittleEndian.PutUint16(out[34:], 16)
-	copy(out[36:], "data")
-	binary.LittleEndian.PutUint32(out[40:], uint32(2*len(samples)))
-	for i, sample := range samples {
-		binary.LittleEndian.PutUint16(out[44+2*i:], uint16(sample))
+	file, err := os.CreateTemp(filepath.Dir(path), ".demo-*.wav")
+	if err != nil {
+		return err
 	}
-	return out
+	defer func() {
+		if err != nil {
+			_ = os.Remove(file.Name())
+		}
+	}()
+	encoder := wav.NewEncoder(file, demoRate, 16, 1, 1)
+	err = encoder.Write(&audio.IntBuffer{Format: &audio.Format{NumChannels: 1, SampleRate: demoRate}, Data: samples, SourceBitDepth: 16})
+	if err = errors.Join(err, encoder.Close(), file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
