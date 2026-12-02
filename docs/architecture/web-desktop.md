@@ -42,6 +42,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
   - 拖动与缩放时，按下的标题栏或缩放角捕获指针（pointer capture），窗口自己跟随指针，松开后才告诉桌面；浏览器取消这次按压时窗口回到原处。
   - 窗口内容是 `memo` 组件。桌面给它的上下文 `WindowContext` 只放很少变化的东西，所以拖动、缩放与切换焦点不会重新渲染其他窗口。
   - 主机状态每次轮询都是新的。它与设置窗口的分区、待执行的存储计划一起放在 `SettingsStateContext` 中，只有设置窗口因它们重新渲染。
+- **最大化与全屏：** 标题栏的最大化只在页面内放大窗口，留出快捷栏与程序坞。在 `apps.tsx` 中登记了 `fullscreen` 的应用（照片打分）没有这种最大化：标题栏的按钮与双击改为浏览器全屏窗口内容；应用自己的全屏入口经 `useWindowFullscreen()` 用同一个开关、读同一个状态（`desktop/windowFullscreen.ts`），两边始终一致。
 - **打开与跳转：** 窗口之间只通过桌面的 `open(id, intent)` 通信，意图的类型在 `WindowIntentPayloads` 中，例如文件管理的某个文件夹、相册的某张照片。窗口按对象身份比较意图：每次请求都是新对象，所以再次请求同一个地方仍会生效。窗口处理完后把它处理的那个意图交给 `onIntentHandled(intent)`；桌面只在这个意图仍是最新的时才清除，所以晚到的旧请求不会抹掉新请求。被新请求取代的旧请求不交回。
 - **出错：** 错误边界来自 react-error-boundary。
   - 每个窗口有自己的边界，“重新打开”只重新挂载这一个窗口；
@@ -89,6 +90,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
   - `base`：重置与页面默认值；
   - `ui`：`ui/` 的模块与 `styles/utilities.css`；
   - 功能的模块不进任何层，因此总是覆盖 `ui/` 与全局样式，结果与样式表的加载顺序无关；
+  - 所以窗口自己的基础规则（如 `:where(.ws-app) :where(button, input) { font: inherit; color: inherit }`）也压过 `ui/` 部件里的同名属性，不管选择器多具体。`ui/` 部件在窗口里也必须保持的颜色与字体（深色按钮上的白字、提示里的操作色）写在层外，像 `ui/modal.module.css` 与 `ui/feedback.module.css` 那样。层外的规则还要压过窗口的基础规则：多数窗口的基础规则用 `:where()` 写，优先级为 0；相册的 `.ph-app button, .ph-app input` 是一个类加一个元素，所以 `ui/feedback` 层外的规则都比它更具体，打平时结果会取决于哪个样式表后加载；
   - 例外：带 `!important` 的声明按相反的层顺序比较，不要用它覆盖 `ui/` 的规则。
 - **不跨功能借用：** 两个功能需要同样的外观时，把部件与样式移进 `ui/`，不要导入另一个功能的样式文件。功能要调整 `ui/` 部件时，传 `className` 或设置部件读取的 CSS 变量，不要在自己的模块里选择部件的类。
 - **检查：** 改动样式或懒加载后，在 Fake 预览栈中逐窗口核对外观（[fake-preview](../../.agents/skills/fake-preview/SKILL.md)）。
@@ -128,6 +130,7 @@ Web 桌面是 `web/` 下的 React + TypeScript 单页应用（[ADR 0003](../adr/
 - 纯日期（只有 `YYYY-MM-DD`、没有时刻的值，如截止日、出生日）：也在 `lib/time.ts`，按本地日历日解析与计算相差几天。不要写 `new Date("YYYY-MM-DD")`，它按 UTC 零点解析，与本地零点差几个小时，算相差天数时可能差一天。
 - 金额：只有人民币，接口按分传；`lib/money.ts` 用 `Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" })` 显示。
 - 错误文案：`api/errorMessages.ts`（[规格](../specs/web-errors-and-time.md)）。
+- 空间的名称（共享空间、个人空间）：`lib/spaces.ts` 的 `spaceLabel`。功能只在它上面加自己的部分，例如文件管理的“只读查看 · 成员”。
 - 不在功能中另写格式化函数。
 
 ## 测试

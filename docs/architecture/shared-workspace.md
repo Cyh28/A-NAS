@@ -110,7 +110,7 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 
 - Claude Code：`claude mcp remove a-nas --scope user` 去掉旧的，再 `claude mcp add --transport http --scope user a-nas <地址> --header "Authorization: Bearer <令牌>"`，这一行在 zsh、bash 与 PowerShell 里写法相同；`claude mcp get a-nas` 检查连接。
 - Codex：`codex mcp add` 只有 `--bearer-token-env-var`，而桌面版与编辑器插件读不到 shell 里设的环境变量，所以写进 `config.toml` 的 `[mcp_servers.a-nas]`：`url` 与 `http_headers = { Authorization = "Bearer …" }`（Codex 源码 `codex-rs/config/src/mcp_types.rs` 的 `StreamableHttp`）。`codex mcp list` 不连接服务，所以另外发一次 `tools/list`：macOS 与 Linux 用 `curl`，Windows 用 `Invoke-RestMethod`（Windows PowerShell 5.1 给外部程序传参时会弄乱 JSON 里的引号）。无状态的 MCP 服务不要求先 `initialize`，但要求 `Accept` 同时含 `application/json` 与 `text/event-stream`。
-- 两者都让 agent 最后告诉成员开一个新对话：新加的服务在之后开始的对话里才可用。
+- 两者都让 agent 最后告诉成员开一个新对话：新加的服务在之后开始的对话里才可用；还说明以后每个新对话都能用、不用回到这个对话，并给出几种说法（`agentPrompt.ts` 的 `sayings`，连接对话框也显示它们）。
 
 令牌在产品服务核验时记下上次使用时间，所以试连的那一次就让对话框变成“已连接”。令牌经过成员与 agent 的对话，因而也到了模型厂商与本机的对话记录里；这项代价与没有采用的一次性配对链接见 [ADR 0040 的后果](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md#后果)。
 
@@ -121,13 +121,15 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 | 工具 | 输入 | 输出 |
 |---|---|---|
 | `workspace_context` | 无 | 成员正在看的页面、版本与最新版本；选中元素：标签、文字、尺寸、计算样式、源码行号与原文（脚本生成的给最近的源码祖先与 DOM）、作用在它上面的样式规则的行号与原文；选中区域的截图（JPEG） |
-| `workspace_list_pages` | 可选的关键字 | 页面 ID、标题、最新版本、最后保存者与时间 |
+| `workspace_list_pages` | 可选的关键字 | 页面 ID、标题、最新版本、最后保存者与时间，以及页面链接的写法 |
 | `workspace_read_page` | 页面、可选版本、起始行 | 一段源码（不超过 4 万字符），说明版本、总行数与下一段的起始行；大段 base64 折叠为 `data:…;base64,…（48 KB，#3）` |
-| `workspace_edit_page` | 页面、基线版本、若干处原文与新文、说明 | 新版本号、改动的行；基线不是最新时说明“已在 vN 之上保存” |
+| `workspace_edit_page` | 页面、基线版本、若干处原文与新文、说明 | 回执：新版本号、保存时间、谁经哪个 agent、改动的行、之前的版本都保留、打开这一版并标出改动的链接；基线不是最新时说明“已在 vN 之上保存” |
 | `workspace_checkout` | 页面、可选版本 | 一次性下载地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`） |
-| `workspace_upload` | 页面（为空即新建）、基线版本、说明 | 一次性上传地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`） |
+| `workspace_upload` | 页面（为空即新建）、基线版本、说明 | 一次性上传地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`）；怎样用回答里的 SHA-256 与本地文件比对；新版本的链接，新页面是链接的写法。上传的回答（`WorkspaceTransferSaved`）是页面、版本、保存时间、存下的大小与 SHA-256（存储层不改写内容，所以就是发出的字节） |
 
-提示词 `fix-selection`：读上下文、按选中的元素做成员要求的修改。截图长边不超过 1280，JPEG，每次最多 4 张。Claude Code 对单个工具结果默认限 2.5 万 token、纯文本超过 5 万字符转存为文件，所以读源码分段。
+提示词 `fix-selection`：读上下文、按选中的元素做成员要求的修改。Claude 桌面版输入 `/` 时不列出 MCP 提示词（2026-12-01 实测），所以说法写在连接提示词与对话框里，不靠命令。
+
+保存之后的回答是给成员的回执，数字都来自存储层：版本、保存时间、保存者与 agent、之前的版本都保留，以及打开这一版的链接；`workspace_edit_page` 保存的版本记下改动的元素（`changed`），打开时标出，整页上传（`SaveVersion`）不记，所以上传的回答不说会标出改动。链接是 agent 连到 NAS 的地址加上 `workspace.PageTabPath`、页面 ID 与 `?version=`；这个地址也打开桌面，桌面服务（`internal/webui`）与网页的 `tabURL` 用同一个路径；标签页按 `version` 打开那一版，标出它自己的改动（`changed`）。服务说明另写：成员说把 HTML 文件传到 NAS、放到共享工作区、让大家都能看到，就是上传成新页面；按标题指页面时只在恰好一个对得上时动手；成员想自己看着每处改动时，下载到成员的文件夹里改，再按下载的版本上传；保存后把回执告诉成员，没有回答不说已保存。截图长边不超过 1280，JPEG，每次最多 4 张。Claude Code 对单个工具结果默认限 2.5 万 token、纯文本超过 5 万字符转存为文件，所以读源码分段。
 
 ## 源码位置
 
@@ -145,7 +147,7 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 - 地址是 `/workspace/{pageId}`，`internal/webui` 返回第二个网页入口 `workspace.html`（`web/src/workspace/tab.tsx`），与桌面的 `index.html` 一样不缓存、带桌面的 CSP 与 `X-Frame-Options: DENY`。它与桌面同源，所以带着桌面的会话；没有登录时请成员先在桌面登录。它不加载桌面的代码，不计入首屏体积。
 - 标签页里是顶部一条窄栏（标题、版本、选取、导出）和占满其余部分的隔离框架。页面不直接作为整个标签页打开：那样的页面虽然仍是不透明来源，却能把自己导航到外网地址，拦住它的 `frame-src 'self'` 只在框架外面是桌面来源的页面时才起作用（见“隔离浏览”）。
 - 每个页面的标签页有固定名字（`anas-workspace-{pageId}`），再点同一页面回到这个标签页。上传新页面后窗口提示“已上传”，点“打开”才开标签页：浏览器只在成员点击时允许打开新标签页。打开时不带 `noopener`：带了它，浏览器不按名字找已开的标签页，每次点击都新开一个。标签页因此有了 opener（桌面），它的入口在框架载入之前先 `window.opener = null`，页面经 `top.opener` 碰不到桌面。
-- 改名、上传新版本、导出最新版本与删除在窗口里每个页面的“…”菜单里；标签页每 3 秒读一次页面，跟上这些变化，页面被删除时说明“这个页面已被删除”。
+- 改名、上传新版本、导出最新版本与删除在窗口里每个页面的“…”菜单里；标签页每 3 秒读一次页面，跟上这些变化，页面被删除时说明“这个页面已被删除”，之后照旧每 3 秒读一次，页面从回收站放回（撤销或恢复）就重新显示。
 - 本机屏幕的 kiosk 浏览器没有标签栏：窗口在这里打开的地址带 `?local-console=1`，标签页据此在窄栏里放“关闭”，回到桌面。这时标签页就是屏幕上显示的东西，桌面藏到后面停了自己的计时，所以标签页按需加载同一个屏保（`desktop/DeviceScreenSaver.tsx`，与桌面一样只在本机屏幕上下载，样式在它自己的 CSS 模块里）。框架里的输入到不了标签页的窗口，框架发来的消息又出自页面自己的脚本，可以一直说“滚动了”，不能算在用（Codex 对 #674 的复审）。屏保每 2 秒看一次浏览器的用户激活（`navigator.userActivation.isActive`）：在框架里点按、触摸、按键或用触摸滚动后，浏览器把外面的窗口也标为刚用过，约 5 秒，脚本做不到。在框架里只移动鼠标或滚滚轮不算，见[屏保规格](../specs/local-console-screensaver.md#边界与失败)。
 - 窄栏与窗口里每张缩略图用 `workspace/Presence.tsx` 显示 `presence`；头像是桌面的 `people/PersonAvatar.tsx`，样式也在它自己的 CSS 模块里，标签页不必加载桌面的样式。
 - 被移出的成员：窗口与标签页都在收到 `workspace_forbidden` 时清空，只说明原因（`web/src/workspace/queries.tsx`）。
@@ -156,7 +158,7 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 
 页面的 CSP 管不到页面把自己的框架导航到别处：脚本改 `location`、`<meta http-equiv="refresh">`、点链接都会让框架重新载入一个地址。拦住它的是框架外面那一页的 CSP `frame-src 'self'`：页面的标签页与桌面用同一份（`internal/webui`，有测试钉住两者），框架只能载入桌面来源的地址。2026-11-26 用无头 Chrome 实测：去掉这一条，三种方式都连到了外面的地址；带上它，三种都被拦下。Firefox 与 Safari 没有测。沙箱没给 `allow-top-navigation`、`allow-popups`、`allow-forms`，所以页面也不能导航整个标签页、开新窗口或提交表单。
 
-窗口里的缩略图（`web/src/workspace/Thumb.tsx`）是同一个 `…/view` 地址放进 `<iframe sandbox="">`：什么都不允许，页面的脚本与辅助脚本都不运行，也就没有消息、不能选取。所以打开窗口不会运行任何页面的脚本，脚本只在成员打开页面的标签页时运行；代价是只靠脚本画出来的内容在缩略图上看不到，页面的 `<noscript>` 内容会显示；沙箱拦不住 CSS 动画，页面自己的 CSS 动画在缩略图里照常播放，窗口开着时一直重绘。保存版本时生成一张静态图可以同时去掉这项开销与每次重取整页，那要改接口，没有做。框架按 1280×800 排版，用 CSS 按缩略图的宽度缩小（`tan(atan2(100cqw, 1280px))` 得到两个长度的比值），不接收指针事件。响应是 `no-store`，每次打开窗口各取一次最新版本，版本变了才重新载入；`loading="lazy"` 让窗口外的缩略图晚些载入，最新版本超过 2 MB 的页面只显示图标。桌面的 `frame-src 'self'` 同样管着这些框架。
+窗口里的缩略图（`web/src/workspace/Thumb.tsx`）是同一个 `…/view` 地址放进 `<iframe sandbox="">`：什么都不允许，页面的脚本与辅助脚本都不运行，也就没有消息、不能选取。所以打开窗口不会运行任何页面的脚本，脚本只在成员打开页面的标签页时运行；代价是只靠脚本画出来的内容在缩略图上看不到，页面的 `<noscript>` 内容会显示；沙箱拦不住 CSS 动画，页面自己的 CSS 动画在缩略图里照常播放，窗口开着时一直重绘。保存版本时生成一张静态图可以同时去掉这项开销与每次重取整页，那要改接口，没有做。框架按 1280×800 排版，用 CSS 按缩略图的宽度缩小（`tan(atan2(100cqw, 1280px))` 得到两个长度的比值），不接收指针事件；`scrolling="no"` 去掉比它高的页面的滚动条，缩略图只显示页面顶部（Windows 上的滚动条原先缩小后仍是缩略图右边的一条灰杠）。响应是 `no-store`，每次打开窗口各取一次最新版本，版本变了才重新载入；`loading="lazy"` 让窗口外的缩略图晚些载入，最新版本超过 2 MB 的页面只显示图标。桌面的 `frame-src 'self'` 同样管着这些框架。
 
 辅助脚本：
 
@@ -185,6 +187,7 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 | 共享工作区服务 ↔ Host Agent | `internal/sessionlookup` | 同一份 `sessiondir` 测试数据库 |
 | agent ↔ MCP | Go SDK 从结构体生成的工具 Schema | SDK 客户端经 HTTP 调用的 Go 测试 |
 | 连接提示词的试连 ↔ MCP | `internal/workspacemcp/testdata/connection-check.json` | 链路测试经产品服务发这个请求，令牌随即记为用过；Vitest 核对提示词里 `curl` 与 `Invoke-RestMethod` 两行用的正是它 |
+| 页面上限：窗口发送前的检查（`web/src/workspace/parts.tsx`）↔ 服务的 `MaxPageBytes` 与 `checkContent` | `internal/workspace/testdata/page-limit.json` | Go 测试核对样例与 `MaxPageBytes`；Vitest 核对网页的上限与“页面不能超过 20 MB”这句文案 |
 
 ## 验证
 

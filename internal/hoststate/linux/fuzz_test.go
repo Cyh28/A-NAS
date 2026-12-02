@@ -47,6 +47,7 @@ func FuzzProcMetrics(f *testing.F) {
 		_, _, _, _ = readCPU(root)
 		_, _ = readMemory(root)
 		_, _ = readNetwork(root)
+		_ = readTaskNetworks(root)
 	})
 }
 
