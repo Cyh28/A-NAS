@@ -136,7 +136,7 @@ func TestReadsKeepTextAndImagesFromOneRevision(t *testing.T) {
 	finished := make(chan error, 1)
 	go func() {
 		version := item.Version
-		for i := 0; i < 100; i++ {
+		for i := range 100 {
 			content := Content{Text: "plain"}
 			if i%2 == 0 {
 				content = Content{Text: "illustrated", New: [][]byte{picture}}
