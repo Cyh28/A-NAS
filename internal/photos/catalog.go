@@ -609,7 +609,15 @@ ALTER TABLE video_card_descriptions ADD COLUMN written_release TEXT;
 `, Down: `
 ALTER TABLE video_card_descriptions DROP COLUMN written_release;
 `},
-	// 23: resumable uploads (tus, docs/specs/photo-library.md#断点续传) and
+	// 23: each card's beats (#676): the beat of each keyframe as JSON,
+	// alike neighbours sharing one. Cards cut before it have none and are
+	// cut again under the new cards identity.
+	{Up: `
+ALTER TABLE video_cards ADD COLUMN beats TEXT NOT NULL DEFAULT '';
+`, Down: `
+ALTER TABLE video_cards DROP COLUMN beats;
+`},
+	// 24: resumable uploads (tus, docs/specs/photo-library.md#断点续传) and
 	// the original file's modification time, in Unix milliseconds, that a
 	// browser sends with one. An upload keeps its result after it is done,
 	// so the browser can ask which asset it became; asset_id has no foreign

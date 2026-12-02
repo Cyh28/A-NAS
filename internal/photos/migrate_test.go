@@ -150,8 +150,8 @@ func TestStoredBoxesRoundTrip(t *testing.T) {
 // with migration 17's stored Down when it opens the Catalog; the statements
 // that undo older migrations by hand come after it.
 var undoMontageGrants = []string{
-	migrations[22].Down,
-	"DELETE FROM schema_downgrades WHERE version = 23",
+	migrations[23].Down,
+	"DELETE FROM schema_downgrades WHERE version = 24",
 	migrations[21].Down,
 	"DELETE FROM schema_downgrades WHERE version = 22",
 	"DROP TABLE montage_films",
@@ -398,7 +398,7 @@ func TestDescriptionReleaseMigrationRoundTrips(t *testing.T) {
 	}
 }
 
-// Migration 23 adds resumable uploads and the original's modification time;
+// Migration 24 adds resumable uploads and the original's modification time;
 // its Down drops both and keeps the assets, and going forward again leaves
 // the time unrecorded.
 func TestUploadsMigrationRoundTrips(t *testing.T) {
@@ -443,7 +443,7 @@ func TestUploadsMigrationRoundTrips(t *testing.T) {
 	if columns, uploads, assets, modified := state(); columns != 1 || uploads != 2 || assets != 1 || modified.Int64 != 1764565200123 {
 		t.Fatalf("migrated: %d columns, %d schema objects, %d assets, modified %v", columns, uploads, assets, modified)
 	}
-	older := sqlitedb.Schema{Name: "the photo catalog", Steps: migrations[:22], WithoutDown: migrationsWithoutDown}
+	older := sqlitedb.Schema{Name: "the photo catalog", Steps: migrations[:23], WithoutDown: migrationsWithoutDown}
 	if err := sqlitedb.Migrate(ctx, service.db, older); err != nil {
 		t.Fatalf("the older build's migration: %v", err)
 	}
