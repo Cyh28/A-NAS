@@ -580,11 +580,12 @@ export class VenusFake {
       if (!file) throw new FakeError(404, "not_found");
       // A file the browser could not read is never chosen.
       if (file.readFailed && (change.selected || change.starred)) throw new FakeError(400, "validation_failed");
-      // A star selects its file (星标自动勾选): starred and unselected at once is a contradiction.
       if (change.starred && change.selected === false) throw new FakeError(400, "validation_failed");
       if (change.selected !== undefined) file.selected = change.selected;
       if (change.starred !== undefined) file.starred = change.starred;
+      // A star is within 勾选: starring selects, leaving out unstars.
       if (change.starred) file.selected = true;
+      if (change.selected === false) file.starred = false;
     }
     if (next.filter((file) => file.starred).length > MAX_STARS) throw new FakeError(422, "too_many_stars");
     stored.project.files = next;
