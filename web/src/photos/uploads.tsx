@@ -9,10 +9,11 @@ import {
   ScanSearch,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
-import { transferStore } from "../transfers/store";
-import { addToAlbum, uploadPhoto } from "./api";
+import { failureText } from "../transfers/model";
+import { type LocalUpload, transferStore, useTransfers } from "../transfers/store";
+import { addToAlbum, photoDestination, uploadPhoto, waitForPhotoUpload } from "./api";
 import type { PendingPhoto } from "./layout";
 import { messageOf } from "./model";
 import styles from "./photos.module.css";
@@ -39,6 +40,9 @@ export interface UploadItem extends PendingPhoto {
   // assetId is the photo or video the upload became; a MOV that completed a
   // Live Photo became none (VideoCut builds projects of these).
   assetId?: string;
+  // uploadKey is the file's upload in the transfer center's queue: a file on
+  // its own is sent resumably there, a Live Photo pair in one request here.
+  uploadKey?: string;
 }
 // What a finished batch brought: the targets photos and videos went to, how
 // many of each, how many photos a MOV completed, and how many Live Photo
@@ -56,6 +60,7 @@ const accepted = new Set(["image/jpeg", "image/png", "image/heic", "image/heif"]
 // (photo-library and photo-video specs).
 const maxBytes = 256 * 1024 ** 2;
 const maxVideoBytes = 4 * 1024 ** 3;
+// Live Photo pairs sent at once; files on their own follow the queue's limit.
 const parallel = 2;
 
 function refusal(file: File, motion: File | undefined, video: boolean | undefined) {
@@ -65,21 +70,105 @@ function refusal(file: File, motion: File | undefined, video: boolean | undefine
   return file.size > maxBytes || (motion?.size ?? 0) > maxBytes ? "每张照片不能超过 256 MiB" : undefined;
 }
 
-// useUploads sends photos two at a time. Each shows at once from the file
-// itself; onSettled runs once nothing is left to send, so views can load
-// the uploaded photos, after which prune drops the finished previews.
+// queueView shows a queued upload as the photo window does.
+function queueView(item: UploadItem, upload: LocalUpload | undefined): UploadItem {
+  if (!upload || item.state !== "uploading") return item;
+  switch (upload.phase) {
+    case "running":
+      return { ...item, progress: upload.size ? upload.transferred / upload.size : 0 };
+    // Sent: the library is adding it.
+    case "completed":
+      return { ...item, progress: 1 };
+    case "failed":
+    case "canceled":
+    case "skipped":
+      return item;
+    default:
+      return { ...item, state: "waiting", progress: upload.size ? upload.transferred / upload.size : 0 };
+  }
+}
+
+// useUploads sends photos and videos. A file on its own goes through the
+// transfer center's queue, resumably, so it continues after the network
+// drops and after this window closes; a Live Photo pair is sent in one
+// request, two pairs at a time. Each shows at once from the file itself;
+// onSettled runs once nothing is left to send, so views can load the
+// uploaded photos, after which prune drops the finished previews.
 export function useUploads(onSettled: (summary: UploadSummary) => void) {
   const [items, setItems] = useState<UploadItem[]>([]);
   const started = useRef(new Set<string>());
   const counter = useRef(0);
   const settled = useRef(new Set<string>());
-  // The transfer center lists every photo as soon as it is added, as one
-  // batch, not only the two being sent.
+  // The transfer center lists every Live Photo pair as soon as it is added,
+  // as one batch, not only the two being sent.
   const tracked = useRef(new Map<string, ReturnType<typeof transferStore.trackExternal>>());
   const update = useCallback(
     (key: string, change: Partial<UploadItem>) =>
       setItems((current) => current.map((item) => (item.key === key ? { ...item, ...change } : item))),
     [],
+  );
+
+  // follow waits for a queued file to be sent and asks the library what it
+  // became. It is not tied to the window: a photo sent after the window
+  // closed still goes into its album.
+  const follow = useCallback(
+    (item: UploadItem, uploadKey: string) =>
+      void (async () => {
+        const upload = await transferStore.settled(uploadKey);
+        if (upload?.phase !== "completed" || !upload.transferId) {
+          const error =
+            upload?.phase === "canceled" ? "已取消" : upload?.error ? failureText(upload.error.code) : "上传失败";
+          update(item.key, { state: "failed", error });
+          return;
+        }
+        try {
+          const status = await waitForPhotoUpload(upload.transferId);
+          if (status.state === "failed") throw new Error(status.error?.message || "未能加入相册");
+          if (status.assetId) {
+            if (item.target.albumId) await addToAlbum(item.target.albumId, status.assetId);
+            update(item.key, {
+              state: "done",
+              progress: 1,
+              liveStill: status.asset?.liveVideoMissing,
+              assetId: status.assetId,
+            });
+          } else update(item.key, { state: "done", progress: 1, completed: status.completed?.length ?? 0 });
+        } catch (caught) {
+          update(item.key, { state: "failed", error: messageOf(caught) });
+        }
+      })(),
+    [update],
+  );
+
+  // enqueue hands files on their own to the transfer center's queue as one
+  // batch and returns each item with its upload.
+  const enqueue = useCallback(
+    (queued: UploadItem[], target: UploadTarget) => {
+      if (!queued.length) return queued;
+      const batch = transferStore.enqueue(
+        queued.map((item) => ({ file: item.file })),
+        {
+          spaceId: "",
+          spaceKind: "private",
+          folders: [],
+          parentId: "",
+          label: `相册 · ${target.label}`,
+          destination: photoDestination(target.libraryId),
+        },
+      );
+      // The queue keeps the batch in the order it was given.
+      const keys = transferStore
+        .getSnapshot()
+        .uploads.filter((upload) => upload.batch === batch)
+        .map((upload) => upload.key);
+      return queued.map((item, index): UploadItem => {
+        started.current.add(item.key);
+        const sent = { ...item, uploadKey: keys[index], state: "uploading" as const, progress: 0, error: undefined };
+        follow(sent, keys[index]);
+        return sent;
+      });
+    },
+    [follow],
   );
 
   const add = useCallback(
@@ -88,19 +177,23 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
       const added = groupPhotoUploads(files).map(({ file, motion, video, error: pairError }): UploadItem => {
         const key = `upload-${++counter.current}`;
         const error = pairError ?? refusal(file, motion, video);
-        const handle = transferStore.trackExternal(
-          {
-            key: `photos-${key}`,
-            app: "photos",
-            name: file.name,
-            size: file.size + (motion?.size ?? 0),
-            label: `相册 · ${target.label}`,
-            batch,
-          },
-          { queued: !error },
-        );
-        if (error) handle.fail(error);
-        tracked.current.set(key, handle);
+        // A refused file is listed in the transfer center as failed; a pair
+        // as queued here.
+        if (error || motion) {
+          const handle = transferStore.trackExternal(
+            {
+              key: `photos-${key}`,
+              app: "photos",
+              name: file.name,
+              size: file.size + (motion?.size ?? 0),
+              label: `相册 · ${target.label}`,
+              batch,
+            },
+            { queued: !error },
+          );
+          if (error) handle.fail(error);
+          tracked.current.set(key, handle);
+        }
         return {
           key,
           name: file.name,
@@ -116,8 +209,15 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
           rejected: Boolean(error),
         };
       });
-      setItems((current) => [...added, ...current]);
-      for (const item of added) {
+      const sent = new Map(
+        enqueue(
+          added.filter((item) => !item.rejected && !item.motion),
+          target,
+        ).map((item) => [item.key, item]),
+      );
+      const listed = added.map((item) => sent.get(item.key) ?? item);
+      setItems((current) => [...listed, ...current]);
+      for (const item of listed) {
         // The grid lays a preview out by its shape once the browser knows it;
         // a video it cannot decode keeps a landscape frame.
         if (item.video) {
@@ -139,12 +239,12 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
         image.src = item.url;
       }
     },
-    [update],
+    [update, enqueue],
   );
 
   useEffect(() => {
-    const active = items.filter((item) => item.state === "uploading").length;
-    // Newest first in the list, so the oldest waiting photos go first.
+    const active = items.filter((item) => item.state === "uploading" && !item.uploadKey).length;
+    // Newest first in the list, so the oldest waiting pairs go first.
     const ready = items
       .filter((item) => item.state === "waiting" && !started.current.has(item.key))
       .reverse()
@@ -204,19 +304,41 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
   );
   const prune = useCallback(() => remove((item) => item.state !== "done"), [remove]);
   const clear = useCallback(() => remove((item) => item.state === "waiting" || item.state === "uploading"), [remove]);
+  // retry sends a failed file again: one the queue still holds where it
+  // stopped, one the library could not add from the beginning.
   const retry = useCallback(
-    (key: string) => update(key, { state: "waiting", error: undefined, progress: 0 }),
-    [update],
+    (key: string) => {
+      const item = items.find((candidate) => candidate.key === key);
+      if (!item?.uploadKey) {
+        update(key, { state: "waiting", error: undefined, progress: 0 });
+        return;
+      }
+      const upload = transferStore.getSnapshot().uploads.find((candidate) => candidate.key === item.uploadKey);
+      if (upload && (upload.phase === "failed" || upload.phase === "canceled")) {
+        transferStore.retry(upload.key);
+        update(key, { state: "uploading", error: undefined, progress: 0 });
+        follow(item, upload.key);
+        return;
+      }
+      const [sent] = enqueue([item], item.target);
+      update(key, sent);
+    },
+    [items, update, follow, enqueue],
   );
   const release = useEffectEvent(() => {
     for (const item of items) {
       if (item.url) URL.revokeObjectURL(item.url);
-      // The queue lives in the photo window: photos not started stay unsent.
-      if (item.state === "waiting") tracked.current.get(item.key)?.cancel("相册窗口已关闭，未上传");
+      // Pairs wait in the photo window: those not started stay unsent.
+      if (item.state === "waiting" && !item.uploadKey) tracked.current.get(item.key)?.cancel("相册窗口已关闭，未上传");
     }
   });
   useEffect(() => () => release(), []);
-  return { items, add, prune, clear, retry };
+  const { uploads } = useTransfers();
+  const shown = useMemo(() => {
+    const queued = new Map(uploads.map((upload) => [upload.key, upload]));
+    return items.map((item) => (item.uploadKey ? queueView(item, queued.get(item.uploadKey)) : item));
+  }, [items, uploads]);
+  return { items: shown, add, prune, clear, retry };
 }
 
 // UploadTray summarises the queue in the corner and lists it on demand.

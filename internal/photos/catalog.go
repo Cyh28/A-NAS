@@ -617,6 +617,38 @@ ALTER TABLE video_cards ADD COLUMN beats TEXT NOT NULL DEFAULT '';
 `, Down: `
 ALTER TABLE video_cards DROP COLUMN beats;
 `},
+	// 24: resumable uploads (tus, docs/specs/photo-library.md#断点续传) and
+	// the original file's modification time, in Unix milliseconds, that a
+	// browser sends with one. An upload keeps its result after it is done,
+	// so the browser can ask which asset it became; asset_id has no foreign
+	// key because the asset may be purged before the upload row expires.
+	{Up: `
+ALTER TABLE assets ADD COLUMN modified_ms INTEGER;
+CREATE INDEX assets_file_key ON assets(library_id, name, modified_ms) WHERE modified_ms IS NOT NULL AND trashed_at IS NULL;
+CREATE TABLE uploads (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    directory_id TEXT,
+    name TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    modified_ms INTEGER,
+    reuse INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL CHECK (state IN ('receiving', 'importing', 'done', 'failed')),
+    asset_id TEXT,
+    reused INTEGER NOT NULL DEFAULT 0,
+    completed TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX uploads_by_update ON uploads(updated_at);
+`, Down: `
+DROP TABLE uploads;
+DROP INDEX assets_file_key;
+ALTER TABLE assets DROP COLUMN modified_ms;
+`},
 }
 
 // migrationsWithoutDown counts the migrations released before migrations had
