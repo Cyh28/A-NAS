@@ -301,3 +301,139 @@ func TestResumableUploadsExpireAndSurviveRestarts(t *testing.T) {
 		t.Fatalf("ExpireUploads() of the failed result = %d, %v", expired, err)
 	}
 }
+
+// cutPart stands in for a part whose connection dropped after some bytes.
+type cutPart struct{ data []byte }
+
+func (c *cutPart) Read(p []byte) (int, error) {
+	if len(c.data) == 0 {
+		return 0, errors.New("connection reset")
+	}
+	n := copy(p, c.data)
+	c.data = c.data[n:]
+	return n, nil
+}
+
+func TestResumableUploadsAreBoundedPerMember(t *testing.T) {
+	ctx := context.Background()
+	service, _, _ := newService(t)
+	private, _ := libraries(t, service, alice)
+	bobPrivate, _ := libraries(t, service, bob)
+	var first string
+	for i := range 64 {
+		id, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "a.png", Size: 10})
+		if err != nil {
+			t.Fatalf("upload %d: %v", i, err)
+		}
+		if first == "" {
+			first = id
+		}
+	}
+	if _, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "a.png", Size: 10}); !errors.Is(err, photos.ErrTooManyUploads) {
+		t.Fatalf("65th upload error = %v, want ErrTooManyUploads", err)
+	}
+	// Another member has a limit of their own; a canceled upload frees a place.
+	if _, err := service.BeginUpload(ctx, bob, photos.UploadRequest{LibraryID: bobPrivate.ID, Name: "b.png", Size: 10}); err != nil {
+		t.Fatalf("bob's upload: %v", err)
+	}
+	if err := service.CancelUpload(ctx, alice, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "a.png", Size: 10}); err != nil {
+		t.Fatalf("upload after a cancel: %v", err)
+	}
+}
+
+func TestResumableUploadResultsKeepTheNewest(t *testing.T) {
+	defer photos.SetMaxUploadResults(2)()
+	ctx := context.Background()
+	service, clock, _ := newService(t)
+	private, _ := libraries(t, service, alice)
+	var ids []string
+	for i := range 3 {
+		status := sendUpload(t, service, alice, photos.UploadRequest{LibraryID: private.ID, Name: "x.png"}, []byte("not a picture"), 64)
+		if status.State != photos.UploadFailed {
+			t.Fatalf("upload %d: %+v", i, status)
+		}
+		ids = append(ids, status.ID)
+		clock.Advance(time.Second)
+	}
+	if _, err := service.UploadStatus(ctx, alice, ids[0]); !errors.Is(err, photos.ErrNotFound) {
+		t.Fatalf("oldest result kept: %v", err)
+	}
+	for _, id := range ids[1:] {
+		if _, err := service.UploadStatus(ctx, alice, id); err != nil {
+			t.Fatalf("newer result %s: %v", id, err)
+		}
+	}
+}
+
+func TestPartsArrivingKeepAnUploadAndAnImportKeepsItsPart(t *testing.T) {
+	ctx := context.Background()
+	service, clock, root := newService(t)
+	private, _ := libraries(t, service, alice)
+	id, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "a.png", Size: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Late in the day a part is cut off after 10 bytes; those bytes still
+	// count as activity.
+	clock.Advance(23 * time.Hour)
+	if written, _ := service.WriteUpload(ctx, alice, id, 0, &cutPart{data: make([]byte, 10)}); written != 10 {
+		t.Fatalf("written = %d", written)
+	}
+	clock.Advance(2 * time.Hour)
+	if expired, err := service.ExpireUploads(ctx); err != nil || expired != 0 {
+		t.Fatalf("ExpireUploads() = %d, %v", expired, err)
+	}
+	// An upload whose import has not yet moved its part keeps the part.
+	if err := service.SetUploadState(ctx, id, photos.UploadImporting); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ExpireUploads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "uploads", id+".part")); err != nil {
+		t.Fatalf("importing upload lost its part: %v", err)
+	}
+}
+
+func TestConcurrentReusingUploadsMakeOneAsset(t *testing.T) {
+	ctx := context.Background()
+	service, _, _ := newService(t)
+	private, _ := libraries(t, service, alice)
+	content := pngBytes(t, 0x55)
+	var ids []string
+	for range 4 {
+		request := photos.UploadRequest{LibraryID: private.ID, Name: "same.png", Size: int64(len(content)), Reuse: true}
+		id, err := service.BeginUpload(ctx, alice, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.WriteUpload(ctx, alice, id, 0, bytes.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	for _, id := range ids {
+		if err := service.FinishUpload(ctx, alice, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service.WaitUploads()
+	assets := map[string]bool{}
+	reused := 0
+	for _, id := range ids {
+		status, err := service.UploadStatus(ctx, alice, id)
+		if err != nil || status.State != photos.UploadDone {
+			t.Fatalf("%s: %+v, %v", id, status, err)
+		}
+		assets[status.AssetID] = true
+		if status.Reused {
+			reused++
+		}
+	}
+	if len(assets) != 1 || reused != len(ids)-1 {
+		t.Fatalf("assets %v, reused %d", assets, reused)
+	}
+}

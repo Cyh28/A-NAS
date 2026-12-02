@@ -246,6 +246,29 @@ describe("the upload queue", () => {
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
   });
 
+  it("tells destinations apart by metadata and holds for space when one is full", () => {
+    const library = (libraryId: string): UploadTarget => ({
+      spaceId: "",
+      spaceKind: "private",
+      folders: [],
+      parentId: "",
+      label: `相册 · ${libraryId}`,
+      destination: { endpoint: "/api/v1/photos/uploads", metadata: { libraryId, directoryId: "" } },
+    });
+    // Three run; one waits for each library.
+    store.enqueue([{ file: file("a.mp4") }, { file: file("b.mp4") }, { file: file("c.mp4") }], library("library:mine"));
+    store.enqueue([{ file: file("d.mp4") }], library("library:mine"));
+    store.enqueue([{ file: file("e.mp4") }], library("library:shared"));
+    // The first library is gone: its queued upload fails with it, the other
+    // library's does not.
+    tus.uploads[0].fail("POST", 404, "not_found");
+    expect(phases()).toEqual(["failed", "running", "running", "failed", "running"]);
+    // 507 on creating an upload there is a full volume, not a file too large.
+    tus.uploads[1].fail("POST", 507, "insufficient_storage");
+    expect(store.getSnapshot().holds).toEqual(["space"]);
+    expect(store.getSnapshot().uploads[1]).toMatchObject({ phase: "waiting", hold: "space" });
+  });
+
   it("pauses, resumes and cancels on the NAS as well", async () => {
     store.enqueue([{ file: file("a.jpg") }], target);
     tus.uploads[0].created("upload-a");

@@ -747,6 +747,8 @@ func describe(err error) (status int, code, message string) {
 		return http.StatusConflict, "upload_state", err.Error()
 	case errors.Is(err, photos.ErrUploadOffset):
 		return http.StatusConflict, "upload_offset", err.Error()
+	case errors.Is(err, photos.ErrTooManyUploads):
+		return http.StatusTooManyRequests, "too_many_uploads", err.Error()
 	case errors.Is(err, photos.ErrTooManyMatches):
 		return http.StatusUnprocessableEntity, "validation_failed", err.Error()
 	default:

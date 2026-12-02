@@ -34,6 +34,11 @@ const (
 	uploadResultRetention = 7 * 24 * time.Hour
 	// MaxAssetMatches bounds one MatchAssets call.
 	MaxAssetMatches = 200
+	// maxReceivingUploads is how many uploads one member may have receiving
+	// parts at once, as the transfer center allows for files.
+	maxReceivingUploads = 64
+	// importSlots is how many received uploads import at once.
+	importSlots = 2
 )
 
 var (
@@ -42,6 +47,9 @@ var (
 	ErrUploadState = errors.New("the upload is no longer receiving parts")
 	// ErrUploadOffset is a part that does not start where the upload ends.
 	ErrUploadOffset = errors.New("the part does not start at the upload's offset")
+	// ErrTooManyUploads keeps one member from holding more than
+	// maxReceivingUploads uploads open.
+	ErrTooManyUploads = errors.New("too many unfinished uploads")
 	// ErrTooManyMatches asks about more files than MaxAssetMatches.
 	ErrTooManyMatches = fmt.Errorf("ask about at most %d files at a time", MaxAssetMatches)
 )
@@ -124,10 +132,22 @@ func (s *Service) BeginUpload(ctx context.Context, p Principal, request UploadRe
 	id := s.randomHex()
 	now := formatTime(s.now())
 	// The row comes first: ExpireUploads removes a part file without one.
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO uploads(id, user_id, library_id, directory_id, name, size_bytes, modified_ms, reuse, state, created_at, updated_at)
-VALUES(?, ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, 0), ?, 'receiving', ?, ?)`,
-		id, p.UserID, lib.id, request.DirectoryID, name, request.Size, max(request.ModifiedMS, 0), request.Reuse, now, now); err != nil {
+	// One statement counts and inserts, so concurrent requests cannot both
+	// pass the limit.
+	result, err := s.db.ExecContext(ctx, `INSERT INTO uploads(id, user_id, library_id, directory_id, name, size_bytes, modified_ms, reuse, state, created_at, updated_at)
+SELECT ?, ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, 0), ?, 'receiving', ?, ?
+WHERE (SELECT COUNT(*) FROM uploads WHERE user_id = ? AND state = 'receiving') < ?`,
+		id, p.UserID, lib.id, request.DirectoryID, name, request.Size, max(request.ModifiedMS, 0), request.Reuse, now, now,
+		p.UserID, maxReceivingUploads)
+	if err != nil {
 		return "", err
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if inserted == 0 {
+		return "", ErrTooManyUploads
 	}
 	file, err := s.root.OpenFile(uploadPath(id), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -249,8 +269,13 @@ func (s *Service) WriteUpload(ctx context.Context, p Principal, id string, offse
 		return 0, err
 	}
 	written, err := s.receive(file, io.LimitReader(part, row.size-offset))
-	if _, touchErr := s.db.ExecContext(ctx, "UPDATE uploads SET updated_at = ? WHERE id = ?", formatTime(s.now()), id); err == nil {
-		err = touchErr
+	// Bytes that arrived keep the upload alive even when the request was cut
+	// off and its context ended with it.
+	if written > 0 {
+		if _, touchErr := s.db.ExecContext(context.WithoutCancel(ctx), "UPDATE uploads SET updated_at = ? WHERE id = ?",
+			formatTime(s.now()), id); err == nil {
+			err = touchErr
+		}
 	}
 	return written, err
 }
@@ -305,7 +330,16 @@ func (s *Service) FinishUpload(ctx context.Context, p Principal, id string) erro
 	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
 		return err
 	}
-	s.uploadWork.Go(func() { s.importUpload(p, row) })
+	s.uploadWork.Go(func() {
+		// A few imports at a time: each reads its whole original once more.
+		select {
+		case s.importing <- struct{}{}:
+			defer func() { <-s.importing }()
+		case <-s.closed.Done():
+			return
+		}
+		s.importUpload(p, row)
+	})
 	return nil
 }
 
@@ -325,6 +359,7 @@ func (s *Service) importUpload(p Principal, row uploadRow) {
 			failure.Code, failure.Message, now, row.id); err != nil {
 			s.logUploadError(row.id, err)
 		}
+		s.pruneUploadResults(ctx, row.userID)
 		return
 	}
 	var assetID, completed any
@@ -343,6 +378,17 @@ func (s *Service) importUpload(p Principal, row uploadRow) {
 		assetID, result.Reused, completed, now, row.id); err != nil {
 		s.logUploadError(row.id, err)
 	}
+	s.pruneUploadResults(ctx, row.userID)
+}
+
+// pruneUploadResults keeps a member's newest maxUploadResults finished
+// results.
+func (s *Service) pruneUploadResults(ctx context.Context, userID string) {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM uploads WHERE user_id = ? AND state IN ('done', 'failed') AND id NOT IN (
+SELECT id FROM uploads WHERE user_id = ? AND state IN ('done', 'failed') ORDER BY updated_at DESC, id LIMIT ?)`,
+		userID, userID, maxUploadResults); err != nil {
+		s.logUploadError(userID, err)
+	}
 }
 
 func (s *Service) importReceived(ctx context.Context, p Principal, row uploadRow) (UploadResult, error) {
@@ -356,6 +402,12 @@ func (s *Service) importReceived(ctx context.Context, p Principal, row uploadRow
 	s.stagingMu.Lock()
 	s.staging[staging] = struct{}{}
 	s.stagingMu.Unlock()
+	// The parts were written without syncing; the original must be on disk
+	// before the object that links to it is.
+	if err := s.syncUpload(row.id); err != nil {
+		s.forgetStaging(staging)
+		return UploadResult{}, err
+	}
 	if err := s.root.Rename(uploadPath(row.id), staging); err != nil {
 		s.forgetStaging(staging)
 		return UploadResult{}, err
@@ -371,6 +423,14 @@ func (s *Service) importReceived(ctx context.Context, p Principal, row uploadRow
 		}
 	}
 	return s.uploadStaged(ctx, p, lib, name, request, staged)
+}
+
+func (s *Service) syncUpload(id string) error {
+	file, err := s.root.OpenFile(uploadPath(id), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Sync(), file.Close())
 }
 
 // importFailure says why an import failed, in the codes and messages the
@@ -426,7 +486,8 @@ func (s *Service) CancelUpload(ctx context.Context, p Principal, id string) erro
 }
 
 // ExpireUploads drops uploads no part arrived for in a day and finished
-// results older than a week, and removes part files no upload owns.
+// results older than a week, and removes part files no upload owns. An
+// importing upload owns its part file until the import moves it to staging.
 func (s *Service) ExpireUploads(ctx context.Context) (int, error) {
 	now := s.now()
 	result, err := s.db.ExecContext(ctx, `DELETE FROM uploads WHERE (state = 'receiving' AND updated_at < ?)
@@ -444,13 +505,13 @@ OR (state IN ('done', 'failed') AND updated_at < ?)`, formatTime(now.Add(-upload
 	}
 	for _, entry := range entries {
 		id, ok := strings.CutSuffix(entry.Name(), ".part")
-		var receiving bool
+		var owned bool
 		if ok {
-			if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM uploads WHERE id = ? AND state = 'receiving')", id).Scan(&receiving); err != nil {
+			if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM uploads WHERE id = ? AND state IN ('receiving', 'importing'))", id).Scan(&owned); err != nil {
 				return int(expired), err
 			}
 		}
-		if !receiving {
+		if !owned {
 			if err := s.root.RemoveAll(filepath.Join(uploadsDir, entry.Name())); err != nil {
 				return int(expired), err
 			}
@@ -466,6 +527,10 @@ func (s *Service) interruptUploads(ctx context.Context) error {
 error_message = 'the photo service stopped while importing; upload the file again', updated_at = ? WHERE state = 'importing'`, formatTime(s.now()))
 	return err
 }
+
+// maxUploadResults is how many finished results one member keeps; older
+// ones go first. Tests lower it.
+var maxUploadResults = 1000
 
 // FileKey names an original by what a browser knows of a file before
 // reading it.

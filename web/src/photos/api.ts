@@ -1,4 +1,6 @@
-import { call, client, rawBody, uploadForm } from "../api/client";
+import { QueryClient, QueryObserver, queryOptions } from "@tanstack/react-query";
+
+import { APIError, call, client, rawBody, uploadForm } from "../api/client";
 import type {
   operations,
   PhotoAsset,
@@ -7,6 +9,7 @@ import type {
   PhotoSearchResults,
   PhotoTagCounts,
   PhotoTimelineMonths,
+  PhotoUploadStatus,
 } from "../api.generated";
 
 export type {
@@ -211,22 +214,53 @@ export const photoDestination = (
   endpoint: photoUploadEndpoint,
   metadata: { libraryId, directoryId: options.directoryId ?? "", reuse: String(Boolean(options.reuse)) },
 });
-export const getPhotoUpload = (uploadId: string) =>
-  call(client.GET("/api/v1/photos/uploads/{uploadId}", { params: { path: { uploadId } } }));
-// waitForPhotoUpload asks until the library has imported a finished upload:
-// done carries the asset it became, failed the reason.
-export async function waitForPhotoUpload(uploadId: string, signal?: AbortSignal, every = 1000) {
-  for (;;) {
-    const status = await getPhotoUpload(uploadId);
-    if (status.state === "done" || status.state === "failed") return status;
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, every);
-      signal?.addEventListener("abort", () => {
-        clearTimeout(timer);
-        reject(signal.reason);
-      });
+export const getPhotoUpload = (uploadId: string, signal?: AbortSignal) =>
+  call(client.GET("/api/v1/photos/uploads/{uploadId}", { params: { path: { uploadId } }, signal }));
+
+// uploadResults polls the results of finished uploads. It belongs to no
+// window: a wait started by one outlives it, as the upload itself does.
+const uploadResults = new QueryClient({
+  defaultOptions: { queries: { retry: 2, refetchOnWindowFocus: false, refetchOnReconnect: true } },
+});
+const settledUpload = (status?: PhotoUploadStatus) => status?.state === "done" || status?.state === "failed";
+export const photoUploadQuery = (uploadId: string) =>
+  queryOptions({
+    queryKey: ["photos", "uploads", uploadId],
+    queryFn: ({ signal }) => getPhotoUpload(uploadId, signal),
+    // Until the library has imported it; a failed poll, as while offline, is
+    // asked again.
+    refetchInterval: (query) => (settledUpload(query.state.data) ? false : 1000),
+    refetchIntervalInBackground: true,
+  });
+
+// waitForPhotoUpload resolves once the library has imported a finished
+// upload: done carries the asset it became, failed the reason. It rejects
+// when the library no longer knows the upload, or when signal aborts.
+export function waitForPhotoUpload(uploadId: string, signal?: AbortSignal): Promise<PhotoUploadStatus> {
+  return new Promise((resolve, reject) => {
+    const options = photoUploadQuery(uploadId);
+    const observer = new QueryObserver(uploadResults, options);
+    const stop = () => {
+      unsubscribe();
+      signal?.removeEventListener("abort", abort);
+      uploadResults.removeQueries({ queryKey: options.queryKey, exact: true });
+    };
+    const abort = () => {
+      stop();
+      reject(signal?.reason);
+    };
+    const unsubscribe = observer.subscribe((result) => {
+      if (settledUpload(result.data)) {
+        stop();
+        resolve(result.data!);
+      } else if (result.error instanceof APIError && result.error.status === 404) {
+        stop();
+        reject(result.error);
+      }
     });
-  }
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 // matchPhotoAssets finds, for at most 200 files, a photo or video of the
 // library uploaded with the same name, size and modification time; in order,

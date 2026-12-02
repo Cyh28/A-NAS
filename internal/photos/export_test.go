@@ -62,3 +62,11 @@ func (s *Service) SetUploadState(ctx context.Context, id, state string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE uploads SET state = ? WHERE id = ?", state, id)
 	return err
 }
+
+// SetMaxUploadResults lowers how many finished upload results a member
+// keeps, and returns a function that restores it.
+func SetMaxUploadResults(n int) func() {
+	previous := maxUploadResults
+	maxUploadResults = n
+	return func() { maxUploadResults = previous }
+}

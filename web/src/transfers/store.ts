@@ -829,6 +829,9 @@ export class TransferStore {
     // A paused or canceled upload stopped on purpose.
     if (!upload || upload.phase !== "running") return;
     const failure = classifyUploadError(error);
+    // A destination refuses a file too large with 413, so a 507 on creating
+    // an upload there means a full volume, which may clear.
+    if (failure.kind === "toolarge" && upload.target.destination) failure.kind = "space";
     const reason: TransferFailure = { code: failure.code, message: failure.message };
     switch (failure.kind) {
       case "network":
@@ -1003,8 +1006,16 @@ function sameTarget(left: UploadTarget, right: UploadTarget) {
   return (
     left.spaceId === right.spaceId &&
     left.parentId === right.parentId &&
-    left.destination?.endpoint === right.destination?.endpoint
+    left.destination?.endpoint === right.destination?.endpoint &&
+    sameMetadata(left.destination?.metadata, right.destination?.metadata)
   );
+}
+
+// Destinations tell their targets apart by metadata, such as the photo
+// library and the virtual directory.
+function sameMetadata(left: Record<string, string> = {}, right: Record<string, string> = {}) {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...keys].every((key) => left[key] === right[key]);
 }
 
 const uploadAddress = (destination: UploadDestination, id: string) =>
