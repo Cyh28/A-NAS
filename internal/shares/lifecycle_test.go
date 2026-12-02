@@ -12,6 +12,44 @@ import (
 	"time"
 )
 
+func TestCloseCancelsPendingMaintenance(t *testing.T) {
+	dir := t.TempDir()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	s, err := Open(filepath.Join(dir, "db"), filepath.Join(dir, "content"), Options{
+		Backend: &testBackend{},
+		Active:  func(context.Context, string) (bool, error) { return true, nil },
+		ActiveAccounts: func(ctx context.Context) (map[string]bool, error) {
+			close(started)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-release:
+				return nil, nil
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("maintenance did not start")
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("close waited on the account lookup")
+	}
+}
+
 type fencedBackend struct {
 	testBackend
 	fenceErr error
