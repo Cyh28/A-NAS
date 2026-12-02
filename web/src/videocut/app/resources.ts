@@ -54,7 +54,10 @@ export function pool(parallel: number) {
   };
 }
 
-/** Reading files in the browser: 4 at a time, for the desktop-level files (桌面级, localImport.ts). */
+/**
+ * Reading files in the browser: 4 at a time, for the desktop-level files (桌面级, localImport.ts).
+ * The desktop-level Venus upload (venusUpload.ts) goes one file at a time.
+ */
 export const importPool = pool(4);
 
 // An object URL a blob's users share, revoked once none is left. Revoking

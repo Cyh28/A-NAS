@@ -26,6 +26,7 @@ import {
 import { useToast } from "../ui/Toast";
 import { useLocked } from "./cutStore";
 import { keyOf, type LocalImport, localImport, MAX_FILES, missingFiles } from "./localImport";
+import { venusUpload } from "./venusUpload";
 import { keys, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */
@@ -115,7 +116,9 @@ export function useSettings(workId: string) {
 /** 开始生成 (M4-5) and retrying a failed project (M5-3). */
 export function useGenerate(workId: string) {
   const toast = useToast();
-  const start = useWorkMutation(() => generate(workId));
+  // Once generating was asked for, the desktop's Venus upload takes the
+  // selected files to the photo library (#780).
+  const start = useWorkMutation(() => generate(workId).then(uploadAfter));
   const again = useWorkMutation(() => retry(workId));
   // The page fires these and forgets them: a refusal is said here, never thrown at it.
   const said = (call: () => Promise<unknown>) => () =>
@@ -130,14 +133,23 @@ export function useGenerate(workId: string) {
   };
 }
 
+// uploadAfter starts the desktop's Venus upload of a project that is
+// uploading, and answers it.
+function uploadAfter(project: Project) {
+  if (project.state === "uploading") venusUpload.start(project);
+  return project;
+}
+
 /**
- * The upload of the selected files. Handing files to the desktop's upload
- * queue and to the project (POST .../assets with fileId) is the 导入与上传
- * feature's; the skeleton has going on after an interruption.
+ * The upload of the selected files, as the desktop's Venus upload has it
+ * in this tab (venusUpload.ts): state is undefined where this tab uploads
+ * nothing for the project. resume goes on after an interruption, and the
+ * upload with it.
  */
 export function useUpload(workId: string) {
-  const resume = useWorkMutation(() => resumeUpload(workId));
-  return { resume: resume.mutateAsync };
+  const uploads = useSyncExternalStore(venusUpload.subscribe, venusUpload.getSnapshot);
+  const resume = useWorkMutation(() => resumeUpload(workId).then(uploadAfter));
+  return { state: uploads[workId], resume: resume.mutateAsync };
 }
 
 /** The files of the start page's list and of projects, as they are read in this tab (localImport.ts). */

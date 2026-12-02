@@ -421,6 +421,12 @@ export function missingFiles(project: Project, entries: readonly LocalEntry[]) {
   return project.files.filter((file) => !file.read && !here.has(projectFileKey(file)));
 }
 
+/** The file chosen in this tab for a project's file, if it was. */
+export function localFileOf(entries: readonly LocalEntry[], projectId: string, file: Project["files"][number]) {
+  const key = projectFileKey(file);
+  return entries.find((entry) => entry.projectId === projectId && entry.key === key)?.file;
+}
+
 /** The local entry of a project's file, for its frame and its state here. */
 export function useEntryOf(entries: readonly LocalEntry[], projectId: string) {
   return useCallback(
