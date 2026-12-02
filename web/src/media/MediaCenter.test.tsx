@@ -323,6 +323,27 @@ describe("MediaCenter", () => {
     await waitFor(() => expect(lists.queries.some((query) => query.get("q") === "沙丘")).toBe(true));
   });
 
+  it("leaves Enter on a card's own button to that button", async () => {
+    const favorites: string[] = [];
+    serve([library], { titles: listed().titles, videos: [detail(film)] });
+    server.use(
+      http.put("/api/v1/media/favorites/{titleId}", ({ params, response }) => {
+        favorites.push(params.titleId);
+        return response(204).empty();
+      }),
+    );
+    const user = userEvent.setup();
+    render(<MediaCenter userId="user:admin" isAdmin />);
+    const recent = await screen.findByRole("region", { name: "最近添加" });
+    within(within(recent).getByRole("button", { name: "打开盗火线" }))
+      .getByRole("button", { name: "收藏" })
+      .focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(favorites).toEqual(["video:heat"]));
+    expect(screen.getByRole("region", { name: "最近添加" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "盗火线" })).toBeNull();
+  });
+
   it("lists history by day and removes entries", async () => {
     const episode: Title = {
       ...film,
