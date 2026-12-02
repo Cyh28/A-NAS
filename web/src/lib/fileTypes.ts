@@ -1,3 +1,5 @@
+import videoExtensions from "../../../internal/mediatype/video-extensions.json";
+
 // What a file is, judged by its name: a label for lists and whether the
 // browser can show it in place.
 
@@ -83,5 +85,7 @@ export function isPreviewableImage(name: string): boolean {
 // isVideoFile follows the server's video types (internal/mediatype), which
 // it shows a frame of. All but .ts: here that is TypeScript, shown as text.
 export function isVideoFile(name: string): boolean {
-  return /\.(mp4|mov|mkv|webm|avi|m4v|mpg|mpeg|mts|m2ts|flv|f4v|wmv|3gp|rmvb|rm|vob|ogv|asf|divx)$/i.test(name);
+  const dot = name.lastIndexOf(".");
+  const extension = dot < 0 ? "" : name.slice(dot).toLowerCase();
+  return extension !== ".ts" && videoExtensions.includes(extension);
 }
