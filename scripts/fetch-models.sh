@@ -95,14 +95,15 @@ fetch() {
     echo "cannot download $1 (release sha256-$4) from $assets" >&2
     exit 4
   fi
-  if [[ ! -f "$incoming/$2" ]]; then
-    parts=("$incoming/$2".part-*)
-    if [[ ! -f "${parts[0]}" ]]; then
-      echo "release sha256-$4 in $assets holds no $2" >&2
-      exit 4
-    fi
-    cat -- "${parts[@]}" >"$incoming/$2"
-    rm -f -- "${parts[@]}"
+  parts=("$incoming/$2".part-*)
+  if [[ -f "${parts[0]}" ]]; then
+    # A failed join (for example a full disk) must not look like a
+    # complete download on the next run. The downloaded parts stay reusable.
+    cat -- "${parts[@]}" >"$incoming/$2.joining"
+    mv -f -- "$incoming/$2.joining" "$incoming/$2"
+  elif [[ ! -f "$incoming/$2" ]]; then
+    echo "release sha256-$4 in $assets holds no $2" >&2
+    exit 4
   fi
   if ! pinned "$incoming/$2" "$3" "$4"; then
     rm -rf -- "$incoming"

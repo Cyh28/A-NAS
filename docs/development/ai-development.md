@@ -26,6 +26,8 @@ scripts/fetch-models.sh --publish /mnt/d/A-NAS-models deploy/models/<名称>.jso
 
 新增或更换模型时，提交者在 PR 中链接 `deploy/models/` 下的清单，由清单记录来源、版本、文件大小、SHA-256 和允许的分发范围。自行转换权重时固定转换代码的版本，引入新运行时时说明现有运行时缺少哪项能力。开发服务器上的工作目录可以供评审临时读取。交给发版人员时，提供能按清单重取的 `A-NAS-assets` Release。
 
+多个分片在本地拼接时若磁盘写满，腾出空间后重跑原下载命令即可复用已下载分片；最终文件仍按清单的大小和 SHA-256 校验。
+
 从空目录用 `scripts/fetch-models.sh DIR MANIFEST` 重新拉取，确认大小与哈希通过，再用产品实际的加载器处理一个最小输入。PR 中留下命令、结果及仍待实机验证的项目。进入常规发行版的模型还要说明内容包及安装验证入口。`A-NAS-dist` 用于分发已构建的签名软件源，常规发布渠道见[部署手册](../runbooks/deploy-a-nas-packages.md)。
 
 例如，美学打分模型只供内部验收。先激活按 [AI 依赖锁](../../ai/requirements.txt)安装的 Python 环境，再从仓库根目录运行以下命令。下载脚本按[打分器清单](../../deploy/models/qwen35-4b-aesthetic-scorer.json)校验 tar 包。解包后，测试从 `ANAS_AI_SCORER` 指向的目录读取 `MANIFEST.json` 和权重。
