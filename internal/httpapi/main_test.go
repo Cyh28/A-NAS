@@ -13,8 +13,7 @@ import (
 
 // uncheckedList names the operations of the contract that nothing in this
 // package answers with a 2xx status checked against the contract: no test,
-// and not the tool that asks every operation (automatic_test.go). It only
-// gets shorter: see TestMain.
+// and not the tool that asks every operation (automatic_test.go).
 const uncheckedList = "testdata/unchecked-operations.txt"
 
 // TestMain compares, after a run of every test, the operations of the
@@ -26,10 +25,6 @@ const uncheckedList = "testdata/unchecked-operations.txt"
 //     whose successful answer goes through openapitest.Check;
 //   - an operation on the list that is checked now comes off the list, so that
 //     it cannot lose the check again unseen.
-//
-// While this was a report that failed nothing, and that go test ./... does not
-// print for a package that passes, the operations without a checked success
-// grew from 89 to 146 in five weeks.
 //
 // A run of some of the tests (-run, -skip, -list) checks less and compares
 // nothing. A run without the tool (go test without ANAS_CONTRACT_TOOL, the
@@ -50,12 +45,11 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		unlisted, checked := difference(missing, listed), difference(listed, missing)
-		if len(unlisted) > 0 && !automaticRan.Load() {
+		switch {
+		case len(unlisted) > 0 && !automaticRan.Load():
 			fmt.Printf("contract: %d operations are not in %s and have no test with a checked 2xx; "+
 				"whether the tool checks them only `make test` tells (%s).\n", len(unlisted), uncheckedList, contractTool)
-			unlisted = nil
-		}
-		if len(unlisted) > 0 {
+		case len(unlisted) > 0:
 			fmt.Printf("contract: answered no checked 2xx and not in %s (%d).\n"+
 				"Check a successful answer of each against the contract (openapitest.Check):\n  %s\n",
 				uncheckedList, len(unlisted), strings.Join(unlisted, "\n  "))

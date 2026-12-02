@@ -34,10 +34,10 @@ Web 测试由 [MSW](https://mswjs.io/) 应答产品 API（[`test/server.ts`](../
 
 ## 服务端的契约测试
 
-服务端的响应从两处对照契约检查，判定用同一套函数（[`openapitest`](../../internal/openapitest/openapitest.go)，底层是 kin-openapi）：契约没有为这个操作声明的状态码算不符合，声明了的状态码下响应体与响应头要与契约一致。
+服务端的响应从两处对照契约检查，判定用同一个函数 [`openapitest.Response`](../../internal/openapitest/openapitest.go)（底层是 kin-openapi）：契约没有为这个操作声明的状态码算不符合，声明了的状态码下响应体与响应头要与契约一致。
 
-- **手写的测试**：`internal/httpapi` 的测试把请求与它得到的响应交给 `openapitest.Check`，请求本身也要符合契约。
-- **按契约自动发请求**：[`automatic_test.go`](../../internal/httpapi/automatic_test.go) 启动 Fake 模式的产品服务（真实的 `anas-api`，宿主机是模拟的），让 [Schemathesis](https://schemathesis.readthedocs.io/) 按契约给每个操作生成请求。请求经过测试里的一个代理，每个响应由 `openapitest.Answer` 判定。启用与登录、用户管理、AI 助手和联网搜索不发，原因写在该文件的 `unasked`；工具该问而没有问到某个操作时测试失败，所以它什么都没做时不会通过。
+- **手写的测试**：`internal/httpapi` 的测试把请求与它得到的响应交给 `openapitest.Check`，它先检查请求本身符合契约，再交给 `Response`。
+- **按契约自动发请求**：[`automatic_test.go`](../../internal/httpapi/automatic_test.go) 启动 Fake 模式的产品服务（真实的 `anas-api`，宿主机是模拟的），让 [Schemathesis](https://schemathesis.readthedocs.io/) 按契约给每个操作生成请求。请求经过测试里的一个代理，代理用 `openapitest.Find` 找到操作，再交给 `Response`。启用与登录、用户管理、AI 助手和联网搜索不发，原因写在该文件的 `unasked`；工具该问而没有问到某个操作时测试失败，所以它什么都没做时不会通过。
 
 两处得到的成功响应记在一起。每次完整运行之后，[`TestMain`](../../internal/httpapi/main_test.go) 把“契约声明了 2xx、却没有任何经检查的 2xx 响应的操作”与 [`testdata/unchecked-operations.txt`](../../internal/httpapi/testdata/unchecked-operations.txt) 对比，不一致就让这次运行失败：
 
@@ -46,17 +46,17 @@ Web 测试由 [MSW](https://mswjs.io/) 应答产品 API（[`test/server.ts`](../
 
 自动请求得到的不符合契约的响应与 [`testdata/contract-findings.txt`](../../internal/httpapi/testdata/contract-findings.txt) 对比，规则相同：清单里没有的，改契约（声明这个状态码）或改响应，不往清单里加行；改好的从清单删掉。
 
-两份清单只减不增。上面的对比两个方向都会失败，分不出“为了通过而加的一行”，所以另有 [`scripts/contract-lists.sh`](../../scripts/contract-lists.sh)（`make contract-lists`，在 `make check` 里）把清单与改动的基线对比：比基线多出一行就失败。基线在 CI 里是 PR 合并提交的第一个父提交，在本地是分支离开 `origin/main` 的地方；没有 Git 历史的副本里它不做对比。
+两份清单只减不增。上面的对比两个方向都会失败，分不出“为了通过而加的一行”，所以另有 [`scripts/contract-lists.sh`](../../scripts/contract-lists.sh)（`make contract-lists`，在 `make check` 里）把清单与改动的基线对比：比基线多出一行就失败。基线怎么取、没有 Git 历史时怎样，见脚本开头。
 
 怎样运行：
 
-- `make test` 按 [`tools/schemathesis/requirements.txt`](../../tools/schemathesis/requirements.txt) 把固定版本的 Schemathesis 装进 `build/schemathesis`（第一次要从 PyPI 下载几十 MB），用 `ANAS_CONTRACT_TOOL` 告诉测试它在哪里。整个包因此多用约 8 秒。
+- `make test` 按 [`tools/schemathesis/requirements.txt`](../../tools/schemathesis/requirements.txt) 装好 Schemathesis（第一次要从 PyPI 下载几十 MB，依赖见[测试与验证](testing.md)），用 `ANAS_CONTRACT_TOOL` 告诉测试它在哪里。整个包因此多用约 8 秒。
 - 直接运行 `go test ./internal/httpapi` 时没有这个变量，自动请求的测试被跳过。这时只能发现“清单里的操作已经有了检查”，发现不了“操作不在清单里”，输出里会写明；`make race-test` 也是这样。
 - 只跑一部分测试（`-run`、`-skip`、`-list`）时不做对比。
 
 为什么只用工具的一个阶段：2026-12-02 在共享开发服务器上量过，只跑它从契约的边界值取请求的阶段（`--phases coverage`）、单线程、固定种子时，从空状态连跑 4 次、换 3 个种子，拿到成功响应的是同一批 121 个操作；用 4 个线程，或加上随机生成请求的阶段，每次会差几个操作，拿来当门禁会无故失败。随机阶段能找到这里找不到的问题（当天找到 3 个上传操作把读不出分段的请求体答成 500，已修），它不在门禁里，要用时手动对 Fake 预览栈运行。
 
-清单上的数：`unchecked-operations.txt` 在 2026-12-02 有 124 个操作，其中 18 个是自动请求测到后划掉的，4 个是契约没有声明 2xx 的（两个 WebSocket 升级、MCP 端点的 `GET` 与 `DELETE`），不再计入；11-30 是 146 个，10-27 是 89 个。那五周里这份对比只是一份不让运行失败的报告，而 `go test ./...` 不显示通过的包的输出，没有人看到它变长（[#307](https://github.com/zhongwater123/A-NAS/issues/307)）。`contract-findings.txt` 在 2026-12-02 有 30 条，都是契约没有声明的 4xx 状态码或内容类型。
+为什么对比要让运行失败：它原来只是一份报告，而 `go test ./...` 不显示通过的包的输出。2026-10-27 到 11-30 的五周里，没有经检查的成功响应的操作从 89 个涨到 146 个，门禁一直是绿的（[#307](https://github.com/zhongwater123/A-NAS/issues/307)）。现在的数就是两份清单的行数。契约没有声明 2xx 的操作（WebSocket 升级、MCP 端点的 `GET` 与 `DELETE`）没有成功响应可查，不计入。
 
 ## 关联
 

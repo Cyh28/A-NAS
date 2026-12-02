@@ -18,7 +18,7 @@
 
 `make test` 与 `make race-test` 带 `-count=1`，每个测试都实际运行。不带它时，源码没变的包由 Go 的构建缓存直接回答 `ok (cached)`，而 CI 每次都恢复这份缓存：2026-11-30 两个必需的测试作业各有 97 个包中的 37 个没有运行，11-27 的一次 `main` 推送是 75 个，结果都来自 11-26 存下的缓存。缓存的结果只认源码，看不到 runner 的工具与内核、当天的日期，也不会再碰一次偶发失败的测试。开发时反复跑一个包，直接用 `go test ./internal/<包>`，缓存照常生效；门禁的日志里出现 `(cached)` 就不是完整的门禁证据。
 
-`make test` 还会按 `tools/schemathesis/requirements.txt` 把 Schemathesis 装进 `build/schemathesis`（要 Python 3.13 的 `venv` 与 PyPI），`internal/httpapi` 的测试用它按契约给产品服务的每个操作发请求，见[服务端的契约测试](api-contract.md#服务端的契约测试)。
+`make test` 还要 Python 3.13 的 `venv` 与 PyPI：它把固定版本的 Schemathesis 装进 `build/schemathesis`，给 `internal/httpapi` 的[服务端的契约测试](api-contract.md#服务端的契约测试)用。
 
 ### 并行
 
@@ -148,7 +148,7 @@ npm run dev
 | 目标 | 检查 |
 |---|---|
 | `make api-check` | 检查接口契约（`redocly lint`），再由它重新生成打包文档、Web 类型与响应校验，与已提交的不一致即失败，见[接口契约](api-contract.md#接口契约) |
-| `make contract-lists` | 接口契约的两份清单（没有经检查的成功响应的操作、已知不符合契约的响应）只减不增：比改动的基线多出一行即失败，见[服务端的契约测试](api-contract.md#服务端的契约测试)。没有 Git 历史的副本里不做对比 |
+| `make contract-lists` | 接口契约的两份清单（没有经检查的成功响应的操作、已知不符合契约的响应）只减不增：比改动的基线多出一行即失败，见[服务端的契约测试](api-contract.md#服务端的契约测试) |
 | `make web-lint` | `web/` 中的 `npm run lint`：Oxlint（含 jsx-a11y）与 eslint-plugin-react-hooks（含 React Compiler 的规则），再由 Biome 检查格式与导入顺序；规则列在 `web/.oxlintrc.json`，所有文件都须通过 |
 | `make go-lint` | golangci-lint，版本由 `tools/golangci-lint/go.mod` 固定，首次运行经 `go tool` 从 `proxy.golang.org` 构建；规则与理由见 `.golangci.yml` |
 | `make ai-lint` | Ruff 检查 `ai/`，规则与理由见 `ai/ruff.toml`；`ai/requirements-dev.txt` 按哈希固定版本，`PATH` 上的 `ruff` 版本不同即失败。Ruff 在 WSL 中不检查可执行位（EXE001/EXE002），这两条只在 CI 报出：Python 文件在 Git 中是 0644，不写 shebang |

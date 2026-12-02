@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# The lists of what the contract's checks let pass for now only get shorter:
-# the operations nothing answers with a checked success, and the answers known
-# to leave the contract (internal/httpapi/testdata). This fails when one of
-# them has a line that the base of the change does not have: a new gap is
-# closed, not listed. What belongs on a list the tests of internal/httpapi
-# say; they cannot see that a line was added to make them pass.
+# Fails when one of the contract's lists of known gaps
+# (internal/httpapi/testdata) has a line that the base of the change lacks:
+# the tests there hold each list to what a run finds, and cannot see a line
+# added to make them pass (docs/development/api-contract.md, 服务端的契约测试).
 #
 # The base is the commit the change started from: for a pull request in CI the
 # first parent of the merge commit that actions/checkout checks out, elsewhere

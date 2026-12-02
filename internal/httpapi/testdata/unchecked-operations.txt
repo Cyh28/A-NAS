@@ -1,13 +1,7 @@
 # The operations of the contract that nothing in internal/httpapi answers with
-# a 2xx status checked against the contract: no test (openapitest.Check), and
-# not the tool that asks every operation (automatic_test.go). TestMain
-# (main_test.go) fails when this list and the run differ.
-#
-# The list only gets shorter. A new operation whose successful answer the tool
-# does not get by itself gets a test, not a line here; an operation that gets
-# one comes off.
-# 124 on 2026-12-02, once the tool's successes counted and the operations that
-# declare no 2xx no longer did; 146 on 2026-11-30; 89 on 2026-10-27 (#307).
+# a 2xx status checked against the contract. The list only gets shorter: an
+# operation missing here gets a test, not a line, and one that is checked now
+# comes off (docs/development/api-contract.md, 服务端的契约测试).
 POST /api/v1/apps/{appId}/install
 POST /api/v1/apps/{appId}/uninstall
 DELETE /api/v1/assistant-key

@@ -113,11 +113,8 @@ updates:
       ai:
         update-types: [minor, patch]
 
-  # Schemathesis, which makes the requests of the contract's test
-  # (internal/httpapi/automatic_test.go): `uv pip compile` writes
-  # requirements.txt from requirements.in. The test reads the tool's requests,
-  # not its report, and `make test` fails on the pull request when a version
-  # no longer asks an operation or gets other answers than before.
+  # Schemathesis for the contract's test; how an update is checked is in
+  # tools/schemathesis/requirements.in.
   - package-ecosystem: uv
     directory: /tools/schemathesis
     schedule:
