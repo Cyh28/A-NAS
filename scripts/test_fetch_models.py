@@ -31,11 +31,11 @@ class FetchModelsTest(unittest.TestCase):
         self.incoming.mkdir(parents=True)
         for number, data in enumerate((CONTENT[:3], CONTENT[3:])):
             (self.incoming / f"model.onnx.part-{number:02}").write_bytes(data)
-        bin = Path(directory.name, "bin")
-        bin.mkdir()
-        (bin / "gh").write_text("#!/bin/sh\n", encoding="utf-8")
-        (bin / "gh").chmod(0o755)
-        self.environment = {**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"}
+        self.bin = Path(directory.name, "bin")
+        self.bin.mkdir()
+        (self.bin / "gh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.bin / "gh").chmod(0o755)
+        self.environment = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
 
     def fetch(self):
         return subprocess.run(
@@ -67,13 +67,26 @@ class FetchModelsTest(unittest.TestCase):
         self.assertIn("free some room and run again", ran.stderr)
         self.assertEqual(sorted(path.name for path in self.incoming.iterdir()), ["model.onnx.part-00", "model.onnx.part-01"])
 
-    def test_a_file_in_place_that_fails_the_check_is_replaced(self):
+    def test_a_file_in_place_that_fails_the_check_goes_only_for_its_replacement(self):
         target = self.root / "dfine-obj365/official/model.onnx"
         target.parent.mkdir(parents=True)
         target.write_bytes(b"an older model")
+        with self.subTest("the download fails"):
+            (self.bin / "gh").write_text('#!/bin/sh\n[ "$2" != download ]\n', encoding="utf-8")
+            ran = self.fetch()
+            self.assertEqual(ran.returncode, 4)
+            self.assertEqual(target.read_bytes(), b"an older model")
+        with self.subTest("the download succeeds"):
+            (self.bin / "gh").write_text("#!/bin/sh\n", encoding="utf-8")
+            ran = self.fetch()
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            self.assertEqual(target.read_bytes(), CONTENT)
+
+    def test_a_manifest_without_a_file_is_named(self):
+        self.manifest.write_text(json.dumps({"name": "allin1-harmonix-all", "sizeBytes": 1, "sha256": SHA256}))
         ran = self.fetch()
-        self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual(target.read_bytes(), CONTENT)
+        self.assertEqual(ran.returncode, 2)
+        self.assertIn(f"{self.manifest} has no file", ran.stderr)
 
 
 if __name__ == "__main__":

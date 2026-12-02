@@ -85,8 +85,6 @@ fetch() {
     echo "$target"
     return
   fi
-  # One that fails the check is replaced: it need not take room meanwhile.
-  rm -f -- "$target"
   mkdir -p -- "$incoming"
   # gh writes an asset under its own name as it downloads, so a part an
   # interruption cut short goes before --skip-existing would keep it.
@@ -102,6 +100,9 @@ fetch() {
     echo "cannot download $1 (release sha256-$4) from $assets" >&2
     exit 4
   fi
+  # A file in place that failed the check goes once its replacement is here,
+  # so the join does not need room for both.
+  rm -f -- "$target"
   parts=("$incoming/$2".part-*)
   if [[ -f "${parts[0]}" ]]; then
     # While the parts are here, the file is joined again, over whatever a join
@@ -150,7 +151,11 @@ publish() {
   outgoing=$(mktemp -d "$root/.outgoing-XXXXXX")
   files=("$source")
   if (($3 >= asset_limit)); then
-    split -b "$part_bytes" -d -a 2 -- "$source" "$outgoing/$2.part-"
+    if ! split -b "$part_bytes" -d -a 2 -- "$source" "$outgoing/$2.part-"; then
+      rm -rf -- "$outgoing"
+      echo "cannot split $2 (is the disk full?): free some room and run again" >&2
+      exit 4
+    fi
     files=("$outgoing/$2".part-*)
   fi
   fence='```'
@@ -171,7 +176,7 @@ publish() {
 }
 
 for manifest in "$@"; do
-  field() { jq -er --arg key "$1" '.[$key]' "$manifest"; }
+  field() { jq -er --arg key "$1" '.[$key]' "$manifest" || { echo "$manifest has no $1" >&2 && exit 2; }; }
   name=$(field name)
   file=$(field file)
   size=$(field sizeBytes)
