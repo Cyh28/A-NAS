@@ -31,6 +31,14 @@ const (
 
 var venusTempos = []string{VenusFast, VenusMedium, VenusSlow}
 
+// VenusMoods are the five categories of the catalog's songs, in the order
+// 音乐库 groups them (M4-1, PRD A.1).
+var VenusMoods = []string{"动感", "欢快", "轻松", "静谧", "自然"}
+
+// venusPinnedMoods are the categories of the three songs the page shows, by
+// tempo: 欢快, 轻松 and 静谧.
+var venusPinnedMoods = map[string]string{VenusFast: "欢快", VenusMedium: "轻松", VenusSlow: "静谧"}
+
 // ErrVenusCatalog reports a catalog file VideoCut will not serve.
 var ErrVenusCatalog = errors.New("the song catalog is not valid")
 
@@ -131,8 +139,9 @@ var venusSongID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 var venusSongFormats = []string{".mp3", ".m4a", ".wav", ".flac"}
 
 // NewVenusSongs checks an installed catalog: 1 to 20 songs, each with a
-// file of its own beside catalog.json, a mood, a span a film can be cut to
-// and a highlight on a beat; three pinned, one of each tempo. The pinned
+// file of its own beside catalog.json, one of the five moods, a span a film
+// can be cut to and a highlight on a beat; three pinned, one of each tempo,
+// 欢快 fast, 轻松 medium and 静谧 slow. The pinned
 // come first, fast to slow, then the others as listed.
 func NewVenusSongs(file VenusCatalogFile) (*VenusSongs, error) {
 	if len(file.Songs) == 0 || len(file.Songs) > MaxVenusCatalogSongs {
@@ -157,6 +166,9 @@ func NewVenusSongs(file VenusCatalogFile) (*VenusSongs, error) {
 		}
 		if !slices.Contains(venusTempos, entry.Tempo) || pinned[entry.Tempo].ID != "" {
 			return nil, fmt.Errorf("%w: pinned song %q needs a tempo of its own among fast, medium and slow", ErrVenusCatalog, entry.ID)
+		}
+		if want := venusPinnedMoods[entry.Tempo]; song.Mood != want {
+			return nil, fmt.Errorf("%w: the %s pinned song %q is %s, not %s", ErrVenusCatalog, entry.Tempo, entry.ID, song.Mood, want)
 		}
 		pinned[entry.Tempo] = song
 	}
@@ -194,8 +206,8 @@ func builtinSong(entry VenusCatalogEntry) (VenusBuiltinSong, error) {
 		return invalid("needs an MP3, M4A, WAV or FLAC file beside catalog.json")
 	case !(entry.Duration >= VenusMinSongSeconds && entry.Duration <= VenusMaxSongSeconds):
 		return invalid("needs to last 30 seconds to 8 minutes")
-	case strings.TrimSpace(entry.Mood) == "":
-		return invalid("needs a mood")
+	case !slices.Contains(VenusMoods, strings.TrimSpace(entry.Mood)):
+		return invalid("needs a mood of 动感, 欢快, 轻松, 静谧 or 自然")
 	case entry.Tempo != "" && !slices.Contains(venusTempos, entry.Tempo):
 		return invalid("has a tempo other than fast, medium or slow")
 	}

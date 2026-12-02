@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/zhongwater123/A-NAS/internal/atomicfile"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
@@ -29,9 +30,9 @@ type demoSong struct {
 
 var demoSongs = []demoSong{
 	{"demo-fast", "演示·快", "欢快", domain.VenusFast, 140, true},
-	{"demo-medium", "演示·中", "温暖", domain.VenusMedium, 110, true},
-	{"demo-slow", "演示·慢", "安静", domain.VenusSlow, 80, true},
-	{"demo-calm", "演示·安静", "安静", "", 90, false},
+	{"demo-medium", "演示·中", "轻松", domain.VenusMedium, 110, true},
+	{"demo-slow", "演示·慢", "静谧", domain.VenusSlow, 80, true},
+	{"demo-nature", "演示·自然", "自然", "", 90, false},
 }
 
 // demoSections are every demo song's sections, in bars.
@@ -42,11 +43,19 @@ var demoSections = []struct {
 
 const demoRate = 8000
 
-// WriteDemoCatalog installs the demo catalog in dir unless a catalog is
-// there already.
+// WriteDemoCatalog installs the demo catalog in dir unless another catalog
+// is there; a demo catalog there is written again, as this version makes
+// it.
 func WriteDemoCatalog(dir string) error {
-	if _, err := os.Stat(filepath.Join(dir, CatalogFile)); err == nil || !errors.Is(err, fs.ErrNotExist) {
+	switch data, err := os.ReadFile(filepath.Join(dir, CatalogFile)); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
 		return err
+	default:
+		var installed domain.VenusCatalogFile
+		if json.Unmarshal(data, &installed) != nil || !demo(installed) {
+			return nil
+		}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -66,6 +75,17 @@ func WriteDemoCatalog(dir string) error {
 		return err
 	}
 	return atomicfile.Write(filepath.Join(dir, CatalogFile), data, 0o600)
+}
+
+// demo reports whether an installed catalog is a demo catalog: every song
+// is one of its click tracks.
+func demo(installed domain.VenusCatalogFile) bool {
+	for _, song := range installed.Songs {
+		if !strings.HasPrefix(song.ID, "demo-") {
+			return false
+		}
+	}
+	return len(installed.Songs) > 0
 }
 
 func demoStructure(bpm float64) (videocutcompute.Structure, float64) {

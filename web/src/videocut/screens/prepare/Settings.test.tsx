@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -53,7 +53,13 @@ describe("生成设置", () => {
     expect(radios[0]).toHaveAttribute("aria-checked", "true");
     await userEvent.click(within(music).getByRole("button", { name: "音乐库" }));
     const library = await screen.findByRole("dialog", { name: "音乐库" });
-    const calm = within(library).getByRole("region", { name: "安静" });
+    // The five categories in order, those with songs.
+    expect(
+      within(library)
+        .getAllByRole("region")
+        .map((region) => region.getAttribute("aria-label")),
+    ).toEqual(["动感", "欢快", "轻松", "静谧", "自然"]);
+    const calm = within(library).getByRole("region", { name: "静谧" });
     await userEvent.click(within(calm).getByRole("radio", { name: "初雪" }));
     expect(await screen.findByText("已选用「初雪」")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -63,14 +69,38 @@ describe("生成设置", () => {
     expect(fake.project(workId).settings.song?.id).toBe("builtin:snow");
   });
 
-  it("listens to a song's highlight, or the whole song", async () => {
+  it("listens to a song's highlight, then offers the whole song, with no progress bar (M4-1, A.1)", async () => {
     const music = await open();
-    const listen = await within(music).findByRole("button", { name: "试听 夏日" });
-    await userEvent.click(listen);
-    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
-    const audio = music.querySelector("audio") as HTMLAudioElement;
-    expect(audio.src).toContain("/api/v1/videocut/songs/builtin%3Asummer/audio");
-    expect(within(music).getByRole("button", { name: "停止 夏日" })).toBeInTheDocument();
+    const row = (title: string) => within(music).getByRole("radio", { name: title }).parentElement as HTMLElement;
+    await within(music).findByRole("button", { name: "试听 夏日" });
+    // By default: 试听, the title, its category and its length.
+    expect(within(row("夏日")).queryByText("听整首")).toBeNull();
+    expect(within(row("夏日")).getByText("欢快")).toBeInTheDocument();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await user.click(within(music).getByRole("button", { name: "试听 夏日" }));
+      const audio = music.querySelector("audio") as HTMLAudioElement;
+      expect(audio.src).toContain("/api/v1/videocut/songs/builtin%3Asummer/audio");
+      expect(audio.currentTime).toBe(42);
+      expect(within(row("夏日")).getByText("试听中")).toBeInTheDocument();
+      expect(within(row("夏日")).getByRole("button", { name: "听整首" })).toBeInTheDocument();
+      // 15 seconds on, 试听中 goes and 听整首 stays.
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(within(row("夏日")).queryByText("试听中")).toBeNull();
+      await user.click(within(row("夏日")).getByRole("button", { name: "听整首" }));
+      expect(audio.currentTime).toBe(0);
+      expect(within(row("夏日")).getByText("播放中")).toBeInTheDocument();
+      expect(within(row("夏日")).getByRole("button", { name: "停止" })).toBeInTheDocument();
+      // Another row puts this one back.
+      await user.click(within(music).getByRole("button", { name: "试听 在路上" }));
+      expect(within(row("夏日")).queryByText("播放中")).toBeNull();
+      expect(within(row("夏日")).queryByRole("button", { name: "停止" })).toBeNull();
+      expect(within(row("在路上")).getByText("试听中")).toBeInTheDocument();
+      expect(music.querySelector("progress, [role='progressbar']")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("imports a song, and goes back to the song before when it has no beats", async () => {

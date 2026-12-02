@@ -48,11 +48,11 @@ const REPORT_MS = 2 * 60 * 1000;
 export const catalog: VideoCutCatalog = {
   songs: [
     { id: "builtin:summer", title: "夏日", duration: 96, mood: "欢快", highlightStart: 42, pinned: true },
-    { id: "builtin:road", title: "在路上", duration: 120, mood: "温暖", highlightStart: 58, pinned: true },
-    { id: "builtin:home", title: "回家", duration: 88, mood: "安静", highlightStart: 36, pinned: true },
-    { id: "builtin:waves", title: "海浪", duration: 104, mood: "欢快", highlightStart: 47, pinned: false },
-    { id: "builtin:dusk", title: "黄昏", duration: 132, mood: "温暖", highlightStart: 64, pinned: false },
-    { id: "builtin:snow", title: "初雪", duration: 110, mood: "安静", highlightStart: 51, pinned: false },
+    { id: "builtin:road", title: "在路上", duration: 120, mood: "轻松", highlightStart: 58, pinned: true },
+    { id: "builtin:home", title: "回家", duration: 88, mood: "静谧", highlightStart: 36, pinned: true },
+    { id: "builtin:waves", title: "海浪", duration: 104, mood: "自然", highlightStart: 47, pinned: false },
+    { id: "builtin:dusk", title: "黄昏", duration: 132, mood: "动感", highlightStart: 64, pinned: false },
+    { id: "builtin:snow", title: "初雪", duration: 110, mood: "静谧", highlightStart: 51, pinned: false },
   ],
   aspects: [
     { id: "16:9", label: "横屏 16:9" },

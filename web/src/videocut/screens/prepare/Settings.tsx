@@ -23,33 +23,45 @@ const HIGHLIGHT_SECONDS = 15;
 
 const editable = (work: Project) => work.state === "importing" || work.state === "pending";
 
-// useListen plays one song at a time on the page's song preview: 试听 its
-// 15-second highlight, 整首 from the start; the same again stops it.
+// How a row is being listened to (M4-1, A.1): 试听 plays the 15-second
+// highlight and offers 听整首; once it is over only 听整首 stays; 听整首
+// plays the whole song, 播放中, with 停止. Another row puts this one back.
+type Listening = { id: string; mode: "highlight" | "heard" | "whole" };
+
+// useListen plays one song at a time on the page's song preview. It shows
+// no progress, only the row's words.
 function useListen() {
   const player = usePreview("song");
   const audio = useRef<HTMLAudioElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [playing, setPlaying] = useState<string>();
+  const [listening, setListening] = useState<Listening>();
   useEffect(() => () => clearTimeout(timer.current), []);
   const stop = () => {
     clearTimeout(timer.current);
     player.stop();
-    setPlaying(undefined);
+    setListening(undefined);
   };
-  const play = (song: Song, whole: boolean) => {
-    const id = `${song.id}:${whole ? "whole" : "highlight"}`;
-    if (playing === id) return stop();
+  const start = (song: Song, mode: "highlight" | "whole") => {
     const element = audio.current;
     if (!element) return;
     clearTimeout(timer.current);
     element.src = songAudioURL(song.id);
-    element.currentTime = whole ? 0 : song.highlightStart;
+    element.currentTime = mode === "whole" ? 0 : song.highlightStart;
     player.play(element);
-    setPlaying(id);
-    if (!whole) timer.current = setTimeout(stop, HIGHLIGHT_SECONDS * 1000);
+    setListening({ id: song.id, mode });
+    if (mode === "highlight")
+      timer.current = setTimeout(() => {
+        player.stop();
+        setListening({ id: song.id, mode: "heard" });
+      }, HIGHLIGHT_SECONDS * 1000);
   };
+  // 试听 again while its highlight plays stops it.
+  const highlight = (song: Song) =>
+    listening?.id === song.id && listening.mode === "highlight" ? stop() : start(song, "highlight");
+  const whole = (song: Song) => start(song, "whole");
+  const of = (song: Song) => (listening?.id === song.id ? listening.mode : undefined);
   const element = <audio ref={audio} onEnded={stop} hidden />;
-  return { play, playing, element };
+  return { highlight, whole, stop, of, element };
 }
 
 /** 配乐 (M4-1): three fixed songs, 音乐库 for the rest by mood, and 导入音乐. */
@@ -90,11 +102,10 @@ export function MusicPicker({ work }: { work: Project }) {
       if (!SONG_FORMATS.test(file.name)) return toast(messages.songFormat);
       void settings.importSong(file);
     });
-  const row = (item: Song, mood = true) => (
+  const row = (item: Song) => (
     <SongRow
       key={item.id}
       song={item}
-      mood={mood}
       chosen={song?.source === "builtin" && song.id === item.id}
       disabled={!open}
       listen={listen}
@@ -134,7 +145,7 @@ export function MusicPicker({ work }: { work: Project }) {
       )}
       {library && (
         <Library songs={catalog.songs} onClose={() => setLibrary(false)}>
-          {(item) => row(item, false)}
+          {(item) => row(item)}
         </Library>
       )}
     </section>
@@ -143,29 +154,27 @@ export function MusicPicker({ work }: { work: Project }) {
 
 function SongRow({
   song,
-  mood,
   chosen,
   disabled,
   listen,
   onChoose,
 }: {
   song: Song;
-  mood: boolean;
   chosen: boolean;
   disabled: boolean;
   listen: ReturnType<typeof useListen>;
   onChoose: () => void;
 }) {
-  const highlight = listen.playing === `${song.id}:highlight`;
+  const mode = listen.of(song);
   return (
     <div className={styles.song} data-chosen={chosen || undefined}>
       <button
         type="button"
         className={styles.listen}
-        aria-label={highlight ? messages.stopListening(song.title) : messages.listen(song.title)}
-        onClick={() => listen.play(song, false)}
+        aria-label={mode === "highlight" ? messages.stopListening(song.title) : messages.listen(song.title)}
+        onClick={() => listen.highlight(song)}
       >
-        {highlight ? "■" : "▶"}
+        {mode === "highlight" ? "■" : "▶"}
       </button>
       <button
         type="button"
@@ -177,10 +186,21 @@ function SongRow({
       >
         {song.title}
       </button>
-      {mood && <span className={styles.tag}>{song.mood}</span>}
-      <button type="button" className={styles.link} onClick={() => listen.play(song, true)}>
-        {messages.whole}
-      </button>
+      <span className={styles.tag}>{song.mood}</span>
+      <span className={styles.listening}>
+        {mode === "highlight" && <span className={styles.muted}>{messages.listening}</span>}
+        {mode === "whole" && <span className={styles.muted}>{messages.playing}</span>}
+        {(mode === "highlight" || mode === "heard") && (
+          <button type="button" className={styles.link} onClick={() => listen.whole(song)}>
+            {messages.whole}
+          </button>
+        )}
+        {mode === "whole" && (
+          <button type="button" className={styles.link} onClick={listen.stop}>
+            {messages.stop}
+          </button>
+        )}
+      </span>
       <span className={styles.muted}>{clock(song.duration)}</span>
     </div>
   );
@@ -197,7 +217,8 @@ function Library({
   children: (song: Song) => ReactNode;
 }) {
   const container = useWindowRoot();
-  const moods = [...new Set(songs.map((song) => song.mood))];
+  // The five categories in their order; one without songs is left out.
+  const moods = messages.moods.filter((mood) => songs.some((song) => song.mood === mood));
   return (
     <Dialog.Root
       open

@@ -63,7 +63,7 @@ func TestWithoutAValidCatalogThereIsNoneAndProjectsHaveNoSong(t *testing.T) {
 	if err := app.WriteDemoCatalog(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(dir, "demo-calm.wav")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "demo-nature.wav")); err != nil {
 		t.Fatal(err)
 	}
 	store := openStore(t, root, newLibrary(), time.Now)

@@ -74,7 +74,11 @@ func TestTheHighlightStartsOnTheBeatNearestTheFirstChorus(t *testing.T) {
 
 func entry(id, tempo string, pinned bool) domain.VenusCatalogEntry {
 	structure, duration := bars(120, "intro", 2, "verse", 8, "chorus", 8, "outro", 2)
-	return domain.VenusCatalogEntry{ID: id, Title: "歌 " + id, File: id + ".mp3", Duration: duration, Mood: "安静",
+	mood := map[string]string{domain.VenusFast: "欢快", domain.VenusMedium: "轻松", domain.VenusSlow: "静谧"}[tempo]
+	if mood == "" {
+		mood = "自然"
+	}
+	return domain.VenusCatalogEntry{ID: id, Title: "歌 " + id, File: id + ".mp3", Duration: duration, Mood: mood,
 		Tempo: tempo, Pinned: pinned, Structure: structure}
 }
 
@@ -118,8 +122,10 @@ func TestACatalogVideoCutCannotServeIsRefused(t *testing.T) {
 		"the same id": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry {
 			return append(s, entry("fast", "", false))
 		},
-		"no mood":      func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].Mood = " "; return s },
-		"off the beat": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].HighlightStart = &off; return s },
+		"no mood":       func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].Mood = " "; return s },
+		"another mood":  func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].Mood = "温暖"; return s },
+		"a pinned mood": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].Mood = "动感"; return s },
+		"off the beat":  func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].HighlightStart = &off; return s },
 		"no downbeats": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry {
 			s[0].Structure.Downbeats = nil
 			return s

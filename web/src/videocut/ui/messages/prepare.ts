@@ -36,7 +36,12 @@ export const prepare = {
   musicNote: "成片长度按这首歌的主歌 + 副歌",
   listen: (title: string) => `试听 ${title}`,
   stopListening: (title: string) => `停止 ${title}`,
-  whole: "整首",
+  listening: "试听中",
+  whole: "听整首",
+  playing: "播放中",
+  stop: "停止",
+  // The five categories of the songs, in the order 音乐库 groups them (M4-1, A.1).
+  moods: ["动感", "欢快", "轻松", "静谧", "自然"],
   library: "音乐库",
   importMusic: "导入音乐",
   analysingBeats: "分析节拍中",

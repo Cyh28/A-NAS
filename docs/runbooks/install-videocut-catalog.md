@@ -16,7 +16,7 @@
 
 - **权限**：开发机的日常账号；实验 NAS 上要 root 会话。
 - **目标**：
-  - 开发机：`<数据卷>/videocut/catalog/`。开发模式下目录里没有 `catalog.json` 时，剪辑服务会自己写一套程序生成的“演示曲库”（节拍声，见 [`democatalog.go`](../../internal/videocut/app/democatalog.go)）；装真曲库要先删掉这套。
+  - 开发机：`<数据卷>/videocut/catalog/`。开发模式下目录里没有 `catalog.json`，或者装的是演示曲库时，剪辑服务会按当前版本写一套程序生成的“演示曲库”（节拍声，见 [`democatalog.go`](../../internal/videocut/app/democatalog.go)）；装真曲库要先删掉这套。
   - 实验 NAS：`/srv/a-nas/data/videocut/catalog/`，属主 `a-nas-videocut`。主机名 `a-nas-dev`，使用前按 [SSH 运行手册](bootstrap-experimental-nas-ssh.md)核对指纹。
 - **来源**：`配乐原曲与处理结果.zip`（2026-11-25 打包，10 首测试歌，每首一个文件夹，放原曲和 allin1 的 `structure-*.json`）。2026-12-02 用户决定：内测期间先用这 10 首，正式版换成购买了版权的曲目。
 - **风险**：只改曲库目录，不动作品数据。清单不合格时，剪辑服务照常启动，但不提供曲库（`catalog_unavailable`），新作品没有默认配乐。
@@ -25,7 +25,7 @@
 ## 步骤
 
 1. 在开发机上解开压缩包，准备歌单。
-   - 歌单是一个 JSON 文件，逐首写文件夹名、`id`（小写字母、数字和连字符）、标题、情绪、是否固定显示，固定显示的三首各写一个速度 `fast`、`medium`、`slow`。格式见脚本开头的说明；2026-12-02 用的歌单见下方“当前歌单”。
+   - 歌单是一个 JSON 文件，逐首写文件夹名、`id`（小写字母、数字和连字符）、标题、分类（`mood`，五类之一）、是否固定显示，固定显示的三首各写一个速度 `fast`、`medium`、`slow`。格式见脚本开头的说明；2026-12-02 用的歌单见下方“当前歌单”。
    - 完成标准：歌单里有 10 到 20 首，固定显示的正好三首。
 2. 生成曲库目录：
 
@@ -56,20 +56,20 @@
 
 ## 当前歌单
 
-2026-12-02 按速度和风格先分，情绪分组等试听后再调：
+配乐分五类：动感、欢快、轻松、静谧、自然。固定显示的三首依次是欢快（快）、轻松（中）、静谧（慢），剪辑服务读入时会核对（2026-12-02 PRD 更新）。各首的分类是按速度和风格先分的，试听后再调：
 
-| id | 歌 | 情绪 | 固定显示 |
+| id | 歌 | 分类 | 固定显示 |
 |---|---|---|---|
-| `all-my-days` | All My Days · Forester | 温暖 | 快 |
-| `fire` | Fire · Gavin DeGraw | 温暖 | 中（新作品的默认） |
-| `forever` | Forever · keshi | 安静 | 慢 |
-| `symphony` | Symphony · Forester | 温暖 | |
+| `all-my-days` | All My Days · Forester | 欢快 | 快 |
+| `fire` | Fire · Gavin DeGraw | 轻松 | 中（新作品的默认） |
+| `forever` | Forever · keshi | 静谧 | 慢 |
+| `symphony` | Symphony · Forester | 欢快 | |
 | `bad-guy` | bad guy · Billie Eilish | 动感 | |
 | `stay` | STAY · The Kid LAROI, Justin Bieber | 动感 | |
 | `alone` | Alone · Lynnic, ItsArius, Dinia | 动感 | |
-| `crown` | you should see me in a crown · Billie Eilish | 动感 | |
-| `fortnight` | Fortnight · Taylor Swift, Post Malone | 安静 | |
-| `apartment-no-2` | Apartment No. 2 · Ivy Adara, DallasK, Jae Green | 安静 | |
+| `crown` | you should see me in a crown · Billie Eilish | 静谧 | |
+| `fortnight` | Fortnight · Taylor Swift, Post Malone | 轻松 | |
+| `apartment-no-2` | Apartment No. 2 · Ivy Adara, DallasK, Jae Green | 自然 | |
 
 ## 关联
 
