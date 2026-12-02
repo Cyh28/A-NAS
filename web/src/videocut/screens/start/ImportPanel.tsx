@@ -9,7 +9,7 @@ import type { Project } from "../../api/client";
 import { useLocalImport } from "../../app/features";
 import { type Added, keyOf, type LocalEntry } from "../../app/localImport";
 import { useNav } from "../../app/nav";
-import { isGone, useWork } from "../../app/works";
+import { isFull, isGone, useWork } from "../../app/works";
 import { daysName } from "../../lib/days";
 import { clock } from "../../lib/time";
 import { messages } from "../../ui/messages";
@@ -128,7 +128,8 @@ function FileList({
     if (local.project) return nav.openWork(local.project);
     local.create().then(
       (work) => nav.openWork(work.id),
-      () => toast(messages.createFailed),
+      // Past the projects a member keeps, they delete some first.
+      (error: unknown) => toast(isFull(error) ? messages.tooManyWorks : messages.createFailed),
     );
   };
   return (

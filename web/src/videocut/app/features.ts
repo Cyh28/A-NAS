@@ -29,6 +29,7 @@ import { useToast } from "../ui/Toast";
 import { photoAlbum } from "./album";
 import { useLocked } from "./cutStore";
 import { keyOf, type LocalImport, localImport, MAX_FILES, missingFiles } from "./localImport";
+import { useNav } from "./nav";
 import { venusUpload } from "./venusUpload";
 
 venusUpload.setAlbum(photoAlbum);
@@ -216,6 +217,7 @@ export function useLocalImport() {
   const toast = useToast();
   const setWork = useSetWork();
   const client = useQueryClient();
+  const afterSkip = useAfterSkip();
   const make = useMutation({
     mutationFn: () => localImport.create(),
     onSuccess: setWork,
@@ -233,11 +235,12 @@ export function useLocalImport() {
     // its fileId; without one there is nothing to take out yet). A refusal
     // is said here, never thrown at the page: once the project is generated
     // nothing comes off it, and it is read again so the panel lets it go.
+    // Skipping the last file deleted the project (useAfterSkip).
     remove: async (key: string, fileId?: string) => {
       if (!panel) return localImport.forget(key);
       if (!fileId) return;
       try {
-        setWork(await localImport.skip(panel, fileId, key));
+        afterSkip(await localImport.skip(panel, fileId, key));
       } catch (error) {
         if (!isPastImport(error)) return toast(messages.removeFailed);
         toast(messages.removeTooLate);
@@ -250,13 +253,32 @@ export function useLocalImport() {
 }
 
 /**
+ * What 跳过 answered goes to the window's cache. Skipping the last file
+ * deleted the project: the window goes back to the start page, and the list
+ * is read again.
+ */
+function useAfterSkip() {
+  const setWork = useSetWork();
+  const client = useQueryClient();
+  const { toStart } = useNav();
+  return useCallback(
+    (work: Project | undefined) => {
+      if (work) return void setWork(work);
+      toStart();
+      void client.invalidateQueries({ queryKey: keys.works });
+    },
+    [setWork, client, toStart],
+  );
+}
+
+/**
  * A project's files as this tab has them (M3): each file's local entry
  * (its first frame, its reading), the files not found here after a reload,
  * and 添加素材, 重试, 跳过 and 重新选择文件.
  */
 export function useProjectFiles(work: Project) {
   const { entries, minutesLeft } = useLocalFiles();
-  const setWork = useSetWork();
+  const afterSkip = useAfterSkip();
   const own = entries.filter((entry) => entry.projectId === work.id);
   return {
     entries: own,
@@ -266,7 +288,7 @@ export function useProjectFiles(work: Project) {
     missing: missingFiles(work, entries),
     add: (files: File[]) => localImport.addToProject(work.id, files, MAX_FILES - work.fileCount),
     retry: (key: string) => localImport.retry(key, work.id),
-    skip: (fileId: string, key = "") => localImport.skip(work.id, fileId, key).then(setWork),
+    skip: (fileId: string, key = "") => localImport.skip(work.id, fileId, key).then(afterSkip),
     rechoose: (files: File[]) => localImport.rechoose(work, files),
   };
 }

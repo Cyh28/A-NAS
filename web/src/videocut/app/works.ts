@@ -40,6 +40,10 @@ export function useWorks() {
 
 export { isGone };
 
+// isFull is whether making a project failed because the member keeps as
+// many as they may: they delete some first.
+export const isFull = (error: unknown) => error instanceof APIError && error.code === "too_many_projects";
+
 /** One project: its state, progress and settings, read again while its work goes on, and no more once it is gone. */
 export function useWork(workId: string) {
   const interval = useInterval();

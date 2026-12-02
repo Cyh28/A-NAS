@@ -32,6 +32,7 @@ export const start = {
   removeFailed: "没能去掉这段，请重试",
   removeTooLate: "作品已开始生成，不能再去掉",
   feedbackSource: "列表",
+  tooManyWorks: "作品已满999个，请先删除一些不要的作品",
   card: {
     importing: (read: number, total: number) => `导入中 ${read}/${total}`,
     pending: "待生成",
