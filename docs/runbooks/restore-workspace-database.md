@@ -18,31 +18,22 @@
 
 ## 步骤
 
-1. 先在服务运行时解压并校验。以下各步使用同一个 root shell，先运行 `a-nas-check`，核对数据卷和剩余空间能容纳一份解压后的数据库，并记下要恢复的 UTC 日期。把示例日期换成所选备份。
+1. 在设备仍提供服务时准备候选库。先运行 `a-nas-check` 核对数据卷，确认有一份解压库的空间并选择备份的 UTC 日期。按[交给 root 执行的命令](README.md#交给-root-执行的命令)，开发者用 `bash -n` 检查[预检脚本](../../scripts/prepare-workspace-restore.sh)，暂存为 `~anas-dev/prepare-workspace-restore-<提交>.sh`，交付提交号和 SHA-256。
+
+   ```sh
+   install -m 0700 ~anas-dev/'prepare-workspace-restore-<提交>.sh' /root/prepare-workspace-restore.sh
+   printf '%s  /root/prepare-workspace-restore.sh\n' '<开发者给出的 SHA-256>' | sha256sum --check - || exit 1
+   ```
+
+   root 在同一个 shell 中执行以下三行，把示例日期换成所选备份。脚本以工作区账号解压，检查数据库完整性和共享页面表结构。错误退出时清走本轮生成的候选文件，现库仍在线。
 
    ```sh
    cd /srv/a-nas/data/workspace || exit 1
-   ls -lh backups/
-   backup=backups/workspace-2026-11-26.db.gz
-   stage=$(mktemp -d "$PWD/restore-XXXXXXXX") || exit 1
-   printf '本轮恢复目录 %s\n' "$stage"
-   (umask 077 && gzip -dc -- "$backup" > "$stage/workspace.db") || exit 1
-   python3 - "$stage/workspace.db" <<'PY' || exit 1
-   import sqlite3
-   import sys
-   from pathlib import Path
-
-   db = sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)
-   if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-       sys.exit("备份未通过 SQLite 完整性检查")
-   db.execute("SELECT id, latest_version FROM pages LIMIT 0")
-   db.execute("SELECT page_id, version FROM versions LIMIT 0")
-   db.close()
-   PY
-   chown a-nas-workspace:a-nas-workspace "$stage/workspace.db" || exit 1
+   stage=$(runuser -u a-nas-workspace -- bash -s -- 2026-11-26 < /root/prepare-workspace-restore.sh) || exit 1
+   stat -c '%U %G %a %n' "$stage/workspace.db"
    ```
 
-   - 完成标准：解压、数据库完整性、共享页面和版本表结构检查全部成功。记录 `$stage` 的绝对路径。失败则保留现库运行，换一份备份或补足空间后从第 1 步重试。备份的 UTC 日期指复制当天；实际恢复点是复制时刻。
+   - 完成标准：输出属主和组均为 `a-nas-workspace`、权限为 `600`，记下本轮绝对路径。失败时停在本步；若断电或强制终止导致暂存目录遗留，核对目录、文件和本轮记录后只清理遗留的候选库。备份的 UTC 日期指复制当天，恢复点是实际复制时刻。
 
 2. 停服务。
    ```sh
