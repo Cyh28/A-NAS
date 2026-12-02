@@ -1,40 +1,65 @@
-"""Deployment reports compare two committed revisions, even from an older checkout."""
-import subprocess
+"""What scripts/undeployed.sh lists: the 已部署 line counts as origin/main has it, whatever the work tree or REF."""
+
 import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).with_name("undeployed.sh").resolve()
+from gitrepo import Repository
+
+SCRIPT = Path(__file__).with_name("undeployed.sh")
+CURRENT = "docs/status/CURRENT.md"
 
 
-class DeploymentRangeTest(unittest.TestCase):
-    def test_report_reads_the_requested_ref_and_rejects_an_unrelated_deployment(self):
-        with tempfile.TemporaryDirectory() as directory:
-            def git(*args):
-                return subprocess.check_output(["git", *args], cwd=directory, text=True).strip()
+class UndeployedTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.repository = Repository(directory.name)
+        git = cls.repository.git
+        cls.repository.commit("first")
+        cls.first = cls.short("HEAD")
+        cls.repository.put({CURRENT: f"- 已部署：`{cls.first}`\n"})
+        cls.repository.commit("deployed")
+        cls.deployed = cls.short("HEAD")
+        git("switch", "--quiet", "--create", "feature")
+        cls.repository.commit("feature")
+        git("switch", "--quiet", "main")
+        git("merge", "--quiet", "--no-ff", "--message=Merge pull request #7 from owner/feature", "--message=Feature title", "feature")
+        cls.repository.put({CURRENT: f"- 已部署：`{cls.deployed}`\n"})
+        cls.repository.commit("record the deployment")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        # An older work tree: its own CURRENT.md names the deployment before.
+        git("checkout", "--quiet", "--detach", cls.deployed)
 
-            git("init", "-q")
-            git("config", "user.email", "test@example.invalid")
-            git("config", "user.name", "Test")
-            git("commit", "-qm", "deployed", "--allow-empty")
-            deployed = git("rev-parse", "--short=12", "HEAD")
-            current = Path(directory, "docs/status/CURRENT.md")
-            current.parent.mkdir(parents=True)
-            current.write_text(f"- 已部署：`{deployed}`\n", encoding="utf-8")
-            git("add", ".")
-            git("commit", "-qm", "record installed version")
-            target = git("rev-parse", "HEAD")
-            git("checkout", "-q", "--detach", deployed)
+    @classmethod
+    def short(cls, revision):
+        return cls.repository.git("rev-parse", "--short=12", revision).strip()
 
-            def report(ref):
-                return subprocess.run(["bash", str(SCRIPT), ref], cwd=directory, capture_output=True, text=True)
+    def assert_lists(self, ran, ref, *merges):
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        date = self.repository.git("log", "-1", "--format=%cs", ref).strip()
+        header = f"已部署 `{self.deployed}` 之后合入 {ref}（`{self.short(ref)}`，{date}）的 PR：{len(merges)} 个"
+        self.assertEqual(ran.stdout, "\n".join([header, "", *merges, ""]))
 
-            ran = report(target)
-            self.assertEqual(ran.returncode, 0, ran.stderr)
-            self.assertIn(deployed, ran.stdout)
-            git("switch", "--orphan", "other-history")
-            current.parent.mkdir(parents=True, exist_ok=True)
-            current.write_text(f"- 已部署：`{deployed}`\n", encoding="utf-8")
-            git("add", ".")
-            git("commit", "-qm", "unrelated record")
-            self.assertNotEqual(report("HEAD").returncode, 0)
+    def test_an_older_work_tree_lists_the_merges_after_mains_deployment(self):
+        self.assert_lists(self.repository.run(SCRIPT), "origin/main", "- #7 Feature title")
+
+    def test_a_ref_older_than_the_deployment_lists_none(self):
+        self.assert_lists(self.repository.run(SCRIPT, self.first), self.first)
+
+    def test_a_deployment_in_another_history_is_an_error(self):
+        other = self.repository.git("commit-tree", "HEAD^{tree}", "-m", "other history").strip()
+        ran = self.repository.run(SCRIPT, other)
+        self.assertEqual(ran.returncode, 1)
+        self.assertEqual(ran.stdout, "")
+        self.assertIn(f"the deployed commit {self.deployed} shares no history with {other}", ran.stderr)
+
+    def test_an_unknown_ref_is_named(self):
+        ran = self.repository.run(SCRIPT, "origin/missing")
+        self.assertEqual(ran.returncode, 1)
+        self.assertIn("undeployed: origin/missing is not a commit in this clone", ran.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
