@@ -15607,7 +15607,7 @@ components:
               minimum: 0
             skippedBy:
               type: array
-              description: 'The skipped files by reason, most first: too_small (a photo to score whose longer side is under 2400 pixels), unsupported_type, undecodable, too_large, unreadable, missing, not_a_file, anchor_name (an anchor without a score in its name).'
+              description: 'The skipped files by reason, most first: too_small (legacy: only in batches imported by earlier versions, a photo to score whose longer side was under 2400 pixels), unsupported_type, undecodable, too_large, unreadable, missing, not_a_file, anchor_name (an anchor without a score in its name).'
               items:
                 type: object
                 additionalProperties: false
@@ -19301,9 +19301,13 @@ components:
     WorkspaceTransferSaved:
       type: object
       additionalProperties: false
+      description: An upload's receipt. size and sha256 are of the bytes stored, for the agent to check against the file it sent
       required:
         - page
         - version
+        - savedAt
+        - size
+        - sha256
       properties:
         page:
           type: string
@@ -19312,6 +19316,15 @@ components:
         version:
           type: integer
           minimum: 1
+        savedAt:
+          type: string
+          format: date-time
+        size:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
     MontageProjectSummary:
       type: object
       additionalProperties: false

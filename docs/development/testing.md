@@ -1,6 +1,6 @@
 # 测试与验证
 
-更新时间：2026-11-30
+更新时间：2026-12-02
 
 本文维护检查目标、测试依赖与覆盖范围。机器配置从[开发环境入口](LOCAL_ENVIRONMENT.md)选择；变更需要执行哪些检查，以 [AGENTS.md](../../AGENTS.md#验证) 为准。
 
@@ -17,6 +17,8 @@
 `make check-steps` 执行 `make check` 的检查目标；后者还依赖 Git 写入部署校验清单。开发机上 `make check` 以 `make -k` 运行这些目标，一步失败后继续运行其余各步，一次报出全部失败；CI 把 Makefile 的 `CHECK_FLAGS` 设为空，在第一个失败处停止。直接运行 `make check-steps` 时同样加 `-k`。记录实际目标、失败项和日志位置；纯文档检查或缺依赖跳过的测试不能作为完整门禁证据。
 
 `make test` 与 `make race-test` 带 `-count=1`，每个测试都实际运行。不带它时，源码没变的包由 Go 的构建缓存直接回答 `ok (cached)`，而 CI 每次都恢复这份缓存：2026-11-30 两个必需的测试作业各有 97 个包中的 37 个没有运行，11-27 的一次 `main` 推送是 75 个，结果都来自 11-26 存下的缓存。缓存的结果只认源码，看不到 runner 的工具与内核、当天的日期，也不会再碰一次偶发失败的测试。开发时反复跑一个包，直接用 `go test ./internal/<包>`，缓存照常生效；门禁的日志里出现 `(cached)` 就不是完整的门禁证据。
+
+`make test` 还要 PyPI 与能建 venv 的 `python3`（与 `make ai-sdk-test` 一样要 `ensurepip`，见[静态检查](#静态检查)）：它把固定版本的 Schemathesis 装进 `build/schemathesis`，给 `internal/httpapi` 的[服务端的契约测试](api-contract.md#服务端的契约测试)用。CI 与共享开发服务器上是 Python 3.13。
 
 ### 并行
 
@@ -47,6 +49,54 @@ CI 的系统测试作业用 [`scripts/codec-test.sh`](../../scripts/codec-test.s
 
 ```bash
 scripts/build-system-test-image.sh && make codec-test
+```
+
+## 应用中心的真实 Docker 测试
+
+`internal/appstore/engine` 中带 `dockerintegration` 构建标签的 5 个测试用真实的 Docker 与 Compose 运行：按计划启动的服务与契约表（`enginetest`）一致，安装、安装回滚与卸载之后留下什么，日志上限，以及真实的 Docker 怎样措辞 `pull.go` 要读的拉取失败。不带这个标签时它们不被编译，`make test` 与竞态测试都碰不到。
+
+CI 的系统测试作业用 [`scripts/app-docker-test.sh`](../../scripts/app-docker-test.sh) 运行它们：比较带与不带标签时的测试列表，得到只由标签加入的测试，再要求其中每一个都出现在输出里并通过。缺环境变量时这些测试自己跳过，`-run` 选不到测试时也以 0 退出，所以只看退出码不够。用的镜像是系统测试的 Debian 13 镜像（有 shell、`setfacl` 与 Python 3）；runner 的 Docker 与 Compose 不是 release 固定的版本（[`packages.json`](../../deploy/upstream/packages.json)），固定的版本由系统测试安装。本地有 Docker 与这个镜像时：
+
+```bash
+scripts/build-system-test-image.sh && make app-docker-test
+```
+
+这些测试只创建并删除以测试命名的镜像、容器、网络与卷，不做全局清理；拉取测试的镜像仓库监听 `127.0.0.1`，所以 Docker 守护进程要在本机。
+
+2026-11-30 接入 CI 之前，没有任何检查运行它们，其中一个已经过时：10-28 卸载改为“镜像另有标签时保留镜像并完成卸载”（[应用中心规格](../specs/app-center.md)），测试仍期望卸载失败；它还直接读 `/var/lib/docker` 下的日志文件，不是 root 时一个也读不到。没有检查运行的测试会这样悄悄过时，见[默认不运行的测试](#默认不运行的测试)。
+
+## 默认不运行的测试
+
+下面的测试在 `make test` 或 `make ai-test` 中被跳过或不被编译。前一张表的在 CI 的其他步骤运行，后一张表的没有任何检查运行，只能按右栏手动运行。新加一个默认跳过的测试时登记在这里；能放进 CI 的步骤，就让那一步在它没有运行时失败。
+
+在 CI 的其他步骤运行：
+
+| 测试 | 默认为什么不运行 | 在哪里运行 |
+|---|---|---|
+| `internal/hostops/linux` 的 root 集成测试 | 构建标签 `rootintegration` | 系统测试作业，[`root-integration-test.sh`](../../scripts/root-integration-test.sh) |
+| `internal/sharefiles` 的 `TestBtrfsCaptureAtomicAndPublishedCopyIndependent`、`TestShareACLMatrix` | 要 root 与 Btrfs | 同上，[`btrfs.sh`](../../internal/sharefiles/testdata/btrfs.sh) 要求它们出现并通过 |
+| [真实编解码器的 6 个测试](#真实编解码器的测试) | 缺 FFmpeg 或 libheif 时跳过 | 系统测试作业，[`codec-test.sh`](../../scripts/codec-test.sh) 要求它们出现并通过 |
+| `internal/appstore/engine` 的 5 个真实 Docker 测试 | 构建标签 `dockerintegration` | 系统测试作业，[`app-docker-test.sh`](../../scripts/app-docker-test.sh) 要求它们出现并通过 |
+| `ai/tests` 中伙伴与桌面 MCP 服务器的 `SdkPathTests`、`test_worker.ScorerBundleTest` | 缺 MCP SDK 或 pydantic | `make ai-sdk-test`，缺 SDK 即失败 |
+| `internal/httpapi` 的 `TestTheProductServiceKeepsToTheContractForWhatAToolAsks` | 没有 `ANAS_CONTRACT_TOOL` 时跳过：直接 `go test`，以及 `make race-test` | `make test` 安装 Schemathesis 并设置它；工具装不上、或没有问到该问的操作即失败，见[服务端的契约测试](api-contract.md#服务端的契约测试) |
+| `deploy/network/test_phone_hotspot.py` 的 2 个网络测试 | 要隔离的 root 网络 | 系统测试（[`system-test.sh`](../../scripts/system-test.sh)） |
+
+没有检查运行：
+
+| 测试 | 开关 | 怎样运行 |
+|---|---|---|
+| `internal/hoststate/linux` 的 `TestReaderReadsLocalLinuxHost` | `ANAS_LINUX_INTEGRATION=1` | [核对 Linux 宿主状态适配器](../runbooks/verify-linux-host-state-adapter.md) |
+| `internal/photos` 的 `TestScaleBaseline`、`TestScaleThumbnailCost` | `ANAS_PHOTO_SCALE=1` | 见上文 [Root 集成测试](#root-集成测试)末尾的规模基线 |
+| `internal/files` 的 `TestReconcileAtScale` | `ANAS_SCALE_ENTRIES` | [调查](../investigations/2026-10-21-whole-space-reconcile-scale.md) |
+| `ai/tests` 的真实模型测试（`test_model`、`test_detector_model`、`test_scorer_model`，共 15 个） | `ANAS_AI_MODEL`、`ANAS_AI_DETECTOR`、`ANAS_AI_SCORER` | [AI 开发与评估](ai-development.md) |
+| `ai/tests/test_montage_music_worker.py` 中要 librosa 的 1 个 | 配乐运行环境里才有 librosa | 用配乐运行环境的 Python 运行这个文件 |
+
+这两张表是 2026-11-30 在共享开发服务器上按下面的命令核对的（装有 FFmpeg、NumPy 与 Pillow，没有 libheif）；Web 测试没有跳过的用例：
+
+```bash
+go test -count=1 -json ./... | jq -r 'select(.Action == "skip" and .Test) | "\(.Package) \(.Test)"' | sort -u
+(cd ai && python3 -m unittest discover -s tests -t . -v 2>&1 | grep skipped)
+git grep -n '^//go:build' -- '*_test.go'
 ```
 
 ## 测试素材
@@ -102,14 +152,15 @@ npm run dev
 | 目标 | 检查 |
 |---|---|
 | `make api-check` | 检查接口契约（`redocly lint`），再由它重新生成打包文档、Web 类型与响应校验，与已提交的不一致即失败，见[接口契约](api-contract.md#接口契约) |
+| `make contract-lists` | 接口契约的两份清单（没有经检查的成功响应的操作、已知不符合契约的响应）只减不增：比改动的基线多出一行即失败，见[服务端的契约测试](api-contract.md#服务端的契约测试) |
 | `make web-lint` | `web/` 中的 `npm run lint`：Oxlint（含 jsx-a11y）与 eslint-plugin-react-hooks（含 React Compiler 的规则），再由 Biome 检查格式与导入顺序；规则列在 `web/.oxlintrc.json`，所有文件都须通过 |
 | `make go-lint` | golangci-lint，版本由 `tools/golangci-lint/go.mod` 固定，首次运行经 `go tool` 从 `proxy.golang.org` 构建；规则与理由见 `.golangci.yml` |
 | `make ai-lint` | Ruff 检查 `ai/`，规则与理由见 `ai/ruff.toml`；`ai/requirements-dev.txt` 按哈希固定版本，`PATH` 上的 `ruff` 版本不同即失败。Ruff 在 WSL 中不检查可执行位（EXE001/EXE002），这两条只在 CI 报出：Python 文件在 Git 中是 0644，不写 shebang |
 | `make docs-check` | [`tools/doccheck`](../../tools/doccheck/main.go) 按[文档的写入规则](../README.md#写入规则)核对状态与索引；再由 lychee 离线检查每个受 Git 跟踪的 `*.md` 中的链接：目标文件存在，指向 Markdown 的锚点对应真实的标题。lychee 的版本由 Makefile 的 `LYCHEE_VERSION` 固定（不同版本生成标题锚点的规则不同），CI 按哈希安装同一版本 |
-| `make ops-check` | 对每个受 Git 跟踪的 `*.sh` 运行 ShellCheck（`.shellcheckrc`）与 `bash -n`；用 actionlint 校验 `.github/workflows`，其中 `run:` 脚本也经 ShellCheck，版本由 `tools/actionlint/go.mod` 固定，首次运行经 `go tool` 构建；zizmor 检查工作流与 Dependabot 配置的安全问题（见[安全扫描](#安全扫描)）；由 `tools/depcheck` 确认 Dependabot 不把 0.x 的 Web 包放进分组，再核对单元与安装器的约定；ShellCheck 的版本由 Makefile 的 `SHELLCHECK_VERSION` 固定（不同版本判断不同），CI 按哈希安装同一版本 |
+| `make ops-check` | 运行 `deploy/docker`、`deploy/network` 与 `scripts` 下的 Python 测试（后者是 [CI 的范围判定](#ci)）；对每个受 Git 跟踪的 `*.sh` 运行 ShellCheck（`.shellcheckrc`）与 `bash -n`；用 actionlint 校验 `.github/workflows`，其中 `run:` 脚本也经 ShellCheck，版本由 `tools/actionlint/go.mod` 固定，首次运行经 `go tool` 构建；zizmor 检查工作流与 Dependabot 配置的安全问题（见[安全扫描](#安全扫描)）；由 `tools/depcheck` 确认 Dependabot 不把 0.x 的 Web 包放进分组，再核对单元与安装器的约定；ShellCheck 的版本由 Makefile 的 `SHELLCHECK_VERSION` 固定（不同版本判断不同），CI 按哈希安装同一版本 |
 | `make vendor-check` | [`scripts/check-dsh-pet-vendor.sh`](../../scripts/check-dsh-pet-vendor.sh) 离线核对复制进来的 dsh-pet：清单的池等于 `install-media-pool.sh` 固定的池与 README 记录的池，README 列出的补丁与补丁目录一致，每个复制文件的文件头写着固定的提交，目录里的文件正是 `dsh-pet/files.sha256` 列出的、内容与复制脚本写下的一致（手工改过任何一个文件都通不过）。给 `DSH_PET=<检出>`（可再给 `DSH_PET_MOV_ZIP=<zip>`）时在临时目录重新引入、要求没有差异，并确认改过的检出被拒绝；重新引入要装有 json5 的 Python，开发机 B 上给 `VENDOR_PYTHON=~/.local/opt/ai-tools/bin/python`。CI 没有检出与 zip，只运行离线部分并打印 SKIP，完整检查是提里程碑或升级前的本地步骤，见[虚拟伙伴](../specs/virtual-companion.md#验收证据) |
 
-`make check` 另运行 `make ai-sdk-test`：在 `build/companion-mcp-sdk` 里按 [`ai/assistant/companion-mcp-sdk.txt`](../../ai/assistant/companion-mcp-sdk.txt) 带哈希装 Hermes 锁定的 MCP SDK（首次运行从 PyPI 下载），在真实 SDK 下运行伙伴的 MCP 服务器测试；缺 SDK 即失败，不跳过。它用 `python3 -m venv` 建环境并在其中运行 pip，需要 Python 带 `ensurepip`：Debian 与 Ubuntu 上是 `python3-venv` 软件包，[`scripts/check-dev-env.sh`](../../scripts/check-dev-env.sh) 会检查。
+`make check` 另运行 `make ai-sdk-test`：在 `build/companion-mcp-sdk` 里按 [`ai/assistant/companion-mcp-sdk.txt`](../../ai/assistant/companion-mcp-sdk.txt) 带哈希装 Hermes 锁定的 MCP SDK（首次运行从 PyPI 下载），在真实 SDK 下运行伙伴与桌面的 MCP 服务器测试；缺 SDK 即失败，不跳过。只在有 SDK 时才运行的测试要写进这个目标，否则 `make check` 中没有地方运行它。它用 `python3 -m venv` 建环境并在其中运行 pip，需要 Python 带 `ensurepip`：Debian 与 Ubuntu 上是 `python3-venv` 软件包，[`scripts/check-dev-env.sh`](../../scripts/check-dev-env.sh) 会检查。
 
 lychee 从发布页下载，核对 SHA-256（与 CI 中的一致）后放进 `PATH`：
 
@@ -137,13 +188,17 @@ Web 代码由 Biome 格式化并排列导入（`web/biome.json`：先 Node 与 n
 
 各作业的 Go 版本取自 `.go-version`，Node.js 版本取自 `.nvmrc`；`package.json` 的 `engines` 只是允许的范围。竞态作业不装 Node.js：`make race-test` 不跑只服务前端构建产物的 `internal/webui`，它由 `make check` 覆盖。系统测试的 Debian 13 镜像按构建脚本与 `a-nas-host` 包定义的哈希及所在的周缓存，二者改了或过了一周才重新组装。
 
-Go 的模块与构建缓存三个作业各有一份，键里带日期：`main` 上每天第一次运行在作业结束时保存，其余运行（包括所有 PR）只恢复最新的一份、不保存，所以 PR 不留下自己的缓存。缓存只省编译，测试结果从不取自缓存（`-count=1`，见[运行入口](#运行入口)）。此前用的是 `setup-go` 自带的缓存，它的键只有 `go.sum` 的哈希：`go.sum` 上次变化时存一次，之后一天比一天旧；竞态与系统测试两个作业还共用一把键，而它们的编译方式不同（`-race`、`-trimpath`），系统测试作业每次都从头编译。2026-11-30 在一个实验 PR 上测得（每个测试都运行，改动在一个被别的包引用的包里，各一次运行）：
+Go 的模块与构建缓存三个作业各有一份，键里带日期：`main` 上每天第一次运行在作业结束时保存，其余运行（包括所有 PR）只恢复最新的一份、不保存，所以 PR 不留下自己的缓存。缓存只省编译，测试结果从不取自缓存（`-count=1`，见[运行入口](#运行入口)）。此前用的是 `setup-go` 自带的缓存，它的键只有 `go.sum` 的哈希：`go.sum` 上次变化时存一次，之后一天比一天旧；竞态与系统测试两个作业还共用一把键，而它们的编译方式不同（`-race`、`-trimpath`），系统测试作业每次都从头编译。
 
-| 作业 | 旧缓存 | 新缓存，已保存 | 新缓存，第一次（没有可恢复的） |
-|---|---|---|---|
-| 系统测试 | 637 秒 | 474 秒 | 620 秒 |
-| 项目检查 | 436 秒 | 330 秒 | 723 秒 |
-| 竞态测试 | 296 秒 | 241 秒 | 372 秒 |
+测得的耗时是整个作业的秒数，每个测试都运行。“实验”是 2026-11-30 在一个实验 PR 上各跑一次，改动在一个被别的包引用的包里；“合并后”是 2026-12-01 恢复到当天缓存的 9 次运行（`main` 4 次、PR 5 次；系统测试 8 次）：
+
+| 作业 | 旧缓存（实验，1 次） | 新缓存，已保存（实验，1 次） | 新缓存，已保存（合并后：范围，中位数） | 没有可恢复的（实验 1 次，`main` 上第一次） |
+|---|---|---|---|---|
+| 系统测试 | 637 | 474 | 464–517，495 | 620，641 |
+| 项目检查 | 436 | 330 | 272–410，350 | 723，425 |
+| 竞态测试 | 296 | 241 | 209–334，294 | 372，303 |
+
+同一个作业各次运行能差 100 多秒，只跑一次的几栏只说明方向，实验的“已保存”一栏偏乐观。按合并后的运行：系统测试快两分多钟，项目检查快一分多钟，竞态测试看不出差别，`main` 上没有缓存的那一次（303 秒）也落在它的范围里。旧缓存只有实验那一次可比，更早的运行里测试结果取自缓存。系统测试一行的合并后数字扣掉了后来加进这个作业的[真实 Docker 测试](#应用中心的真实-docker-测试)（64–87 秒），含它是 531–588 秒。
 
 三份缓存合计约 1.5 GB（项目检查的一份含 golangci-lint 自己的缓存）。仓库的缓存上限是 10 GB，超出时 GitHub 先删最久没用的，旧日期的缓存就这样退出。换 Go 版本后的第一次运行没有可恢复的缓存，是最右一栏。
 
@@ -270,7 +325,9 @@ root 集成测试与相册冒烟都由测试进程直接启动服务，覆盖不
 | 其他 PR，或无法判断范围 | 完整 `make check`、Go 竞态测试、Debian 系统测试，以及 amd64 和 arm64 的热点签名包安装测试。 |
 | 推送到 `main` | 每个合并提交均运行全量，便于定位哪个合并破坏了主线。 |
 
-[范围判定脚本](../../scripts/ci-scope.sh)只把 `docs/` 下的文件、根目录 Markdown 和 `.agents/skills/`、`.claude/skills/` 下的 Markdown 归为文档。即使主题是文档，只要还改了 `tools/doccheck/`、工作流或其他路径，就走全量。保留工作流触发、在作业内判定范围，可让分支保护收到检查结果。另有独立的[密钥扫描](#安全扫描)，纯文档 PR 也会运行。
+[范围判定脚本](../../scripts/ci-scope.sh)只把 `docs/` 下的 Markdown 与图片、根目录 Markdown 和 `.agents/skills/`、`.claude/skills/` 下的 Markdown 归为文档。`docs/` 下的其他文件算代码：ShellCheck、gofmt 这类检查取仓库里所有同类文件，脚本放在 `docs/` 下也会被读到。即使主题是文档，只要还改了 `tools/doccheck/`、工作流或其他路径，就走全量。保留工作流触发、在作业内判定范围，可让分支保护收到检查结果。另有独立的[密钥扫描](#安全扫描)，纯文档 PR 也会运行。
+
+这个脚本的回答会关掉三项必需检查，所以每条规则在 [`scripts/test_ci_scope.py`](../../scripts/test_ci_scope.py) 中都有用例，`make ops-check` 运行它：每个用例在临时仓库里提交一次改动，再核对脚本的回答。改规则时同时加用例，并把脚本改错一次，确认用例会失败。
 
 ## 安全扫描
 
@@ -285,9 +342,10 @@ root 集成测试与相册冒烟都由测试进程直接启动服务，覆盖不
 ## 关联
 
 - [Makefile](../../Makefile)
-- [CI 工作流](../../.github/workflows/ci.yml)
+- [CI 工作流](../../.github/workflows/ci.yml)、[范围判定脚本](../../scripts/ci-scope.sh)与[它的测试](../../scripts/test_ci_scope.py)
 - [安全工作流](../../.github/workflows/security.yml)与 [Gitleaks 的放行清单](../../.gitleaksignore)
 - [imaging 的 CVE-2023-36308 调查](../investigations/2026-11-17-imaging-panics-end-the-process.md)与[调色板检查的测试](../../internal/imagerender/imagerender_test.go)
+- [应用中心的真实 Docker 测试](../../scripts/app-docker-test.sh)与[被它运行的测试](../../internal/appstore/engine/cleanup_docker_integration_test.go)
 - [系统测试](../../scripts/system-test.sh)、[助手沙箱的系统测试](../../ai/assistant-spike/system-test.sh)与[沙箱探针](../../ai/assistant-spike/probe.sh)
 - [相册冒烟](../../scripts/smoke-photo-service.sh)
 - [AI 开发与评估](ai-development.md)
