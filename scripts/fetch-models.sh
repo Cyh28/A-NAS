@@ -99,6 +99,8 @@ fetch() {
   if [[ -f "${parts[0]}" ]]; then
     # A failed join (for example a full disk) must not look like a
     # complete download on the next run. The downloaded parts stay reusable.
+    # Older versions wrote their partial join directly to this name.
+    rm -f -- "$incoming/$2"
     cat -- "${parts[@]}" >"$incoming/$2.joining"
     mv -f -- "$incoming/$2.joining" "$incoming/$2"
   elif [[ ! -f "$incoming/$2" ]]; then
@@ -110,6 +112,9 @@ fetch() {
     echo "the downloaded $2 does not match its manifest; run again to download it again" >&2
     exit 4
   fi
+  # Reclaim the parts before the target becomes visible: a restart can
+  # then safely take the existing-target fast path.
+  rm -f -- "${parts[@]}"
   mkdir -p -- "$5"
   mv -f -- "$incoming/$2" "$target"
   rm -rf -- "$incoming"
