@@ -39,17 +39,15 @@ export function useTextPreview(item: FileBrowserItem | undefined, count: number)
   useEffect(() => {
     if (!item?.entry || !isTextPreviewable(item.name) || count !== 1) return;
     if (item.sizeBytes > textPreviewLimit) return;
-    let cancelled = false;
-    void readFileTextPreview(item.entry.id)
+    const controller = new AbortController();
+    void readFileTextPreview(item.entry.id, controller.signal)
       .then((content) => {
-        if (!cancelled) setTextPreview({ id: item.id, content });
+        if (!controller.signal.aborted) setTextPreview({ id: item.id, content });
       })
       .catch((caught) => {
-        if (!cancelled) setTextPreview({ id: item.id, error: messageOf(caught) });
+        if (!controller.signal.aborted) setTextPreview({ id: item.id, error: messageOf(caught) });
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [item?.id, item?.entry, item?.name, item?.sizeBytes, count]);
   return textPreview;
 }
