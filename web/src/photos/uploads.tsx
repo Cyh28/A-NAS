@@ -42,10 +42,12 @@ export interface UploadItem extends PendingPhoto {
   // Live Photo became none (the montage center builds projects of these).
   assetId?: string;
 }
-// How many files the queue has sent since it was last idle, and of how many.
+// How many files the queue has sent since it was last idle, and of how many;
+// video says a video is among them, finished or not.
 export interface UploadRun {
   total: number;
   done: number;
+  video?: boolean;
 }
 // What a finished batch brought: the targets photos and videos went to, how
 // many of each, how many photos a MOV completed, and how many Live Photo
@@ -84,9 +86,10 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
   // (usePlaceUploads), so the items alone would count down, not up.
   // unsettled is how many of them are still waiting or on their way;
   // members are the keys the run counts, so a retried file counts once.
-  const [run, setRun] = useState<UploadRun>({ total: 0, done: 0 });
+  const [run, setRun] = useState<UploadRun>({ total: 0, done: 0, video: false });
   const unsettled = useRef(0);
   const members = useRef(new Set<string>());
+  const videos = useRef(new Set<string>());
   const started = useRef(new Set<string>());
   const counter = useRef(0);
   const settled = useRef(new Set<string>());
@@ -144,12 +147,16 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
         if (fresh) members.current.clear();
         for (const item of sendable) members.current.add(item.key);
         unsettled.current += sendable.length;
+        const video = sendable.some((item) => item.video);
         setRun((current) =>
-          fresh ? { total: sendable.length, done: 0 } : { ...current, total: current.total + sendable.length },
+          fresh
+            ? { total: sendable.length, done: 0, video }
+            : { ...current, total: current.total + sendable.length, video: current.video || video },
         );
       }
       for (const item of added) {
         live.current.add(item.key);
+        if (item.video) videos.current.add(item.key);
         // The grid lays a preview out by its shape once the browser knows it;
         // a video it cannot decode keeps a landscape frame.
         if (item.video) {
@@ -243,6 +250,7 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
         for (const item of current) {
           if (keep(item)) continue;
           live.current.delete(item.key);
+          videos.current.delete(item.key);
           if (item.url) URL.revokeObjectURL(item.url);
         }
         return current.filter(keep);
@@ -255,12 +263,13 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
   // a run it joins it, unless the run counts it already.
   const retry = useCallback(
     (key: string) => {
+      const video = videos.current.has(key);
       if (unsettled.current === 0) {
         members.current = new Set([key]);
-        setRun({ total: 1, done: 0 });
+        setRun({ total: 1, done: 0, video });
       } else if (!members.current.has(key)) {
         members.current.add(key);
-        setRun((current) => ({ ...current, total: current.total + 1 }));
+        setRun((current) => ({ ...current, total: current.total + 1, video: current.video || video }));
       }
       unsettled.current += 1;
       update(key, { state: "waiting", error: undefined, progress: 0 });
@@ -292,7 +301,7 @@ export function UploadTray({
   onStopReading,
 }: {
   items: UploadItem[];
-  run?: UploadRun;
+  run: UploadRun;
   reading?: boolean;
   onRetry: (key: string) => void;
   onClear: () => void;
@@ -303,15 +312,14 @@ export function UploadTray({
   const done = items.filter((item) => item.state === "done").length;
   const failed = items.filter((item) => item.state === "failed").length;
   const busy = items.length - done - failed;
-  // The count and the bar go by the run, which remembers finished files a
-  // view has dropped from the list.
-  const sent = run?.total ? run : { total: items.length - failed, done };
+  // The count, its unit and the bar go by the run, which remembers finished
+  // files a view has dropped from the list.
   const moving = items.reduce((sum, item) => sum + (item.state === "uploading" ? item.progress : 0), 0);
-  const progress = sent.total ? Math.min(1, (sent.done + moving) / sent.total) : 0;
+  const progress = run.total ? Math.min(1, (run.done + moving) / run.total) : 0;
   // Photos count in 张; with videos among them, items count in 项.
-  const unit = items.some((item) => item.video) ? "项" : "张";
+  const unit = run.video || items.some((item) => item.video) ? "项" : "张";
   const title = busy
-    ? `正在上传 ${sent.done}/${sent.total} ${unit}`
+    ? `正在上传 ${run.done}/${run.total} ${unit}`
     : reading
       ? "正在读取所选的照片和视频…"
       : failed

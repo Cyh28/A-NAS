@@ -27,7 +27,7 @@ afterEach(() => {
 describe("the upload tray", () => {
   it("shows that chosen files are still on their way from the phone", () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(iPhone);
-    render(<UploadTray items={[]} reading onRetry={() => {}} onClear={() => {}} />);
+    render(<UploadTray items={[]} run={{ total: 0, done: 0 }} reading onRetry={() => {}} onClear={() => {}} />);
     expect(screen.getByText("正在读取所选的照片和视频…")).toBeTruthy();
     expect(screen.getByText("iCloud 里的照片要先下载到手机，照片多时要等一会儿")).toBeTruthy();
     // Nothing to list yet, but it can be put away.
@@ -43,7 +43,7 @@ describe("the upload tray", () => {
       item("c"),
       item("d"),
     ];
-    render(<UploadTray items={items} onRetry={() => {}} onClear={() => {}} />);
+    render(<UploadTray items={items} run={{ total: 4, done: 1 }} onRetry={() => {}} onClear={() => {}} />);
     expect(screen.getByText("正在上传 1/4 张")).toBeTruthy();
     expect(screen.getByText("38%")).toBeTruthy();
     expect(screen.getByText("上传时请停留在这个页面，不要锁屏")).toBeTruthy();
@@ -55,6 +55,12 @@ describe("the upload tray", () => {
     render(<UploadTray items={items} run={{ total: 3, done: 1 }} onRetry={() => {}} onClear={() => {}} />);
     expect(screen.getByText("正在上传 1/3 张")).toBeTruthy();
     expect(screen.getByText("50%")).toBeTruthy();
+  });
+
+  it("counts in 项 while the run holds a video, even once the video is done and dropped", () => {
+    const items = [item("b", { state: "uploading", progress: 0.5 })];
+    render(<UploadTray items={items} run={{ total: 2, done: 1, video: true }} onRetry={() => {}} onClear={() => {}} />);
+    expect(screen.getByText("正在上传 1/2 项")).toBeTruthy();
   });
 
   it("shows files still on their way from the phone beside an upload under way", () => {
@@ -69,7 +75,14 @@ describe("the upload tray", () => {
   });
 
   it("does not ask a computer to stay on the page", () => {
-    render(<UploadTray items={[item("a", { state: "uploading" })]} onRetry={() => {}} onClear={() => {}} />);
+    render(
+      <UploadTray
+        items={[item("a", { state: "uploading" })]}
+        run={{ total: 1, done: 0 }}
+        onRetry={() => {}}
+        onClear={() => {}}
+      />,
+    );
     expect(screen.queryByText("上传时请停留在这个页面，不要锁屏")).toBeNull();
   });
 });
@@ -101,5 +114,30 @@ describe("photo previews", () => {
     expect(created).toHaveBeenCalledTimes(2);
     Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
     vi.restoreAllMocks();
+  });
+
+  it("keeps a PNG a PNG, which may be transparent, and makes photos JPEG", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:small");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    // jsdom decodes and draws nothing: stand in for a 640×480 picture.
+    const image = HTMLImageElement.prototype;
+    Object.defineProperty(image, "decode", { configurable: true, value: () => Promise.resolve() });
+    Object.defineProperty(image, "naturalWidth", { configurable: true, get: () => 640 });
+    Object.defineProperty(image, "naturalHeight", { configurable: true, get: () => 480 });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: () => {},
+    } as unknown as CanvasRenderingContext2D);
+    const types: string[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done, type) => {
+      types.push(type ?? "");
+      done(new Blob(["x"], { type }));
+    });
+    expect(await previewOf(new File(["x"], "sketch.png", { type: "image/png" }))).toEqual({
+      url: "blob:small",
+      aspect: 4 / 3,
+    });
+    await previewOf(new File(["x"], "photo.jpg", { type: "image/jpeg" }));
+    expect(types).toEqual(["image/png", "image/jpeg"]);
+    for (const name of ["decode", "naturalWidth", "naturalHeight"]) Reflect.deleteProperty(image, name);
   });
 });

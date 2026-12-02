@@ -3,8 +3,9 @@
 // full size at once, some 48 MB each for 12 megapixels, would stall the page
 // for as long as it took and could run out of memory.
 export interface Preview {
-  // url is a small JPEG; none where the browser could not draw the photo
-  // (HEIC outside Safari), whose shape is then unknown too.
+  // url is a small JPEG, or a PNG for a PNG, which may be transparent: a
+  // JPEG would turn transparent parts black. None where the browser could not
+  // draw the photo (HEIC outside Safari), whose shape is then unknown too.
   url?: string;
   aspect?: number;
 }
@@ -35,7 +36,10 @@ async function draw(file: File): Promise<Preview> {
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
     canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    const png = file.type === "image/png" || /\.png$/i.test(file.name);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, png ? "image/png" : "image/jpeg", 0.8),
+    );
     // iOS keeps a canvas's memory until it is shrunk.
     canvas.width = canvas.height = 0;
     image.removeAttribute("src");
