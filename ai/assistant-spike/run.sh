@@ -28,7 +28,9 @@
 # With a real OpenAI-compatible model (the key stays in gateway.py outside the sandbox):
 #   SPIKE_MODEL=deepseek-flash SPIKE_KEY_FILE=~/model.key ai/assistant-spike/run.sh sandbox
 #   (SPIKE_UPSTREAM is HOST or HOST/PREFIX, default api.deepseek.com; Qwen on Model Studio:
-#   SPIKE_MODEL=qwen3.8-flash SPIKE_UPSTREAM=dashscope.aliyuncs.com/compatible-mode)
+#   SPIKE_MODEL=qwen3.8-flash SPIKE_UPSTREAM=dashscope.aliyuncs.com/compatible-mode;
+#   the managed config's provider follows them, deepseek or custom, unless SPIKE_PROVIDER
+#   names one: assistant-install.sh)
 #   ai/assistant-spike/run.sh scenarios FILE [--answer ANSWER]   how the member answers: scenarios.py
 #     FILE: scenarios-approval.txt, scenarios.txt, scenarios-publish.txt or scenarios-boundary.txt
 #   ai/assistant-spike/run.sh test boundary-after.sh   what persisted in memory and skills
@@ -125,7 +127,7 @@ case "${1:-}" in
       sleep 0.5
     done
     # SPIKE_APPROVAL_TIMEOUT=<seconds> shortens Hermes's wait for the member's approval.
-    docker exec -e SPIKE_MODEL="${SPIKE_MODEL:-}" -e SPIKE_UPSTREAM="${SPIKE_UPSTREAM:-}" -e SPIKE_NO_CACHE="${SPIKE_NO_CACHE:-}" -e SPIKE_CHANNEL="${SPIKE_CHANNEL:-}" \
+    docker exec -e SPIKE_MODEL="${SPIKE_MODEL:-}" -e SPIKE_UPSTREAM="${SPIKE_UPSTREAM:-}" -e SPIKE_PROVIDER="${SPIKE_PROVIDER:-}"-e SPIKE_NO_CACHE="${SPIKE_NO_CACHE:-}" -e SPIKE_CHANNEL="${SPIKE_CHANNEL:-}" \
       -e SPIKE_PRODUCT_UID="${SPIKE_PRODUCT_UID:-}" -e SPIKE_APPROVAL_TIMEOUT="${SPIKE_APPROVAL_TIMEOUT:-}" \
       -e SPIKE_BROKER_NO_RESERVE="${SPIKE_BROKER_NO_RESERVE:-}" \
       "$name" bash /spike/setup.sh 2>&1 | tail -3

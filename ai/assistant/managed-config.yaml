@@ -1,12 +1,16 @@
 # A-NAS managed Hermes policy (ADR 0024), /usr/lib/a-nas/assistant/managed/config.yaml:
 # read-only inside the sandbox, so the agent cannot re-enable what is switched off here.
 # V1 uses DeepSeek's deepseek-flash through the model gateway (decision record
-# docs/decisions/2026-11-17-assistant-v1-cloud-model.md); the spike's setup.sh replaces the
-# name with SPIKE_MODEL.
+# docs/decisions/2026-11-17-assistant-v1-cloud-model.md); the spike's assistant-install.sh
+# replaces default and provider (SPIKE_MODEL, SPIKE_PROVIDER).
 model:
   # Hermes's DeepSeek profile, though the requests go to the gateway: it sets DeepSeek's
   # thinking switch itself and leaves out the json_schema response_format DeepSeek rejects
   # (HTTP 400 on every new session's title otherwise; docs/development/assistant-scenarios.md).
+  # provider goes with default: another vendor's model under provider: deepseek gets
+  # DeepSeek's thinking and response_format handling and may answer 400. The unit
+  # (anas-assistant@.service) repeats base_url as DEEPSEEK_BASE_URL for the auxiliary calls
+  # Hermes makes outside a turn; change both together.
   provider: deepseek
   default: deepseek-flash
   base_url: http://127.0.0.1:18001/v1
