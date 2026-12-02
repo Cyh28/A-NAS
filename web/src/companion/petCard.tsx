@@ -21,7 +21,7 @@
 // waves at a new result of a scheduled task, and shows beside its head that VNAS is at work
 // (companion.module.css). The character's credit is in Settings → 概览 (credit.ts), not on
 // the companion.
-import { type CSSProperties, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { jsx } from "react/jsx-runtime";
 
 import {
@@ -33,6 +33,7 @@ import {
 } from "../assistant/taskNotices";
 import type { AssistantTaskNotice } from "../desktop/api";
 import { isLocalConsole, localConsoleCovered, onLocalConsoleDismissed } from "../lib/localConsole";
+import { MenuAt, MenuItem } from "../ui/Menu";
 import { companionPhysics, companionWeights, installedAnimations, workStatusTexts } from "./animations";
 import { BEHAVIORS, behaviorLine, shortDetail } from "./behaviors";
 import type { CompanionOpeners, InstalledAnimations } from "./Companion";
@@ -70,14 +71,7 @@ import type { Animations } from "./dsh-pet/shared/types";
 import type { DeviceTrouble } from "./health";
 import { companionLock, companionPlayback, companionSleep } from "./host";
 import { withinArea } from "./placement";
-import {
-  type CompanionMode,
-  memberQuiet,
-  memberSleep,
-  setCompanionMode,
-  setMemberSleep,
-  useCompanionMode,
-} from "./quiet";
+import { memberQuiet, memberSleep, setCompanionMode, setMemberSleep, useCompanionMode } from "./quiet";
 import {
   COMPANION_PET,
   COMPANION_SIZE,
@@ -928,8 +922,9 @@ function Card({
   });
 
   // A right click on the companion, a long press (dsh-pet's drag.ts sends the same contextmenu) or the
-  // menu key opens its own small menu: quiet (it sleeps) or wake, and hide on this device, the same modes
-  // as Settings (quiet.ts). Hidden, it is called back in Settings' overview.
+  // menu key opens its own small menu (the desktop's Radix menu, ui/Menu.tsx): quiet (it sleeps) or wake,
+  // and hide on this device, the same modes as Settings (quiet.ts). Hidden, it is called back in Settings'
+  // overview.
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const mode = useCompanionMode();
 
@@ -1083,72 +1078,23 @@ function Card({
       <p className="sr-only" aria-live="polite">
         {spoken.text && <span key={spoken.count}>{spoken.text}</span>}
       </p>
-      {menu && (
-        <CompanionMenu
-          at={menu}
-          quiet={mode === "quiet"}
-          onChoose={(next, back) => {
-            setMenu(null);
-            if (next) setCompanionMode(next);
-            if (back) clipSpeed.current?.querySelector<HTMLElement>(".dsh-pet-hit")?.focus();
-          }}
-        />
-      )}
+      <MenuAt
+        at={menu}
+        label="大肥鱼"
+        className={styles.menu}
+        onClose={() => setMenu(null)}
+        returnFocus={() => clipSpeed.current?.querySelector<HTMLElement>(".dsh-pet-hit")?.focus()}
+      >
+        <MenuItem onSelect={() => setCompanionMode(mode === "quiet" ? "normal" : "quiet")}>
+          {mode === "quiet" ? "叫醒她" : "让她安静"}
+        </MenuItem>
+        <MenuItem onSelect={() => setCompanionMode("hidden")}>隐藏伙伴</MenuItem>
+        <small>隐藏后在 设置 → 概览 里打开</small>
+      </MenuAt>
       {/* On the page from the start, so that a trouble that comes is read out as it comes. */}
       <p id={troubleLine} className="sr-only" aria-live="polite">
         {trouble ? `设备需要处理：${trouble.text}` : ""}
       </p>
-    </div>
-  );
-}
-
-/** The companion's own menu, where it was asked for; it closes on a choice, Esc, or a press elsewhere. */
-function CompanionMenu({
-  at,
-  quiet,
-  onChoose,
-}: {
-  at: { x: number; y: number };
-  quiet: boolean;
-  /** back: closed from the menu itself (a choice or Esc), so focus goes back to the companion. */
-  onChoose: (mode: CompanionMode | null, back: boolean) => void;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  // The card renders again with every clip and status; the menu takes focus once, when it opens, not then.
-  const choose = useEffectEvent((mode: CompanionMode | null, back: boolean) => onChoose(mode, back));
-  useEffect(() => {
-    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    const away = (event: PointerEvent) => {
-      if (!(event.target instanceof Node && box.current?.contains(event.target))) choose(null, false);
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // Not also the companion's own Esc, which would make her quiet.
-      event.preventDefault();
-      event.stopPropagation();
-      choose(null, true);
-    };
-    document.addEventListener("pointerdown", away, true);
-    document.addEventListener("keydown", key, true);
-    return () => {
-      document.removeEventListener("pointerdown", away, true);
-      document.removeEventListener("keydown", key, true);
-    };
-  }, []);
-  // Within the page: it opens up and to the left of where it was asked for when there is no room.
-  const style = {
-    left: Math.max(8, Math.min(at.x, window.innerWidth - 180)),
-    top: Math.max(8, Math.min(at.y, window.innerHeight - 120)),
-  };
-  return (
-    <div ref={box} role="menu" aria-label="大肥鱼" className={styles.menu} style={style}>
-      <button type="button" role="menuitem" onClick={() => onChoose(quiet ? "normal" : "quiet", true)}>
-        {quiet ? "叫醒她" : "让她安静"}
-      </button>
-      <button type="button" role="menuitem" onClick={() => onChoose("hidden", true)}>
-        隐藏伙伴
-      </button>
-      <small>隐藏后在 设置 → 概览 里打开</small>
     </div>
   );
 }

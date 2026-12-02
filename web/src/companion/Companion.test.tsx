@@ -1229,7 +1229,7 @@ describe("what VNAS asks of the companion", () => {
       const { pet } = await mount();
       fireEvent.contextMenu(pet, { clientX: 900, clientY: 640 });
       const menu = screen.getByRole("menu", { name: "大肥鱼" });
-      expect(within(menu).getByRole("menuitem", { name: "让她安静" })).toHaveFocus();
+      expect(menu).toContainElement(document.activeElement as HTMLElement);
       fireEvent.click(within(menu).getByRole("menuitem", { name: "让她安静" }));
       expect(screen.queryByRole("menu")).toBeNull();
       expect(companionMode()).toBe("quiet");
@@ -1256,9 +1256,54 @@ describe("what VNAS asks of the companion", () => {
       fireEvent.keyDown(screen.getByRole("menuitem", { name: "让她安静" }), { key: "Escape" });
       expect(screen.queryByRole("menu")).toBeNull();
       fireEvent.contextMenu(pet);
+      // Radix listens for a press elsewhere from the next task on.
+      await settle();
       fireEvent.pointerDown(document.body);
       expect(screen.queryByRole("menu")).toBeNull();
       expect(companionMode()).toBe("normal");
+    });
+
+    it("moves through its items with the arrow keys and keeps Tab inside, as the desktop's menus do", async () => {
+      serve([IDLE]);
+      const { pet } = await mount();
+      fireEvent.contextMenu(pet);
+      const menu = screen.getByRole("menu", { name: "大肥鱼" });
+      const quiet = within(menu).getByRole("menuitem", { name: "让她安静" });
+      const hide = within(menu).getByRole("menuitem", { name: "隐藏伙伴" });
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+      expect(quiet).toHaveFocus();
+      // Radix moves the focus between items in the next task.
+      fireEvent.keyDown(quiet, { key: "ArrowDown" });
+      await waitFor(() => expect(hide).toHaveFocus());
+      fireEvent.keyDown(hide, { key: "ArrowUp" });
+      await waitFor(() => expect(quiet).toHaveFocus());
+      // Tab does not leave a menu that stays open.
+      expect(fireEvent.keyDown(quiet, { key: "Tab" })).toBe(false);
+      expect(screen.getByRole("menu")).toBeInTheDocument();
+      fireEvent.keyDown(quiet, { key: "Enter" });
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(companionMode()).toBe("quiet");
+      // Closed by a choice: the focus is back on her.
+      expect(pet).toHaveFocus();
+    });
+
+    it("closes once the focus moves to another window, and leaves that window its own Esc", async () => {
+      serve([IDLE]);
+      const { pet } = await mount();
+      const field = document.body.appendChild(document.createElement("input"));
+      try {
+        fireEvent.contextMenu(pet);
+        expect(screen.getByRole("menu")).toBeInTheDocument();
+        act(() => field.focus());
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(field).toHaveFocus();
+        // Nothing of the menu's takes that Esc, and she does not go quiet.
+        expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+        expect(field).toHaveFocus();
+        expect(companionMode()).toBe("normal");
+      } finally {
+        field.remove();
+      }
     });
 
     it("keeps focus where the member moved it as the card changes, and gives it back to her on Esc", async () => {
