@@ -7719,7 +7719,7 @@ export interface components {
                 waitingForSpace: boolean;
                 imported: number;
                 skipped: number;
-                /** @description The skipped files by reason, most first: too_small (a photo to score whose longer side is under 2400 pixels), unsupported_type, undecodable, too_large, unreadable, missing, not_a_file, anchor_name (an anchor without a score in its name). */
+                /** @description The skipped files by reason, most first: too_small (legacy: only in batches imported by earlier versions, a photo to score whose longer side was under 2400 pixels), unsupported_type, undecodable, too_large, unreadable, missing, not_a_file, anchor_name (an anchor without a score in its name). */
                 skippedBy: {
                     /** @enum {string} */
                     reason: "too_small" | "unsupported_type" | "undecodable" | "too_large" | "unreadable" | "missing" | "not_a_file" | "anchor_name";
@@ -9212,10 +9212,15 @@ export interface components {
         WorkspaceMemberList: {
             items: components["schemas"]["WorkspaceMemberAccount"][];
         };
+        /** @description An upload's receipt. size and sha256 are of the bytes stored, for the agent to check against the file it sent */
         WorkspaceTransferSaved: {
             page: string;
             title?: string;
             version: number;
+            /** Format: date-time */
+            savedAt: string;
+            size: number;
+            sha256: string;
         };
         MontageProjectSummary: {
             id: string;

@@ -181,6 +181,28 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(setups).toEqual([{ username: "owner", password: "correct horse battery staple" }]);
   });
 
+  it("signs in with the account name as the NAS stores it, however it is typed", async () => {
+    const logins: unknown[] = [];
+    serveDesktop();
+    server.use(
+      http.get("/api/v1/session", ({ response }) => response.untyped(sessionExpired())),
+      http.post("/api/v1/session", async ({ request, response }) => {
+        logins.push(await request.json());
+        return response(200).json(session);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    const name = await screen.findByLabelText<HTMLInputElement>("账号");
+    // What a browser saves is what the password-change forms name later.
+    await user.type(name, " Owner");
+    expect(name.value).toBe("owner");
+    await user.type(screen.getByLabelText("密码"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    expect(await screen.findByRole("region", { name: "桌面应用" })).toBeTruthy();
+    expect(logins).toEqual([{ username: "owner", password: "correct horse battery staple" }]);
+  });
+
   it("asks for a session that lasts until sign-out on the local console", async () => {
     window.history.replaceState(null, "", "/?local-console=1");
     try {
@@ -480,6 +502,11 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(await screen.findByRole("heading", { name: "欢迎回来" })).toBeTruthy();
     expect(screen.getByText("登录已过期，请重新登录")).toBeTruthy();
     expect(screen.queryByText(/连接中断/)).toBeNull();
+    // A browser may save the sign-in and fill it in next time.
+    const signIn = screen.getByRole("form", { name: "登录" });
+    expect(signIn.getAttribute("autocomplete")).toBeNull();
+    expect(within(signIn).getByLabelText("账号").getAttribute("autocomplete")).toBe("username");
+    expect(within(signIn).getByLabelText("密码").getAttribute("autocomplete")).toBe("current-password");
 
     expired = false;
     await user.type(screen.getByLabelText("账号"), "owner");
@@ -1314,6 +1341,11 @@ describe("ADR 0008 account safeguards", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "设置新密码" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "桌面应用" })).toBeNull();
+    // A browser that saved alice's sign-in updates that entry. The hidden account
+    // field has no role or name to find it by.
+    const form = screen.getByRole("form", { name: "设置新密码" });
+    expect(form.querySelector<HTMLInputElement>("input[autocomplete=username]")?.value).toBe("alice");
+    expect(form.getAttribute("autocomplete")).toBeNull();
     await user.type(screen.getByLabelText("当前密码"), "temporary password 1");
     await user.type(screen.getByLabelText("新密码"), "alice chosen password");
     await user.type(screen.getByLabelText("确认新密码"), "alice chosen password");
