@@ -33,6 +33,10 @@
 
 清单目前固定 Linux x86_64 包。ARM64 Linux 上经 binfmt 注册的 x86_64 模拟（qemu-user-static 或 Rosetta）运行同一个二进制，开发机 C 的做法见 [macOS 环境](environments/macos.md#运行检查)；[`scripts/check-dev-env.sh`](../../scripts/check-dev-env.sh) 检查二进制是否已获取、binfmt 是否已注册。完整检查须设置 `ANAS_QDRANT_REQUIRED=1`，缺失依赖就失败；该标志不会让不兼容的二进制变得可运行。读取及跳过逻辑见 [`vectorindextest`](../../internal/vectorindex/vectorindextest/vectorindextest.go)。
 
+## 墨水屏字体
+
+墨水屏的图用 Debian 软件包 `fonts-noto-cjk` 的 Noto Sans CJK 画（`/usr/share/fonts/opentype/noto`，`a-nas-host` 依赖它）。`internal/eink` 的绘图测试和 `internal/httpapi` 的墨水屏契约测试需要它：WSL 与 Colima 虚拟机里用 `sudo apt-get install -y --no-install-recommends fonts-noto-cjk` 安装。缺字体时绘图测试跳过，契约测试改为检查取图得到 `503`；设 `ANAS_EINK_FONTS_REQUIRED=1` 时改为失败，CI 就是这样设的。
+
 ## 真实编解码器的测试
 
 6 个测试用真实的 FFmpeg 与 libheif 检查转码与抽帧、音频解码、HEIC、动态照片和几种视频编码：`internal/ffmpegworker` 的 `TestRealFFmpeg`、`TestRealFFmpegAudio`、`TestRealHEIF`，`internal/music` 的 `TestRealFFmpegDecodesThroughTheWorker`，`internal/photos` 的 `TestRealMotionPhotoCodecs`、`TestRealVideoCodecs`。样本都由测试自己生成。

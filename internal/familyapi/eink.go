@@ -202,19 +202,50 @@ func (h *handler) deviceNext(w http.ResponseWriter, r *http.Request) {
 
 // deviceAsk reads what a screen says about its picture: the key it shows,
 // whether it pasted its offline bar over it, and whether someone pressed
-// its power key.
+// its power key. A shown that is not a key the NAS hands out is taken as
+// none, as from a screen just switched on.
 func deviceAsk(query url.Values) (shown string, dirty, pressed bool) {
-	return query.Get("shown"), query.Get("dirty") == "1", query.Get("force") == "手动"
+	if shown = query.Get("shown"); !shownKey.MatchString(shown) {
+		shown = ""
+	}
+	return shown, query.Get("dirty") == "1", query.Get("force") == "手动"
 }
 
-// fonts are read once, on the first picture: Noto Sans CJK from Debian's
-// fonts-noto-cjk, which the a-nas-host package depends on.
-var fonts = sync.OnceValues(func() (*eink.Fonts, error) { return eink.LoadFonts(eink.FontDir) })
+// shownKey is the form of the keys in deviceAnswer.Key.
+var shownKey = regexp.MustCompile(`^[0-9a-f]{16}:bw$`)
+
+// fonts are Noto Sans CJK from Debian's fonts-noto-cjk, which the a-nas-host
+// package depends on.
+var fonts = &fontCache{load: func() (*eink.Fonts, error) { return eink.LoadFonts(eink.FontDir) }}
+
+// fontCache reads the fonts on the first picture and keeps them once read.
+// A failure is not kept: the next picture reads them again, so fonts that
+// were briefly missing, as while apt replaces them, come back without a
+// restart.
+type fontCache struct {
+	load  func() (*eink.Fonts, error)
+	mu    sync.Mutex
+	fonts *eink.Fonts
+}
+
+func (c *fontCache) get() (*eink.Fonts, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.fonts != nil {
+		return c.fonts, nil
+	}
+	f, err := c.load()
+	if err != nil {
+		return nil, err
+	}
+	c.fonts = f
+	return f, nil
+}
 
 // drawer finds the fonts or tells the screen pictures are unavailable, in
 // which case it keeps what it shows and asks again later.
 func (h *handler) drawer(w http.ResponseWriter, r *http.Request) (*eink.Fonts, bool) {
-	f, err := fonts()
+	f, err := fonts.get()
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "e-ink screens cannot draw", "error", err)
 		httpjson.WriteError(w, http.StatusServiceUnavailable, "eink_unavailable", "pictures for e-ink screens cannot be drawn")
