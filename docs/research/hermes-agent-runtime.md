@@ -94,7 +94,7 @@
 
 ### 沙箱探针
 
-[`probe.sh`](../../ai/assistant-spike/probe.sh) 在实例自己的单元中检查：身份与能力；能读本人个人空间、本人回收站（只看得到本人的文件夹）、共享空间与他人的 Agent空间，两处空间的递归文件名搜索成功；读不到网关密钥、`/etc/a-nas-assistant/tokens` 与其他成员的空间和快照；两处空间与本人 Agent空间子目录的写、删、改名、`chmod`、`setfacl` 都失败；上面那些只读文件与目录、`/etc/hermes`、运行环境写不进，Hermes 状态目录与 `/nas/助手` 可写；外网与 Docker 主机不可达；连不上执行方的产品一侧，连得上助手一侧；相册的 3 项（带 spike 的相册服务时）；工具集核对（[`toolsets-check.py`](../../ai/assistant-spike/toolsets-check.py)）。管理员的沙箱另以 `getfacl -R` 扫描 `/nas`、Hermes 主目录、`/run`、`/etc/hermes`、`/etc/a-nas-assistant` 与 `/opt/a-nas`，属组或（默认）ACL 条目是 `a-nas-admins` 即失败（不扫只读的 `/usr` 等）；成员的沙箱检查不带这个组。
+[`probe.sh`](../../ai/assistant-spike/probe.sh) 在实例自己的单元中检查：身份与能力；能读本人个人空间、本人回收站（只看得到本人的文件夹）、共享空间与他人的 Agent空间，两处空间的递归文件名搜索成功；读不到网关密钥、`/etc/a-nas-assistant/tokens` 与其他成员的空间和快照；两处空间与本人 Agent空间子目录的写、删、改名、`chmod`、`setfacl` 都失败；上面那些只读文件与目录、`/etc/hermes`、运行环境写不进，Hermes 状态目录与 `/nas/助手` 可写；外网与 Docker 主机不可达；连不上执行方的产品一侧，连得上助手一侧；相册的 3 项（带 spike 的相册服务时）；工具集核对（[`toolsets-check.py`](../../ai/assistant-spike/toolsets-check.py)）；网关地址核对（[`route-check.py`](../../ai/assistant-spike/route-check.py)）。管理员的沙箱另以 `getfacl -R` 扫描 `/nas`、Hermes 主目录、`/run`、`/etc/hermes`、`/etc/a-nas-assistant` 与 `/opt/a-nas`，属组或（默认）ACL 条目是 `a-nas-admins` 即失败（不扫只读的 `/usr` 等）；成员的沙箱检查不带这个组。
 
 项数：2026-10-14 为 25，边界测试后 31，`hermes serve` 后 36，回合内审批后 38（API Server 通道为 33），真实安装器布局上 39，带相册服务（`SPIKE_PHOTOS=1`）42（2026-10-19）；2026-10-20、2026-10-21 重建运行环境后 39 项通过。
 
@@ -1090,7 +1090,7 @@ DeepSeek flash，开发机预览（产品服务 + spike 沙箱），2026-10-20�
 A-NAS 依赖 Hermes 的面，按稳定程度排：
 
 1. MCP（`anas`、`companion`、`desktop` 三个服务器）与 OpenAI 兼容的模型网关：标准接口。新功能优先接在这里。
-2. managed scope 的键与工具集名字：工具集核对（[`toolsets-check.py`](../../ai/assistant-spike/toolsets-check.py)）在升级后新增、改名或删除工具集时失败。
+2. managed scope 的键与工具集名字：工具集核对（[`toolsets-check.py`](../../ai/assistant-spike/toolsets-check.py)）在升级后新增、改名或删除工具集时失败。模型网关的地址：托管配置的 `model.base_url` 与一轮对话之外的辅助请求都要到 `127.0.0.1:18001`，后者读单元里的 `DEEPSEEK_BASE_URL`；网关地址核对（[`route-check.py`](../../ai/assistant-spike/route-check.py)）在变量改名或解析顺序变了时失败。
 3. `hermes curator run`、任务表 `cron/jobs.json` 的格式，以及定时任务的一轮（[`cron_round.py`](../../ai/assistant/cron_round.py)）：`hermes gateway run`、`hermes cron tick`、`hermes gateway stop`，加两处上游内部的查询，`hermes_cli.gateway_runtime.discover_gateway_endpoint`（gateway 是否就绪）与 `cron.executions.live_executions`（有没有任务在执行）；“立即运行”另用 `cron.jobs.trigger_job`（排到下一次调度），实例的启动脚本另用 `hermes_cli.gateway_runtime_start.spawn_unmanaged_gateway`（换成拒绝，名字没了实例就起不来）。2026-11-10 的升级卡在这里；内部查询改了名，这一轮会直接失败，系统测试的定时任务一节随之失败。
 4. `hermes serve` 的 JSON-RPC 与 REST 中白名单放行的部分，以及 Hermes 自己的登录：这是 Desktop 的后端，上游按自己的需要改，没有兼容承诺。
    - 剪辑中心的规划（[规划会话](../architecture/montage-planning-session.md)，2026-11-20 起）还依赖：
