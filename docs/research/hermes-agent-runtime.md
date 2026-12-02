@@ -697,7 +697,7 @@ Hermes 把 MCP 结果中的图片存进 `$HERMES_HOME/cache/images/`，是否把
 | 另声明 `model.supports_vision: true` | 同上 | 同上 |
 | 声明支持视觉，`image_input_mode` 为默认的 `auto` | 1 张图（`image_url` 数据 URL） | 约 10 KB，含 base64 图片 |
 
-三种设置都在 Hermes 主目录留下 1 个图片文件。`provider: custom` 默认不被认为支持视觉，所以 DeepSeek 只会收到路径；但只要声明支持视觉，像素就发给模型、经 `tool.complete` 整个发给窗口，请求失败时的转储文件也含图（`agent/turn_recovery.py`）。会把像素发出去的，是返回 `ImageContent`（或带图片的 `EmbeddedResource`）的工具，且仅当模型被判定为支持视觉时。真实模型重跑（请模型看 `photo:demo`）：前两种下模型如实说看不到画面，试图 `read_file` 那个缓存文件被 Hermes 拒绝；第三种下 **DeepSeek 准确描述了画面**（“浅蓝天空、右上角红色太阳、深蓝海面、底部沙黄色”）。所以固定 `agent.image_input_mode: text` 是必需的。
+三种设置都在 Hermes 主目录留下 1 个图片文件。当时托管配置写的是 `provider: custom`，默认不被认为支持视觉。2026-12-02 改成 `provider: deepseek` 后，在固定提交上直接调 `decide_image_input_mode`：`deepseek` 加 `deepseek-flash`、`image_input_mode` 为 `auto` 时结果是 `native`，也就是**不声明也被认为支持视觉**；`custom` 仍是 `text`。所以现在挡住像素的只有托管配置里的 `agent.image_input_mode: text`（只读，成员改不了）。同一天用脚本假模型在 `provider: deepseek` 下重跑 `photos-vision.sh`，三种设置的结果和上表一样（假模型名不在 DeepSeek 的型号表里，测不到上面这一点）。只要模型被认为支持视觉，像素就发给模型、经 `tool.complete` 整个发给窗口，请求失败时的转储文件也含图（`agent/turn_recovery.py`）。会把像素发出去的，是返回 `ImageContent`（或带图片的 `EmbeddedResource`）的工具，且仅当模型被判定为支持视觉时。真实模型重跑（请模型看 `photo:demo`）：前两种下模型如实说看不到画面，试图 `read_file` 那个缓存文件被 Hermes 拒绝；第三种下 **DeepSeek 准确描述了画面**（“浅蓝天空、右上角红色太阳、深蓝海面、底部沙黄色”）。所以固定 `agent.image_input_mode: text` 是必需的。
 
 2026-10-19 用户决定试用期间让模型看照片，且不要 512 像素的缩略图（“压缩太猛了”）。照片发给云端模型与 ADR 0016“照片只在这台设备上分析”冲突，按 ADR 0024 的约定在此注明；接入本地多模态模型时另行决定。照 Hermes 自己的做法：`text` 模式下图片在结果里只是 `MEDIA:` 路径，模型用 `vision_analyze` 读这个路径（`tools/mcp_tool_content.py`：“the MEDIA: path still carries the rest (vision_analyze can read it)”），`vision_analyze` 把图片交给配置的模型（网关，试用期间是 DeepSeek），只把文字描述留在对话里，之后不再重发；本地终端后端下它能读任意路径，包括这个缓存。
 

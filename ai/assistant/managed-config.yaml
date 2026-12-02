@@ -56,6 +56,9 @@ agent:
   # Images in tool results never reach the model as pixels, even with a model configured
   # as vision-capable: Hermes keeps them as a file path (ai/assistant-spike/photos-vision.sh, #113). Showing
   # photos to a local multimodal model is a decision of its own (ADR 0024 decision 7).
+  # Under provider: deepseek Hermes counts deepseek-flash as vision-capable without
+  # model.supports_vision, so this line alone keeps the pixels back
+  # (docs/research/hermes-agent-runtime.md).
   image_input_mode: text
   # A question the assistant asks waits as long as a confirmation.
   clarify_timeout: 86400
