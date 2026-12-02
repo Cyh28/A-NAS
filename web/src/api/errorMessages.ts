@@ -154,9 +154,16 @@ const domains = {
   },
   eink: {
     family_unavailable: "墨水屏暂时不可用（数据盘未就绪），请稍后再试",
-    validation_failed: "名字要 1–6 个字",
+    validation_failed: "填写的内容不符合要求，名字要 1–6 个字",
     conflict: "已经有一块屏叫这个名字",
     not_found: "这块屏已经移除了",
+    forbidden: "只有管理员能管理墨水屏",
+  },
+  // Listing the screens finds no screen to have been removed: a not_found
+  // there means this NAS does not serve them.
+  einkList: {
+    family_unavailable: "墨水屏暂时不可用（数据盘未就绪），请稍后再试",
+    not_found: "这台 NAS 还没有墨水屏功能",
     forbidden: "只有管理员能管理墨水屏",
   },
   webSearch: {

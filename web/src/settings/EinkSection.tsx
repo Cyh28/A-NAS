@@ -62,13 +62,13 @@ function Screens() {
           </button>
         }
       />
-      {screens.isError && <Banner tone="error">{errorText(screens.error, "eink")}</Banner>}
+      {screens.isError && <Banner tone="error">{errorText(screens.error, "einkList")}</Banner>}
       <Group title="已配对的屏" anchor="eink-screens">
         {screens.data?.length === 0 && <div className={styles.setRow}>还没有配对的墨水屏</div>}
         {screens.data?.map((screen) => (
           <Row key={screen.id} label={screen.name} detail={describe(screen)}>
             {lapsed(screen) ? (
-              <Pill tone="danger">超过 {idleDays} 天没来，请重新添加</Pill>
+              <Pill tone="danger">超过 {idleDays} 天没来，请移除后重新添加</Pill>
             ) : (
               overdue(screen) && <Pill tone="warning">该来没来</Pill>
             )}

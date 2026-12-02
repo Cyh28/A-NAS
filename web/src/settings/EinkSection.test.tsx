@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setSession } from "../api/client";
 import { session } from "../test/fixtures";
 import { einkHandlers, einkScreen } from "../test/handlers/eink";
-import { server } from "../test/server";
+import { apiError, http, server } from "../test/server";
 import { EinkSection } from "./EinkSection";
 
 function serve(initial = einkHandlers().screens) {
@@ -75,7 +75,7 @@ describe("Settings → 墨水屏", () => {
   it("says when a screen stayed away so long it must be added again", async () => {
     serve([einkScreen("书房", { createdAt: "2026-01-01T00:00:00Z", seenAt: "2026-02-01T00:00:00Z" })]);
     render(<EinkSection />);
-    expect(await screen.findByText("超过 90 天没来，请重新添加")).toBeInTheDocument();
+    expect(await screen.findByText("超过 90 天没来，请移除后重新添加")).toBeInTheDocument();
     expect(screen.queryByText("该来没来")).not.toBeInTheDocument();
   });
 
@@ -100,5 +100,13 @@ describe("Settings → 墨水屏", () => {
     await user.click(screen.getByRole("button", { name: "移除" }));
     expect(await screen.findByText("还没有配对的墨水屏")).toBeInTheDocument();
     expect(screens).toEqual([]);
+  });
+
+  it("says when this NAS serves no screens", async () => {
+    server.use(http.get("/api/v1/eink/screens", ({ response }) => response(404).json(apiError("not_found"))));
+    render(<EinkSection />);
+
+    expect(await screen.findByText("这台 NAS 还没有墨水屏功能")).toBeInTheDocument();
+    expect(screen.queryByText("这块屏已经移除了")).not.toBeInTheDocument();
   });
 });
