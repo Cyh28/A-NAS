@@ -23,8 +23,9 @@
    ```sh
    a-nas-check
    ls -l /srv/a-nas/data/workspace/backups/
+   ls -d /srv/a-nas/data/workspace/restore-*
    ```
-   日期是 UTC，恢复点是那天服务写备份的时刻，北京时间 08:00 前保存的内容算在前一天的备份之后。当天的备份还没出现时，等它写完再准备，两份大文件不同时写。然后放入并核对脚本，以工作区账号准备候选库（把日期换成所选的那天）：
+   最后一行列出以前留下的目录。断电或强制结束会留下候选库，其中没有 `original` 的从没换上过，先以工作区账号删掉，它们和数据库一样大：`runuser -u a-nas-workspace -- rm -r -- <那个目录>`。日期是 UTC，恢复点是那天服务写备份的时刻，北京时间 08:00 前保存的内容算在前一天的备份之后。当天的备份还没出现时，等它写完再准备，两份大文件不同时写。然后放入并核对脚本，以工作区账号准备候选库（把日期换成所选的那天）：
    ```sh
    install -m 0700 ~anas-dev/'restore-workspace-<提交>.sh' /root/restore-workspace.sh
    printf '%s  /root/restore-workspace.sh\n' '<开发者给出的 SHA-256>' | sha256sum --check - &&

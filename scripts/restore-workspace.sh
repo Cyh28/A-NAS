@@ -40,7 +40,9 @@ prepare() {
   archive=backups/workspace-$day.db.gz
   [[ -f $archive ]] || die "there is no $archive; the backups are: $(cd backups && echo workspace-*.db.gz)"
   renice -n 19 -p $$ >/dev/null
-  ionice -c 3 -p $$ || true
+  # The lowest best-effort level, not idle, which BFQ starves while the disks
+  # stay busy.
+  ionice -c 2 -n 7 -p $$ || true
   # Reading the archive through also checks it before anything is written.
   size=$(gzip -dc -- "$archive" | wc -c)
   read -r total available < <(df -B1 --output=size,avail -- . | tail -n 1)
@@ -68,11 +70,12 @@ PY
   echo "$stage"
 }
 
-# staged STAGE: STAGE is a folder prepare made, and the service is stopped,
-# since it holds the database open while it runs.
+# staged STAGE: STAGE is a folder prepare made, which stage then names, and
+# the service is stopped, since it holds the database open while it runs.
 staged() {
   local state
-  [[ $1 == "$root"/restore-* && -d $1 && ! -L $1 ]] || die "$1 is not a folder prepare made in $root"
+  stage=$(cd -P -- "$1" 2>/dev/null && pwd) && [[ ! -L ${1%/} && ${stage%/*} == "$(pwd -P)" && ${stage##*/} == restore-* ]] ||
+    die "$1 is not a folder prepare made in $root"
   state=$(systemctl is-active anas-workspace.service) || true
   [[ $state == inactive || $state == failed ]] || die "anas-workspace.service is ${state:-unknown}: stop it first"
 }
@@ -108,15 +111,15 @@ case "${1:-} $#" in
   "prepare 2") prepare "$2" ;;
   "switch 2")
     staged "$2"
-    [[ -f $2/workspace.db ]] || die "$2 holds no prepared copy"
-    swap "$2/original" "$2"
-    echo "switched; the replaced files are in $2/original"
+    [[ -f $stage/workspace.db ]] || die "$stage holds no prepared copy"
+    swap "$stage/original" "$stage"
+    echo "switched; the replaced files are in $stage/original"
     ;;
   "rollback 2")
     staged "$2"
-    [[ -d $2/original ]] || die "$2 was never switched"
-    swap "$2/restored" "$2/original"
-    echo "rolled back; the restored files are in $2/restored"
+    [[ -d $stage/original ]] || die "$stage was never switched"
+    swap "$stage/restored" "$stage/original"
+    echo "rolled back; the restored files are in $stage/restored"
     ;;
   *) die "usage: restore-workspace.sh prepare DAY | switch STAGE | rollback STAGE" ;;
 esac

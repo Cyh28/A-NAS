@@ -138,10 +138,29 @@ class RestoreWorkspaceTest(unittest.TestCase):
         self.assertEqual((stage / "restored" / "workspace.db-shm").read_bytes(), b"restored shm")
         self.assertEqual(self.run_script("rollback", str(stage)).returncode, 1)
 
+    @unittest.skipIf(os.geteuid() == 0, "root moves files out of a folder it may not write")
+    def test_a_move_that_fails_puts_the_files_back(self):
+        stage = self.prepare()
+        self.assertEqual(self.run_script("switch", str(stage)).returncode, 0)
+        # Taking the originals out of a folder that cannot be written fails,
+        # after the restored database has been moved aside.
+        (stage / "original").chmod(0o500)
+        self.addCleanup((stage / "original").chmod, 0o700)
+        ran = self.run_script("rollback", str(stage))
+        self.assertEqual(ran.returncode, 1)
+        self.assertIn("the files are back where they were", ran.stderr)
+        self.assertEqual(self.live.read_bytes(), self.backup)
+        self.assertEqual(list((stage / "restored").iterdir()), [])
+
     def test_switch_takes_only_a_folder_prepare_made(self):
-        for stage in ("/tmp", str(self.root), str(self.root / "backups")):
-            with self.subTest(stage=stage):
-                self.assertEqual(self.run_script("switch", stage).returncode, 1)
+        stage = self.prepare()
+        (stage / "nested").mkdir()
+        others = ("/tmp", self.root, self.root / "backups", stage / "nested", stage / ".." / "backups")
+        for other in others:
+            with self.subTest(stage=str(other)):
+                ran = self.run_script("switch", str(other))
+                self.assertEqual(ran.returncode, 1)
+                self.assertIn("is not a folder prepare made", ran.stderr)
         self.assertEqual(self.live.read_bytes(), b"running database")
 
 
