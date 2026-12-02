@@ -11,29 +11,27 @@
 
 ## 前提与风险
 
-- 权限：NAS 上的 root。
+- 权限：NAS 上的 root。文件都由[脚本](../../scripts/restore-workspace.sh)以工作区账号 `a-nas-workspace` 移动，root 只停、启服务；脚本按[交给 root 执行的命令](README.md#交给-root-执行的命令)交付：开发者以 `anas-dev` 暂存为 `~anas-dev/restore-workspace-<提交>.sh`，用 `bash -n` 检查，给出提交号与 SHA-256。
 - 目标：数据卷上的 `/srv/a-nas/data/workspace/`，属主 `a-nas-workspace`。备份在其中的 `backups/workspace-<UTC 日期>.db.gz`，每天一份，留最近 14 份。
+- 空间：恢复出的库和换下的原库各占一份数据库的大小，直到最后删掉第 1 步的目录。脚本准备候选库前核对数据卷，留出每个写入方都留的保留空间（5%，至少 10 GiB）。
 - 风险：备份之后保存的版本、上传的页面与改的名字全部丢失；恢复期间共享工作区不可用（`503 workspace_unavailable`），成员的 agent 调用同样失败。
-- 停止条件：`a-nas-check` 报数据卷不在、只读或不是预期的那块；gzip 解压校验失败；要恢复的那天没有备份；预检失败；停服务后状态既非 `inactive` 也非 `failed`（服务还开着数据库时移走它，会丢掉正在写的内容）。
+- 停止条件：`a-nas-check` 报数据卷不在、只读或不是预期的那块；第 1 步失败；停服务后状态既非 `inactive` 也非 `failed`（服务还开着数据库时移走它，会丢掉正在写的内容）。
 
 ## 步骤
 
-1. 在设备仍提供服务时准备候选库。先运行 `a-nas-check` 核对数据卷，确认有一份解压库的空间并选择备份的 UTC 日期。按[交给 root 执行的命令](README.md#交给-root-执行的命令)，开发者用 `bash -n` 检查[预检脚本](../../scripts/prepare-workspace-restore.sh)，暂存为 `~anas-dev/prepare-workspace-restore-<提交>.sh`，交付提交号和 SHA-256。
-
+1. 准备候选库，服务照常运行。先核对数据卷，选要回到的那天：
    ```sh
-   install -m 0700 ~anas-dev/'prepare-workspace-restore-<提交>.sh' /root/prepare-workspace-restore.sh
-   printf '%s  /root/prepare-workspace-restore.sh\n' '<开发者给出的 SHA-256>' | sha256sum --check - || exit 1
+   a-nas-check
+   ls -l /srv/a-nas/data/workspace/backups/
    ```
-
-   root 在同一个 shell 中执行以下三行，把示例日期换成所选备份。脚本以工作区账号解压，检查数据库完整性和共享页面表结构。错误退出时清走本轮生成的候选文件，现库仍在线。
-
+   日期是 UTC，恢复点是那天服务写备份的时刻，北京时间 08:00 前保存的内容算在前一天的备份之后。当天的备份还没出现时，等它写完再准备，两份大文件不同时写。然后放入并核对脚本，以工作区账号准备候选库（把日期换成所选的那天）：
    ```sh
-   cd /srv/a-nas/data/workspace || exit 1
-   stage=$(runuser -u a-nas-workspace -- bash -s -- 2026-11-26 < /root/prepare-workspace-restore.sh) || exit 1
-   stat -c '%U %G %a %n' "$stage/workspace.db"
+   install -m 0700 ~anas-dev/'restore-workspace-<提交>.sh' /root/restore-workspace.sh
+   printf '%s  /root/restore-workspace.sh\n' '<开发者给出的 SHA-256>' | sha256sum --check - &&
+     runuser -u a-nas-workspace -- bash -s -- prepare 2026-11-26 < /root/restore-workspace.sh 2>&1 | tee /tmp/a-nas-restore-workspace.log; chmod 644 /tmp/a-nas-restore-workspace.log
    ```
-
-   - 完成标准：输出属主和组均为 `a-nas-workspace`、权限为 `600`，记下本轮绝对路径。失败时停在本步；若断电或强制终止导致暂存目录遗留，核对目录、文件和本轮记录后只清理遗留的候选库。备份的 UTC 日期指复制当天，恢复点是实际复制时刻。
+   - 预期：`sha256sum` 输出 `OK`，哈希不符时脚本不运行；脚本解压备份、检查数据库完整性与页面表，最后一行输出 `/srv/a-nas/data/workspace/restore-…`，下面写作 `<目录>`。
+   - 完成标准：记下 `<目录>`。失败时脚本不留下任何文件，服务照常：按它的输出换一天的备份或腾出空间，不做下一步。
 
 2. 停服务。
    ```sh
@@ -43,27 +41,14 @@
    - 预期：输出 `inactive`（`failed` 也表示服务已不在运行）。
    - 完成标准：服务已停。输出别的（`active`、`deactivating`、`activating` 等）时它还开着或正要打开数据库：停止，不做下一步。
 
-3. 留下现在的数据库。只在服务的状态是 `inactive` 或 `failed` 时移动：
+3. 换上候选库：
    ```sh
-   state=$(systemctl is-active anas-workspace.service)
-   case "$state" in inactive|failed) ;; *) echo "服务是 $state，停止恢复"; exit 1;; esac
-   replaced="$stage/original"
-   ws() { runuser -u a-nas-workspace -- "$@"; }
-   ws mkdir -m 0700 -- "$replaced" || exit 1
-   for f in workspace.db workspace.db-wal workspace.db-shm; do
-     if [ -e "$f" ]; then ws mv -T -- "$f" "$replaced/$f" || exit 1; fi
-   done
+   runuser -u a-nas-workspace -- bash -s -- switch <目录> < /root/restore-workspace.sh 2>&1 | tee -a /tmp/a-nas-restore-workspace.log
    ```
-   - 完成标准：原文件已移入 `$stage/original`；任一移动失败，保持服务停止，把已经移走的文件逐个移回原位再启动。
+   - 预期：`switched; the replaced files are in <目录>/original`。脚本把现在的 `workspace.db` 及其 `-wal`、`-shm` 移进 `<目录>/original`（现在的 `-wal` 与 `-shm` 不能留在原处：SQLite 会把它们写进恢复的数据库），再把候选库改名到原处，都在同一数据卷上。
+   - 完成标准：输出如上。服务没停时脚本拒绝，什么都不动；移动中途失败时它把移过的文件放回原处并报错，这时按第 4 步启动服务，共享工作区回到恢复前。
 
-4. 将已校验的库在同一数据卷内改名到运行位置。
-
-   ```sh
-   ws mv -T -- "$stage/workspace.db" workspace.db || exit 1
-   ```
-   - 完成标准：`stat -c '%U %G %a' workspace.db` 输出 `a-nas-workspace a-nas-workspace 600`。
-
-5. 启动服务。
+4. 启动服务。
    ```sh
    systemctl start anas-workspace.service
    a-nas-check
@@ -79,12 +64,17 @@
 
 ## 回滚或恢复
 
-- 结果不对时按第 2 步停服务并核对状态。以下目录和文件操作同第 3 步使用 `ws` 以工作区账号执行。在本轮 `$stage` 下新建私有目录，先把恢复后生成的 `workspace.db`、`workspace.db-wal`、`workspace.db-shm` 中存在的文件逐个移进去。将 `$stage/original` 中的原文件全部移回工作目录，核对属主与权限，再按第 5 步启动和验证。
-- 确认恢复无误后，由管理员核对第 1 步记下的目录及其中的原库，决定保留到何时。
+- 结果不对：按第 2 步停服务，再换回原库，然后按第 4 步启动并验证。
+  ```sh
+  runuser -u a-nas-workspace -- bash -s -- rollback <目录> < /root/restore-workspace.sh 2>&1 | tee -a /tmp/a-nas-restore-workspace.log
+  ```
+  预期 `rolled back; the restored files are in <目录>/restored`。
+- 确认恢复无误、不再需要换回时，删掉 `<目录>`，它和原数据库一样大：`runuser -u a-nas-workspace -- rm -r -- <目录>`。
 
 ## 关联
 
 - 规格：[共享工作区](../specs/shared-workspace.md)
 - 技术设计：[共享工作区技术设计的“备份”](../architecture/shared-workspace.md#备份)
-- 代码：`internal/workspace/backup.go`、`internal/sqlitedb/backup.go`
+- 代码：`internal/workspace/backup.go`、`internal/sqlitedb/backup.go`、[`scripts/restore-workspace.sh`](../../scripts/restore-workspace.sh)
+- 测试：[`scripts/test_restore_workspace.py`](../../scripts/test_restore_workspace.py)；[`internal/workspace/restore_test.go`](../../internal/workspace/restore_test.go) 用服务写出的备份运行脚本
 - ADR：[0040](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md)
