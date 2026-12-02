@@ -549,14 +549,26 @@ func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error 
 		return err
 	}
 	defer unlock()
-	return s.db.Update(ctx, func(tx *db.Tx) error {
-		if _, _, err := tx.VenusProject(ctx, owner, id); errors.Is(err, db.ErrNotFound) {
+	var grantID string
+	err = s.db.Update(ctx, func(tx *db.Tx) error {
+		row, _, err := tx.VenusProject(ctx, owner, id)
+		if errors.Is(err, db.ErrNotFound) {
 			return domain.ErrNotFound
 		} else if err != nil {
 			return err
 		}
+		// Its photo grant goes; the videos stay in the library.
+		if grantID = row.GrantID; grantID != "" {
+			if err := s.queueRevocation(ctx, tx, grantID); err != nil {
+				return err
+			}
+		}
 		return tx.DeleteVenusProject(ctx, id)
 	})
+	if err == nil && grantID != "" {
+		s.revokeSoon(grantID)
+	}
+	return err
 }
 
 // SweepVenus does what two minutes without a 报到 means

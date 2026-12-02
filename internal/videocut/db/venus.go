@@ -15,6 +15,9 @@ import (
 type VenusProjectRow struct {
 	ID, Owner, Name, State, Settings string
 	Reported, Created, Updated       time.Time
+	// GrantID is the photo grant its videos are reached by, "" before the
+	// first arrives.
+	GrantID string
 }
 
 // VenusFileRow is a file of a project's list as kept. TakenAt keeps the
@@ -30,6 +33,8 @@ type VenusFileRow struct {
 	TakenAt           string
 	Selected, Starred bool
 	AssetID, Analysis string
+	// AssetAdded is when the video was given to the project.
+	AssetAdded time.Time
 }
 
 // VenusCounts are what the list shows of a project's files.
@@ -43,12 +48,12 @@ type VenusSummaryRow struct {
 	VenusCounts
 }
 
-const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at"
+const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
 	var reported, created, updated string
-	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated}, extra...)
+	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
 	}
@@ -69,7 +74,7 @@ func (c *conn) VenusProject(ctx context.Context, owner, id string) (VenusProject
 
 func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow, error) {
 	rows, err := c.q.QueryContext(ctx, `SELECT id, name, size, modified_at, read, read_failed, duration, width, height,
-			taken_at, selected, starred, asset_id, analysis FROM venus_files WHERE project_id = ? ORDER BY position`, projectID)
+			taken_at, selected, starred, asset_id, analysis, asset_added_at FROM venus_files WHERE project_id = ? ORDER BY position`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -77,11 +82,12 @@ func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow
 	files := []VenusFileRow{}
 	for rows.Next() {
 		var file VenusFileRow
-		var modified string
+		var modified, added string
 		if err := rows.Scan(&file.ID, &file.Name, &file.Size, &modified, &file.Read, &file.ReadFailed, &file.Duration,
-			&file.Width, &file.Height, &file.TakenAt, &file.Selected, &file.Starred, &file.AssetID, &file.Analysis); err != nil {
+			&file.Width, &file.Height, &file.TakenAt, &file.Selected, &file.Starred, &file.AssetID, &file.Analysis, &added); err != nil {
 			return nil, err
 		}
+		file.AssetAdded = timeOrZero(added)
 		if file.ModifiedAt, err = time.Parse(time.RFC3339Nano, modified); err != nil {
 			return nil, err
 		}
@@ -127,10 +133,11 @@ func (c *conn) VenusNames(ctx context.Context, owner, except string) (map[string
 // PutVenusProject keeps row and its files, in their order, in place of
 // what was kept of it.
 func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, files []VenusFileRow) error {
-	_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_projects(`+venusProjectColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_projects(`+venusProjectColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, state = excluded.state, settings_json = excluded.settings_json,
-			reported_at = excluded.reported_at, updated_at = excluded.updated_at`,
-		row.ID, row.Owner, row.Name, row.State, row.Settings, sqlitedb.FormatTime(row.Reported), sqlitedb.FormatTime(row.Created), sqlitedb.FormatTime(row.Updated))
+			reported_at = excluded.reported_at, updated_at = excluded.updated_at, grant_id = excluded.grant_id`,
+		row.ID, row.Owner, row.Name, row.State, row.Settings, sqlitedb.FormatTime(row.Reported), sqlitedb.FormatTime(row.Created),
+		sqlitedb.FormatTime(row.Updated), row.GrantID)
 	if err != nil {
 		return err
 	}
@@ -139,9 +146,10 @@ func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, files []
 	}
 	for i, file := range files {
 		_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_files(project_id, id, position, name, size, modified_at, read, read_failed,
-				duration, width, height, taken_at, selected, starred, asset_id, analysis) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				duration, width, height, taken_at, selected, starred, asset_id, analysis, asset_added_at)
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			row.ID, file.ID, i, file.Name, file.Size, sqlitedb.FormatTime(file.ModifiedAt), file.Read, file.ReadFailed,
-			file.Duration, file.Width, file.Height, file.TakenAt, file.Selected, file.Starred, file.AssetID, file.Analysis)
+			file.Duration, file.Width, file.Height, file.TakenAt, file.Selected, file.Starred, file.AssetID, file.Analysis, addedAt(file.AssetAdded))
 		if err != nil {
 			return err
 		}
@@ -199,5 +207,29 @@ func (c *conn) VenusRequest(ctx context.Context, owner, requestKey string) (requ
 func (tx *Tx) AddVenusRequest(ctx context.Context, owner, requestKey, request, projectID string) error {
 	_, err := tx.tx.ExecContext(ctx, "INSERT INTO venus_requests(owner_user_id, request_key, request, project_id) VALUES(?, ?, ?, ?)",
 		owner, requestKey, request, projectID)
+	return err
+}
+
+// addedAt is when a video was given, "" before one was.
+func addedAt(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return sqlitedb.FormatTime(at)
+}
+
+// VenusGenerating reports whether owner has a project other than except
+// generating: a project whose videos have all arrived waits for it
+// (排队中).
+func (c *conn) VenusGenerating(ctx context.Context, owner, except string) (bool, error) {
+	var found bool
+	err := queryRow(ctx, c.q, "SELECT EXISTS(SELECT 1 FROM venus_projects WHERE owner_user_id = ? AND id <> ? AND state = 'generating')",
+		owner, except).Scan(&found)
+	return found, err
+}
+
+// SetVenusGrant records grantID as Venus project id's grant.
+func (d *DB) SetVenusGrant(ctx context.Context, id, grantID string) error {
+	_, err := d.db.ExecContext(ctx, "UPDATE venus_projects SET grant_id = ? WHERE id = ?", grantID, id)
 	return err
 }

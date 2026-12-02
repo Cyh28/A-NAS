@@ -187,6 +187,10 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 		t.Fatalf("generated %+v, grants %d", project, grants.registered)
 	}
 	owner.do(http.MethodPost, path+"/files", `{"files":[`+file("c.mov", true)+`]}`, nil, http.StatusConflict)
+	// Uploading, there is nothing to resume (#780); a video the member does
+	// not have is refused.
+	owner.do(http.MethodPost, path+"/resume", "", nil, http.StatusConflict)
+	owner.do(http.MethodPost, path+"/assets", `{"requestKey":"a1","assetId":"asset:none","fileId":"`+project.Files[0].ID+`"}`, nil, http.StatusUnprocessableEntity)
 	var list struct {
 		Items []struct {
 			ID     string `json:"id"`

@@ -54,6 +54,7 @@ export const served = new Set([
   "PATCH /api/v1/videocut/projects/{projectId}/settings",
   "POST /api/v1/videocut/projects/{projectId}/heartbeat",
   "POST /api/v1/videocut/projects/{projectId}/generate",
+  "POST /api/v1/videocut/projects/{projectId}/resume",
 ]);
 
 // operationOf is a handler's operation as "METHOD path", the contract's way.

@@ -217,6 +217,18 @@ type VenusSummary struct {
 	CoverAt      *float64      `json:"coverAt,omitempty"`
 }
 
+// VenusAsset is a video given to a project (VideoCutProjectAsset).
+type VenusAsset struct {
+	AssetID  string     `json:"assetId"`
+	FileID   string     `json:"fileId,omitempty"`
+	Analysis string     `json:"analysis"`
+	Duration *float64   `json:"duration,omitempty"`
+	Width    *int       `json:"width,omitempty"`
+	Height   *int       `json:"height,omitempty"`
+	TakenAt  *time.Time `json:"takenAt,omitempty"`
+	AddedAt  time.Time  `json:"addedAt"`
+}
+
 // VenusProject is one project (VideoCutProject).
 type VenusProject struct {
 	VenusSummary

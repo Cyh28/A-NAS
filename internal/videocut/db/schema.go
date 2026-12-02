@@ -432,5 +432,15 @@ DROP TABLE venus_requests;
 DROP TABLE venus_files;
 DROP TABLE venus_projects;
 `},
+		// Venus's uploads (#780): a project's photo grant, registered as its
+		// first video arrives and added to with each, and when each file's
+		// video was given to the project.
+		{Up: `
+ALTER TABLE venus_projects ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_files ADD COLUMN asset_added_at TEXT NOT NULL DEFAULT '';
+`, Down: `
+ALTER TABLE venus_files DROP COLUMN asset_added_at;
+ALTER TABLE venus_projects DROP COLUMN grant_id;
+`},
 	},
 }
