@@ -172,7 +172,8 @@
     summary: "The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)"
     description: >-
       While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode
-      auto has the server set it by the selected files again. style is a preset of the catalog or custom, with
+      auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed
+      (400). style is a preset of the catalog or custom, with
       styleText. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only
       while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed
       for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is
@@ -253,7 +254,7 @@
       page reports only while its reading queue still has a file of the project: after a reload it has none and does
       not. While uploading, the desktop's upload of the project reports while a selected file has not been given to
       the project yet (POST .../assets), closed VideoCut window or not; the upload's own progress is not a report.
-      Making the project, POST .../files, .../generate, .../resume and .../assets count as one too. Two minutes
+      Making the project, POST .../files, .../generate, .../resume, .../retry and .../assets count as one too. Two minutes
       without: an importing project is dropped; a pending one loses the files not read yet, and keeps the rest, its
       selection and settings; an uploading one becomes upload_interrupted. A report changes no state.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
@@ -311,8 +312,9 @@
     operationId: retryVideoCutProject
     summary: "Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)"
     description: >-
-      After song_unusable it queues or arranges the film with the snapshot's new song: nothing is uploaded or analysed
-      again, and it does not count as a retry. While that song is still unusable it is song_unusable (422), and the
+      Like .../resume it counts as a 报到: the last one was before the project failed. After song_unusable it queues
+      or arranges the film with the snapshot's new song: nothing is uploaded or analysed again, and it does not count
+      as a retry. While that song is still unusable it is song_unusable (422), and the
       project stays as it was.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     responses:

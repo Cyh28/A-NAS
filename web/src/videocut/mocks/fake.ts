@@ -289,6 +289,9 @@ export class VenusFake {
     return project;
   }
 
+  // touch is a change the member made: updatedAt, which the list goes by,
+  // moves only with those. What the server goes on with by itself (advance,
+  // sweep, interrupt, fail) leaves it, so the cards keep their places.
   private touch(stored: Stored) {
     stored.project.updatedAt = this.now();
   }
@@ -340,7 +343,6 @@ export class VenusFake {
       default:
         return;
     }
-    this.touch(stored);
   }
 
   private busy(stored: Stored): boolean {
@@ -355,6 +357,8 @@ export class VenusFake {
     const progress = project.progress;
     progress.uploaded = progress.files;
     progress.analysed = progress.files;
+    // Nothing of the film is arranged yet, whatever an earlier try got to.
+    progress.percent = 0;
     if (project.settings.song?.status === "unusable") {
       this.failSong(stored);
       return;
@@ -398,7 +402,7 @@ export class VenusFake {
           project.files = read;
           project.fileCount = read.length;
           project.filesRead = read.length;
-          this.autoAspect(project);
+          this.followSelection(project);
           break;
         }
         case "uploading":
@@ -407,7 +411,6 @@ export class VenusFake {
         default:
           continue;
       }
-      this.touch(stored);
     }
   }
 
@@ -492,7 +495,39 @@ export class VenusFake {
     project.fileCount = next.length;
     project.filesRead = next.filter((file) => file.read).length;
     if (project.state === "importing" && isRead(next)) project.state = "pending";
+    this.followSelection(project);
+  }
+
+  // followSelection works out again what the selected files decide while
+  // importing or pending: the aspect, while automatic, and the name.
+  private followSelection(project: VideoCutProject) {
     this.autoAspect(project);
+    this.rename(project);
+  }
+
+  // rename names the project by its selected files' days: 11-02至11-07·6天,
+  // with the years once they differ, and a number after a name another of
+  // the projects has. Without a day to go by it keeps its name. A stand-in
+  // for the server's rule (docs/specs/venus-start-prepare.md, 名称): the
+  // number's form is the fake's own.
+  private rename(project: VideoCutProject) {
+    // takenAt's own offset is the day the phone's album shows.
+    const days = project.files
+      .filter((file) => file.selected && file.takenAt)
+      .map((file) => file.takenAt!.slice(0, 10))
+      .sort();
+    if (days.length === 0) return;
+    const first = days[0];
+    const last = days[days.length - 1];
+    const span = Math.round((Date.parse(last) - Date.parse(first)) / 86_400_000) + 1;
+    const day = (date: string) => (first.slice(0, 4) === last.slice(0, 4) ? date.slice(5) : date);
+    const base = `${day(first)}${first === last ? "" : `至${day(last)}`}·${span}天`;
+    const taken = new Set(
+      [...this.stored.values()].filter((s) => s.project.id !== project.id).map((s) => s.project.name),
+    );
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base}（${n}）`;
+    project.name = name;
   }
 
   // autoAspect sets the aspect by the selected files while it is automatic:
@@ -519,7 +554,7 @@ export class VenusFake {
     stored.project.fileCount = files.length;
     stored.project.filesRead = files.filter((file) => file.read).length;
     if (stored.project.state === "importing" && isRead(files)) stored.project.state = "pending";
-    this.autoAspect(stored.project);
+    this.followSelection(stored.project);
     this.touch(stored);
     return stored.project;
   }
@@ -538,7 +573,7 @@ export class VenusFake {
     }
     if (next.filter((file) => file.starred).length > MAX_STARS) throw new FakeError(422, "too_many_stars");
     stored.project.files = next;
-    this.autoAspect(stored.project);
+    this.followSelection(stored.project);
     this.touch(stored);
     return stored.project;
   }
@@ -568,6 +603,8 @@ export class VenusFake {
     if (change.aspect !== undefined && !catalog.aspects.some((a) => a.id === change.aspect)) {
       throw new FakeError(400, "validation_failed");
     }
+    // Choosing an aspect is manual: with auto too, the request says both.
+    if (change.aspect !== undefined && change.aspectMode === "auto") throw new FakeError(400, "validation_failed");
     if (
       change.style !== undefined &&
       change.style !== CUSTOM_STYLE &&
@@ -642,7 +679,6 @@ export class VenusFake {
     const stored = this.find(id);
     this.inState(stored, "uploading");
     stored.project.state = "upload_interrupted";
-    this.touch(stored);
     return stored.project;
   }
 
@@ -664,7 +700,6 @@ export class VenusFake {
     const stored = this.find(id);
     stored.project.state = "failed";
     stored.project.failure = { step, reason, retries: stored.retries ?? 0 };
-    this.touch(stored);
     return stored.project;
   }
 
@@ -683,10 +718,13 @@ export class VenusFake {
     }
     if (!failure || failure.retries >= MAX_RETRIES) throw new FakeError(409, "too_many_retries");
     stored.retries = failure.retries + 1;
-    // Back to the step that failed; generating waits its turn like any other.
+    // Back to the step that failed; generating starts over and waits its
+    // turn like any other, and fails again on a song found unusable since.
     stored.project.failure = undefined;
-    const busy = [...this.stored.values()].some((s) => s !== stored && s.project.state === "generating");
-    stored.project.state = failure.step === "upload" ? "uploading" : busy ? "queued" : "generating";
+    if (failure.step === "upload") stored.project.state = "uploading";
+    else this.startMaking(stored);
+    // Back to uploading, it is a 报到 too: the last was before it failed.
+    this.report(stored);
     this.touch(stored);
     return stored.project;
   }

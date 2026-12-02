@@ -148,7 +148,13 @@ schemas:
       sample: { type: boolean, description: "示例作品: one for every member, read only, and last in the list." }
       state: { $ref: "#/schemas/VideoCutProjectState" }
       createdAt: { type: string, format: date-time }
-      updatedAt: { type: string, format: date-time }
+      updatedAt:
+        type: string
+        format: date-time
+        description: >-
+          When the member last changed it: made it, its files, 勾选, 星标 or settings, asked for generating, resuming,
+          a retry, an edit or an export. What the server goes on with by itself (uploading, analysing, generating,
+          exporting, 报到) leaves it.
       fileCount: { type: integer, minimum: 0, maximum: 200 }
       filesRead: { type: integer, minimum: 0, maximum: 200, description: "Files of the list read, or failed to be: 导入中 38/112 on the card." }
       progress: { $ref: "#/schemas/VideoCutProgress" }
@@ -172,7 +178,7 @@ schemas:
       sample: { type: boolean }
       state: { $ref: "#/schemas/VideoCutProjectState" }
       createdAt: { type: string, format: date-time }
-      updatedAt: { type: string, format: date-time }
+      updatedAt: { type: string, format: date-time, description: "As in VideoCutProjectSummary: the member's last change." }
       fileCount: { type: integer, minimum: 0, maximum: 200 }
       filesRead: { type: integer, minimum: 0, maximum: 200 }
       progress: { $ref: "#/schemas/VideoCutProgress" }

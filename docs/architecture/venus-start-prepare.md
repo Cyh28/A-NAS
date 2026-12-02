@@ -71,7 +71,7 @@
 - **表**：`videocut.db` 第 10 步加 `venus_projects`、`venus_files` 与 `venus_requests`（建项目与开始生成的请求键）。设置存成 JSON，开始生成后它就是快照。文件清单按名称、大小、修改时间唯一，修改时间按 UTC 存，拍摄时间原样存，保留时区。
 - **报到清扫**：每 30 秒扫一次（[网页报到](../specs/venus.md#网页报到)）。
   - 只有读取队列里还有这个项目的段时，网页才为导入中或有段没读完的待生成项目报到；刷新后拿不到文件就不报到；
-  - 建项目、`POST /files`、`POST /generate`、`POST /resume`、`POST /assets` 成功时服务端也记一次报到时间，免得刚进入要报到的状态、网页还没来得及第一次报到，就被清扫转走；
+  - 建项目、`POST /files`、`POST /generate`、`POST /resume`、`POST /retry`、`POST /assets` 成功时服务端也记一次报到时间，免得刚进入要报到的状态、网页还没来得及第一次报到，就被清扫转走（失败在上传步骤的作品重试后回到上传中，上次报到还在失败之前）；
   - 导入中的项目 2 分钟没报到就删；
   - 有段没读完的待生成项目 2 分钟没报到，只从清单里去掉没读完的段；
   - 上传中的项目 2 分钟没报到，就转为上传中断（剪辑服务看不到 tus 的分片进度，进度不算报到）。
@@ -136,10 +136,10 @@
 | `VideoCutCatalog` | `songs` 去掉最多 3 首；每首加 `mood`、`highlightStart`、`pinned`；`styles` 改成四个预设 | 内置曲库 10 到 20 首，按情绪分组 |
 | `VideoCutSettings`、`PATCH /settings` | 加 `aspectMode`（`auto`/`manual`）与 `styleText`（≤10000 字） | 比例自动与手动；自定义风格 |
 | `PUT /projects/{id}/song` | 删除 | 初版不接成员音乐库 |
-| `VideoCutProjectSummary` | 写明按 `updatedAt` 排；加封面的来源（首帧或成片首帧的秒数） | PRD“按最近修改排”；生成后封面是成片首帧 |
+| `VideoCutProjectSummary` | 写明按 `updatedAt` 排，它只随成员的操作变，服务端自己推进的进度不改它；加封面的来源（首帧或成片首帧的秒数） | PRD“按最近修改排”；生成后封面是成片首帧 |
 | `POST /generate` | 清单里有没读完的段时回答 `files_unread`（409）；说明里注明设置快照中的配乐之后在歌不可用时还能改 | 添加素材后，新段读完前不能生成；换歌要改到快照 |
 | `PATCH /selection` | 勾选或星标读取失败的段回答 `validation_failed`；报读失败时服务端自动去掉它的勾选和星标 | 读取失败的段自动取消勾选 |
-| `POST /heartbeat` | 改写说明：有段没读完的待生成项目也报到，超时只去掉这些段；导入时只在网页还拿着没读完的文件时报到；上传中的项目由桌面级上传资源报到，直到勾选的段都交给作品，上传进度不算报到；建项目、`POST /files`、`POST /generate`、`POST /resume`、`POST /assets` 也算一次报到（重置报到时间） | 添加素材时关掉标签页不删项目；关窗不判中断 |
+| `POST /heartbeat` | 改写说明：有段没读完的待生成项目也报到，超时只去掉这些段；导入时只在网页还拿着没读完的文件时报到；上传中的项目由桌面级上传资源报到，直到勾选的段都交给作品，上传进度不算报到；建项目、`POST /files`、`POST /generate`、`POST /resume`、`POST /retry`、`POST /assets` 也算一次报到（重置报到时间） | 添加素材时关掉标签页不删项目；关窗不判中断 |
 | `POST /resume` | 改写说明：原标签页网络恢复后也调它，不必重新选择文件 | 断网超过 2 分钟后自动恢复 |
 | `POST /assets` | 带 `fileId` 时，上传中断也可调：记下资产，项目状态不变，回到上传中只靠 `POST /resume`（它登记规划授权） | 网络恢复后上传队列自己接着传，某段可能在 resume 之前传完 |
 | `PATCH /settings`、`POST /song/import` | 项目的歌不可用（`song.status` 为 `unusable`）时，上传中、排队中、生成中（编排之前）和失败且原因为 `song_unusable` 时也可调；这时改的是开始生成时拍下的设置快照里的配乐，`PATCH /settings` 只接受换配乐 | 歌不可用不打断上传，成员随时换歌，可以换成自己导入的歌；生成按快照来，只改当前设置用不上 |

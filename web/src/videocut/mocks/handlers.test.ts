@@ -399,6 +399,18 @@ describe("VenusFake for the start and prepare pages", () => {
     });
   });
 
+  it("counts a retry as a 报到, the last one being from before the project failed", () => {
+    const fake = stepped();
+    const project = uploading(fake, "k");
+    fake.fail(project.id, "upload", "network");
+    fake.elapse(600);
+    expect(fake.retry(project.id).state).toBe("uploading");
+    fake.elapse(119);
+    expect(project.state).toBe("uploading");
+    fake.elapse(1);
+    expect(project.state).toBe("upload_interrupted");
+  });
+
   describe("an interrupted upload", () => {
     it("keeps the videos given to it, and goes on only on resume", () => {
       const fake = stepped();
@@ -484,6 +496,21 @@ describe("VenusFake for the start and prepare pages", () => {
       fake.step(second.id);
       expect(second).toMatchObject({ state: "failed", failure: { reason: "song_unusable" } });
     });
+
+    it("checks the song again when generating is retried after it got part of the way", () => {
+      const fake = new VenusFake({ advanceOnRead: false });
+      const project = uploading(fake, "k");
+      fake.step(project.id);
+      fake.step(project.id);
+      expect(project).toMatchObject({ state: "generating", progress: { percent: 50 } });
+      fake.fail(project.id, "generate", "busy");
+      fake.songUnusable(project.id);
+      expect(fake.retry(project.id)).toMatchObject({
+        state: "failed",
+        progress: { percent: 0 },
+        failure: { reason: "song_unusable", retries: 1 },
+      });
+    });
   });
 
   describe("settings", () => {
@@ -505,6 +532,16 @@ describe("VenusFake for the start and prepare pages", () => {
       expect(project.settings).toMatchObject({ aspect: "16:9", aspectMode: "auto" });
     });
 
+    it("refuses an aspect with aspectMode auto, changing nothing", () => {
+      const fake = stepped();
+      const { project } = fake.create("k", [file("a.mp4")]);
+      expect(refused(() => fake.settings(project.id, { aspect: "9:16", aspectMode: "auto" }))).toMatchObject({
+        status: 400,
+        code: "validation_failed",
+      });
+      expect(project.settings).toMatchObject({ aspect: "16:9", aspectMode: "auto" });
+    });
+
     it("takes the four presets and custom with its words, and no other style", () => {
       const fake = stepped();
       const { project } = fake.create("k", [file("a.mp4")]);
@@ -520,6 +557,37 @@ describe("VenusFake for the start and prepare pages", () => {
       expect(new Set(catalog.songs.map((song) => song.mood)).size).toBeGreaterThan(1);
       for (const song of catalog.songs) expect(song.highlightStart + 15).toBeLessThanOrEqual(song.duration);
     });
+  });
+
+  it("keeps the cards in place as the server goes on by itself: only the member's changes move one up", () => {
+    const fake = new VenusFake({ advanceOnRead: false });
+    const making = uploading(fake, "k1");
+    const other = fake.create("k2", [file("c.mp4")]).project;
+    const order = () => fake.list().items.map((item) => item.id);
+    expect(order()).toEqual([other.id, making.id, SAMPLE_ID]);
+    const changed = making.updatedAt;
+    for (let i = 0; i < 3; i++) fake.step(making.id);
+    expect(making).toMatchObject({ state: "ready", updatedAt: changed });
+    expect(order()).toEqual([other.id, making.id, SAMPLE_ID]);
+    fake.export(making.id, "e");
+    expect(order()).toEqual([making.id, other.id, SAMPLE_ID]);
+  });
+
+  it("names a project by its selected files' days until generating, numbering a name taken", () => {
+    const fake = stepped();
+    const on = (name: string, takenAt: string) => ({ ...file(name), takenAt });
+    const days = [on("a.mp4", "2026-11-02T09:00:00+08:00"), on("b.mp4", "2026-11-07T23:30:00+08:00")];
+    const first = fake.create("k1", days).project;
+    expect(first.name).toBe("11-02至11-07·6天");
+    const second = fake.create("k2", days).project;
+    expect(second.name).toBe("11-02至11-07·6天（2）");
+    fake.select(second.id, [{ fileId: second.files[1].id, selected: false }]);
+    expect(second.name).toBe("11-02·1天");
+    const year = fake.create("k3", [
+      on("c.mp4", "2025-12-31T20:00:00+08:00"),
+      on("d.mp4", "2026-01-01T08:00:00+08:00"),
+    ]);
+    expect(year.project.name).toBe("2025-12-31至2026-01-01·2天");
   });
 
   it("lists the most recently changed first, the sample last, with the cover's frame", () => {

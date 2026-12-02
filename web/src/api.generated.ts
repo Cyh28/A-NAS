@@ -2825,7 +2825,7 @@ export interface paths {
         head?: never;
         /**
          * The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)
-         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again. style is a preset of the catalog or custom, with styleText. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.
+         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom, with styleText. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.
          */
         patch: operations["updateVideoCutSettings"];
         trace?: never;
@@ -2893,7 +2893,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description 报到 (docs/specs/venus.md#网页报到), every 30 seconds. While importing, or pending with files not read yet, the page reports only while its reading queue still has a file of the project: after a reload it has none and does not. While uploading, the desktop's upload of the project reports while a selected file has not been given to the project yet (POST .../assets), closed VideoCut window or not; the upload's own progress is not a report. Making the project, POST .../files, .../generate, .../resume and .../assets count as one too. Two minutes without: an importing project is dropped; a pending one loses the files not read yet, and keeps the rest, its selection and settings; an uploading one becomes upload_interrupted. A report changes no state. */
+        /** @description 报到 (docs/specs/venus.md#网页报到), every 30 seconds. While importing, or pending with files not read yet, the page reports only while its reading queue still has a file of the project: after a reload it has none and does not. While uploading, the desktop's upload of the project reports while a selected file has not been given to the project yet (POST .../assets), closed VideoCut window or not; the upload's own progress is not a report. Making the project, POST .../files, .../generate, .../resume, .../retry and .../assets count as one too. Two minutes without: an importing project is dropped; a pending one loses the files not read yet, and keeps the rest, its selection and settings; an uploading one becomes upload_interrupted. A report changes no state. */
         post: operations["reportVideoCutProject"];
         delete?: never;
         options?: never;
@@ -2949,7 +2949,7 @@ export interface paths {
         put?: never;
         /**
          * Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)
-         * @description After song_unusable it queues or arranges the film with the snapshot's new song: nothing is uploaded or analysed again, and it does not count as a retry. While that song is still unusable it is song_unusable (422), and the project stays as it was.
+         * @description Like .../resume it counts as a 报到: the last one was before the project failed. After song_unusable it queues or arranges the film with the snapshot's new song: nothing is uploaded or analysed again, and it does not count as a retry. While that song is still unusable it is song_unusable (422), and the project stays as it was.
          */
         post: operations["retryVideoCutProject"];
         delete?: never;
@@ -9337,7 +9337,10 @@ export interface components {
             state: components["schemas"]["VideoCutProjectState"];
             /** Format: date-time */
             createdAt: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the member last changed it: made it, its files, 勾选, 星标 or settings, asked for generating, resuming, a retry, an edit or an export. What the server goes on with by itself (uploading, analysing, generating, exporting, 报到) leaves it.
+             */
             updatedAt: string;
             fileCount: number;
             /** @description Files of the list read, or failed to be: 导入中 38/112 on the card. */
@@ -9457,7 +9460,10 @@ export interface components {
             state: components["schemas"]["VideoCutProjectState"];
             /** Format: date-time */
             createdAt: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description As in VideoCutProjectSummary: the member's last change.
+             */
             updatedAt: string;
             fileCount: number;
             filesRead: number;
