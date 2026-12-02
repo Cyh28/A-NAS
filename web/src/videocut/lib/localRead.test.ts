@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
 
-import { inLocalOffset, metadataOf, refusal, takenAt } from "./localRead";
+import { metadataOf, readMetadata, refusal, takenAt } from "./localRead";
+import { inLocalOffset } from "./time";
+
+// In the browser the build gives the WebAssembly an address; under Node the
+// library reads it from disk.
+vi.mock("mediainfo.js/MediaInfoModule.wasm?url", () => ({
+  default: fileURLToPath(import.meta.resolve("mediainfo.js/MediaInfoModule.wasm")),
+}));
 
 // The tests hold in any time zone the machine is in: a time without an
 // offset is compared with inLocalOffset.
@@ -29,13 +38,6 @@ describe("reading a video in the browser", () => {
     expect(takenAt(undefined, modified)).toBe(inLocalOffset(modified));
   });
 
-  it("writes a time in the browser's offset as the server reads it", () => {
-    const at = new Date("2026-09-29T07:06:23Z");
-    const written = inLocalOffset(at);
-    expect(written).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/);
-    expect(new Date(written).getTime()).toBe(at.getTime());
-  });
-
   it("gives the size as shown, after a quarter turn", () => {
     const tracks = (rotation: string) => ({
       general: { Duration: "6.252", Recorded_Date: "2026-09-27 13:19:05+13:00" },
@@ -49,5 +51,36 @@ describe("reading a video in the browser", () => {
     });
     expect(metadataOf(tracks("180.000"), modified)).toMatchObject({ width: 1920, height: 1080 });
     expect(metadataOf({ general: { Duration: 3 } }, modified)).toBeUndefined();
+  });
+});
+
+// Two-second grey clips ffmpeg made, 1–2 KB each (testdata/README.md):
+// what the library itself says of them, read as the browser reads a File.
+describe("reading a video with mediainfo.js", () => {
+  const clip = (name: string) =>
+    new File([readFileSync(`src/videocut/lib/testdata/${name}`)], name, {
+      lastModified: modified.getTime(),
+    });
+
+  it("reads a phone's clip: its offset, and its size after a quarter turn", async () => {
+    expect(await readMetadata(clip("quarter-turn.mov"))).toEqual({
+      duration: 2,
+      width: 16,
+      height: 32,
+      takenAt: "2026-09-27T13:19:05+13:00",
+    });
+  });
+
+  it("reads a camera's clip that has only UTC", async () => {
+    expect(await readMetadata(clip("utc-only.mp4"))).toEqual({
+      duration: 2,
+      width: 32,
+      height: 16,
+      takenAt: inLocalOffset(new Date("2026-09-29T07:06:23Z")),
+    });
+  });
+
+  it("rejects a file that is no video", async () => {
+    await expect(readMetadata(new File([new Uint8Array(64)], "zeros.mp4"))).rejects.toThrow("not a video");
   });
 });

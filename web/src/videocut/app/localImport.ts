@@ -117,6 +117,10 @@ export function createLocalImport({
   const projectListeners = new Set<(project: Project) => void>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let ids = 0;
+  // The 下一步 being made: a second one while it is answers the same
+  // project instead of making another (createProject's request key is new
+  // each call).
+  let creating: Promise<Project> | undefined;
 
   const unread = (entry: Entry) => entry.state === "waiting" || entry.state === "reading";
   const estimate = () => {
@@ -279,6 +283,22 @@ export function createLocalImport({
     changed();
   }
 
+  // makeProject makes the project of the start page's list (下一步).
+  async function makeProject(): Promise<Project> {
+    const draft = entries.filter((e) => !e.projectId);
+    if (draft.length === 0) throw new Error("no files to make a project of");
+    // A file read while the project is being made was sent unread: it is
+    // told after.
+    const sentRead = new Set(draft.filter((e) => !unread(e)).map((e) => e.key));
+    const project = answered(await api.create(draft.map(local)));
+    entries = entries.map((e) => (e.projectId ? e : { ...e, projectId: project.id, told: sentRead.has(e.key) }));
+    panel = project.id;
+    changed();
+    // Files that were read while the project was being made.
+    for (const e of entries) if (e.projectId === project.id && !e.told && !unread(e)) void tell(e.id);
+    return project;
+  }
+
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
@@ -336,19 +356,11 @@ export function createLocalImport({
     },
 
     /** 下一步: the project of the start page's list, with what is read of it so far. */
-    async create(): Promise<Project> {
-      const draft = entries.filter((e) => !e.projectId);
-      if (draft.length === 0) throw new Error("no files to make a project of");
-      // A file read while the project is being made was sent unread: it is
-      // told after.
-      const sentRead = new Set(draft.filter((e) => !unread(e)).map((e) => e.key));
-      const project = answered(await api.create(draft.map(local)));
-      entries = entries.map((e) => (e.projectId ? e : { ...e, projectId: project.id, told: sentRead.has(e.key) }));
-      panel = project.id;
-      changed();
-      // Files that were read while the project was being made.
-      for (const e of entries) if (e.projectId === project.id && !e.told && !unread(e)) void tell(e.id);
-      return project;
+    create(): Promise<Project> {
+      creating ??= makeProject().finally(() => {
+        creating = undefined;
+      });
+      return creating;
     },
 
     /** The start page's list is empty again once its project is generated. */
@@ -396,8 +408,9 @@ export function createLocalImport({
     /**
      * 重新选择文件 after a reload: the files the project's list has are taken
      * back by name, size and modification time; the others are not its own
-     * and are left (left says how many). Those the server has not read yet
-     * are read again.
+     * and are left. Those the server has not read yet are read again.
+     * matched counts the files taken back now, left those not in the list;
+     * a file this tab has already is neither.
      */
     rechoose(project: Project, files: File[]): { matched: number; left: number } {
       const listed = new Map(project.files.map((f) => [projectFileKey(f), f]));
@@ -406,9 +419,11 @@ export function createLocalImport({
       for (const file of files) {
         const key = fileKey(file);
         const known = listed.get(key);
-        if (!known) left += 1;
-        // One this tab has already is the project's too: neither taken nor left.
-        if (!known || find(key, project.id)) continue;
+        if (!known) {
+          left += 1;
+          continue;
+        }
+        if (find(key, project.id)) continue;
         const entry: Entry = {
           id: ++ids,
           key,
@@ -444,6 +459,8 @@ export function createLocalImport({
 
 function confirmLeaving(event: BeforeUnloadEvent) {
   event.preventDefault();
+  // Older browsers (Chrome before 119) ask only when returnValue is set.
+  event.returnValue = "";
 }
 
 export type LocalImport = ReturnType<typeof createLocalImport>;

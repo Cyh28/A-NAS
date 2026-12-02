@@ -5,6 +5,8 @@
 // frame, drawn from a <video>. Nothing here is sent anywhere.
 import type { MediaInfo } from "mediainfo.js";
 
+import { inLocalOffset } from "./time";
+
 // The formats Venus takes (docs/specs/venus-start-prepare.md, 素材): the
 // photo library takes more, but the browser cannot draw their frames.
 const FORMATS = /\.(mp4|mov|m4v)$/i;
@@ -33,15 +35,6 @@ export interface Metadata {
 export interface Tracks {
   general?: { Duration?: number | string; Recorded_Date?: string; Encoded_Date?: string; Tagged_Date?: string };
   video?: { Width?: number | string; Height?: number | string; Rotation?: number | string; Duration?: number | string };
-}
-
-const pad = (n: number) => String(Math.abs(Math.trunc(n))).padStart(2, "0");
-
-/** at as RFC 3339 in the browser's own offset. */
-export function inLocalOffset(at: Date): string {
-  const offset = -at.getTimezoneOffset();
-  const local = new Date(at.getTime() + offset * 60_000).toISOString().slice(0, 19);
-  return `${local}${offset < 0 ? "-" : "+"}${pad(offset / 60)}:${pad(offset % 60)}`;
 }
 
 // A time with its offset, as iPhone writes it (com.apple.quicktime.creationdate).

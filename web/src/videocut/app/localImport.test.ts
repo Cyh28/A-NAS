@@ -77,6 +77,16 @@ describe("reading files in the browser", () => {
     expect(fake.assetsOf(project.id)).toEqual([]);
   });
 
+  it("makes one project when 下一步 is asked again before the first answers", async () => {
+    const { store } = tab();
+    await store.addToPanel([video("a.mov")]);
+    await settled(store);
+    const [first, second] = await Promise.all([store.create(), store.create()]);
+    expect(second.id).toBe(first.id);
+    expect(requests).toEqual(["POST /api/v1/videocut/projects"]);
+    expect(store.getSnapshot().panel).toBe(first.id);
+  });
+
   it("leaves files of other formats, past 4 GiB and past 200, and says how many", async () => {
     const { store } = tab();
     const huge = video("huge.mp4");
@@ -259,6 +269,8 @@ describe("files added to a pending project (添加素材)", () => {
     // The reload: a new tab, which has only the files chosen again.
     const b = tab();
     expect(b.store.rechoose(project, [...originals, video("other.mov")])).toEqual({ matched: 2, left: 1 });
+    // Chosen again, the files it has already are not counted as others.
+    expect(b.store.rechoose(project, originals)).toEqual({ matched: 0, left: 0 });
     await settled(b.store);
     // Chosen again once more, the files this tab has are the project's: only other.mov is left.
     expect(b.store.rechoose(project, [...originals, video("other.mov")])).toEqual({ matched: 0, left: 1 });
