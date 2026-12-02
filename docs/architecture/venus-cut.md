@@ -13,7 +13,7 @@
 - **样板链路**（[#699](https://github.com/zhongwater123/A-NAS/issues/699)）：M7-1 候选替换在 `screens/cut/ThisShot.tsx`，从点镜头到替换、撤销都在 MSW 替身上跑通，其他镜头操作照它写。
 - **契约**（[#694](https://github.com/zhongwater123/A-NAS/issues/694)）：成片页要用的操作都已在 `api/paths/videocut.yaml`：时间线、编辑、撤销、候选、代理片、帧、已导入素材、助手、导出、成片下载。剪辑服务里全部回答 501（`internal/videocut/protocol/handler.go`），网页只在替身上能跑。
 - **服务端可沿用的**：首版的出片管线 `internal/videocut/app/render.go`（逐镜渲染后拼接配乐）、相册的视频播放与缩略图、首版二次编辑的修改稿代码（`drafts.go`、`draftops.go`，[ADR 0041](../adr/0041-edit-venus-films-on-one-timeline-per-project.md) 说契约定下后改造或删除）。时间线、候选池、锚点与黑名单要按 Venus 的编辑模型重写。
-- **[#709](https://github.com/zhongwater123/A-NAS/issues/709)（开始页与准备页）在同一批文件上**：它的方案 PR [#719](https://github.com/zhongwater123/A-NAS/pull/719) 改了契约的失败原因（加 `song_unusable`）、设置与曲库，还在 `screens/cut/` 加了 `SongUnusable.tsx`。本方案改契约的部分等 #719 合入后再做。
+- **[#709](https://github.com/zhongwater123/A-NAS/issues/709)（开始页与准备页）在同一批文件上**：它的方案 PR [#719](https://github.com/zhongwater123/A-NAS/pull/719) 改了契约的失败原因（加 `song_unusable`）、设置与曲库，还在 `screens/cut/` 加了 `SongUnusable.tsx`，并已把检查器的“这一镜”改名为“分镜”（`3b7bb45f`）。本方案改契约的部分等 #719 合入后再做，改名不再重复做。
 - **PRD 12-02 版与骨架有出入**：检查器两个页签、导出中只在顶栏、M8-3 不做等十处，列在[规格](../specs/venus-cut.md#与现有文档契约骨架不一致的地方)。
 - **谁做服务端还没定**（规格待定 D1）。本文按“网页先在替身上做完，服务端一个操作一个操作接上”写，不假定由谁做。
 
@@ -37,13 +37,21 @@ M6-1 要求点镜头半秒内开播、连续播 10 条无黑场、音乐不断�
 
 - `useCutStore` 加一个 `inspectorTab: "assistant" | "shot"`。点镜头卡写 `selectedSlot` 并切到 `shot`；点页签只写 `inspectorTab`；取消选中时切回 `assistant`。
 - `CutPage` 的 `Inspector` 按 `inspectorTab` 选 `M7` 或 `M8`，生成中仍是 `M5-2`；窄窗口的图标栏就是这两个页签。
-- “这一镜”底部的输入框去掉（M8-3 不做），助手只在助手页签；选中镜头时助手输入框上方显示“针对第 N 镜”。
+- 分镜底部的输入框去掉（M8-3 不做），助手只在助手页签；选中镜头时助手输入框上方显示“针对第 N 镜”。
+- 助手的对话放进 `useCutStore`（技术设计已定“存在成片页的共享状态里”，但字段还没有），切页签不丢、离开成片页清空。
+- 候选拖到镜头卡的拖放数据格式由骨架定在 `app/`（技术设计已定，代码还没有），助手与镜头轨按同一格式读写。
 
-这是骨架代码（`app/cutStore.tsx`、`CutPage.tsx`、`ThisShot.tsx` 改名为“分镜”），按 [web/src/videocut/AGENTS.md](../../web/src/videocut/AGENTS.md) 单独一个子 issue，由骨架负责人审。
+这是骨架代码（`app/cutStore.tsx`、`CutPage.tsx`、`app/` 的拖放格式），按 [web/src/videocut/AGENTS.md](../../web/src/videocut/AGENTS.md) 单独一个子 issue，由骨架负责人审。“分镜”的改名 #719 已做。
 
 ### 3. 导出中只在顶栏显示（要改骨架）
 
-PRD 12-02 版去掉导出中的横幅。顶栏的状态由外壳按项目状态写，所以由骨架在顶栏留一个固定位置：`M9-1` 插槽里放“下载”链接、导出中的小字和“导出”按钮（固定最小宽度），顶栏下沿的 2 px 进度线由 `CutPage` 按项目的导出进度画；去掉 `mode === "exporting"` 时的覆盖层与 `M9-2` 插槽，检查器、时间轴、右侧栏的变灰由 `ActionLock` 和页面状态做。下载被拦截改用 toast。
+PRD 12-02 版去掉导出中的横幅。顶栏的状态由外壳按项目状态写，所以由骨架在顶栏留一个固定位置：`M9-1` 插槽里放“下载”链接、导出中的小字和“导出”按钮（固定最小宽度），顶栏下沿的 2 px 进度线由 `CutPage` 按项目的导出进度画；去掉 `mode === "exporting"` 时的覆盖层与 `M9-2` 插槽，检查器、时间轴、右侧栏的变灰由 `ActionLock` 和页面状态做。
+
+骨架 `app/events.ts` 里另外几处提示条也按 PRD 12-02 版改，[剪辑中心技术设计](videocut-center.md#venus-改版的网页结构)“提示条”一节同步改：
+
+- 排队中：不走提示条，由 M5-1 的估时行显示。
+- 导出后的手动下载（成片页开着时的补救、成片页没开时完成的导出）：不走提示条，用“导出”左侧的“下载”链接；自动下载后的提示与下载被拦截改用 toast。
+- `useExportFailure`：每次失败都带“重试”，3 次起再加“多次失败，请联系我们”，不再在第 3 次后去掉重试。
 
 导出进度与估时契约里没有，加在项目上（见[接口变更](#接口变更)）。
 
@@ -51,7 +59,7 @@ PRD 12-02 版去掉导出中的横幅。顶栏的状态由外壳按项目状态�
 
 M8-6 要求提示句逐字固定、空由程序填、不让模型自由写；M8-5 的一句话结果也有固定格式；M8-7 要按条记赞踩。做法：
 
-- 服务端回复带 `id`（赞踩用）和 `kind`：`results`（候选组）、`answer`（问答的事实字段）、`unsupported`（带类别）、`guide`（带操作）、`fallback`、`none_found`、`search_unavailable`。
+- 服务端回复带 `id`（赞踩用）和 `kind`：`results`（候选组）、`answer`（问答的事实字段）、`unsupported`（带类别）、`guide`（带操作）、`fallback`、`none_found`、`search_unavailable`。检索服务不可用不是错误：搜索类的话照常回 200，`kind` 为 `search_unavailable`，问答照常，网页不关输入框。
 - 网页按 `kind` 和类别从 `ui/messages/cut.ts` 取 PRD 附录 A.3 的定稿句子，用作品上的 `{标签}` 与答案字段填空。问答的“第 3 镜：11 月 20 日 14:32 拍，源素材 12 秒，画面是……”由网页拼，日期时间用 `Intl`。
 - 意图判定放服务端：先用规则覆盖 PRD 列出的全部类别和同义说法，拿不准的归兜底；小模型等 AI 助手 V1 转正的模型接入后再加（规格待定 D3）。规则和类别表有单元测试，测试用例照 PRD M8-6 的例子写。
 
@@ -78,13 +86,16 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | `VideoCutSongStructure` | 没有强度与拍点 | 加 `energy`（等间隔采样的强度，0–1）与 `beats`（拍点秒数） | M6-4 强度面积图；M6-2 上沿的拍点刻度 |
 | 候选的说明 | 排除方向不符、与相邻同一原片 | 方向不符的排后；同一原片的其他片段可以在；排除已在片中的同一片段与黑名单 | PRD M7-1 |
 | `VideoCutEdit` 的 `replace` | 只有 `beat` | 加可选 `at`（命中帧在原片里的秒数） | 搜索放入以命中帧为中心取段 |
-| `VideoCutFailure` | 四个原因含 `network`，`retries` 最大 3 | 生成失败原因：`busy`、`corrupt_file`、`too_few_assets`、`service_down`（加上 #719 的 `song_unusable`）；`retries` 不设上限 | PRD M5-3：重试不限次，3 次起提示 |
+| `VideoCutFailure` | 原因含 `network`（#719 加了 `song_unusable`），`retries` 最大 3 | 生成失败原因：`busy`、`corrupt_file`、`too_few_assets`、`service_down`、`song_unusable`；`retries` 不设上限 | PRD M5-3：重试不限次，3 次起提示 |
+| `retryVideoCutProject` 的说明 | 第 4 次重试回 `too_many_retries`（409） | 去掉这一条，任何次数都能重试 | 同上 |
 | `VideoCutExportFailure` | 用生成失败的原因 | 自己的原因：`busy`、`no_space`、`render_failed`；`retries` 不设上限 | PRD M9-4 |
+| `VideoCutShot.fitted` 的说明 | 居中放、两侧模糊填充 | 居中裁切 | PRD M4-2 |
 | `VideoCutProject` | 没有导出进度 | 加 `exportProgress`（`percent`、`remainingSeconds`） | M9-2 的进度线与“约 N 分钟” |
 | `VideoCutProject` | 没有助手的{标签} | 加 `tag` | M8-1 开场白与提示句的填空 |
 | `VideoCutAssistantReply` | `text` + 多组、每组 12 张 | `id`、`kind`、可选的 `group`（标题与最多 6 张，每张带命中帧 `at`）、`answer`、`category` | 决策 4 |
 | 新增 `POST /projects/{id}/assistant/{messageId}/rating` | 没有 | `{rating: up | down | none, reasons?, text?}` | M8-7 |
-| `askVideoCutAssistant` 的说明 | 提到“这一镜”的输入框与 M8-3 | 删去；`slot` 是选中的镜头或播放头所在的镜头 | M8-3 不做；M8-5 的当前镜头 |
+| `askVideoCutAssistant` 的说明 | 提到“这一镜”的输入框与 M8-3；检索不可用回 `search_unavailable`（503） | 删去 M8-3；`slot` 是选中的镜头或播放头所在的镜头；检索不可用改为回复的 `kind`，不再回 503 | M8-3 不做；M8-5 的当前镜头；M8-1 问答照常 |
+| `VideoCutAssistantStatus.search` 的说明 | 不可用时页面关掉输入框 | 不可用时输入框照常，只有搜索类回不可用 | PRD M8-1 |
 
 ## 数据流
 
@@ -103,7 +114,7 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | 导出中、生成中收到编辑 | 按钮本来就灰；仍收到时提示导出中 | `project_state` 409 |
 | 代理片取不到 | 该镜灰块“加载中”，配乐照走 | 404 / 503 |
 | 助手 30 秒没回 | 取消请求，回“搜索超时，请再发一次”，解锁 | 服务端照常完成，结果丢弃 |
-| 检索服务不可用 | 搜索类回“搜索暂不可用，稍后再试”，问答照常 | `search_unavailable` 503 |
+| 检索服务不可用 | 搜索类回“搜索暂不可用，稍后再试”，问答照常，输入框不禁用 | 200，回复 `kind` 为 `search_unavailable` |
 | 导出失败 | toast 带原因与重试；3 次起提示联系我们 | 状态回已完成，记 `exportFailure` |
 | 浏览器拦下自动下载 | toast“下载被浏览器拦截”+“点此下载” | — |
 | 本机文件上传中断 | 槽不变，提示“素材上传中断，已恢复原镜头” | 没收到资产，不改时间线 |
@@ -121,7 +132,7 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | M6-3 | `PartOverview.tsx`（点块、拖块换序） | `useTimeline`、`useEditor` |
 | M6-4 | `MusicTrack.tsx` | `useSongStructure` |
 | M6-5 | `UndoButton.tsx`（已有，补提示） | `useEditor` |
-| M7 | `ShotPanel.tsx`（由 `ThisShot.tsx` 改名）、`InPoint.tsx`、`AddFootage.tsx` | `useCandidates`、`useImported`、`useEditor`、`useUpload` |
+| M7 | `ThisShot.tsx`（已有，界面上叫“分镜”）、`InPoint.tsx`、`AddFootage.tsx` | `useCandidates`、`useImported`、`useEditor`、`useUpload` |
 | M8 | `Assistant.tsx`、`Reply.tsx`、`Rating.tsx` | `useAssistant`（补全）、`useEditor` |
 | M9-1、M9-3 | `ExportButton.tsx`、`FeedbackButton.tsx` | `useExport`、`useFeedback` |
 
@@ -140,14 +151,14 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | 顺序 | 子 issue | 依赖 |
 |---|---|---|
 | 1 | 契约与替身：上面“接口变更”整表，`VenusFake` 补导出进度、助手回复形态、赞踩 | #719 合入 |
-| 2 | 骨架调整：检查器两个页签、导出中只在顶栏、去掉 M8-3 入口、处理中头行（骨架负责人审） | 无 |
+| 2 | 骨架调整：检查器两个页签、导出中只在顶栏、排队中与下载不走提示条、导出失败每次给重试、去掉 M8-3 入口、处理中头行、对话放进共享状态、拖放数据格式（骨架负责人审） | 无 |
 | 3 | 网页 M5：生成中态、设置只读、失败与重试 | 1 |
 | 4 | 网页 M6-1、M6-2、M6-4：播放器、镜头轨、音乐轴 | 1 |
 | 5 | 网页 M6-3、M6-5、M7-2、M7-3：换序、撤销、入点、删除，M7-1 按 12-02 版补差 | 1、2、4 |
 | 6 | 网页 M7-4：添加素材到轨道 | 2、5；本机上传依赖 #780 |
-| 7 | 网页 M8：对话流、搜索与放入、问答、判定提示、赞踩 | 1、2 |
+| 7 | 网页 M8：对话流、搜索与放入、问答、判定提示、赞踩 | 1、2；拖到镜头卡依赖 4 |
 | 8 | 网页 M9：导出、下载、导出失败、反馈 | 1、2；反馈依赖 #774 |
-| 9 | 服务端：时间线、候选、编辑与撤销、锚点与黑名单 | D1 定人 |
+| 9 | 服务端：时间线、候选、编辑与撤销、锚点与黑名单；生成完成时算段落名与{标签}（`tag`） | D1 定人、D5 |
 | 10 | 服务端：代理片、帧、生成进度与失败原因 | D1 |
 | 11 | 服务端：导出渲染与下载 | 9、D1 |
 | 12 | 服务端：助手的意图判定、搜索、问答、赞踩存档与导出 | 9、D1、D3 |
