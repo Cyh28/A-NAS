@@ -820,6 +820,12 @@ export class VenusFake {
       this.report(stored);
       const file = stored.project.files.find((f) => f.id === fileId);
       if (!file) throw new FakeError(404, "not_found");
+      // A file has one video: the same again is the one given, another a conflict.
+      const given = file.assetId && stored.assets.find((a) => a.fileId === fileId);
+      if (given) {
+        if (file.assetId !== assetId) throw new FakeError(409, "conflict");
+        return given;
+      }
       file.upload = "done";
       file.assetId = assetId;
       file.analysis = "done";

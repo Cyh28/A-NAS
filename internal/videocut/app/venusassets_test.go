@@ -207,3 +207,58 @@ func TestReconcilingKeepsAVenusGrantAndDeletingRevokesIt(t *testing.T) {
 		t.Fatal("the video left the library")
 	}
 }
+
+func TestAFileKeepsTheVideoItWasGiven(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov", "b.mov")
+	if _, err := e.give(project, 0); err != nil {
+		t.Fatal(err)
+	}
+	file := project.Files[0].ID
+	// Another tab gives the same video under its own key: the one given.
+	again, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "tab2", "asset:k:a.mov", file)
+	if err != nil || again.AssetID != "asset:k:a.mov" {
+		t.Fatalf("the same video again: %+v %v", again, err)
+	}
+	// Another video for it is a conflict, and the grant does not take it.
+	e.lib.add("asset:k:other", "user:alice", "object:other", 2)
+	if _, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "tab3", "asset:k:other", file); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("another video: %v", err)
+	}
+	if g, _ := e.lib.grantOf(project.ID); g.assets["asset:k:other"] {
+		t.Fatalf("the grant took %v", g.assets)
+	}
+	if got := e.project("user:alice", project.ID).Files[0].AssetID; got != "asset:k:a.mov" {
+		t.Fatalf("the file has %q", got)
+	}
+}
+
+func TestAVideoRefusedOnceRegisteredLeavesTheGrantThatDeletingRevokes(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov")
+	// It goes to the trash between the registration and the lookup.
+	e.lib.registered = func() { e.lib.trash("asset:k:a.mov") }
+	if _, err := e.give(project, 0); !errors.Is(err, domain.ErrAssetsRefused) {
+		t.Fatalf("refused: %v", err)
+	}
+	e.lib.registered = nil
+	g, ok := e.lib.grantOf(project.ID)
+	if !ok || len(g.assets) != 0 {
+		t.Fatalf("grant %+v, %v", g, ok)
+	}
+	// No video was given, yet the project holds the grant: deleting it revokes it.
+	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", project.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if g, _ := e.lib.grantOf(project.ID); g.revoked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the grant was not revoked")
+		}
+		e.store.Upkeep(t.Context())
+		time.Sleep(10 * time.Millisecond)
+	}
+}

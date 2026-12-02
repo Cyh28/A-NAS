@@ -31,10 +31,10 @@ import { useLocked } from "./cutStore";
 import { type LocalImport, localImport, missingFiles, noneHere, useEntryOf } from "./localImport";
 import { useNav } from "./nav";
 import { venusUpload } from "./venusUpload";
-
-venusUpload.setAlbum(photoAlbum);
-
 import { keys, type SelectionChange, selected, selectionKey, useSetWork } from "./works";
+
+// The desktop's Venus upload goes to the member's photo library (#780).
+venusUpload.setAlbum(photoAlbum);
 
 /** The songs, aspects and styles a film can take (M4). */
 export const useCatalog = () =>

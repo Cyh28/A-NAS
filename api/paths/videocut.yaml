@@ -348,7 +348,8 @@
       video is kept and the state waits for POST .../resume. Without, it is a video added on the film page (M7-4),
       while ready or exported, which the page puts in a slot with a place edit once analysed (not served yet: 501).
       The first video a project is given registers its photo grant with the caller's session; each after is added to
-      it. The same requestKey again changes nothing more. A video the caller cannot see is assets_unavailable (422).
+      it. The same requestKey again changes nothing more; a file already given a video answers it again for the same
+      one and conflict (409) for another. A video the caller cannot see is assets_unavailable (422).
       It counts as a 报到.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:

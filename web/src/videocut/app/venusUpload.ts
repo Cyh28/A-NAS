@@ -6,8 +6,11 @@
 // another in order of when they were shot, and each is given once the
 // library made it. While a project has files left it reports for it
 // (报到) every 30 seconds; when the network is back and the project was
-// interrupted, it resumes it. The photo library's part (Album) is
-// album.ts, on #779's endpoints; the tests set a stand-in.
+// interrupted, it resumes it. A failure that trying again cannot mend (a
+// refusal, an upload the member canceled) stops the upload and its reports:
+// the server interrupts the project and the member goes on with resume. The
+// photo library's part (Album) is album.ts, on #779's endpoints; the tests
+// set a stand-in.
 import { APIError } from "../../api/client";
 import { requestKey } from "../../api/requestKey";
 import { getProject, giveVideo, type Project, report, resumeUpload } from "../api/client";
@@ -16,11 +19,31 @@ import { type LocalEntry, localFileOf, localImport } from "./localImport";
 const REPORT_EVERY = 30_000;
 const TRY_AGAIN = 5_000;
 
+/**
+ * A failure of the photo library's part that trying again would not mend:
+ * the member canceled the upload, or the library refused or failed it.
+ */
+export class UploadStopped extends Error {}
+
+// lasting says whether trying again would fail the same way: a refusal
+// (4xx but a timeout or too many requests), or UploadStopped. A network
+// error or the server's own failure is tried again.
+const lasting = (error: unknown) =>
+  error instanceof UploadStopped ||
+  (error instanceof APIError && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status));
+
+// shotAt orders files by when they were shot, those without a time last;
+// takenAt keeps each file's own offset, so strings do not compare.
+const shotAt = (file: Project["files"][number]) => {
+  const at = Date.parse(file.takenAt ?? "");
+  return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at;
+};
+
 /** The photo library's uploads, as Venus needs them. */
 export interface Album {
   /** The videos the library has already of files, by index: undefined for one it has not. */
   known(files: File[]): Promise<(string | undefined)[]>;
-  /** Uploads a file and resolves with its video's id once the library made it. */
+  /** Uploads a file and resolves with its video's id once the library made it; UploadStopped when it will not. */
   upload(file: File): Promise<string>;
 }
 
@@ -40,6 +63,8 @@ export interface UploadState {
   missing: number;
   // Why the last try failed, until one succeeds.
   failure?: string;
+  // The upload stopped on that failure: resume starts it again.
+  stopped?: boolean;
 }
 
 interface Job {
@@ -71,17 +96,29 @@ export function createVenusUpload({
     for (const listener of listeners) listener();
   };
 
+  // current says whether job is still this tab's upload of its project: a
+  // job that finished or stopped does nothing more, even from a try that
+  // was under way.
+  const current = (job: Job) => jobs.get(job.project.id) === job && !job.state.stopped;
+
   const finish = (job: Job) => {
     clearInterval(job.timer);
-    jobs.delete(job.project.id);
+    if (jobs.get(job.project.id) === job) jobs.delete(job.project.id);
     changed();
   };
 
   const fail = (job: Job, error: unknown) => {
+    if (!current(job)) return;
     job.state.failure = error instanceof Error ? error.message : String(error);
-    changed();
     // A project that went on or went away needs nothing more from this tab.
-    if (error instanceof APIError && (error.status === 404 || error.status === 409)) finish(job);
+    if (error instanceof APIError && (error.status === 404 || error.status === 409)) return finish(job);
+    if (lasting(error)) {
+      // No more tries and no more reports: two minutes on, the server
+      // interrupts the project, and resume starts the upload again.
+      clearInterval(job.timer);
+      job.state.stopped = true;
+    }
+    changed();
   };
 
   async function give(job: Job, fileId: string, assetId: string) {
@@ -98,16 +135,21 @@ export function createVenusUpload({
   }
 
   async function run(job: Job) {
-    if (job.running || !album) return;
+    if (job.running || !album || !current(job)) return;
     job.running = true;
     try {
       const files = [...job.left];
       const known = await album.known(files.map(([, file]) => file));
       for (const [i, [fileId]] of files.entries()) {
         const assetId = known[i];
-        if (assetId) await give(job, fileId, assetId);
+        if (assetId && current(job)) await give(job, fileId, assetId);
       }
-      for (const [fileId, file] of job.left) await give(job, fileId, await album.upload(file));
+      for (const [fileId, file] of job.left) {
+        if (!current(job)) return;
+        const assetId = await album.upload(file);
+        if (!current(job)) return;
+        await give(job, fileId, assetId);
+      }
       if (job.left.size === 0) {
         // Videos given while interrupted wait for resume to move it on.
         await check(job);
@@ -115,7 +157,7 @@ export function createVenusUpload({
       }
     } catch (error) {
       fail(job, error);
-      if (jobs.has(job.project.id)) setTimeout(() => void run(job), again);
+      if (current(job)) setTimeout(() => void run(job), again);
     } finally {
       job.running = false;
     }
@@ -139,7 +181,7 @@ export function createVenusUpload({
       .catch((error: unknown) => fail(job, error));
 
   const onOnline = () => {
-    for (const job of jobs.values()) void tick(job).then(() => run(job));
+    for (const job of jobs.values()) if (current(job)) void tick(job).then(() => run(job));
   };
   if (typeof window !== "undefined") window.addEventListener("online", onOnline);
 
@@ -158,14 +200,17 @@ export function createVenusUpload({
     },
     /**
      * Uploads project's selected files that have no video yet, those this
-     * tab has, shot first first, and reports for it while any is left.
+     * tab has, shot first first, and reports for it while any is left. An
+     * upload that stopped on a failure starts again.
      */
     start(project: Project) {
-      if (jobs.has(project.id)) return;
+      const before = jobs.get(project.id);
+      if (before && !before.state.stopped) return;
+      if (before) finish(before);
       const here = entries();
       const wanted = project.files
         .filter((file) => file.selected && !file.readFailed && file.upload !== "done")
-        .sort((a, b) => (a.takenAt ?? "").localeCompare(b.takenAt ?? ""));
+        .sort((a, b) => shotAt(a) - shotAt(b) || 0);
       const left = new Map<string, File>();
       for (const file of wanted) {
         const local = localFileOf(here, project.id, file);

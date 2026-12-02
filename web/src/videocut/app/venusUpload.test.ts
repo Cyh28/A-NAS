@@ -5,7 +5,7 @@ import { getProject, giveVideo, report, resumeUpload } from "../api/client";
 import { VenusFake } from "../mocks/fake";
 import { videocutHandlers } from "../mocks/handlers";
 import { keyOf, type LocalEntry } from "./localImport";
-import { type Album, createVenusUpload, type VenusUpload } from "./venusUpload";
+import { type Album, createVenusUpload, UploadStopped, type VenusUpload } from "./venusUpload";
 
 const modified = Date.parse("2026-11-20T08:00:00Z");
 const video = (name: string) => new File([new Uint8Array(10)], name, { lastModified: modified });
@@ -27,17 +27,23 @@ const allGiven = (fake: VenusFake, id: string) =>
   fake.project(id).files.every((file) => !file.selected || file.upload === "done");
 
 // album stands in for the photo library: it has the files named in had,
-// and holds uploads while held.
+// holds uploads while held, and fails the next upload with failing.
 function fakeAlbum(had: string[] = []) {
   const waiting: (() => void)[] = [];
   const album = {
     uploaded: [] as string[],
+    tries: 0,
     held: false,
+    failing: undefined as Error | undefined,
     async known(files: File[]) {
       return files.map((file) => (had.includes(file.name) ? `asset:had:${file.name}` : undefined));
     },
     async upload(file: File) {
+      album.tries += 1;
       if (album.held) await new Promise<void>((go) => waiting.push(go));
+      const failing = album.failing;
+      album.failing = undefined;
+      if (failing) throw failing;
       album.uploaded.push(file.name);
       return `asset:${file.name}`;
     },
@@ -61,9 +67,12 @@ afterEach(() => {
 });
 
 // uploading is a project of names asked to generate, with this tab's
-// entries for the files in here.
-function uploading(names: string[], here = names) {
-  const project = fake.create("k", names.map(listed)).project;
+// entries for the files in here; shot gives a file another takenAt.
+function uploading(names: string[], here = names, shot: Record<string, string | undefined> = {}) {
+  const project = fake.create(
+    "k",
+    names.map((name) => (name in shot ? { ...listed(name), takenAt: shot[name] } : listed(name))),
+  ).project;
   fake.generate(project.id, "g");
   const entries: LocalEntry[] = here.map((name) => ({
     key: keyOf({ name, size: 10 }, modified),
@@ -81,8 +90,8 @@ const api = () => ({
   resume: vi.fn(resumeUpload),
 });
 
-function venus(entries: LocalEntry[], calls = api(), every = 30_000) {
-  const upload = createVenusUpload({ api: calls, entries: () => entries, every, again: 20 });
+function venus(entries: LocalEntry[], calls = api(), every = 30_000, again = 20) {
+  const upload = createVenusUpload({ api: calls, entries: () => entries, every, again });
   uploads.push(upload);
   return upload;
 }
@@ -141,5 +150,69 @@ describe("the desktop's Venus upload", () => {
     upload.start(project);
     await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
     expect(calls.give).toHaveBeenCalledTimes(1);
+  });
+
+  it("orders by when files were shot, whatever their offsets, those without a time last", async () => {
+    // a was shot at 12:00 UTC, c at 13:00 UTC; b has no time.
+    const { project, entries } = uploading(["c.mov", "b.mov", "a.mov"], undefined, {
+      "a.mov": "2026-11-01T20:00:00+08:00",
+      "b.mov": undefined,
+      "c.mov": "2026-11-01T13:00:00Z",
+    });
+    const album = fakeAlbum();
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.uploaded).toEqual(["a.mov", "c.mov", "b.mov"]);
+  });
+
+  it("tries a network failure again", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.failing = new TypeError("Failed to fetch");
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.tries).toBe(2);
+  });
+
+  it("stops on a failure trying again would not mend, reports no more, and starts again when asked", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.failing = new UploadStopped("canceled");
+    const calls = api();
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() =>
+      expect(upload.getSnapshot()[project.id]).toMatchObject({ stopped: true, failure: "canceled", given: 0 }),
+    );
+    const reports = calls.report.mock.calls.length;
+    await new Promise((wait) => setTimeout(wait, 100));
+    // No new upload queued, no report: the server interrupts the project.
+    expect(album.tries).toBe(1);
+    expect(calls.report.mock.calls.length).toBe(reports);
+    // resume starts it again with the files this tab has.
+    upload.start(fake.project(project.id));
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+  });
+
+  it("does nothing more for a project found gone when the network is back", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.failing = new TypeError("Failed to fetch");
+    const calls = api();
+    // The next try is far off: only the network coming back would go on.
+    const upload = venus(entries, calls, 30_000, 60_000);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]?.failure).toBe("Failed to fetch"));
+    fake.remove(project.id);
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
+    await new Promise((wait) => setTimeout(wait, 50));
+    expect(album.tries).toBe(1);
   });
 });

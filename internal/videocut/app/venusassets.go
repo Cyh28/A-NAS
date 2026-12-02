@@ -58,8 +58,16 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 	if err := project.in(domain.VenusUploading, domain.VenusUploadInterrupted); err != nil {
 		return domain.VenusAsset{}, err
 	}
-	if file, err := project.file(fileID); err != nil || !file.Selected || file.ReadFailed {
+	file, err := project.file(fileID)
+	if err != nil || !file.Selected || file.ReadFailed {
 		return domain.VenusAsset{}, domain.ErrInvalid
+	}
+	// A file has one video: the same again, as from another tab, is the one
+	// given; another is a conflict, and the grant takes nothing more.
+	if file.AssetID == assetID {
+		return venusAsset(*file), nil
+	} else if file.AssetID != "" {
+		return domain.VenusAsset{}, domain.ErrConflict
 	}
 	// The member's session registers the grant: the photo library checks
 	// that the video is theirs to give.
@@ -67,11 +75,25 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 	if err != nil {
 		return domain.VenusAsset{}, domain.GrantError(err)
 	}
+	// The project holds its grant from the first registration on, so that
+	// deleting it revokes the grant even if no video was given yet.
+	if project.row.GrantID != grant.ID {
+		if err := s.db.SetVenusGrant(ctx, id, grant.ID); err != nil {
+			return domain.VenusAsset{}, err
+		}
+	}
 	looked, err := s.grants.Lookup(ctx, grant.ID, []string{assetID})
 	if err != nil {
 		return domain.VenusAsset{}, domain.GrantError(err)
 	}
 	if len(looked) != 1 || !grantAvailable(looked[0]) {
+		// It left the member's sight after the grant took it: the grant
+		// names only the videos given (#709 D10), unless another file has it.
+		if !project.holds(assetID) {
+			if err := s.grants.Remove(ctx, grant.ID, []string{assetID}); err != nil {
+				s.logger.WarnContext(ctx, "taking a refused video out of a Venus project's grant failed", "project", id, "error", err)
+			}
+		}
 		return domain.VenusAsset{}, domain.ErrAssetsRefused
 	}
 	var answer domain.VenusAsset
@@ -155,6 +177,16 @@ func (s *Store) arrived(ctx context.Context, tx *db.Tx, project *venusProject) e
 		project.row.State = string(domain.VenusQueued)
 	}
 	return nil
+}
+
+// holds reports whether one of the project's files was given assetID.
+func (p *venusProject) holds(assetID string) bool {
+	for _, file := range p.files {
+		if file.AssetID == assetID {
+			return true
+		}
+	}
+	return false
 }
 
 func venusAsset(file db.VenusFileRow) domain.VenusAsset {

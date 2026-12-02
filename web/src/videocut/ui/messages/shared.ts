@@ -3,6 +3,8 @@ export const shared = {
   // The transfer center's name for Venus's uploads (#780).
   uploadLabel: "剪辑 · 素材",
   noLibrary: "没有找到你的个人图库",
+  uploadCanceled: "素材的上传已取消",
+  uploadFailed: "素材没能传进相册",
   title: "剪辑中心",
   back: "返回",
   download: "下载",
