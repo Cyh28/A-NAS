@@ -17,12 +17,16 @@ const item = (key: string, change: Partial<UploadItem> = {}): UploadItem => ({
   ...change,
 });
 
+const iPhone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+
 afterEach(() => {
   document.documentElement.removeAttribute("data-touch");
+  vi.restoreAllMocks();
 });
 
 describe("the upload tray", () => {
   it("shows that chosen files are still on their way from the phone", () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(iPhone);
     render(<UploadTray items={[]} reading onRetry={() => {}} onClear={() => {}} />);
     expect(screen.getByText("正在读取所选的照片和视频…")).toBeTruthy();
     expect(screen.getByText("iCloud 里的照片要先下载到手机，照片多时要等一会儿")).toBeTruthy();
@@ -59,7 +63,9 @@ describe("the upload tray", () => {
     render(<UploadTray items={items} run={{ total: 2, done: 0 }} reading onRetry={() => {}} onClear={() => {}} />);
     expect(screen.getByText("正在上传 0/2 张")).toBeTruthy();
     expect(screen.getByText("正在读取新选的照片和视频…")).toBeTruthy();
-    expect(screen.getByText("iCloud 里的照片要先下载到手机，照片多时要等一会儿")).toBeTruthy();
+    // iCloud is only an iPhone's and an iPad's.
+    expect(screen.getByText("照片和视频多时要等一会儿")).toBeTruthy();
+    expect(screen.queryByText("iCloud 里的照片要先下载到手机，照片多时要等一会儿")).toBeNull();
   });
 
   it("does not ask a computer to stay on the page", () => {

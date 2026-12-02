@@ -11,7 +11,8 @@ export interface PickedFile {
 // of the document. A browser without the cancel event never says a pick was
 // cancelled; its input, with its listener and the onChosen that listener
 // would call, stays in the page until the next pick removes it. onClosed
-// runs once the picker is done with, chosen or cancelled, before onChosen.
+// runs when the files come or the pick is cancelled, before onChosen; a
+// caller that says it is reading the files stops saying so then.
 let waiting: HTMLInputElement | undefined;
 export function chooseFiles(
   options: { accept: string; multiple?: boolean },

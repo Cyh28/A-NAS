@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { touchScreen } from "../lib/touch";
+import { isIOS, touchScreen } from "../lib/touch";
 import { transferStore } from "../transfers/store";
 import { addToAlbum, uploadPhoto } from "./api";
 import type { PendingPhoto } from "./layout";
@@ -82,9 +82,11 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
   // run counts the files sent since the queue was last idle, finished ones
   // included: views other than the timeline drop finished previews at once
   // (usePlaceUploads), so the items alone would count down, not up.
-  // unsettled is how many of them are still waiting or on their way.
+  // unsettled is how many of them are still waiting or on their way;
+  // members are the keys the run counts, so a retried file counts once.
   const [run, setRun] = useState<UploadRun>({ total: 0, done: 0 });
   const unsettled = useRef(0);
+  const members = useRef(new Set<string>());
   const started = useRef(new Set<string>());
   const counter = useRef(0);
   const settled = useRef(new Set<string>());
@@ -136,11 +138,15 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
         };
       });
       setItems((current) => [...added, ...current]);
-      const sendable = added.filter((item) => !item.rejected).length;
-      if (sendable) {
+      const sendable = added.filter((item) => !item.rejected);
+      if (sendable.length) {
         const fresh = unsettled.current === 0;
-        unsettled.current += sendable;
-        setRun((current) => (fresh ? { total: sendable, done: 0 } : { ...current, total: current.total + sendable }));
+        if (fresh) members.current.clear();
+        for (const item of sendable) members.current.add(item.key);
+        unsettled.current += sendable.length;
+        setRun((current) =>
+          fresh ? { total: sendable.length, done: 0 } : { ...current, total: current.total + sendable.length },
+        );
       }
       for (const item of added) {
         live.current.add(item.key);
@@ -157,7 +163,9 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
           probe.src = item.url;
           continue;
         }
-        if (item.rejected) continue;
+        // A refused photo still shows which one it was, unless it is too big
+        // to decode safely on a phone.
+        if (item.file.size > maxBytes) continue;
         void previewOf(item.file, () => live.current.has(item.key)).then(({ url, aspect }) => {
           if (!live.current.has(item.key)) {
             if (url) URL.revokeObjectURL(url);
@@ -244,10 +252,16 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
   const prune = useCallback(() => remove((item) => item.state !== "done"), [remove]);
   const clear = useCallback(() => remove((item) => item.state === "waiting" || item.state === "uploading"), [remove]);
   // A photo retried after the rest finished starts a run of its own; during
-  // a run it is counted already.
+  // a run it joins it, unless the run counts it already.
   const retry = useCallback(
     (key: string) => {
-      if (unsettled.current === 0) setRun({ total: 1, done: 0 });
+      if (unsettled.current === 0) {
+        members.current = new Set([key]);
+        setRun({ total: 1, done: 0 });
+      } else if (!members.current.has(key)) {
+        members.current.add(key);
+        setRun((current) => ({ ...current, total: current.total + 1 }));
+      }
       unsettled.current += 1;
       update(key, { state: "waiting", error: undefined, progress: 0 });
     },
@@ -267,9 +281,8 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
 }
 
 // UploadTray summarises the queue in the corner and lists it on demand.
-// reading says files were chosen on a phone that has yet to hand them over:
-// an iPhone first downloads photos kept in iCloud and may convert them, and
-// says nothing meanwhile.
+// reading says the page is back from a phone's picker that has yet to hand
+// the files over; an iPhone may still be fetching photos kept in iCloud.
 export function UploadTray({
   items,
   run,
@@ -308,7 +321,9 @@ export function UploadTray({
   // bar, the files still on their way from the phone get a line of their own.
   const readingMore = reading && busy > 0;
   const hint = reading
-    ? "iCloud 里的照片要先下载到手机，照片多时要等一会儿"
+    ? isIOS()
+      ? "iCloud 里的照片要先下载到手机，照片多时要等一会儿"
+      : "照片和视频多时要等一会儿"
     : busy && touchScreen()
       ? "上传时请停留在这个页面，不要锁屏"
       : undefined;

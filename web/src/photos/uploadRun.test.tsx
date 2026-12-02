@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { previewOf } from "./previews";
 import { useUploads } from "./uploads";
 
 // Each upload waits until the test finishes it.
@@ -10,6 +11,7 @@ vi.mock("./api", () => ({
     new Promise((resolve, reject) => sending.set(file.name, { resolve, reject })),
   addToAlbum: () => Promise.resolve(),
 }));
+vi.mock("./previews", () => ({ previewOf: vi.fn(() => Promise.resolve({})) }));
 
 const target = { libraryId: "library:mine", albumId: "album:trip", label: "相册“旅行”" };
 const photos = (...names: string[]) => names.map((name) => new File(["x"], name, { type: "image/jpeg" }));
@@ -23,7 +25,18 @@ const finish = async (name = [...sending.keys()][0]) => {
   });
 };
 
-afterEach(() => sending.clear());
+// fail stops the upload named with a network error.
+const fail = async (name: string) => {
+  await act(async () => {
+    sending.get(name)?.reject(new Error("断网了"));
+    sending.delete(name);
+  });
+};
+
+afterEach(() => {
+  sending.clear();
+  vi.mocked(previewOf).mockClear();
+});
 
 describe("the upload queue's count", () => {
   it("keeps counting files a view dropped once finished, and starts again after the queue was idle", async () => {
@@ -53,12 +66,52 @@ describe("the upload queue's count", () => {
     act(() => result.current.add([...photos("a.jpg"), new File(["x"], "notes.txt", { type: "text/plain" })], target));
     expect(result.current.run).toEqual({ total: 1, done: 0 });
 
-    await act(async () => sending.get("a.jpg")?.reject(new Error("断网了")));
+    await fail("a.jpg");
     const failed = result.current.items.find((item) => item.name === "a.jpg");
     expect(failed?.state).toBe("failed");
     act(() => result.current.retry(failed?.key ?? ""));
     expect(result.current.run).toEqual({ total: 1, done: 0 });
     await finish("a.jpg");
     expect(result.current.run).toEqual({ total: 1, done: 1 });
+  });
+
+  it("adds a file retried after the run ended to the run it starts", async () => {
+    const { result } = renderHook(() => useUploads(() => undefined));
+    act(() => result.current.add(photos("a.jpg", "b.jpg"), target));
+    await fail("a.jpg");
+    await fail("b.jpg");
+    const key = (name: string) => result.current.items.find((item) => item.name === name)?.key ?? "";
+
+    act(() => result.current.retry(key("a.jpg")));
+    expect(result.current.run).toEqual({ total: 1, done: 0 });
+    // b is retried while a is still on its way.
+    act(() => result.current.retry(key("b.jpg")));
+    expect(result.current.run).toEqual({ total: 2, done: 0 });
+    await finish("a.jpg");
+    await finish("b.jpg");
+    expect(result.current.run).toEqual({ total: 2, done: 2 });
+  });
+
+  it("adds a file left over from an earlier run to the run under way", async () => {
+    const { result } = renderHook(() => useUploads(() => undefined));
+    act(() => result.current.add(photos("a.jpg"), target));
+    await fail("a.jpg");
+    act(() => result.current.add(photos("c.jpg", "d.jpg"), target));
+    expect(result.current.run).toEqual({ total: 2, done: 0 });
+
+    act(() => result.current.retry(result.current.items.find((item) => item.name === "a.jpg")?.key ?? ""));
+    expect(result.current.run).toEqual({ total: 3, done: 0 });
+  });
+});
+
+describe("refused photos", () => {
+  it("still get a small copy, unless too big to decode", () => {
+    const huge = new File(["x"], "panorama.jpg", { type: "image/jpeg" });
+    Object.defineProperty(huge, "size", { value: 300 * 1024 ** 2 });
+    const odd = new File(["x"], "scan.tiff", { type: "image/tiff" });
+    const { result } = renderHook(() => useUploads(() => undefined));
+    act(() => result.current.add([huge, odd], target));
+    expect(result.current.items.every((item) => item.rejected)).toBe(true);
+    expect(vi.mocked(previewOf).mock.calls.map(([file]) => file.name)).toEqual(["scan.tiff"]);
   });
 });
