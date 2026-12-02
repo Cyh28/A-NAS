@@ -272,15 +272,17 @@ def speed(model, subset):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--models", default="")
-    parser.add_argument("--subsets", default=",".join(SUBSETS))
+    parser.add_argument("--subsets", default="")
+    parser.add_argument("--output", help="JSON destination; a full run defaults to report.json, filtered runs print scores")
     args = parser.parse_args()
     models = [m for m in args.models.split(",") if m] or sorted(
         d for d in os.listdir(RUNS_DIR) if os.path.isdir(os.path.join(RUNS_DIR, d)) and not d.startswith("bench"))
+    subsets = [s for s in args.subsets.split(",") if s] if args.subsets else SUBSETS
     modules = cc_ocr()
     halfwidth = modules["kie_evaluator"].fullwidth_to_halfwidth
     report = {}
     for model in models:
-        for subset in [s for s in args.subsets.split(",") if s]:
+        for subset in subsets:
             kind = SUBSETS[subset][1]
             scores = kie_scores(model, subset, modules) if kind == "kie" else text_scores(
                 model, subset, modules["ocr_evaluator"], halfwidth)
@@ -289,8 +291,12 @@ def main():
             scores["speed"] = speed(model, subset)
             report.setdefault(model, {})[subset] = scores
             print(model, subset, json.dumps(scores, ensure_ascii=False), flush=True)
-    with open(os.path.join(RUNS_DIR, "report.json"), "w", encoding="utf-8") as file:
-        json.dump(report, file, ensure_ascii=False, indent=1)
+    output = args.output
+    if not output and not (args.models or args.subsets):
+        output = os.path.join(RUNS_DIR, "report.json")
+    if output:
+        with open(output, "w", encoding="utf-8") as file:
+            json.dump(report, file, ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":
