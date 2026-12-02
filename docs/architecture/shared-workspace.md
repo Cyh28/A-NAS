@@ -110,7 +110,7 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 
 - Claude Code：`claude mcp remove a-nas --scope user` 去掉旧的，再 `claude mcp add --transport http --scope user a-nas <地址> --header "Authorization: Bearer <令牌>"`，这一行在 zsh、bash 与 PowerShell 里写法相同；`claude mcp get a-nas` 检查连接。
 - Codex：`codex mcp add` 只有 `--bearer-token-env-var`，而桌面版与编辑器插件读不到 shell 里设的环境变量，所以写进 `config.toml` 的 `[mcp_servers.a-nas]`：`url` 与 `http_headers = { Authorization = "Bearer …" }`（Codex 源码 `codex-rs/config/src/mcp_types.rs` 的 `StreamableHttp`）。`codex mcp list` 不连接服务，所以另外发一次 `tools/list`：macOS 与 Linux 用 `curl`，Windows 用 `Invoke-RestMethod`（Windows PowerShell 5.1 给外部程序传参时会弄乱 JSON 里的引号）。无状态的 MCP 服务不要求先 `initialize`，但要求 `Accept` 同时含 `application/json` 与 `text/event-stream`。
-- 两者都让 agent 最后告诉成员开一个新对话：新加的服务在之后开始的对话里才可用。
+- 两者都让 agent 最后告诉成员开一个新对话：新加的服务在之后开始的对话里才可用；还说明以后每个新对话都能用、不用回到这个对话，并给出几种说法（`agentPrompt.ts` 的 `sayings`，连接对话框也显示它们）。
 
 令牌在产品服务核验时记下上次使用时间，所以试连的那一次就让对话框变成“已连接”。令牌经过成员与 agent 的对话，因而也到了模型厂商与本机的对话记录里；这项代价与没有采用的一次性配对链接见 [ADR 0040 的后果](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md#后果)。
 
@@ -121,13 +121,15 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 | 工具 | 输入 | 输出 |
 |---|---|---|
 | `workspace_context` | 无 | 成员正在看的页面、版本与最新版本；选中元素：标签、文字、尺寸、计算样式、源码行号与原文（脚本生成的给最近的源码祖先与 DOM）、作用在它上面的样式规则的行号与原文；选中区域的截图（JPEG） |
-| `workspace_list_pages` | 可选的关键字 | 页面 ID、标题、最新版本、最后保存者与时间 |
+| `workspace_list_pages` | 可选的关键字 | 页面 ID、标题、最新版本、最后保存者与时间，以及页面链接的写法 |
 | `workspace_read_page` | 页面、可选版本、起始行 | 一段源码（不超过 4 万字符），说明版本、总行数与下一段的起始行；大段 base64 折叠为 `data:…;base64,…（48 KB，#3）` |
-| `workspace_edit_page` | 页面、基线版本、若干处原文与新文、说明 | 新版本号、改动的行；基线不是最新时说明“已在 vN 之上保存” |
+| `workspace_edit_page` | 页面、基线版本、若干处原文与新文、说明 | 回执：新版本号、保存时间、谁经哪个 agent、改动的行、之前的版本都保留、打开这一版并标出改动的链接；基线不是最新时说明“已在 vN 之上保存” |
 | `workspace_checkout` | 页面、可选版本 | 一次性下载地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`） |
-| `workspace_upload` | 页面（为空即新建）、基线版本、说明 | 一次性上传地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`） |
+| `workspace_upload` | 页面（为空即新建）、基线版本、说明 | 一次性上传地址与 `curl.exe` 命令（macOS 与 Linux 上用 `curl`）；怎样用回答里的 SHA-256 与本地文件比对；新版本的链接，新页面是链接的写法。上传的回答（`WorkspaceTransferSaved`）是页面、版本、保存时间、存下的大小与 SHA-256（存储层不改写内容，所以就是发出的字节） |
 
-提示词 `fix-selection`：读上下文、按选中的元素做成员要求的修改。截图长边不超过 1280，JPEG，每次最多 4 张。Claude Code 对单个工具结果默认限 2.5 万 token、纯文本超过 5 万字符转存为文件，所以读源码分段。
+提示词 `fix-selection`：读上下文、按选中的元素做成员要求的修改。Claude 桌面版输入 `/` 时不列出 MCP 提示词（2026-12-01 实测），所以说法写在连接提示词与对话框里，不靠命令。
+
+保存之后的回答是给成员的回执，数字都来自存储层：版本、保存时间、保存者与 agent、之前的版本都保留，以及打开这一版的链接；`workspace_edit_page` 保存的版本记下改动的元素（`changed`），打开时标出，整页上传（`SaveVersion`）不记，所以上传的回答不说会标出改动。链接是 agent 连到 NAS 的地址加上 `workspace.PageTabPath`、页面 ID 与 `?version=`；这个地址也打开桌面，桌面服务（`internal/webui`）与网页的 `tabURL` 用同一个路径；标签页按 `version` 打开那一版，标出它自己的改动（`changed`）。服务说明另写：成员说把 HTML 文件传到 NAS、放到共享工作区、让大家都能看到，就是上传成新页面；按标题指页面时只在恰好一个对得上时动手；成员想自己看着每处改动时，下载到成员的文件夹里改，再按下载的版本上传；保存后把回执告诉成员，没有回答不说已保存。截图长边不超过 1280，JPEG，每次最多 4 张。Claude Code 对单个工具结果默认限 2.5 万 token、纯文本超过 5 万字符转存为文件，所以读源码分段。
 
 ## 源码位置
 
