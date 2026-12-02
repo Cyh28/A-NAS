@@ -21,13 +21,14 @@ const tabClass = styles.wsApp;
 // the desktop's session. On the device's own screen a tab has no browser
 // bar, so 关闭 takes the member back to the desktop, and the tab is what the
 // screen shows, so it keeps the desktop's screen saver and 息屏, which only
-// the device's own screen downloads (DeviceScreenSaver.tsx).
-export function PageTab({ pageId }: { pageId: string }) {
+// the device's own screen downloads (DeviceScreenSaver.tsx). version is the
+// one a link asked for, which the tab opens first.
+export function PageTab({ pageId, version }: { pageId: string; version?: number }) {
   // undefined while it asks, null when nobody is signed in.
   const [session, setSessionState] = useState<Session | null>();
   return (
     <>
-      <SignedIn pageId={pageId} session={session} onSession={setSessionState} />
+      <SignedIn pageId={pageId} version={version} session={session} onSession={setSessionState} />
       {/* The sign-in message has no screen saver but still goes black, as on the desktop. */}
       <DeviceScreenSaver videos={Boolean(session)} />
     </>
@@ -36,10 +37,12 @@ export function PageTab({ pageId }: { pageId: string }) {
 
 function SignedIn({
   pageId,
+  version,
   session,
   onSession: setSessionState,
 }: {
   pageId: string;
+  version?: number;
   session: Session | null | undefined;
   onSession: (session: Session | null) => void;
 }) {
@@ -93,14 +96,15 @@ function SignedIn({
   }
   return (
     <WorkspaceQueries className={tabClass}>
-      <Tab pageId={pageId} userId={session.user.id} />
+      <Tab pageId={pageId} version={version} userId={session.user.id} />
     </WorkspaceQueries>
   );
 }
 
-function Tab({ pageId, userId }: { pageId: string; userId: string }) {
+function Tab({ pageId, version, userId }: { pageId: string; version?: number; userId: string }) {
   const [gone, setGone] = useState(false);
   const onGone = useCallback(() => setGone(true), []);
+  const onBack = useCallback(() => setGone(false), []);
   // PageView reads the page; this only follows its title.
   const title = useQuery({
     queryKey: pageKey(pageId),
@@ -114,17 +118,38 @@ function Tab({ pageId, userId }: { pageId: string; userId: string }) {
   return (
     <div className={tabClass}>
       {gone ? (
-        <div className={styles.wsCentered}>
-          <FileX2 className={styles.wsCenteredIcon} aria-hidden="true" />
-          <p>这个页面已被删除</p>
-          {close && (
-            <button type="button" className={styles.wsButton} onClick={close}>
-              关闭
-            </button>
-          )}
-        </div>
+        <Gone pageId={pageId} onBack={onBack} onClose={close} />
       ) : (
-        <PageView pageId={pageId} userId={userId} onGone={onGone} onClose={close} />
+        <PageView pageId={pageId} opening={version} userId={userId} onGone={onGone} onClose={close} />
+      )}
+    </div>
+  );
+}
+
+// Gone is a page deleted while its tab was open. It goes on reading the page
+// while the tab can be seen, so that the page comes back here when someone
+// takes it out of the trash: 撤销 on the deleter's toast, or 恢复.
+function Gone({ pageId, onBack, onClose }: { pageId: string; onBack: () => void; onClose?: () => void }) {
+  const query = useQuery({
+    queryKey: pageKey(pageId),
+    queryFn: ({ signal }) => getPage(pageId, signal),
+    refetchInterval: 3_000,
+    refetchIntervalInBackground: false,
+  });
+  // The page as it was before it went is still in the cache: only a new
+  // answer brings it back.
+  const back = query.status === "success";
+  useEffect(() => {
+    if (back) onBack();
+  }, [back, onBack]);
+  return (
+    <div className={styles.wsCentered}>
+      <FileX2 className={styles.wsCenteredIcon} aria-hidden="true" />
+      <p>这个页面已被删除</p>
+      {onClose && (
+        <button type="button" className={styles.wsButton} onClick={onClose}>
+          关闭
+        </button>
       )}
     </div>
   );

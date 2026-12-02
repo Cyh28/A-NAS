@@ -10,7 +10,9 @@ package workspaceapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
@@ -659,7 +661,7 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, err)
 			return
 		}
-		httpjson.Write(w, http.StatusCreated, map[string]any{"page": page.ID, "title": page.Title, "version": page.Latest.Version})
+		httpjson.Write(w, http.StatusCreated, transferSaved(page.ID, page.Title, page.Latest, content))
 		return
 	}
 	version, err := h.store.SaveVersion(r.Context(), transfer.Actor, transfer.PageID, transfer.Version, content, transfer.Via, transfer.Note)
@@ -667,7 +669,19 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	httpjson.Write(w, http.StatusCreated, map[string]any{"page": transfer.PageID, "version": version.Version})
+	httpjson.Write(w, http.StatusCreated, transferSaved(transfer.PageID, "", version, content))
+}
+
+// transferSaved is the agent's receipt for an upload: what was saved, and
+// the size and sha256 of the bytes stored, for the agent to check against
+// the file it sent and tell the member.
+func transferSaved(page, title string, version workspace.VersionInfo, content []byte) map[string]any {
+	sum := sha256.Sum256(content)
+	saved := map[string]any{"page": page, "version": version.Version, "savedAt": version.SavedAt, "size": len(content), "sha256": hex.EncodeToString(sum[:])}
+	if title != "" {
+		saved["title"] = title
+	}
+	return saved
 }
 
 func (h *handler) listMembers(w http.ResponseWriter, r *http.Request, _ workspace.Caller) {
