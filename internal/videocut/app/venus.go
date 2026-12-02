@@ -558,8 +558,9 @@ func (s *Store) ReportVenus(ctx context.Context, owner, id string) error {
 }
 
 // GenerateVenus is 开始生成 (M4-5): the settings as they are become the
-// snapshot, the name is fixed, and the project is uploading. The same
-// requestKey again answers the project as it is.
+// snapshot, the name is fixed, and the project is uploading. A song found
+// unusable is ErrVenusSongUnusable. The same requestKey again answers the
+// project as it is.
 func (s *Store) GenerateVenus(ctx context.Context, owner, id, requestKey string) (domain.VenusProject, error) {
 	if !printable(requestKey, MaxRequestKey) {
 		return domain.VenusProject{}, domain.ErrInvalid

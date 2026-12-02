@@ -10,6 +10,8 @@ export const cut = {
   pickShotFirst: "先在时间轴上点一个镜头",
   // 生成中 with an unusable song (#781): the member chooses another.
   songUnusable: "配乐不可用，请换一首",
+  // The song chosen instead is still being analysed.
+  newSongAnalysing: "新配乐正在分析节拍",
   notMade: "成片生成后才能修改",
   status: { generating: "生成中", failed: "生成失败", exporting: "导出中" },
   undone: "已撤销",
