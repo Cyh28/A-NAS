@@ -429,8 +429,25 @@ secrets-check:
 # result knows nothing of what the sources do not show: the runner's tools and
 # kernel, the date, a test that fails one time in ten. To repeat one package
 # while working on it, call go test yourself.
-test: web-build
-	$(GO) test -count=1 ./...
+#
+# internal/httpapi's tests ask the Product Service every operation of the
+# contract with Schemathesis (automatic_test.go), which they find by
+# ANAS_CONTRACT_TOOL: a virtual environment of its own with the versions
+# tools/schemathesis/requirements.txt pins. Without the variable that test is
+# skipped, and the package no longer tells that an operation lacks a checked
+# success (main_test.go); the race detector's run goes without.
+CONTRACT_TOOL_VENV ?= $(BUILD_DIR)/schemathesis
+CONTRACT_TOOL_STAMP = $(CONTRACT_TOOL_VENV)/.installed
+
+$(CONTRACT_TOOL_STAMP): tools/schemathesis/requirements.txt
+	rm -rf $(CONTRACT_TOOL_VENV)
+	python3 -m venv $(CONTRACT_TOOL_VENV)
+	$(CONTRACT_TOOL_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: \
+		-r tools/schemathesis/requirements.txt
+	@touch $(CONTRACT_TOOL_STAMP)
+
+test: web-build $(CONTRACT_TOOL_STAMP)
+	ANAS_CONTRACT_TOOL=$(abspath $(CONTRACT_TOOL_VENV))/bin/schemathesis $(GO) test -count=1 ./...
 
 # CI runs this beside `make check`. It leaves out internal/webui, which only
 # serves the built Web assets and runs no goroutines: `make test` covers it

@@ -11,8 +11,9 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/openapitest"
 )
 
-// uncheckedList names the operations of the contract that no test of this
-// package answers with a 2xx status checked against the contract. It only
+// uncheckedList names the operations of the contract that nothing in this
+// package answers with a 2xx status checked against the contract: no test,
+// and not the tool that asks every operation (automatic_test.go). It only
 // gets shorter: see TestMain.
 const uncheckedList = "testdata/unchecked-operations.txt"
 
@@ -20,8 +21,9 @@ const uncheckedList = "testdata/unchecked-operations.txt"
 // contract that no checked exchange answered with a 2xx status with
 // uncheckedList, and fails the run when they differ (#273, #307):
 //
-//   - an operation missing from the list is new, or lost its test: give it a
-//     test whose successful answer goes through openapitest.Check;
+//   - an operation missing from the list is new, or lost its check: when the
+//     tool does not get a successful answer of it by itself, give it a test
+//     whose successful answer goes through openapitest.Check;
 //   - an operation on the list that is checked now comes off the list, so that
 //     it cannot lose the check again unseen.
 //
@@ -30,7 +32,10 @@ const uncheckedList = "testdata/unchecked-operations.txt"
 // grew from 89 to 146 in five weeks.
 //
 // A run of some of the tests (-run, -skip, -list) checks less and compares
-// nothing.
+// nothing. A run without the tool (go test without ANAS_CONTRACT_TOOL, the
+// race detector's run) knows of the tests' successes alone: it can tell that
+// an operation comes off the list, and not that one is missing from it, which
+// it says. `make test` runs the tool.
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if code == 0 && wholeRun() {
@@ -45,6 +50,11 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		unlisted, checked := difference(missing, listed), difference(listed, missing)
+		if len(unlisted) > 0 && !automaticRan.Load() {
+			fmt.Printf("contract: %d operations are not in %s and have no test with a checked 2xx; "+
+				"whether the tool checks them only `make test` tells (%s).\n", len(unlisted), uncheckedList, contractTool)
+			unlisted = nil
+		}
 		if len(unlisted) > 0 {
 			fmt.Printf("contract: answered no checked 2xx and not in %s (%d).\n"+
 				"Check a successful answer of each against the contract (openapitest.Check):\n  %s\n",

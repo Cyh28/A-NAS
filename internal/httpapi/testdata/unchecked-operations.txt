@@ -1,11 +1,13 @@
-# The operations of the contract that no test in internal/httpapi answers with
-# a 2xx status checked against the contract (openapitest.Check). TestMain
+# The operations of the contract that nothing in internal/httpapi answers with
+# a 2xx status checked against the contract: no test (openapitest.Check), and
+# not the tool that asks every operation (automatic_test.go). TestMain
 # (main_test.go) fails when this list and the run differ.
 #
-# The list only gets shorter. A new operation gets a test whose successful
-# answer is checked, not a line here; an operation that gets one comes off.
-# 146 on 2026-11-30; they were 89 on 2026-10-27 (#307).
-GET /api/v1/apps/{appId}/icon
+# The list only gets shorter. A new operation whose successful answer the tool
+# does not get by itself gets a test, not a line here; an operation that gets
+# one comes off.
+# 124 on 2026-12-02, once the tool's successes counted and the operations that
+# declare no 2xx no longer did; 146 on 2026-11-30; 89 on 2026-10-27 (#307).
 POST /api/v1/apps/{appId}/install
 POST /api/v1/apps/{appId}/uninstall
 DELETE /api/v1/assistant-key
@@ -20,25 +22,18 @@ POST /api/v1/assistant/tasks/{taskId}/pause
 POST /api/v1/assistant/tasks/{taskId}/resume
 POST /api/v1/assistant/tasks/{taskId}/run
 GET /api/v1/assistant/tasks/{taskId}/runs
-GET /api/v1/assistant/ws
 DELETE /api/v1/family/records/{recordId}/reactions/{reaction}
 PUT /api/v1/family/records/{recordId}/reactions/{reaction}
 POST /api/v1/files/{fileId}/copies
-DELETE /api/v1/media/collections/{collectionId}
-GET /api/v1/media/collections/{collectionId}
-PATCH /api/v1/media/collections/{collectionId}
 POST /api/v1/media/collections/{collectionId}/items
 DELETE /api/v1/media/collections/{collectionId}/items/{titleId}
 DELETE /api/v1/media/favorites/{titleId}
-DELETE /api/v1/media/history
 DELETE /api/v1/media/history/{videoId}
 POST /api/v1/media/libraries
 DELETE /api/v1/media/libraries/{libraryId}
 PATCH /api/v1/media/shows/{showId}
 PATCH /api/v1/media/videos/{videoId}
 GET /api/v1/media/videos/{videoId}/stream
-GET /api/v1/modules
-GET /api/v1/modules/scoring/admin/batches
 POST /api/v1/modules/scoring/admin/batches
 DELETE /api/v1/modules/scoring/admin/batches/{batchId}
 PATCH /api/v1/modules/scoring/admin/batches/{batchId}
@@ -46,12 +41,7 @@ GET /api/v1/modules/scoring/admin/batches/{batchId}/cover
 GET /api/v1/modules/scoring/admin/batches/{batchId}/export
 GET /api/v1/modules/scoring/admin/batches/{batchId}/export/summary
 GET /api/v1/modules/scoring/admin/batches/{batchId}/stats
-GET /api/v1/modules/scoring/admin/dimensions
-POST /api/v1/modules/scoring/admin/dimensions
-GET /api/v1/modules/scoring/admin/raters
-DELETE /api/v1/modules/scoring/admin/raters/{accountId}
 PUT /api/v1/modules/scoring/admin/raters/{accountId}
-GET /api/v1/modules/scoring/admin/sources
 GET /api/v1/modules/scoring/batches
 GET /api/v1/modules/scoring/batches/{batchId}/anchors
 GET /api/v1/modules/scoring/batches/{batchId}/anchors/{anchorId}/image
@@ -61,7 +51,6 @@ GET /api/v1/modules/scoring/claims/{token}/full
 GET /api/v1/modules/scoring/claims/{token}/image
 PUT /api/v1/modules/scoring/claims/{token}/rating
 GET /api/v1/modules/scoring/claims/{token}/thumbnail
-GET /api/v1/modules/scoring/me
 GET /api/v1/montage/drafts/{draftId}/candidates
 POST /api/v1/montage/drafts/{draftId}/ops
 POST /api/v1/montage/drafts/{draftId}/save
@@ -114,7 +103,6 @@ GET /api/v1/photos/image-searches/{searchId}/assets
 POST /api/v1/photos/libraries/{libraryId}/albums
 POST /api/v1/photos/libraries/{libraryId}/live-photos
 POST /api/v1/photos/libraries/{libraryId}/live-videos
-DELETE /api/v1/photos/libraries/{libraryId}/trash
 GET /api/v1/photos/occurrences/{occurrenceId}/avatar
 PATCH /api/v1/photos/people/{personId}
 GET /api/v1/photos/people/{personId}/assets
@@ -122,11 +110,8 @@ DELETE /api/v1/photos/people/{personId}/assets/{assetId}
 POST /api/v1/photos/people/{personId}/merge
 GET /api/v1/photos/text-handles/{handle}
 DELETE /api/v1/photos/trash/{assetId}
-GET /api/v1/shares
 POST /api/v1/shares
 GET /api/v1/shares/jobs/{jobId}
-GET /api/v1/shares/members
-GET /api/v1/shares/notifications
 GET /api/v1/shares/{shareId}
 GET /api/v1/shares/{shareId}/entries/{entryId}/content
 GET /api/v1/shares/{shareId}/entries/{entryId}/preview
@@ -138,8 +123,6 @@ POST /api/v1/shares/{shareId}/revoke
 POST /api/v1/shares/{shareId}/save
 POST /api/v1/shares/{shareId}/view
 DELETE /api/v1/snapshots/{snapshotId}
-GET /api/v1/terminal/session
-GET /api/v1/trash
 DELETE /api/v1/trash/{trashId}
 GET /api/v1/users
 PUT /api/v1/users/{userId}/deletion
@@ -149,5 +132,3 @@ POST /api/v1/volumes/{volumeId}/conversion
 GET /api/v1/web-search/license
 GET /api/v1/web-search/license/text
 GET /api/v1/web-search/source
-DELETE /api/v1/workspace/mcp
-GET /api/v1/workspace/mcp
