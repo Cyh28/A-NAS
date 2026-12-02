@@ -154,6 +154,19 @@ describe("MusicPanel", () => {
     expect(screen.queryByText("以父之名")).toBeNull();
   });
 
+  it("leaves Enter on a song's own button to that button, with songs selected", async () => {
+    const user = userEvent.setup();
+    const favorites = musicFavorites();
+    server.use(...musicHandlers({ tracks: library }), ...favorites.handlers);
+    render(<MusicPanel userId="user:u1" />);
+    const row = await waitFor(() => rowOf("晴天"));
+    fireEvent.click(row);
+    within(row).getByRole("button", { name: "收藏" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(favorites.sent).toEqual([{ trackId: "file:a1", favorite: true }]));
+    expect(played).toEqual([]);
+  });
+
   it("creates a playlist from a song's context menu", async () => {
     const user = userEvent.setup();
     const playlists = musicPlaylists();

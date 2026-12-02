@@ -274,7 +274,8 @@ export function PosterCard({ title, extra }: { title: Title; extra?: CardAction[
         aria-label={`打开${heading(title)}`}
         onClick={() => actions.open(title)}
         onKeyDown={(event) => {
-          if (event.key === "Enter") actions.open(title);
+          // Enter on the card's own buttons (play, 收藏, more) is theirs.
+          if (event.key === "Enter" && event.target === event.currentTarget) actions.open(title);
         }}
       >
         <Artwork title={title} kind="poster" fallback="thumb" />
@@ -334,7 +335,7 @@ export function StillCard({ title, extra, caption }: { title: Title; extra?: Car
         aria-label={playOnClick ? `播放${heading(title)}` : `打开${heading(title)}`}
         onClick={primary}
         onKeyDown={(event) => {
-          if (event.key === "Enter") primary();
+          if (event.key === "Enter" && event.target === event.currentTarget) primary();
         }}
       >
         <Artwork title={title} kind="thumb" fallback="backdrop" label={false} />
