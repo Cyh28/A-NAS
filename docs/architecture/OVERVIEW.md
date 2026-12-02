@@ -110,12 +110,13 @@ Web（File Broker 的用户 Worker）/ SMB3（smbd 以登录者身份）→ 内�
 - JSON 只经 [`internal/httpjson`](../../internal/httpjson/httpjson.go) 读写：
   - 错误统一为 `{"error":{"code","message"}}`；
   - 请求体必须声明为 `application/json`，不超过限额（默认 1 MiB，超出回 413 `request_too_large`），不含未知字段，并且只有一个 JSON 值；
+  - 读请求体失败都算请求方的错（`httpjson.BodyError`）：超过限额是 `ErrTooLarge`，回 413；其余是 `ErrInvalid`，回契约声明的 4xx，不回 500。上传的 multipart 请求体经 `httpjson.MultipartReader` 读，读每个分段时出的错同样这样分类；文件上传（`internal/filesapi`）还直接读；
   - 响应编码失败时记日志并回 500，不 panic。
 - 契约由 `internal/httpapi` 的测试保证：
   - 遍历接口契约（`make api` 打包的 `api/openapi.bundle.yaml`）的每个操作，检查展开后的路由表中有它、没有 Cookie 时回 401、非 GET 请求没有 CSRF 时回 403；
   - 展开后的每条路由，包括挂载接口的每个操作，都要在规格中，并且 `public` 与规格中的 `security: []` 一致；
   - 产品测试的每次请求都经同一个包装器按规格校验，规格未声明的状态码同样失败（kin-openapi 的 `IncludeResponseStatus`）；规格中没有的请求也失败，回答 `404 not_found` 或 `405 method_not_allowed` 的除外；
-  - 包装器记下每个操作被校验过的状态码，跑完全部测试后列出没有任何 2xx 被校验过的操作（在 `internal/httpapi` 中运行 `go test` 可见），目前只报告、不失败。
+  - 契约声明了 2xx 的每个操作都要有一个经检查的成功响应，来自上面的产品测试，或来自按契约自动发的请求：Schemathesis 经测试里的代理问 Fake 模式的 `anas-api`，代理用同一个 `openapitest.Response` 判定。还欠着的操作与自动请求得到的不符合契约的响应各记在一份只减不增的清单里，`make test` 的结果与清单不一致就失败，`make contract-lists` 拒绝新加的行（[服务端的契约测试](../development/api-contract.md#服务端的契约测试)）。
 
 ## 当前代码入口
 
