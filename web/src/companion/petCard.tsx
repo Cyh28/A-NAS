@@ -1019,8 +1019,10 @@ function Card({
     };
     const key = (event: KeyboardEvent) => {
       if (event.repeat || !onPet(event)) return;
-      // Esc asks it to be quiet: it yawns and sleeps.
+      // Esc asks it to be quiet: it yawns and sleeps. Not an Esc that closed its open menu (Radix takes it
+      // first, on the document).
       if (event.key === "Escape") {
+        if (event.defaultPrevented) return;
         event.preventDefault();
         resume.current();
         setCompanionMode("quiet");
@@ -1084,6 +1086,7 @@ function Card({
         className={styles.menu}
         onClose={() => setMenu(null)}
         returnFocus={() => clipSpeed.current?.querySelector<HTMLElement>(".dsh-pet-hit")?.focus()}
+        keepOpenOn=".dsh-pet-hit"
       >
         <MenuItem onSelect={() => setCompanionMode(mode === "quiet" ? "normal" : "quiet")}>
           {mode === "quiet" ? "叫醒她" : "让她安静"}

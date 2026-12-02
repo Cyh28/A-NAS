@@ -71,13 +71,16 @@ export function MenuItem({
 // the companion. It is open while at is set; closing it, by a choice, Esc, or
 // a press or focus elsewhere, calls onClose. Closed from the menu itself (a
 // choice or Esc), the focus goes where returnFocus puts it; closed by a press
-// or focus elsewhere, it stays there.
+// or focus elsewhere, it stays there. Focus landing in keepOpenOn (a selector)
+// leaves it open: the companion's own hit area takes the focus as a touch long
+// press ends, in the gesture that opened the menu.
 export function MenuAt({
   at,
   label,
   className = "",
   onClose,
   returnFocus,
+  keepOpenOn,
   children,
 }: {
   at: { x: number; y: number } | null;
@@ -85,6 +88,7 @@ export function MenuAt({
   className?: string;
   onClose: () => void;
   returnFocus: () => void;
+  keepOpenOn?: string;
   children: ReactNode;
 }) {
   const elsewhere = useRef(false);
@@ -118,8 +122,12 @@ export function MenuAt({
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          onInteractOutside={() => {
-            elsewhere.current = true;
+          onFocusOutside={(event) => {
+            if (keepOpenOn && event.target instanceof Element && event.target.closest(keepOpenOn))
+              event.preventDefault();
+          }}
+          onInteractOutside={(event) => {
+            if (!event.defaultPrevented) elsewhere.current = true;
           }}
           // returnFocus has placed the focus already; not on the empty trigger.
           onCloseAutoFocus={(event) => event.preventDefault()}

@@ -1287,6 +1287,21 @@ describe("what VNAS asks of the companion", () => {
       expect(pet).toHaveFocus();
     });
 
+    it("stays open as the focus lands on her, as it does when a touch long press ends", async () => {
+      serve([IDLE]);
+      const { pet } = await mount();
+      // dsh-pet sends the long press as contextmenu while the finger is still down; lifting it, the browser's
+      // mousedown focuses her hit area.
+      fireEvent.contextMenu(pet, { clientX: 900, clientY: 640 });
+      act(() => pet.focus());
+      expect(screen.getByRole("menu", { name: "大肥鱼" })).toBeInTheDocument();
+      // Esc closes it from there as from the menu: the focus stays on her, and she does not go quiet.
+      fireEvent.keyDown(pet, { key: "Escape" });
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(pet).toHaveFocus();
+      expect(companionMode()).toBe("normal");
+    });
+
     it("closes once the focus moves to another window, and leaves that window its own Esc", async () => {
       serve([IDLE]);
       const { pet } = await mount();
