@@ -1713,10 +1713,48 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask to join with a family role; the first account, or the first after everyone has gone, founds the family as its guardian */
+        /**
+         * Ask to join with a family role; only the founder of a new family becomes its guardian immediately
+         * @description While the family has members whose accounts are only disabled, joining is a request like any other. Asking again with another role replaces the request, which then counts as new.
+         */
         post: operations["joinFamily"];
         /** Withdraw the caller's own join request */
         delete: operations["cancelFamilyJoin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/family/recovery-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A guardian issues a single-use recovery code and invalidates the previous code */
+        post: operations["issueFamilyRecoveryCode"];
+        /** A guardian revokes the outstanding family recovery code */
+        delete: operations["revokeFamilyRecoveryCode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/family/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeem a code to become guardian of an existing family with zero members */
+        post: operations["recoverFamily"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1731,7 +1769,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Leave the family; what the caller added stays. The last guardian must name another first (last_guardian) */
+        /** Leave and retain family content. The last active guardian must appoint another active member (last_guardian), or hold a valid recovery code when leaving alone (recovery_code_required) */
         post: operations["leaveFamily"];
         delete?: never;
         options?: never;
@@ -1765,7 +1803,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A guardian admits a requester; 爸爸 and 妈妈 become guardians */
+        /**
+         * A guardian admits a requester with the role the guardian was shown; 爸爸 and 妈妈 become guardians
+         * @description A replaced or withdrawn and resubmitted request has a new revision. On request_changed (409), reload before approving.
+         */
         post: operations["approveFamilyJoin"];
         delete?: never;
         options?: never;
@@ -7119,6 +7160,7 @@ export interface components {
             accountId: string;
             username: string;
             role: string;
+            revision: string;
             /** Format: date-time */
             requestedAt: string;
         };
@@ -7161,6 +7203,8 @@ export interface components {
             version?: number;
         };
         FamilyOverview: {
+            /** @description The existing family has no membership rows left. */
+            recoveryRequired?: boolean;
             /** @description Whether anyone has founded the family yet. */
             exists: boolean;
             me: components["schemas"]["FamilyMe"];
@@ -7630,7 +7674,7 @@ export interface components {
                 waitingForSpace: boolean;
                 imported: number;
                 skipped: number;
-                /** @description The skipped files by reason, most first: too_small (a photo to score whose longer side is under 2400 pixels), unsupported_type, undecodable, too_large, unreadable, missing, not_a_file, anchor_name (an anchor without a score in its name). */
+                /** @description The skipped files by reason, most first: too_small (legacy: only in batches imported by earlier versions, a photo to score whose longer side was under 2400 pixels), unsupported_type, undecodable, too_large, unreadable, missing, not_a_file, anchor_name (an anchor without a score in its name). */
                 skippedBy: {
                     /** @enum {string} */
                     reason: "too_small" | "unsupported_type" | "undecodable" | "too_large" | "unreadable" | "missing" | "not_a_file" | "anchor_name";
@@ -9089,10 +9133,15 @@ export interface components {
         WorkspaceMemberList: {
             items: components["schemas"]["WorkspaceMemberAccount"][];
         };
+        /** @description An upload's receipt. size and sha256 are of the bytes stored, for the agent to check against the file it sent */
         WorkspaceTransferSaved: {
             page: string;
             title?: string;
             version: number;
+            /** Format: date-time */
+            savedAt: string;
+            size: number;
+            sha256: string;
         };
         VideoCutCatalogSong: {
             id: string;
@@ -13351,6 +13400,82 @@ export interface operations {
             404: components["responses"]["ProductError"];
         };
     };
+    issueFamilyRecoveryCode: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Save privately now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: string;
+                    };
+                };
+            };
+            403: components["responses"]["ProductError"];
+        };
+    };
+    revokeFamilyRecoveryCode: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Code invalidated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["ProductError"];
+        };
+    };
+    recoverFamily: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    role: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Family recovered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            422: components["responses"]["ProductError"];
+        };
+    };
     leaveFamily: {
         parameters: {
             query?: never;
@@ -13415,7 +13540,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: string;
+                };
+            };
+        };
         responses: {
             /** @description The new member */
             200: {
@@ -13426,8 +13557,10 @@ export interface operations {
                     "application/json": components["schemas"]["FamilyMember"];
                 };
             };
+            400: components["responses"]["ProductError"];
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
+            409: components["responses"]["ProductError"];
         };
     };
     rejectFamilyJoin: {
