@@ -3063,7 +3063,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description One sentence to the assistant (M8): a search of the project's videos, answered with groups of beats to put in a slot, or a question, answered in words. With slot it is about that shot, as from the box under 这一镜 (M8-2, M8-3). Nothing changes until the page makes an edit. Searching that does not work now is search_unavailable (503). */
+        /** @description One sentence to the assistant (M8): a search of the project's videos, answered with groups of beats to put in a slot, or a question, answered in words. With slot it is about that shot, as from the box under 分镜 (M8-2, M8-3). Nothing changes until the page makes an edit. Searching that does not work now is search_unavailable (503). */
         post: operations["askVideoCutAssistant"];
         delete?: never;
         options?: never;

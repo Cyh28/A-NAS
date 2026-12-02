@@ -38,7 +38,7 @@ async function openShot(slot: number, wrapper?: typeof inWindow) {
   render(<VideoCutPanel poll={30} />, { wrapper });
   await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
   await userEvent.click(await screen.findByRole("button", { name: `镜头 ${slot}` }));
-  return screen.getByRole("region", { name: "这一镜" });
+  return screen.getByRole("region", { name: "分镜" });
 }
 
 // countUndos counts the undo requests sent from here on.
@@ -53,7 +53,7 @@ function countUndos() {
 const stillOf = (panel: HTMLElement) => panel.querySelector("img")?.getAttribute("src");
 const candidatesIn = (panel: HTMLElement) => within(panel).getAllByRole("button", { name: /^候选 \d$/ });
 
-describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
+describe("分镜: replacing a shot with a candidate (M7-1)", () => {
   it("shows the shot, replaces it, puts the beat taken out first, and undoes it", async () => {
     const panel = await openShot(3);
     const facts = within(panel).getByText("0:04–0:06").parentElement;
@@ -98,7 +98,7 @@ describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
       fake.export(workId, "e");
     });
     expect(await screen.findByText("导出中")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "这一镜" })).getByText("导出中，暂不能修改")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "分镜" })).getByText("导出中，暂不能修改")).toBeInTheDocument();
     for (const candidate of candidatesIn(panel)) expect(candidate).toBeDisabled();
     expect(screen.getByRole("region", { name: "M6-1" })).toBeInTheDocument();
   });
@@ -107,7 +107,7 @@ describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: "示例" }));
     await userEvent.click(await screen.findByRole("button", { name: "镜头 2" }));
-    const panel = screen.getByRole("region", { name: "这一镜" });
+    const panel = screen.getByRole("region", { name: "分镜" });
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     for (const candidate of candidatesIn(panel)) expect(candidate).toBeDisabled();
   });

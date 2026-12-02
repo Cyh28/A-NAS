@@ -12,7 +12,7 @@ export const cut = {
   status: { generating: "生成中", failed: "生成失败", exporting: "导出中" },
   undone: "已撤销",
   undo: "撤销",
-  thisShot: "这一镜",
+  thisShot: "分镜",
   candidates: "候选片段",
   candidate: (n: number) => `候选 ${n}`,
   noCandidates: "这一镜没有可替换的片段",

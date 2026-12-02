@@ -1,4 +1,4 @@
-/* The film page's own features: 这一镜 (M7) and the undo button. */
+/* The film page's own features: 分镜 (M7) and the undo button. */
 .thisShot {
   display: grid;
   grid-auto-rows: min-content;
