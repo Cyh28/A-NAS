@@ -259,6 +259,9 @@ describe("A-NAS v1.0.1 desktop", () => {
   });
 
   it("opens VNAS at the latest conversation when its list comes after the desktop took the companion's request", async () => {
+    // The window's code loads lazily (desktop/apps.tsx); its first load took 2.6–6 s here alone, more under
+    // load. Loaded here, before the waits below, they wait only for what the window does.
+    await import("./assistant/AssistantPanel");
     serveDesktop({ assistant: { available: true } });
     let asked = 0;
     let listIn = () => {};
@@ -287,11 +290,16 @@ describe("A-NAS v1.0.1 desktop", () => {
     await user.click(await screen.findByRole("button", { name: "和伙伴说话" }));
     const vnas = await screen.findByRole("dialog", { name: "VNAS" });
     // The window is up and asked for its list; the desktop has taken its request (onIntentHandled) meanwhile.
-    await waitFor(() => expect(asked).toBe(1));
+    // The panel's first render before it asks took 0.5–0.7 s at a load of 5–8 and over 5 s at 9: a CPU-bound
+    // render, given room under load rather than shortened.
+    await waitFor(() => expect(asked).toBe(1), { timeout: 15_000 });
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     listIn();
-    expect(await within(vnas).findByRole("heading", { level: 2, name: "整理相册" })).toBeInTheDocument();
-  });
+    expect(
+      await within(vnas).findByRole("heading", { level: 2, name: "整理相册" }, { timeout: 15_000 }),
+    ).toBeInTheDocument();
+    // The first load of the window's code and the two waits, each given room under load.
+  }, 60_000);
 
   it("opens VNAS on a phone as every window opens there, its size and place as they were", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
