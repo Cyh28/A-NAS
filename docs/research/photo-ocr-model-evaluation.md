@@ -44,8 +44,6 @@ Qwen3.5-2B、PaddleOCR-VL 与 GLM-OCR 的文件从 ModelScope 上同一官方组
 - **数据**：[CC-OCR](https://huggingface.co/datasets/wulipc/CC-OCR)（阿里 Qwen 团队，MIT）。字段抽取用开放类别的 SIBR（票据、账单、发票）与 HUST-CELL（卡证、检验单等），只保留答案含中文的样本；全文用中文文档 `zh_doc` 与中文拍照整页 `doc_photo_chn`。样本按图片名哈希排序后取前 25 张（整页文档 10 张），四个模型用同一批。
 - **评分**（[`eval.ocr_score`](../../ai/eval/ocr_score.py)）：字段用 CC-OCR 自带的 KIE 评测（全角转半角、去多余空格后逐字段比对，错一个字即错，字段级 F1）。另加“顶层字段”口径：只比较标准答案中不嵌套的字段，“None”“无”等写法视为空，因为证件与票据的关键信息都在顶层，而 HunyuanOCR 的提示词无法表达明细表的嵌套。带数字的字段（至少 4 位数字且数字过半）再分为完全正确、缺失、同形错误（长度相同、数字位置相同，即读者看不出来的错）和其他错误。全文用 CC-OCR 的字符 F1；`zh_doc` 的标注把文字行打乱了顺序，只能用这个不看顺序的口径；整页文档另报去掉 Markdown/HTML/LaTeX 标记后的 1−归一化编辑距离。
 
-全量评分默认写入 `$ANAS_OCR_RUNS/report.json`。指定 `--models` 或 `--subsets` 复测时，分数输出到终端；需保留独立报告时加 `--output /路径/本轮报告.json`。
-
 ## 结果
 
 ### 准确率
