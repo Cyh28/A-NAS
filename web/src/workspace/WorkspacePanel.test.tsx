@@ -1,5 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client";
@@ -60,6 +61,8 @@ describe("共享工作区", () => {
     expect(sheet.getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/2/view");
     // Nothing allowed: a page's scripts run only once a member opens it.
     expect(sheet.getAttribute("sandbox")).toBe("");
+    // A tall page shows its top, with no scrollbar down the sheet's edge.
+    expect(sheet.getAttribute("scrolling")).toBe("no");
   });
 
   it("narrows the pages to those whose title has the words searched for", async () => {
@@ -95,6 +98,166 @@ describe("共享工作区", () => {
     const toast = (await screen.findByText("已上传“新的 PRD”")).parentElement as HTMLElement;
     await user.click(within(toast).getByRole("button", { name: "打开" }));
     expect(open).toHaveBeenCalledWith("/workspace/page_3", "anas-workspace-page_3");
+  });
+
+  it("makes each HTML file chosen or dropped a page of its own", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
+    await row("家庭相册分享 PRD");
+    const input = container.querySelector<HTMLInputElement>('header input[type="file"]');
+    await user.upload(input as HTMLInputElement, [html("甲"), html("乙")]);
+    await screen.findByText("已上传 2 个页面");
+    const panel = screen.getByRole("searchbox", { name: "搜索页面" }).closest("header")?.parentElement as HTMLElement;
+    const notes = new File(["notes"], "notes.txt", { type: "text/plain" });
+    fireEvent.drop(panel, { dataTransfer: { files: [html("丙"), notes], types: ["Files"] } });
+    await screen.findByText("已上传“丙”");
+    expect(screen.getByText("只能上传 .html 文件")).toBeTruthy();
+    expect(store.uploads.map((upload) => upload.name)).toEqual(["甲.html", "乙.html", "丙.html"]);
+  });
+
+  it("adds the files dropped while pages upload to the same batch", async () => {
+    const user = userEvent.setup();
+    // The first page sent waits for the service until it is let through.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    let sent = 0;
+    server.use(
+      http.post("/api/v1/workspace/pages", async () => {
+        if (++sent === 1) await held;
+      }),
+    );
+    const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
+    await row("家庭相册分享 PRD");
+    const input = container.querySelector<HTMLInputElement>('header input[type="file"]');
+    await user.upload(input as HTMLInputElement, [html("甲")]);
+    await screen.findByRole("button", { name: "正在上传…" });
+    const panel = screen.getByRole("searchbox", { name: "搜索页面" }).closest("header")?.parentElement as HTMLElement;
+    const empty = new File([], "空.html", { type: "text/html" });
+    fireEvent.drop(panel, { dataTransfer: { files: [html("乙"), empty], types: ["Files"] } });
+    release();
+    // Still one batch: a toast for its pages, one for the file left out, busy to the last page.
+    expect(await screen.findByText("已上传 2 个页面")).toBeTruthy();
+    expect(screen.getByText("空.html：文件是空的")).toBeTruthy();
+    expect(screen.queryByText(/^已上传“/)).toBeNull();
+    expect(screen.getByRole("button", { name: "上传页面" })).toBeTruthy();
+    expect(store.uploads.map((upload) => upload.name)).toEqual(["甲.html", "乙.html"]);
+  });
+
+  it("says why a file cannot be a page before sending it", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
+    const prd = await row("家庭相册分享 PRD");
+    const input = container.querySelector<HTMLInputElement>('header input[type="file"]');
+    // “需求” saved as GBK, as older Windows editors do.
+    const gbk = new File([new Uint8Array([0x3c, 0x70, 0x3e, 0xd0, 0xe8, 0xc7, 0xf3])], "需求.html", {
+      type: "text/html",
+    });
+    // Moved away after it was chosen.
+    const gone = html("搬走了");
+    gone.arrayBuffer = () => Promise.reject(new DOMException("gone", "NotReadableError"));
+    const big = html("大");
+    Object.defineProperty(big, "size", { value: (20 << 20) + 1 });
+    const files = [new File([], "空.html", { type: "text/html" }), gbk, gone, big, html("好")];
+    await user.upload(input as HTMLInputElement, files);
+    // One toast for the page and one for the rest, each reason kept, however many.
+    expect(await screen.findByText("已上传“好”")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "原因" }));
+    expect(screen.getByText("4 个文件没有上传")).toBeTruthy();
+    const reasons = [
+      "空.html：文件是空的",
+      "需求.html：不是 UTF-8 编码，在编辑器里另存为 UTF-8 再上传",
+      "搬走了.html：无法读取本地文件，可能已被移动或删除",
+      "大.html：页面不能超过 20 MB",
+    ];
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(expect.arrayContaining(reasons));
+    expect(store.uploads.map((upload) => upload.name)).toEqual(["好.html"]);
+    // A new version is checked the same way.
+    await user.click(within(prd).getByRole("button", { name: "更多操作：家庭相册分享 PRD" }));
+    await user.click(await screen.findByRole("menuitem", { name: "上传新版本…" }));
+    await user.upload(prd.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement, gbk);
+    await waitFor(() => expect(screen.getAllByText(reasons[1])).toHaveLength(2));
+    expect(store.uploads.map((upload) => upload.name)).toEqual(["好.html"]);
+  });
+
+  it("stops a batch at a failure the files after it would meet too", async () => {
+    const user = userEvent.setup();
+    const sent: string[] = [];
+    server.use(
+      http.post("/api/v1/workspace/pages", ({ query, response }) => {
+        sent.push(query.get("name") ?? "");
+        // The first is too large for the service; then the network goes.
+        return sent.length === 1 ? response(413).json(apiError("request_too_large")) : HttpResponse.error();
+      }),
+    );
+    const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
+    await row("家庭相册分享 PRD");
+    const input = container.querySelector<HTMLInputElement>('header input[type="file"]');
+    await user.upload(input as HTMLInputElement, [html("甲"), html("乙"), html("丙")]);
+    await user.click(await screen.findByRole("button", { name: "原因" }));
+    expect(screen.getByText("3 个文件没有上传")).toBeTruthy();
+    // 丙 is neither read nor sent: it would only have met the same failure.
+    expect(sent).toEqual(["甲.html", "乙.html"]);
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(
+      expect.arrayContaining([
+        "甲.html：页面不能超过 20 MB",
+        "乙.html：网络连接中断，请检查网络后重试",
+        "丙.html：网络连接中断，请检查网络后重试",
+      ]),
+    );
+  });
+
+  it("keeps a sheet busy while the file for its new version is read", async () => {
+    const user = userEvent.setup();
+    render(<WorkspacePanel userId={reader.id} admin={false} />);
+    const prd = await row("家庭相册分享 PRD");
+    const file = html("PRD");
+    const read = file.arrayBuffer.bind(file);
+    let finish!: () => void;
+    file.arrayBuffer = () =>
+      new Promise((resolve) => {
+        finish = () => void read().then(resolve);
+      });
+    await user.click(within(prd).getByRole("button", { name: "更多操作：家庭相册分享 PRD" }));
+    await user.click(await screen.findByRole("menuitem", { name: "上传新版本…" }));
+    const input = prd.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, file);
+    // A second file chosen while this one is read would go on the same version.
+    await waitFor(() => expect(input.disabled).toBe(true));
+    finish();
+    expect(await screen.findByText("“家庭相册分享 PRD”已保存为 v3")).toBeTruthy();
+    expect(input.disabled).toBe(false);
+  });
+
+  it("takes the drop hint away when the file is dragged out of the window or the drag is given up", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkspacePanel userId={reader.id} admin={false} />);
+    const sheet = await row("家庭相册分享 PRD");
+    const panel = screen.getByRole("searchbox", { name: "搜索页面" }).closest("header")?.parentElement as HTMLElement;
+    const drag = { dataTransfer: { files: [], types: ["Files"] } };
+    // Into the window, then onto a sheet: the window is left for a part of itself.
+    fireEvent.dragEnter(panel, drag);
+    fireEvent.dragEnter(sheet, drag);
+    fireEvent.dragLeave(panel, drag);
+    expect(screen.getByText("松开以上传为新页面")).toBeTruthy();
+    // Off the sheet and out of the window, or given up where it is.
+    fireEvent.dragLeave(sheet, drag);
+    expect(screen.queryByText("松开以上传为新页面")).toBeNull();
+    // A part taken off the page under the file, here a toast that goes, never says it left.
+    await user.upload(container.querySelector<HTMLInputElement>('header input[type="file"]') as HTMLInputElement, [
+      html("甲"),
+    ]);
+    const done = await screen.findByText("已上传“甲”");
+    fireEvent.dragEnter(done, drag);
+    fireEvent.click(within(done.parentElement as HTMLElement).getByRole("button", { name: "关闭提示" }));
+    fireEvent.dragEnter(sheet, drag);
+    expect(screen.getByText("松开以上传为新页面")).toBeTruthy();
+    fireEvent.dragLeave(sheet, drag);
+    expect(screen.queryByText("松开以上传为新页面")).toBeNull();
+    // Something other than files, such as text from the page, is no upload.
+    fireEvent.dragEnter(panel, { dataTransfer: { files: [], types: ["text/plain"] } });
+    expect(screen.queryByText("松开以上传为新页面")).toBeNull();
   });
 
   it("shows on each row whose agent is at work and who else has it open", async () => {
@@ -268,6 +431,29 @@ describe("共享工作区", () => {
     store.tokens = store.tokens.map((token) => ({ ...token, lastUsedAt: new Date().toISOString() }));
     await within(dialog).findByText("已连接", undefined, { timeout: 5_000 });
     expect(screen.getByText("Claude Code · 刚刚使用")).toBeTruthy();
+    // Then what to say, in this or any later conversation.
+    expect(within(dialog).getByText(/开一个新对话就能用，以后每个新对话都能用，不用回到这个对话/)).toBeTruthy();
+    expect(within(dialog).getByText("“把 report.html 上传到共享工作区”")).toBeTruthy();
+  });
+
+  it("tells a member whose agent has used the workspace that any new conversation of it can", async () => {
+    const user = userEvent.setup();
+    const at = new Date().toISOString();
+    store.tokens = [
+      { id: "agent:1", name: "办公电脑", kind: "claude-code", scope: "workspace", createdAt: at, lastUsedAt: at },
+      { id: "agent:2", name: "笔记本", kind: "codex", scope: "workspace", createdAt: at },
+    ];
+    render(<WorkspacePanel userId={reader.id} admin={false} />);
+    await user.click(screen.getByRole("button", { name: "连接 agent" }));
+    const dialog = await screen.findByRole("dialog", { name: "连接 agent" });
+    // Only the agent that has called, and when it last did: its configuration may be gone since.
+    expect(
+      await within(dialog).findByText(
+        "“办公电脑”上的 Claude Code 刚刚用过共享工作区。它的每个新对话都能用，不用回到连接时的那个对话；新对话里没有共享工作区时，再连接一次。可以这样说：",
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).getByText("在页面里点“选取”选中元素，再说“把这个改小”")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "生成提示词" })).toBeTruthy();
   });
 
   it("lets administrators choose who may use it", async () => {

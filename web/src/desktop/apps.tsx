@@ -154,6 +154,9 @@ interface AppDefinition {
   lightTitle?: boolean;
   // Where the window first opens and how large.
   bounds: { x: number; y: number; width: number; height: number };
+  // The window fills the screen in the browser's full screen in place of being
+  // maximized, the full screen its content also offers (照片打分, windowFullscreen.ts).
+  fullscreen?: boolean;
   // The app's desktop icon and launcher entry. Apps without one open from
   // elsewhere, such as 分享 from the system rail.
   launcher?: {
@@ -393,6 +396,7 @@ const definitions = {
     icon: PhotoScoringIcon,
     tone: "scoring",
     bounds: { x: 180, y: 40, width: 1180, height: 760 },
+    fullscreen: true,
     launcher: {
       id: "scoring",
       keywords: "打分 评分 美学 照片 风景 标注 score rating",

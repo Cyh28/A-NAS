@@ -179,13 +179,37 @@ describe("A-NAS v1.0.1 desktop", () => {
     );
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "启用 A-NAS" })).toBeTruthy();
+    const headline = await screen.findByRole("heading", { name: "启用 A-NAS" });
+    // The product's name is not broken after its hyphen.
+    expect(getComputedStyle(within(headline).getByText("A-NAS")).whiteSpace).toBe("nowrap");
     expect(screen.queryByLabelText("一次性初始化码")).toBeNull();
     await user.type(screen.getByLabelText("账号"), "owner");
     await user.type(screen.getByLabelText("密码"), "correct horse battery staple");
     await user.click(screen.getByRole("button", { name: "创建管理员并启用" }));
     expect(await screen.findByRole("region", { name: "桌面应用" })).toBeTruthy();
     expect(setups).toEqual([{ username: "owner", password: "correct horse battery staple" }]);
+  });
+
+  it("signs in with the account name as the NAS stores it, however it is typed", async () => {
+    const logins: unknown[] = [];
+    serveDesktop();
+    server.use(
+      http.get("/api/v1/session", ({ response }) => response.untyped(sessionExpired())),
+      http.post("/api/v1/session", async ({ request, response }) => {
+        logins.push(await request.json());
+        return response(200).json(session);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    const name = await screen.findByLabelText<HTMLInputElement>("账号");
+    // What a browser saves is what the password-change forms name later.
+    await user.type(name, " Owner");
+    expect(name.value).toBe("owner");
+    await user.type(screen.getByLabelText("密码"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    expect(await screen.findByRole("region", { name: "桌面应用" })).toBeTruthy();
+    expect(logins).toEqual([{ username: "owner", password: "correct horse battery staple" }]);
   });
 
   it("asks for a session that lasts until sign-out on the local console", async () => {
@@ -485,6 +509,11 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(await screen.findByRole("heading", { name: "欢迎回来" })).toBeTruthy();
     expect(screen.getByText("登录已过期，请重新登录")).toBeTruthy();
     expect(screen.queryByText(/连接中断/)).toBeNull();
+    // A browser may save the sign-in and fill it in next time.
+    const signIn = screen.getByRole("form", { name: "登录" });
+    expect(signIn.getAttribute("autocomplete")).toBeNull();
+    expect(within(signIn).getByLabelText("账号").getAttribute("autocomplete")).toBe("username");
+    expect(within(signIn).getByLabelText("密码").getAttribute("autocomplete")).toBe("current-password");
 
     expired = false;
     await user.type(screen.getByLabelText("账号"), "owner");
@@ -517,6 +546,27 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(JSON.parse(localStorage.getItem("a-nas.desktop-order.v1")!).slice(0, 2)).toEqual(["store", "files"]);
     expect(screen.queryByRole("dialog", { name: "应用中心" })).toBeNull();
     expect(screen.getByText("已将应用中心移动到第 1 位")).toBeTruthy();
+  });
+
+  it("animates the first reorder after a reflow from the current grid cells", async () => {
+    serveDesktop();
+    render(<App />);
+    const desktop = await screen.findByRole("region", { name: "桌面应用" });
+    const icons = within(desktop);
+    layOutGrid(desktop, 3);
+    fireEvent.keyDown(icons.getByRole("button", { name: "打开文件管理" }), { altKey: true, key: "ArrowRight" });
+
+    // After reflow the fourth icon is in the first row, next to the third.
+    layOutGrid(desktop, 4);
+    const store = icons.getByRole("button", { name: "打开应用中心" });
+    const animate = vi.fn();
+    store.parentElement!.animate = animate;
+    fireEvent.keyDown(store, { altKey: true, key: "ArrowLeft" });
+
+    expect(animate).toHaveBeenCalledWith(
+      [{ transform: "translate(100px, 0px)" }, { transform: "none" }],
+      expect.anything(),
+    );
   });
 
   it("restores the original order when a drag is cancelled with Escape", async () => {
@@ -1252,11 +1302,11 @@ function titleOf(title: string): HTMLElement {
 
 // jsdom has no layout; give each icon's slot, the element around its button,
 // the geometry of a 3-column, 100px grid.
-function layOutGrid(desktop: HTMLElement) {
+function layOutGrid(desktop: HTMLElement, columns = 3) {
   const slots = () => Array.from(desktop.querySelectorAll("button"), (button) => button.parentElement!);
   const geometry = (slot: HTMLElement) => {
     const index = slots().indexOf(slot);
-    return { left: (index % 3) * 100, top: Math.floor(index / 3) * 100 };
+    return { left: (index % columns) * 100, top: Math.floor(index / columns) * 100 };
   };
   for (const slot of slots()) {
     Object.defineProperties(slot, {
@@ -1298,6 +1348,11 @@ describe("ADR 0008 account safeguards", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "设置新密码" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "桌面应用" })).toBeNull();
+    // A browser that saved alice's sign-in updates that entry. The hidden account
+    // field has no role or name to find it by.
+    const form = screen.getByRole("form", { name: "设置新密码" });
+    expect(form.querySelector<HTMLInputElement>("input[autocomplete=username]")?.value).toBe("alice");
+    expect(form.getAttribute("autocomplete")).toBeNull();
     await user.type(screen.getByLabelText("当前密码"), "temporary password 1");
     await user.type(screen.getByLabelText("新密码"), "alice chosen password");
     await user.type(screen.getByLabelText("确认新密码"), "alice chosen password");
