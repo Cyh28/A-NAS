@@ -69,11 +69,16 @@ export function SharesPanel() {
       busy = true;
       try {
         const collected: Share[] = [];
+        const seen = new Set<string>();
         let offset = 0,
           nextOffset: number | undefined;
         for (let page = 0; page < pageCount && !stopped; page++) {
           const result = await listShares(direction, offset);
-          collected.push(...(result.items ?? []).filter((item) => !collected.some((old) => old.id === item.id)));
+          for (const item of result.items ?? []) {
+            if (seen.has(item.id)) continue;
+            seen.add(item.id);
+            collected.push(item);
+          }
           nextOffset = result.nextOffset;
           if (nextOffset === undefined || nextOffset <= offset) break;
           offset = nextOffset;
