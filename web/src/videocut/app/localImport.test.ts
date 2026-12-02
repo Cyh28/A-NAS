@@ -1,3 +1,4 @@
+import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../test/server";
@@ -85,6 +86,22 @@ describe("reading files in the browser", () => {
     expect(second.id).toBe(first.id);
     expect(requests).toEqual(["POST /api/v1/videocut/projects"]);
     expect(store.getSnapshot().panel).toBe(first.id);
+  });
+
+  it("takes a file off the project too when × is clicked while 下一步 makes it", async () => {
+    const { store, reader } = tab();
+    reader.held.add("b.mov");
+    await store.addToPanel([video("a.mov"), video("b.mov")]);
+    await vi.waitFor(() => expect(store.getSnapshot().entries[0].state).toBe("read"));
+    const making = store.create();
+    store.forget(store.getSnapshot().entries[1].key);
+    const project = await making;
+    expect(project.files.map((file) => file.name)).toEqual(["a.mov"]);
+    expect(await getProject(project.id)).toMatchObject({ state: "pending", fileCount: 1 });
+    // Nothing is left to report: the project is not dropped two minutes later.
+    requests = [];
+    await store.tick();
+    expect(requests).toEqual([]);
   });
 
   it("leaves files of other formats, past 4 GiB and past 200, and says how many", async () => {
@@ -227,6 +244,61 @@ describe("reading files in the browser", () => {
     }
   });
 
+  it("selects a retried file again on the next 报到 when selecting it failed", async () => {
+    const { store, reader } = tab();
+    await store.addToPanel([video("a.mov"), video("bad.mov")]);
+    await settled(store);
+    const { id } = await store.create();
+    reader.broken = false;
+    server.use(
+      http.patch(
+        "/api/v1/videocut/projects/{projectId}/selection",
+        // The network dropped.
+        () => HttpResponse.error(),
+        { once: true },
+      ),
+    );
+    expect(await store.retry(store.getSnapshot().entries[1].key, id)).toBe(true);
+    expect((await getProject(id)).files[1]).toMatchObject({ readFailed: false, selected: false });
+    await store.tick();
+    expect((await getProject(id)).files[1]).toMatchObject({ readFailed: false, selected: true });
+  });
+
+  it("forgets a project's files once the server says it is gone, and stops telling it", async () => {
+    const { store, reader } = tab();
+    reader.held.add("b.mov");
+    reader.held.add("c.mov");
+    await store.addToPanel([video("a.mov"), video("b.mov"), video("c.mov")]);
+    await vi.waitFor(() => expect(store.getSnapshot().entries[0].state).toBe("read"));
+    const { id } = await store.create();
+    // Deleted in another tab.
+    fake.remove(id);
+    await store.tick();
+    expect(store.getSnapshot()).toMatchObject({ entries: [], panel: undefined });
+    reader.letGo();
+    requests = [];
+    await store.tick();
+    expect(requests).toEqual([]);
+  });
+
+  it("adds to the start page's project as many as its count on the server leaves room for (继续选择)", async () => {
+    const { store } = tab();
+    await store.addToPanel([video("a.mov")]);
+    await settled(store);
+    const { id } = await store.create();
+    // Another tab added 198 more.
+    await tab().store.addToProject(
+      id,
+      Array.from({ length: 198 }, (_, i) => video(`other-${i}.mov`)),
+      199,
+    );
+    expect(await store.addToPanel([video("b.mov"), video("c.mov")], (await getProject(id)).fileCount)).toMatchObject({
+      taken: 1,
+      overLimit: 1,
+    });
+    expect((await getProject(id)).fileCount).toBe(200);
+  });
+
   it("reports a project only while it has files waiting to be read here", async () => {
     const { store, reader } = tab();
     await store.addToPanel([video("a.mov")]);
@@ -288,6 +360,19 @@ describe("files added to a pending project (添加素材)", () => {
     ]);
     expect(project.settings.song?.id).toBe("builtin:road");
     expect((await generate(id)).state).toBe("uploading");
+  });
+
+  it("takes only the frame of a file the server read already, chosen again after a reload", async () => {
+    const { id, originals } = await pending();
+    const reader = fakeReader();
+    reader.metadata = vi.fn(() => Promise.reject(new Error("mediainfo.js did not load")));
+    const b = tab(reader);
+    b.store.rechoose(await getProject(id), originals);
+    await settled(b.store);
+    expect(reader.metadata).not.toHaveBeenCalled();
+    for (const entry of b.store.getSnapshot().entries)
+      expect(entry).toMatchObject({ state: "read", metadata: { duration: 8, width: 1920, height: 1080 } });
+    expect(b.store.getSnapshot().entries.every((e) => e.frame)).toBe(true);
   });
 
   it("leaves another tab's files alone, and takes them once read (两个标签页同时添加素材)", async () => {

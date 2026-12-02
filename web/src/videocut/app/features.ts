@@ -257,7 +257,9 @@ export function useLocalImport() {
     files: listed.map((entry) => entry.file),
     entries: listed,
     project: panel,
-    add: (more: File[]) => localImport.addToPanel(more),
+    // The project's count as last read: another tab may have added to it.
+    add: (more: File[]) =>
+      localImport.addToPanel(more, panel ? client.getQueryData<Project>(keys.work(panel))?.fileCount : undefined),
     create: make.mutateAsync,
     creating: make.isPending,
     retry: (key: string) => localImport.retry(key, panel),

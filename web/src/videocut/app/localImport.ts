@@ -11,6 +11,7 @@ import { useCallback } from "react";
 import {
   addFiles,
   createProject,
+  isGone,
   type LocalFile,
   type Project,
   removeFile,
@@ -121,6 +122,11 @@ export function createLocalImport({
   // project instead of making another (createProject's request key is new
   // each call).
   let creating: Promise<Project> | undefined;
+  // Files taken off the start page's list (×) while 下一步 was making its
+  // project: the server has them, unread, and they are taken out of its
+  // list again until it answers, or the project would wait for them and be
+  // dropped two minutes later.
+  let dropping: { projectId: string; fileId: string }[] = [];
 
   const unread = (entry: Entry) => entry.state === "waiting" || entry.state === "reading";
   const estimate = () => {
@@ -170,6 +176,14 @@ export function createLocalImport({
     for (const listener of projectListeners) listener(project);
     return project;
   };
+  // lost forgets a project that is gone: deleted in another tab, or dropped
+  // by the server.
+  const lost = (projectId: string) => {
+    entries = entries.filter((e) => e.projectId !== projectId);
+    dropping = dropping.filter((d) => d.projectId !== projectId);
+    if (panel === projectId) panel = undefined;
+    changed();
+  };
 
   // local is the entry as the server is told it.
   const local = (entry: Entry): LocalFile => {
@@ -186,43 +200,75 @@ export function createLocalImport({
   };
 
   // tell sends what was read of an entry to its project; one the server
-  // did not take is told again with the next 报到.
+  // did not take is told again with the next 报到. A retry that read is
+  // told once it is selected again too.
   async function tell(id: number) {
     const entry = byId(id);
     const projectId = entry?.projectId;
     if (!entry || !projectId || unread(entry)) return;
+    let project: Project;
     try {
-      const project = answered(await api.add(projectId, [local(entry)]));
-      update(id, { told: true });
-      if (entry.retried && entry.state === "read") {
-        const file = project.files.find((f) => projectFileKey(f) === entry.key);
-        if (file && !file.selected) answered(await api.select(projectId, [{ fileId: file.id, selected: true }]));
-        update(id, { retried: false });
-      }
-    } catch {
-      // Told again on the next tick.
+      project = answered(await api.add(projectId, [local(entry)]));
+    } catch (error) {
+      if (isGone(error)) lost(projectId);
+      return;
     }
+    if (entry.retried && entry.state === "read") {
+      const file = project.files.find((f) => projectFileKey(f) === entry.key);
+      try {
+        if (file && !file.selected) answered(await api.select(projectId, [{ fileId: file.id, selected: true }]));
+      } catch (error) {
+        // Not found, the file was taken out meanwhile: nothing to select.
+        if (!isGone(error)) return;
+      }
+    }
+    update(id, { told: true, retried: false });
   }
 
-  // read reads an entry; told says the server needs nothing of it, as for
-  // a file chosen again that it has read already.
+  // drop takes out of their projects' lists the files taken off the start
+  // page's list while 下一步 made it; one the server did not take out is
+  // taken out with the next 报到. It answers projectId as it was answered
+  // last, when it takes out only that project's.
+  async function drop(projectId?: string): Promise<Project | undefined> {
+    let last: Project | undefined;
+    for (const removal of dropping.filter((d) => !projectId || d.projectId === projectId)) {
+      try {
+        last = answered(await api.remove(removal.projectId, removal.fileId));
+      } catch (error) {
+        // Not found, the file or the project is gone already.
+        if (!isGone(error)) continue;
+      }
+      dropping = dropping.filter((d) => d !== removal);
+    }
+    changed();
+    return last;
+  }
+
+  // read reads an entry; known is what the server read of it already, as
+  // for a file chosen again after a reload: only its frame is wanted, and
+  // the server needs nothing.
   // It answers whether the file was read, once the server was told.
-  function read(id: number, told = false): Promise<boolean> {
+  function read(id: number, known?: Metadata): Promise<boolean> {
     return run(async () => {
       const entry = byId(id);
       if (!entry || entry.state !== "waiting") return;
       update(id, { state: "reading" });
+      if (known) {
+        const frame = await reader.frame(entry.file).catch(() => undefined);
+        update(id, { state: "read", metadata: known, frame, told: true });
+        return;
+      }
       let metadata: Metadata;
       try {
         metadata = await reader.metadata(entry.file);
       } catch {
-        update(id, { state: "failed", told });
+        update(id, { state: "failed" });
         return;
       }
       // Without a frame the file still counts as read: its metadata is
       // what the server needs.
       const frame = await reader.frame(entry.file).catch(() => undefined);
-      update(id, { state: "read", metadata, frame, told });
+      update(id, { state: "read", metadata, frame });
     }).then(async () => {
       if (!byId(id)?.told) await tell(id);
       return byId(id)?.state === "read";
@@ -233,12 +279,19 @@ export function createLocalImport({
   // this tab, and tells again what the server did not take.
   async function tick() {
     const waiting = new Set(entries.filter((e) => e.projectId && unread(e)).map((e) => e.projectId as string));
-    await Promise.all([...waiting].map((id) => api.report(id).catch(() => undefined)));
+    await Promise.all(
+      [...waiting].map((id) =>
+        api.report(id).catch((error: unknown) => {
+          if (isGone(error)) lost(id);
+        }),
+      ),
+    );
+    if (dropping.length > 0) await drop();
     await Promise.all(entries.filter((e) => e.projectId && !e.told && !unread(e)).map((e) => tell(e.id)));
   }
 
   function keepReporting() {
-    const needed = entries.some((e) => e.projectId && (unread(e) || !e.told));
+    const needed = dropping.length > 0 || entries.some((e) => e.projectId && (unread(e) || !e.told));
     if (needed && !timer) timer = setInterval(() => void tick(), REPORT_EVERY);
     if (!needed && timer) {
       clearInterval(timer);
@@ -276,13 +329,6 @@ export function createLocalImport({
     return { added, taken };
   }
 
-  // dropProject forgets a project's files here: it is deleted.
-  function dropProject(projectId: string) {
-    entries = entries.filter((e) => e.projectId !== projectId);
-    if (panel === projectId) panel = undefined;
-    changed();
-  }
-
   // makeProject makes the project of the start page's list (下一步).
   async function makeProject(): Promise<Project> {
     const draft = entries.filter((e) => !e.projectId);
@@ -291,12 +337,15 @@ export function createLocalImport({
     // told after.
     const sentRead = new Set(draft.filter((e) => !unread(e)).map((e) => e.key));
     const project = answered(await api.create(draft.map(local)));
+    const kept = new Set(entries.filter((e) => !e.projectId).map((e) => e.key));
+    for (const file of project.files)
+      if (!kept.has(projectFileKey(file))) dropping.push({ projectId: project.id, fileId: file.id });
     entries = entries.map((e) => (e.projectId ? e : { ...e, projectId: project.id, told: sentRead.has(e.key) }));
     panel = project.id;
     changed();
     // Files that were read while the project was being made.
     for (const e of entries) if (e.projectId === project.id && !e.told && !unread(e)) void tell(e.id);
-    return project;
+    return dropping.length > 0 ? ((await drop(project.id)) ?? project) : project;
   }
 
   return {
@@ -319,9 +368,15 @@ export function createLocalImport({
      * Files dropped on the start page (导入, 继续选择): on its list until
      * 下一步 makes a project of them, then added to that project.
      */
-    async addToPanel(files: File[]): Promise<Added> {
+    async addToPanel(files: File[], fileCount?: number): Promise<Added> {
+      // The project's own count, as the server last said it, takes in files
+      // another tab added; this tab's is what it has before the first answer.
       if (panel)
-        return this.addToProject(panel, files, MAX_FILES - entries.filter((e) => e.projectId === panel).length);
+        return this.addToProject(
+          panel,
+          files,
+          MAX_FILES - (fileCount ?? entries.filter((e) => e.projectId === panel).length),
+        );
       return take(files, undefined, MAX_FILES - entries.filter((e) => !e.projectId).length).added;
     },
 
@@ -396,7 +451,7 @@ export function createLocalImport({
     async skip(projectId: string, fileId: string, key: string): Promise<Project | undefined> {
       const removed = await api.remove(projectId, fileId);
       if (!removed) {
-        dropProject(projectId);
+        lost(projectId);
         return undefined;
       }
       const project = answered(removed);
@@ -414,7 +469,7 @@ export function createLocalImport({
      */
     rechoose(project: Project, files: File[]): { matched: number; left: number } {
       const listed = new Map(project.files.map((f) => [projectFileKey(f), f]));
-      const matched: { id: number; serverRead: boolean }[] = [];
+      const matched: { id: number; known?: Metadata }[] = [];
       let left = 0;
       for (const file of files) {
         const key = fileKey(file);
@@ -435,26 +490,34 @@ export function createLocalImport({
           retried: Boolean(known.readFailed),
         };
         entries = [...entries, entry];
-        // Read already, the frame is what is wanted here; the server needs nothing.
-        matched.push({ id: entry.id, serverRead: known.read && !known.readFailed });
+        matched.push({ id: entry.id, known: known.read && !known.readFailed ? metadataOf(known) : undefined });
       }
       changed();
-      for (const { id, serverRead } of matched) void read(id, serverRead);
+      // Read already, the frame is what is wanted here; the server needs nothing.
+      for (const { id, known } of matched) void read(id, known);
       return { matched: matched.length, left };
     },
 
     /** Forgets every file, as a reload does. */
     clear() {
       entries = [];
+      dropping = [];
       panel = undefined;
       changed();
     },
 
     /** Forgets a deleted project's files. */
-    dropProject,
+    dropProject: lost,
 
     tick,
   };
+}
+
+// metadataOf is what the server read of a file, as this tab reads it.
+function metadataOf(file: Project["files"][number]): Metadata {
+  const metadata: Metadata = { duration: file.duration ?? 0, width: file.width ?? 0, height: file.height ?? 0 };
+  if (file.takenAt) metadata.takenAt = file.takenAt;
+  return metadata;
 }
 
 function confirmLeaving(event: BeforeUnloadEvent) {
