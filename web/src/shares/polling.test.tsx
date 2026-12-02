@@ -61,9 +61,11 @@ it("resumes a conversation from its last message across polls, refreshes and vis
   await tick(3000);
   expect(requests.at(-1)).toEqual({ recipient: "bob", after: 2 });
   expect(result.current.messages.map((item) => item.id)).toEqual([1, 2, 3]);
+  const unchanged = result.current.messages;
   act(() => result.current.reload());
   await tick();
   expect(requests.at(-1)).toEqual({ recipient: "bob", after: 3 });
+  expect(result.current.messages).toBe(unchanged);
   rerender({ recipient: "bob", visible: false });
   const count = requests.length;
   await tick(9000);

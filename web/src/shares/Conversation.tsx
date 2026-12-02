@@ -9,6 +9,8 @@ import { clock, dayLabel, errorText, isActive, receipt } from "./format";
 import { useShares } from "./SharesProvider";
 import styles from "./shares.module.css";
 
+const pollInterval = 3000;
+
 // useThread keeps one private conversation of a share current. It runs while
 // the conversation is collapsed too, so the header can show the newest line.
 export function useThread(shareId: string, recipientId: string, visible = true) {
@@ -43,7 +45,9 @@ export function useThread(shareId: string, recipientId: string, visible = true) 
           after = fresh[fresh.length - 1].id;
         }
         if (!stopped) {
-          setState({ key, messages: [...previous, ...collected] });
+          setState((current) =>
+            current.key === key && !collected.length ? current : { key, messages: [...previous, ...collected] },
+          );
           setError("");
         }
       } catch (error) {
@@ -53,7 +57,7 @@ export function useThread(shareId: string, recipientId: string, visible = true) 
       }
     };
     void poll();
-    const timer = setInterval(() => void poll(), 3000);
+    const timer = setInterval(() => void poll(), pollInterval);
     return () => {
       stopped = true;
       clearInterval(timer);
@@ -137,20 +141,25 @@ export function Conversation({
     if (last <= through.current) return;
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
     let stopped = false;
-    // React has committed the actual thread before its read cursor advances.
-    void markRead(share.id, recipientId, last)
-      .then(() => {
-        if (!stopped) {
-          through.current = last;
-          setReadError("");
-          refresh();
-        }
-      })
-      .catch((error) => {
-        if (!stopped) setReadError(errorText(error));
-      });
+    let retry: ReturnType<typeof setTimeout>;
+    // Retry a failed acknowledgement even when the conversation has no new messages.
+    const acknowledge = async () => {
+      try {
+        await markRead(share.id, recipientId, last);
+        if (stopped) return;
+        through.current = last;
+        setReadError("");
+        refresh();
+      } catch (error) {
+        if (stopped) return;
+        setReadError(errorText(error));
+        retry = setTimeout(() => void acknowledge(), pollInterval);
+      }
+    };
+    void acknowledge();
     return () => {
       stopped = true;
+      clearTimeout(retry);
     };
   }, [active, atBottom, messages, share.id, recipientId, refresh]);
   const send = async () => {
