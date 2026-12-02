@@ -1093,9 +1093,9 @@ check "with its switch on the desktop is told VideoCut is there" \
 check "a member reads her VideoCut notices through the VideoCut service" \
   test "$(curl -fsS -b /tmp/alice.jar "$api/api/v1/videocut/notices" | jq -c .)" = '{"items":[]}'
 check "without a session VideoCut answers 401" test "$(status_of "$api/api/v1/videocut/notices")" = 401
-# Venus's operations answer 501 until VideoCut serves them (#694).
-check "Venus's projects are not served yet" \
-  test "$(curl -s -b /tmp/alice.jar "$api/api/v1/videocut/projects" | jq -r .error.code)" = not_implemented
+# Venus's projects (#771): a member's list ends with the sample every member has.
+check "Venus lists a member's projects, the sample last" \
+  test "$(curl -s -b /tmp/alice.jar "$api/api/v1/videocut/projects" | jq -r '.items[-1].id')" = sample
 cat > /usr/local/lib/anas-videocut-probe.py <<'PY'
 import socket, sys
 leaks = []
@@ -2419,40 +2419,23 @@ check "the member's music library holds the WavPack song with its tags" \
 check "the FFmpeg worker reads the song's duration in its sandbox" test "$(jq -r '.durationMs // 0' <<<"${song:-null}" 2>/dev/null)" -ge 4900
 check "the FFmpeg worker decodes the song to FLAC from a start position" bash -c \
   "curl -s --max-time 60 -b /tmp/alice.jar '$api/api/v1/music/tracks/$(jq -r .id <<<"${song:-null}" 2>/dev/null)/stream?start=1' | head -c 4 | grep -aq fLaC"
-# --- VideoCut songs (#559): a member chooses a song for a project from her
-# music library; the Product Service opens it through the File Broker as her
-# and streams it to the VideoCut service. Until Venus serves projects (#694)
-# VideoCut answers 501, so only what the Product Service answers itself is
-# checked: the copy, its analysis and its deletion come back with Venus.
-for who in alice owner; do
-  ffmpeg -hide_banner -loglevel error -y -f lavfi -i sine=frequency=330:duration=40 -c:a libmp3lame \
-    -metadata title="Song of $who" "/tmp/$who-song.mp3"
-done
-curl -fsS -o /dev/null -b /tmp/alice.jar -H "X-CSRF-Token: $alice_csrf" -F "file=@/tmp/alice-song.mp3;filename=song.mp3" \
-  "$api/api/v1/spaces/$alice_private/uploads" || true
-curl -fsS -o /dev/null -b /tmp/owner.jar -H "X-CSRF-Token: $owner_csrf" -F "file=@/tmp/owner-song.mp3;filename=song.mp3" \
-  "$api/api/v1/spaces/$owner_private/uploads" || true
-track_of() { # JAR CSRF TITLE -> the track's ID once the library is scanned
-  curl -fsS -o /dev/null -b "$1" -H "X-CSRF-Token: $2" -X POST "$api/api/v1/music/library/scan" || true
-  for _ in $(seq 1 60); do
-    [[ "$(curl -fsS -b "$1" "$api/api/v1/music/library" | jq -r .scan.state || true)" == idle ]] && break
-    sleep 1
-  done
-  curl -fsS -b "$1" "$api/api/v1/music/tracks" | jq -r --arg title "$3" '[.items[] | select(.title == $title)][0].id'
+# --- VideoCut songs (#777): a member imports a song file from the browser
+# into a Venus project; VideoCut keeps its own copy and analyses it in the
+# background, and she listens to it by range. Another member cannot reach
+# the project.
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i sine=frequency=330:duration=40 -c:a libmp3lame /tmp/alice-song.mp3
+venus_project=$(curl -fsS -b /tmp/alice.jar -H "X-CSRF-Token: $alice_csrf" -H 'Content-Type: application/json' \
+  -d '{"requestKey":"system-test-song","files":[{"name":"a.mov","size":1000,"modifiedAt":"2026-11-20T08:00:00Z","read":true,"duration":8,"width":1920,"height":1080}]}' \
+  "$api/api/v1/videocut/projects" | jq -r .id || true)
+import_song() { # JAR CSRF -> the answer's song source, or the status
+  curl -s -b "$1" -H "X-CSRF-Token: $2" -H 'Content-Type: application/octet-stream' --data-binary @/tmp/alice-song.mp3 \
+    -w '\n%{http_code}' "$api/api/v1/videocut/projects/$venus_project/song/import?name=song.mp3" |
+    jq -Rrs 'split("\n") | if .[-1] == "200" then (.[0] | fromjson | .settings.song.source) else .[-1] end' || true
 }
-alice_track=$(track_of /tmp/alice.jar "$alice_csrf" "Song of alice" || true)
-owner_track=$(track_of /tmp/owner.jar "$owner_csrf" "Song of owner" || true)
-song_project=project:system-test
-put_song() { # JAR CSRF TRACK -> status
-  status_of -X PUT -b "$1" -H "X-CSRF-Token: $2" -H 'Content-Type: application/json' -d "{\"trackId\":\"$3\"}" \
-    "$api/api/v1/videocut/projects/$song_project/song"
-}
-# A track that is not there answers 404 to anyone, so the refusal below says
-# something only once the owner has played this track by its ID himself.
-check "the owner plays his own song by its track ID" \
-  test "$(status_of --max-time 60 -b /tmp/owner.jar "$api/api/v1/music/tracks/$owner_track/stream")" = 200
-check "another member's song cannot be copied into her project" test "$(put_song /tmp/alice.jar "$alice_csrf" "$owner_track")" = 404
-check "her own song reaches VideoCut, which does not take it yet" test "$(put_song /tmp/alice.jar "$alice_csrf" "$alice_track")" = 501
+check "her song file becomes her Venus project's song" test "$(import_song /tmp/alice.jar "$alice_csrf")" = imported
+check "she listens to her project's song by range" \
+  test "$(status_of -b /tmp/alice.jar -H 'Range: bytes=0-3' "$api/api/v1/videocut/projects/$venus_project/song/audio")" = 206
+check "another member cannot import a song into her project" test "$(import_song /tmp/owner.jar "$owner_csrf")" = 404
 check "the VideoCut account cannot read her space" denied a-nas-videocut ls "$data/spaces/private/alice"
 
 # A probe in the FFmpeg worker's own unit, in place of the worker.
