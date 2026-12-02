@@ -82,10 +82,16 @@ export function isPreviewableImage(name: string): boolean {
   return isBrowserPreviewableImage(name) || isHEIFImage(name);
 }
 
+// extensionOf is a name's extension in lower case with its dot, as the server's
+// lists hold them ("Film.MKV" gives ".mkv"), or "" without one.
+export function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot).toLocaleLowerCase("en-US");
+}
+
 // isVideoFile follows the server's video types (internal/mediatype), which
 // it shows a frame of. All but .ts: here that is TypeScript, shown as text.
 export function isVideoFile(name: string): boolean {
-  const dot = name.lastIndexOf(".");
-  const extension = dot < 0 ? "" : name.slice(dot).toLowerCase();
+  const extension = extensionOf(name);
   return extension !== ".ts" && videoExtensions.includes(extension);
 }

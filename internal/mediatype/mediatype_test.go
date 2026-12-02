@@ -1,6 +1,28 @@
 package mediatype
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// The list is matched against a name's extension in lower case with its dot,
+// here and in the Web uploader and file preview, which import it as it is: an
+// entry written otherwise would match nothing anywhere.
+func TestTheVideoListHoldsLowerCaseExtensions(t *testing.T) {
+	t.Parallel()
+	var extensions []string
+	if err := json.Unmarshal(extensionList, &extensions); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, extension := range extensions {
+		if !strings.HasPrefix(extension, ".") || extension != strings.ToLower(extension) || seen[extension] {
+			t.Errorf("video-extensions.json has %q; want each extension once, lower case, with its dot", extension)
+		}
+		seen[extension] = true
+	}
+}
 
 func TestVideosAreKnownByExtensionInAnyCase(t *testing.T) {
 	t.Parallel()

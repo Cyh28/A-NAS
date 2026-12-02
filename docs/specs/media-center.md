@@ -60,8 +60,6 @@
 
 ### 上传视频
 
-影视扫描和上传选择器读取同一份[视频扩展名表](../../internal/mediatype/video-extensions.json)。文件管理预览也读取它，但将 `.ts` 当作 TypeScript 文本；影视中心仍把 `.ts` 当作视频。
-
 - Given：用户能看到至少一个媒体库，并能写入它所在的空间。
 - When：用户在“媒体库”页、单个媒体库或全部、电影、电视剧、其他分类页点击“上传”，在媒体库卡片菜单中选择“上传到此媒体库”，或把文件拖进影视中心的任何页面；有媒体库但还没有视频时，首页也有“上传视频”。
 - Then：
@@ -169,5 +167,5 @@
 
 - 架构：[影视中心技术设计](../architecture/media-center.md)、[存储与文件架构](../architecture/storage-and-files.md)
 - ADR：[0017：影视中心经文件代理读取媒体，FFmpeg 在隔离 Worker 中运行](../adr/0017-run-the-media-center-through-the-file-broker.md)、[0008](../adr/0008-use-unified-linux-identities-and-filesystem-acls.md)
-- 代码：[`internal/media`](../../internal/media)、[`internal/ffmpegworker`](../../internal/ffmpegworker)、[`internal/mediaapi`](../../internal/mediaapi)、[`web/src/media`](../../web/src/media)（上传：[`Upload.tsx`](../../web/src/media/Upload.tsx)、[`uploads.ts`](../../web/src/media/uploads.ts)；原地重命名：[`EditableName.tsx`](../../web/src/media/EditableName.tsx)；下拉：[`Dropdown.tsx`](../../web/src/media/Dropdown.tsx)；重命名：[`rename.go`](../../internal/media/rename.go)）、[应用图标](../../web/src/media/MediaCenterGlyph.tsx)
+- 代码：[`internal/media`](../../internal/media)、[`internal/ffmpegworker`](../../internal/ffmpegworker)、[`internal/mediaapi`](../../internal/mediaapi)、[`web/src/media`](../../web/src/media)（上传：[`Upload.tsx`](../../web/src/media/Upload.tsx)、[`uploads.ts`](../../web/src/media/uploads.ts)；原地重命名：[`EditableName.tsx`](../../web/src/media/EditableName.tsx)；下拉：[`Dropdown.tsx`](../../web/src/media/Dropdown.tsx)；重命名：[`rename.go`](../../internal/media/rename.go)）、[应用图标](../../web/src/media/MediaCenterGlyph.tsx)；扫描、上传与文件预览共用的扩展名表：[视频](../../internal/mediatype/video-extensions.json)（文件预览把 `.ts` 当作 TypeScript 文本）、[字幕与封面图](../../internal/media/sidecar-extensions.json)
 - 测试：[`internal/media`](../../internal/media)、[`web/src/media`](../../web/src/media)、[系统测试](../../scripts/system-test.sh)
