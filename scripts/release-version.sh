@@ -98,6 +98,7 @@ if [[ "${1:-}" == --check ]]; then
   in_scratch tag v1.0.2-rc.1
   expect 1.0.2~rc.1 bash "$0" "$scratch"
   in_scratch tag v1.0.2
+  in_scratch config versionsort.suffix ""
   expect 1.0.2 bash "$0" "$scratch"
   in_scratch commit --allow-empty -m four
   expect "1.0.3~dev20261120.1+g$(git -C "$scratch" rev-parse --short=12 HEAD)" bash "$0" "$scratch"
@@ -113,14 +114,16 @@ fi
 # that commit to one release everywhere, sorting -prereleases before the
 # final release of the same version, as Debian does.
 newest_release_at() {
-  local tag
-  while read -r tag; do
-    if debian_of_tag "$tag" >/dev/null; then
-      echo "$tag"
-      return 0
-    fi
-  done < <(git -C "$repo" -c versionsort.suffix=- tag --points-at "$1" --sort=-version:refname --list 'v[0-9]*')
-  return 1
+  local tag version newest
+  # Rank Debian spellings (1.2.3~rc.1 before 1.2.3), independently of the
+  # builder's Git versionsort.suffix preferences.
+  newest=$(
+    while read -r tag; do
+      if version=$(debian_of_tag "$tag"); then printf '%s\n' "$version"; fi
+    done < <(git -C "$repo" tag --points-at "$1" --list 'v[0-9]*') | LC_ALL=C sort -Vr | sed -n '1p'
+  )
+  [[ -n $newest ]] || return 1
+  printf 'v%s\n' "${newest/\~/-}"
 }
 if tag=$(newest_release_at HEAD); then
   debian_of_tag "$tag"
