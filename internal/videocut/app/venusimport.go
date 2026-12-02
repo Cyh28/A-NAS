@@ -1,0 +1,180 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/db"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+)
+
+// A song imported from the browser (M4-1 导入; docs/specs/venus-start-prepare.md,
+// 配乐): kept as the first version keeps the songs it copies, by content,
+// and analysed in the background by allin1 (AnalyzeSongs). Venus needs only
+// the structure: the film is cut to the verse and chorus (VenusFilmSpan),
+// so the song is ready once allin1 found them, and unusable when it found
+// no downbeats or the song could not be analysed. The compute Worker's
+// excerpt, which the first version's films follow, plays no part.
+
+// ImportVenusSong makes body, a file named name, owner's project id's song
+// while it is importing or pending. A file over 100 MiB is ErrSongTooLarge,
+// one shorter than 30 seconds or longer than 8 minutes ErrSongLength, one
+// without audio ErrNotAudio. The song before goes unless something else
+// uses it.
+func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, body io.Reader) (domain.VenusProject, error) {
+	if name == "" || utf8.RuneCountInString(name) > domain.MaxVenusFileName || !utf8.ValidString(name) || strings.ContainsRune(name, 0) {
+		return domain.VenusProject{}, domain.ErrInvalid
+	}
+	if id == VenusSampleID {
+		return domain.VenusProject{}, domain.ErrSampleReadOnly
+	}
+	// Refused before the song streams in where the state does not allow it.
+	project, err := s.readVenus(ctx, s.db, owner, id)
+	if err != nil {
+		return domain.VenusProject{}, err
+	}
+	if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
+		return domain.VenusProject{}, err
+	}
+	file, sha, err := s.receive(body)
+	if err != nil {
+		return domain.VenusProject{}, err
+	}
+	defer func() { _ = file.Close() }()
+	duration, err := s.probeSong(ctx, file)
+	if err != nil {
+		return domain.VenusProject{}, errors.Join(err, os.Remove(file.Name()))
+	}
+	title := SongTitle(name)
+	contentType := audioType(name)
+	if contentType == "application/octet-stream" {
+		// Sent as FLAC, decoded, as the first version sends songs it
+		// cannot name.
+		contentType = ""
+	}
+	unlock, err := s.members.Lock(ctx, owner)
+	if err != nil {
+		return domain.VenusProject{}, errors.Join(err, os.Remove(file.Name()))
+	}
+	defer unlock()
+	s.songs.Lock()
+	defer s.songs.Unlock()
+	if err := s.keep(file, sha); err != nil {
+		return domain.VenusProject{}, errors.Join(err, os.Remove(file.Name()))
+	}
+	var answer domain.VenusProject
+	err = s.db.Update(ctx, func(tx *db.Tx) error {
+		project, err := s.readVenus(ctx, tx, owner, id)
+		if err != nil {
+			return err
+		}
+		if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
+			return err
+		}
+		songID, err := s.songRowFor(ctx, tx, owner, sha, title, contentType, duration)
+		if err != nil {
+			return err
+		}
+		length := duration
+		project.settings.Song = &domain.VenusSong{Source: domain.VenusSongImported, ID: songID, Title: title,
+			Duration: &length, Status: domain.VenusSongAnalysing}
+		project.settings.FilmDuration = nil
+		project.row.Updated = s.now()
+		if err := s.keepVenus(ctx, tx, project); err != nil {
+			return err
+		}
+		if err := tx.ForgetUnusedSongs(ctx, owner); err != nil {
+			return err
+		}
+		// What allin1 found already for the same content shows at once.
+		if err := s.importedSong(ctx, tx, project); err != nil {
+			return err
+		}
+		answer = project.answer()
+		return nil
+	})
+	if err != nil {
+		return domain.VenusProject{}, err
+	}
+	s.removeUnusedCopies(ctx)
+	s.wakeAnalysis()
+	return answer, nil
+}
+
+// importedSong brings an imported song's status, and the film's length with
+// it, up to its analysis: ready once allin1 found a verse and chorus to cut
+// to, unusable when it found no downbeats or the song could not be
+// analysed, analysing until then.
+func (s *Store) importedSong(ctx context.Context, q venusQueryer, project *venusProject) error {
+	song := project.settings.Song
+	if song == nil || song.Source != domain.VenusSongImported {
+		return nil
+	}
+	kept, err := q.Song(ctx, song.ID)
+	if errors.Is(err, db.ErrNotFound) {
+		song.Status, project.settings.FilmDuration = domain.VenusSongUnusable, nil
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	row, err := decodeSong(kept)
+	if err != nil {
+		return err
+	}
+	switch structure := row.analysis.Structure; {
+	case structure != nil:
+		span, ok := domain.VenusFilmSpan(*structure)
+		if !ok {
+			song.Status, project.settings.FilmDuration = domain.VenusSongUnusable, nil
+			return nil
+		}
+		length := span.Seconds()
+		song.Status, project.settings.FilmDuration = domain.VenusSongReady, &length
+	case row.State == SongUnusable:
+		song.Status, project.settings.FilmDuration = domain.VenusSongUnusable, nil
+	default:
+		song.Status, project.settings.FilmDuration = domain.VenusSongAnalysing, nil
+	}
+	return nil
+}
+
+// OpenVenusSong opens owner's project id's song to listen to: a song of the
+// catalog, or the one imported. The caller closes it.
+func (s *Store) OpenVenusSong(ctx context.Context, owner, id string) (CatalogAudio, error) {
+	var settings domain.VenusSettings
+	if id == VenusSampleID {
+		settings = venusSample().Settings
+	} else {
+		project, err := s.readVenus(ctx, s.db, owner, id)
+		if err != nil {
+			return CatalogAudio{}, err
+		}
+		settings = project.settings
+	}
+	song := settings.Song
+	switch {
+	case song == nil:
+		return CatalogAudio{}, domain.ErrNoSong
+	case song.Source == domain.VenusSongBuiltin:
+		return s.OpenCatalogSong(song.ID)
+	}
+	row, err := s.song(ctx, s.db, song.ID)
+	if err != nil {
+		return CatalogAudio{}, err
+	}
+	file, err := os.Open(s.songPath(row.Sha))
+	if err != nil {
+		return CatalogAudio{}, err
+	}
+	contentType := row.ContentType
+	if contentType == "" {
+		contentType = audioType(filepath.Ext(row.Title))
+	}
+	return CatalogAudio{File: file, ContentType: contentType}, nil
+}

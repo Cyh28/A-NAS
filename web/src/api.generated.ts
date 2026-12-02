@@ -15735,7 +15735,6 @@ export interface operations {
             409: components["responses"]["ProductError"];
             413: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     getVideoCutSongAudio: {
@@ -15777,7 +15776,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            501: components["responses"]["ProductError"];
         };
     };
     reportVideoCutProject: {

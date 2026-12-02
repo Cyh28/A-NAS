@@ -52,6 +52,8 @@ export const served = new Set([
   "DELETE /api/v1/videocut/projects/{projectId}/files/{fileId}",
   "PATCH /api/v1/videocut/projects/{projectId}/selection",
   "PATCH /api/v1/videocut/projects/{projectId}/settings",
+  "POST /api/v1/videocut/projects/{projectId}/song/import",
+  "GET /api/v1/videocut/projects/{projectId}/song/audio",
   "POST /api/v1/videocut/projects/{projectId}/heartbeat",
   "POST /api/v1/videocut/projects/{projectId}/generate",
   "POST /api/v1/videocut/projects/{projectId}/resume",

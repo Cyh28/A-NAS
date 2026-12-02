@@ -4937,8 +4937,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/song/audio:
     get:
       operationId: getVideoCutSongAudio
@@ -4968,8 +4966,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '416':
           description: The range is outside the song.
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/heartbeat:
     post:
       operationId: reportVideoCutProject

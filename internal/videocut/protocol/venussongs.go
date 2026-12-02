@@ -27,6 +27,12 @@ func (h *handler) catalogSong(w http.ResponseWriter, r *http.Request, _ accounts
 		h.fail(w, r, err)
 		return
 	}
+	// A catalog song does not change under its URL.
+	h.serveAudio(w, r, audio, "private, max-age=86400")
+}
+
+// serveAudio sends a song's file, which it closes, with Range support.
+func (h *handler) serveAudio(w http.ResponseWriter, r *http.Request, audio app.CatalogAudio, cache string) {
 	defer func() { _ = audio.File.Close() }()
 	info, err := audio.File.Stat()
 	if err != nil {
@@ -34,7 +40,7 @@ func (h *handler) catalogSong(w http.ResponseWriter, r *http.Request, _ accounts
 		return
 	}
 	w.Header().Set("Content-Type", audio.ContentType)
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Cache-Control", cache)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", info.ModTime(), audio.File)
 }
@@ -46,4 +52,22 @@ func (h *handler) setVenusSettings(w http.ResponseWriter, r *http.Request, user 
 	}
 	project, err := h.store.SetVenusSettings(r.Context(), user.ID, r.PathValue("projectID"), change)
 	h.answerVenus(w, r, project, err)
+}
+
+// importVenusSong takes a song file from the browser as the project's song
+// (M4-1 导入): the body is the file, name its name.
+func (h *handler) importVenusSong(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	project, err := h.store.ImportVenusSong(r.Context(), user.ID, r.PathValue("projectID"), r.URL.Query().Get("name"), r.Body)
+	h.answerVenus(w, r, project, err)
+}
+
+// venusSong serves the project's song to listen to, with Range support.
+func (h *handler) venusSong(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	audio, err := h.store.OpenVenusSong(r.Context(), user.ID, r.PathValue("projectID"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	// The project's song changes under the same URL as the member chooses.
+	h.serveAudio(w, r, audio, "private, no-cache")
 }

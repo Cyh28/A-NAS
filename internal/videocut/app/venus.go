@@ -180,6 +180,7 @@ func (s *Store) VenusProject(ctx context.Context, owner, id string) (domain.Venu
 // venusQueryer is the database or a transaction in it.
 type venusQueryer interface {
 	VenusProject(ctx context.Context, owner, id string) (db.VenusProjectRow, []db.VenusFileRow, error)
+	Song(ctx context.Context, id string) (db.SongRow, error)
 }
 
 func (s *Store) readVenus(ctx context.Context, q venusQueryer, owner, id string) (*venusProject, error) {
@@ -193,6 +194,10 @@ func (s *Store) readVenus(ctx context.Context, q venusQueryer, owner, id string)
 	project := &venusProject{row: row, files: files}
 	if err := json.Unmarshal([]byte(row.Settings), &project.settings); err != nil {
 		return nil, fmt.Errorf("project %s settings: %w", id, err)
+	}
+	// An imported song is read as its analysis stands now.
+	if err := s.importedSong(ctx, q, project); err != nil {
+		return nil, err
 	}
 	return project, nil
 }

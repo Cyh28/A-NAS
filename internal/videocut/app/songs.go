@@ -359,10 +359,15 @@ func (s *Store) song(ctx context.Context, q queryer, id string) (songRow, error)
 	if err != nil {
 		return songRow{}, err
 	}
+	return decodeSong(kept)
+}
+
+// decodeSong is a kept song row with its analysis read.
+func decodeSong(kept db.SongRow) (songRow, error) {
 	row := songRow{SongRow: kept}
 	if analysis := kept.Analysis; analysis.Valid {
 		if err := json.Unmarshal([]byte(analysis.String), &row.analysis); err != nil {
-			return songRow{}, fmt.Errorf("song %s: %w", id, err)
+			return songRow{}, fmt.Errorf("song %s: %w", kept.ID, err)
 		}
 	}
 	return row, nil

@@ -1,0 +1,136 @@
+package app_test
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/app"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+)
+
+// importEnv is a Venus store with the FFmpeg worker and allin1 standing in,
+// and no compute Worker: Venus needs only allin1's structure.
+type importEnv struct {
+	*venusEnv
+	root  string
+	media *songMedia
+	music *analyzer
+}
+
+func newImportEnv(t *testing.T) *importEnv {
+	t.Helper()
+	root := t.TempDir()
+	e := &importEnv{root: root, media: &songMedia{}, music: &analyzer{}}
+	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	store, err := app.Open(t.Context(), root, app.Options{Grants: newLibrary(), Media: e.media, Music: e.music, Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	e.venusEnv = &venusEnv{t: t, store: store, clock: c}
+	return e
+}
+
+func (e *importEnv) put(id, name string, song []byte) (domain.VenusProject, error) {
+	return e.store.ImportVenusSong(e.t.Context(), "user:alice", id, name, bytes.NewReader(song))
+}
+
+func (e *importEnv) copies() int {
+	entries, _ := os.ReadDir(filepath.Join(e.root, "songs"))
+	n := 0
+	for _, entry := range entries {
+		if entry.Name() != ".incoming" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAnImportedSongIsReadyOnceAllin1FoundItsVerseAndChorus(t *testing.T) {
+	e := newImportEnv(t)
+	project := e.create("user:alice", "k", localFile("a.mov", 2))
+	imported, err := e.put(project.ID, "我的歌.mp3", songBytes(200, "mine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	song := imported.Settings.Song
+	if song == nil || song.Source != "imported" || song.Title != "我的歌.mp3" || song.Status != "analysing" || *song.Duration != 200 ||
+		imported.Settings.FilmDuration != nil {
+		t.Fatalf("imported = %+v, length %v", song, imported.Settings.FilmDuration)
+	}
+	if err := e.store.AnalyzeWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// allin1 found a verse to 40 s and a chorus to 80 s; no compute Worker
+	// is needed for Venus.
+	project = e.project("user:alice", project.ID)
+	if project.Settings.Song.Status != "ready" || project.Settings.FilmDuration == nil || *project.Settings.FilmDuration != 80 {
+		t.Fatalf("analysed = %+v, length %v", project.Settings.Song, project.Settings.FilmDuration)
+	}
+	audio, err := e.store.OpenVenusSong(t.Context(), "user:alice", project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = audio.File.Close() }()
+	if data, _ := io.ReadAll(audio.File); string(data) != "song 200 mine" || audio.ContentType != "audio/mpeg" {
+		t.Fatalf("audio = %q %s", data, audio.ContentType)
+	}
+}
+
+func TestASongAllin1CannotReadIsUnusableAndTheOneBeforeGoes(t *testing.T) {
+	e := newImportEnv(t)
+	project := e.create("user:alice", "k", localFile("a.mov", 2))
+	if _, err := e.put(project.ID, "first.mp3", songBytes(120, "first")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.put(project.ID, "second.wav", songBytes(120, "garbled")); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.copies(); n != 1 {
+		t.Fatalf("copies = %d, want the first gone", n)
+	}
+	if err := e.store.AnalyzeWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if song := e.project("user:alice", project.ID).Settings.Song; song.Status != "unusable" || song.Title != "second.wav" {
+		t.Fatalf("song = %+v", song)
+	}
+}
+
+func TestAnImportedSongIsRefusedWhenItCannotBeUsed(t *testing.T) {
+	e := newImportEnv(t)
+	project := e.create("user:alice", "k", localFile("a.mov", 2))
+	for name, c := range map[string]struct {
+		song []byte
+		want error
+	}{
+		"too long":   {songBytes(9*60, "long"), domain.ErrSongLength},
+		"too short":  {songBytes(20, "short"), domain.ErrSongLength},
+		"not audio":  {[]byte("picture"), domain.ErrNotAudio},
+		"empty file": {nil, domain.ErrNotAudio},
+	} {
+		if _, err := e.put(project.ID, name+".mp3", c.song); !errors.Is(err, c.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := e.put(app.VenusSampleID, "s.mp3", songBytes(60, "s")); !errors.Is(err, domain.ErrSampleReadOnly) {
+		t.Fatalf("the sample: %v", err)
+	}
+	if _, err := e.put(project.ID, "", songBytes(60, "s")); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("no name: %v", err)
+	}
+	if _, err := e.store.GenerateVenus(t.Context(), "user:alice", project.ID, "g"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.put(project.ID, "late.mp3", songBytes(60, "late")); !errors.Is(err, domain.ErrProjectState) {
+		t.Fatalf("after generating: %v", err)
+	}
+	if n := e.copies(); n != 0 {
+		t.Fatalf("copies = %d, want none kept", n)
+	}
+}

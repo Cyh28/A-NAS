@@ -233,7 +233,6 @@
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "413": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/song/audio:
   get:
     operationId: getVideoCutSongAudio
@@ -246,7 +245,6 @@
       "206": { description: Partial audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "416": { description: The range is outside the song. }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/heartbeat:
   post:
     operationId: reportVideoCutProject

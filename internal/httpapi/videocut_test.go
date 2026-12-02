@@ -168,6 +168,10 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"demo-slow","aspect":"9:16","style":"custom","styleText":"先风景后人物"}`, nil, http.StatusOK)
 	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"other"}`, nil, http.StatusBadRequest)
 	bob.do(http.MethodPatch, path+"/settings", `{"style":"smart"}`, nil, http.StatusNotFound)
+	// A song from the browser (#777), then the project's song to listen to.
+	octets := map[string]string{"Content-Type": "application/octet-stream"}
+	owner.do(http.MethodPost, path+"/song/import?name=%E6%88%91%E7%9A%84%E6%AD%8C.mp3", "two minutes of song", octets, http.StatusOK)
+	owner.do(http.MethodGet, path+"/song/audio", "", map[string]string{"Range": "bytes=0-3"}, http.StatusPartialContent)
 	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("a.mov", true)+`,`+file("b.mov", false)+`]}`, nil, http.StatusOK)
 	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("c.mov", true)+`]}`, nil, http.StatusConflict)
 	owner.do(http.MethodPost, path+"/generate", `{"requestKey":"g1"}`, nil, http.StatusConflict)

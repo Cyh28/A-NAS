@@ -88,6 +88,11 @@
   - 清单不合格（少于 1 首或多于 20 首、文件不在旁边、固定显示不是三首等）时不提供曲库，`GET /catalog` 回答 `catalog_unavailable`（503），新作品不带默认配乐；剪辑服务照常启动。
   - 开发模式下没有清单时，剪辑服务自己写一套“演示曲库”（程序生成的节拍声，[`democatalog.go`](../../internal/videocut/app/democatalog.go)），Fake 预览和测试都用它。
   - 试听沿用 `GET /songs/{id}/audio`，它已支持 Range，网页按 `highlightStart` 从高潮起点播。
+- **导入的歌**（[`app/venusimport.go`](../../internal/videocut/app/venusimport.go)）：`POST /song/import` 沿用首版的收存（按内容去重存进 `songs/`，FFmpeg 核对是音频、时长 30 秒到 8 分钟、不超过 100 MiB），再交给首版的 allin1 后台分析。
+  - Venus 只用 allin1 的结构：找到能剪的主歌加副歌区间（同上面的规则）就是 `ready`，成片长度随之算出；没有强拍、解不出或分析多次失败是 `unusable`；之前是 `analysing`。首版成片要的计算 Worker 选段与 Venus 无关，不等它。
+  - 作品读出时按歌的分析结果刷新状态，所以分析完成不用另外通知作品。
+  - 换歌或删作品后，没人用的歌照首版的规则清掉；首版判断“有没有人用”时也算上 Venus 作品设置里导入的歌。
+  - `GET /projects/{id}/song/audio` 播作品当前的歌（内置的或导入的），带 Range，不缓存（同一个地址的歌会换）。
 - **成员音乐库**：`PUT /projects/{id}/song`（成员自己音乐库里的歌）初版不接，从契约里删掉，连同网页替身。
 - **剪辑风格**：
   - 目录给四个预设（智能推荐、人物优先、风景优先、时间顺序）；
