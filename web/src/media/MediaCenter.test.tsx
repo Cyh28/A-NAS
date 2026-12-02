@@ -690,7 +690,11 @@ describe("MediaCenter", () => {
     await user.dblClick(heading);
     input = within(heading).getByRole("textbox", { name: "重命名片源" }) as HTMLInputElement;
     await user.clear(input);
-    await user.type(input, "盗火线 (1995){Enter}");
+    // Keys that pick or confirm a pinyin candidate neither save nor cancel.
+    await user.type(input, "盗火线");
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    await user.type(input, " (1995){Enter}");
     expect(await screen.findByText("已重命名为“盗火线 (1995).mkv”，正在重新识别片名")).toBeTruthy();
     expect(renames.sent).toEqual([{ videoId: "video:heat", fileName: "盗火线 (1995).mkv" }]);
     expect(within(heading).queryByRole("textbox")).toBeNull();
