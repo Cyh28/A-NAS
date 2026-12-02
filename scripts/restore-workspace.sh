@@ -59,7 +59,9 @@ prepare() {
   gzip -dc -- "$archive" >"$stage/workspace.db"
   # The service opens the copy as sqlitedb.Migrate does: version 0 never
   # comes from it, a version up to schema_steps goes forward, and a newer one
-  # goes back only with the reverse steps the newer build stored.
+  # goes back only with the reverse steps the newer build stored. The tables
+  # are looked at only in a version this build knows: a newer one has its
+  # own until those steps run.
   python3 - "$stage/workspace.db" "$schema_steps" <<'PY'
 import sqlite3
 import sys
@@ -79,8 +81,9 @@ if version > steps:
     ).fetchone()[0]
     if stored != version - steps:
         sys.exit(f"workspace backup is at schema version {version} without the steps back to {steps}, this build's")
-db.execute("SELECT id, latest_version FROM pages LIMIT 0")
-db.execute("SELECT page_id, version FROM versions LIMIT 0")
+else:
+    db.execute("SELECT id, latest_version FROM pages LIMIT 0")
+    db.execute("SELECT page_id, version FROM versions LIMIT 0")
 db.close()
 PY
   trap - EXIT

@@ -26,10 +26,10 @@ STAND_INS = {
 }
 
 
-def database(path, version, downgrades=()):
+def database(path, version, downgrades=(), pages="pages"):
     """A workspace database at schema version, with the reverse steps of the versions in downgrades; its bytes."""
     with sqlite3.connect(path) as db:
-        db.execute("CREATE TABLE pages(id, latest_version)")
+        db.execute(f"CREATE TABLE {pages}(id, latest_version)")
         db.execute("CREATE TABLE versions(page_id, version)")
         if downgrades:
             db.execute("CREATE TABLE schema_downgrades(version INTEGER PRIMARY KEY, statements TEXT NOT NULL)")
@@ -109,14 +109,18 @@ class RestoreWorkspaceTest(unittest.TestCase):
 
     def test_prepare_takes_a_schema_version_the_service_opens(self):
         cases = {
-            "0, which the workspace never writes": (0, (), False),
-            "this build's": (STEPS, (), True),
-            "a newer one with the steps back": (STEPS + 1, (STEPS + 1,), True),
-            "a newer one without them": (STEPS + 1, (), False),
+            "0, which the workspace never writes": (0, (), "pages", False),
+            "this build's": (STEPS, (), "pages", True),
+            "this build's without its pages": (STEPS, (), "documents", False),
+            "a newer one with the steps back": (STEPS + 1, (STEPS + 1,), "pages", True),
+            # Its tables are its own until the service runs the steps back.
+            "a newer one that renamed pages, with the steps back": (STEPS + 1, (STEPS + 1,), "documents", True),
+            "a newer one without them": (STEPS + 1, (), "pages", False),
         }
-        for number, (case, (version, downgrades, admitted)) in enumerate(cases.items()):
+        for number, (case, (version, downgrades, pages, admitted)) in enumerate(cases.items()):
             with self.subTest(case):
-                self.archive.write_bytes(gzip.compress(database(self.scratch / f"{number}.db", version, downgrades)))
+                backup = database(self.scratch / f"{number}.db", version, downgrades, pages)
+                self.archive.write_bytes(gzip.compress(backup))
                 ran = self.run_script("prepare", DAY)
                 self.assertEqual(ran.returncode, 0 if admitted else 1, ran.stderr)
                 for stage in self.root.glob("restore-*"):
