@@ -1,4 +1,4 @@
-import { Clapperboard, ListTodo, Settings, Share2 } from "lucide-react";
+import { Clapperboard, FileCode2, ListTodo, Settings, Share2 } from "lucide-react";
 import { createContext, ReactNode, use } from "react";
 
 import type { Session, User } from "../api.generated";
@@ -13,6 +13,7 @@ import type { SettingsSection } from "../settings/SettingsPanel";
 import type { StoragePlanFlow } from "../settings/storagePlan";
 import type { TransferLocation } from "../transfers/api";
 import { lazyCode } from "../ui/lazyCode";
+import type { WorkspaceAccess } from "../workspace/status";
 import {
   AppCenterIcon,
   BackupCenterIcon,
@@ -46,6 +47,7 @@ const TransferCenter = lazyCode(() => import("../transfers/TransferCenter").then
 const TodosPanel = lazyCode(() => import("../todos/TodosPanel").then((module) => module.TodosPanel));
 const TrashPanel = lazyCode(() => import("../trash/TrashPanel").then((module) => module.TrashPanel));
 const WebSearchPanel = lazyCode(() => import("../websearch/WebSearchPanel").then((module) => module.WebSearchPanel));
+const WorkspacePanel = lazyCode(() => import("../workspace/WorkspacePanel").then((module) => module.WorkspacePanel));
 
 // What another window can ask an app to show when it opens it.
 export interface WindowIntentPayloads {
@@ -94,6 +96,8 @@ export interface WindowContext {
   scoring: ScoringAccess;
   // 剪辑中心 shows only while the device turns it on (ANAS_MONTAGE_ENABLED, ADR 0038).
   montage: boolean;
+  // 共享工作区 shows to administrators and the members they added (ADR 0040); null to everyone else.
+  workspace: WorkspaceAccess | null;
   open: OpenWindow;
   intents: WindowIntents;
   intentHandled: <ID extends keyof WindowIntentPayloads>(id: ID, handled: WindowIntentPayloads[ID]) => void;
@@ -149,6 +153,9 @@ interface AppDefinition {
   lightTitle?: boolean;
   // Where the window first opens and how large.
   bounds: { x: number; y: number; width: number; height: number };
+  // The window fills the screen in the browser's full screen in place of being
+  // maximized, the full screen its content also offers (照片打分, windowFullscreen.ts).
+  fullscreen?: boolean;
   // The app's desktop icon and launcher entry. Apps without one open from
   // elsewhere, such as 分享 from the system rail.
   launcher?: {
@@ -204,7 +211,14 @@ const definitions = {
     tone: "trash",
     bounds: { x: 260, y: 76, width: 920, height: 620 },
     launcher: { id: "trash", keywords: "删除 恢复" },
-    render: ({ open }) => <TrashPanel onShowInFiles={(location) => open("files", location)} />,
+    render: ({ open, session, workspace }) => (
+      <TrashPanel
+        workspace={Boolean(workspace)}
+        userId={session.user.id}
+        onShowInFiles={(location) => open("files", location)}
+        onOpenWorkspace={() => open("workspace")}
+      />
+    ),
   },
   settings: {
     title: "设置",
@@ -364,11 +378,24 @@ const definitions = {
     },
     render: ({ session }) => <MontagePanel userId={session.user.id} />,
   },
+  workspace: {
+    title: "共享工作区",
+    icon: FileCode2,
+    tone: "workspace",
+    bounds: { x: 200, y: 56, width: 960, height: 680 },
+    launcher: {
+      id: "workspace",
+      keywords: "共享 工作区 页面 HTML PRD 文档 原型 agent Claude Code Codex workspace",
+      visible: ({ workspace }) => Boolean(workspace),
+    },
+    render: ({ session, workspace }) => <WorkspacePanel userId={session.user.id} admin={workspace?.admin ?? false} />,
+  },
   scoring: {
     title: "照片打分",
     icon: PhotoScoringIcon,
     tone: "scoring",
     bounds: { x: 180, y: 40, width: 1180, height: 760 },
+    fullscreen: true,
     launcher: {
       id: "scoring",
       keywords: "打分 评分 美学 照片 风景 标注 score rating",

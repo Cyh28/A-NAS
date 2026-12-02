@@ -27,21 +27,25 @@ type Sources struct {
 	// works whether the library runs in this process or in the photo service.
 	Photos func(r *http.Request, q activity.Query) ([]activity.Event, error)
 	Family func(r *http.Request, q activity.Query) ([]activity.Event, error)
-	Logger *slog.Logger
+	// Workspace reads the caller's events of the shared workspace (ADR 0040)
+	// through the workspace API, as Family does.
+	Workspace func(r *http.Request, q activity.Query) ([]activity.Event, error)
+	Logger    *slog.Logger
 }
 
 // API serves the log.
 type API struct {
-	accounts *accounts.Service
-	files    *files.Service
-	storage  *storage.Service
-	photos   func(*http.Request, activity.Query) ([]activity.Event, error)
-	family   func(*http.Request, activity.Query) ([]activity.Event, error)
-	logger   *slog.Logger
+	accounts  *accounts.Service
+	files     *files.Service
+	storage   *storage.Service
+	photos    func(*http.Request, activity.Query) ([]activity.Event, error)
+	family    func(*http.Request, activity.Query) ([]activity.Event, error)
+	workspace func(*http.Request, activity.Query) ([]activity.Event, error)
+	logger    *slog.Logger
 }
 
 func New(sources Sources) *API {
-	return &API{accounts: sources.Accounts, files: sources.Files, storage: sources.Storage, photos: sources.Photos, family: sources.Family, logger: sources.Logger}
+	return &API{accounts: sources.Accounts, files: sources.Files, storage: sources.Storage, photos: sources.Photos, family: sources.Family, workspace: sources.Workspace, logger: sources.Logger}
 }
 
 func (a *API) Routes() []apiroute.Route {
@@ -49,10 +53,6 @@ func (a *API) Routes() []apiroute.Route {
 		{Method: http.MethodGet, Pattern: "/api/v1/activity", Posture: apiroute.Session, Handler: a.activity},
 	}
 }
-
-// systemActor is the actor the file and storage modules record for what the
-// device does on its own, such as emptying expired trash.
-const systemActor = "system"
 
 type activityAccount struct {
 	ID       string `json:"id"`
@@ -116,7 +116,7 @@ func (a *API) activity(w http.ResponseWriter, r *http.Request, session accounts.
 	actorFilter := viewer.ID
 	if admin {
 		scope, actorFilter = "all", r.URL.Query().Get("actor")
-		if _, known := directory.Users[actorFilter]; actorFilter != "" && actorFilter != systemActor && !known {
+		if _, known := directory.Users[actorFilter]; actorFilter != "" && actorFilter != activity.SystemActor && !known {
 			httpjson.WriteError(w, http.StatusBadRequest, "invalid_query", "activity filters are invalid")
 			return
 		}
@@ -128,8 +128,8 @@ func (a *API) activity(w http.ResponseWriter, r *http.Request, session accounts.
 		}
 		q.Reveal = reveal
 	}
-	if actorFilter == systemActor {
-		q.Subject = &activity.Subject{ActorIDs: []string{systemActor}}
+	if actorFilter == activity.SystemActor {
+		q.Subject = &activity.Subject{ActorIDs: []string{activity.SystemActor}}
 	} else if actorFilter != "" {
 		if q.Subject, err = a.accounts.ActivitySubject(ctx, actorFilter); err != nil {
 			httpjson.WriteInternal(w, r, a.logger, err)
@@ -175,6 +175,9 @@ func (a *API) activity(w http.ResponseWriter, r *http.Request, session accounts.
 	if a.family != nil && (actorFilter == "" || actorFilter == viewer.ID) {
 		read([]activity.Category{activity.CategoryFamily}, func() ([]activity.Event, error) { return a.family(r, q) })
 	}
+	if a.workspace != nil && (actorFilter == "" || actorFilter == viewer.ID) {
+		read([]activity.Category{activity.CategoryWorkspace}, func() ([]activity.Event, error) { return a.workspace(r, q) })
+	}
 	if a.photos != nil && (actorFilter == "" || actorFilter == viewer.ID) {
 		read([]activity.Category{activity.CategoryPhoto}, func() ([]activity.Event, error) { return a.photos(r, q) })
 	}
@@ -199,7 +202,7 @@ func presentActivity(event activity.Event, directory accounts.Directory, reveal 
 	}
 	item := activityItem{
 		ID: event.ID, OccurredAt: event.OccurredAt, Category: activity.CategoryOf(event.Action), Action: event.Action,
-		Actor: account(event.ActorUserID), System: event.ActorUserID == systemActor,
+		Actor: account(event.ActorUserID), System: event.ActorUserID == activity.SystemActor,
 		ResourceType: event.ResourceType, ResourceID: event.ResourceID, Detail: event.Detail,
 	}
 	spaceID := event.SpaceID

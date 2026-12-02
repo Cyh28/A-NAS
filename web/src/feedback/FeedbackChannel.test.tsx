@@ -84,9 +84,10 @@ afterEach(() => {
   forgetPeople();
 });
 
+// The panel's code loads the first time it opens, so it shows a moment after the click.
 async function openPanel(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /^问题反馈(，\d+ 条待处理)?$/ }));
-  return screen.getByRole("dialog", { name: "问题反馈" });
+  return screen.findByRole("dialog", { name: "问题反馈" });
 }
 
 describe("问题反馈", () => {
@@ -142,8 +143,9 @@ describe("问题反馈", () => {
     render(<FeedbackChannel />);
     const panel = await openPanel(user);
     // A window wider than the screen makes the desktop scrollable; focusing
-    // the composer must not scroll it.
-    expect(document.activeElement).toBe(within(panel).getByLabelText("新反馈内容"));
+    // the composer must not scroll it. Run alone, this test loads the panel's
+    // code, and the focus follows the panel a task later.
+    await waitFor(() => expect(document.activeElement).toBe(within(panel).getByLabelText("新反馈内容")));
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     focus.mockRestore();
     expect(within(panel).getByRole("tab", { name: "待处理2" }).getAttribute("aria-selected")).toBe("true");

@@ -3,9 +3,15 @@ import { FormEvent, useState } from "react";
 
 import { errorText } from "../api/errorMessages";
 import type { Session } from "../api.generated";
-import { isLocalConsole } from "../desktop/LocalConsoleScreenSaver";
+import { isLocalConsole } from "../lib/localConsole";
 import { AuthError, AuthField, AuthHero, AuthStage, AuthSubmit } from "./AuthStage";
-import { passwordProblem, passwordRuleText, usernameProblem, usernameRuleText } from "./accountRules";
+import {
+  keepCanonicalUsername,
+  passwordProblem,
+  passwordRuleText,
+  usernameProblem,
+  usernameRuleText,
+} from "./accountRules";
 import { login, setupAdministrator } from "./api";
 import styles from "./auth.module.css";
 
@@ -81,12 +87,29 @@ export function Authentication({
     }
   };
   const setup = mode === "setup";
+  // The form leaves autocomplete on, so a browser offers to save the account
+  // and fills it in next time. The local console's Chromium keeps its password
+  // manager off by policy (deploy/chromium), as anyone can reach that screen.
   return (
     <AuthStage>
-      <form className={styles.authPanel} autoComplete="off" onSubmit={(event) => void submit(event)}>
+      <form
+        className={styles.authPanel}
+        aria-label={setup ? "启用 A-NAS" : "登录"}
+        onSubmit={(event) => void submit(event)}
+      >
         <AuthHero
           eyebrow={setup ? "FIRST SIGN-ON" : "SIGN ON"}
-          title={setup ? "启用 A-NAS" : "欢迎回来"}
+          title={
+            setup ? (
+              // At the headline's size a browser breaks the line after the
+              // name's hyphen, as "启用 A-" over "NAS"; the name stays whole.
+              <>
+                启用 <span className={styles.authName}>A-NAS</span>
+              </>
+            ) : (
+              "欢迎回来"
+            )
+          }
           lede={setup ? "创建本机管理员账号以启用设备" : "登录以继续使用你的家庭存储"}
         />
         <div className={styles.authFields}>
@@ -96,6 +119,7 @@ export function Authentication({
             name="username"
             required
             autoComplete="username"
+            onInput={keepCanonicalUsername}
             autoCapitalize="none"
             spellCheck={false}
             hint={setup ? usernameRuleText : undefined}

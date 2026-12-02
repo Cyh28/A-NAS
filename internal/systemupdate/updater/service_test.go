@@ -716,9 +716,16 @@ func TestARevertWhoseWayBackFailsTheCheckIsShownUntilItPasses(t *testing.T) {
 	if state = run(t, service, RequestCheck); state.Phase != PhaseRolledBack || state.Problem.Code != ProblemRollback {
 		t.Fatalf("a check while 2 still fails = %+v, want the warning kept", state)
 	}
+	host.versions = append(host.versions, "3")
 	host.checkFails["2"] = false
-	if state = run(t, service, RequestCheck); state.Phase != PhaseUpToDate || state.Problem != nil {
-		t.Fatalf("a check once 2 passes = %+v, want up to date", state)
+	host.auditOutput = "package is half installed"
+	state = run(t, service, RequestCheck)
+	if state.Phase != PhaseRolledBack || state.Problem == nil || state.Problem.Code != ProblemRollback || state.Candidate != "" {
+		t.Fatalf("a check with 3 available while the dpkg audit fails = %+v, want the warning kept", state)
+	}
+	host.auditOutput = ""
+	if state = run(t, service, RequestCheck); state.Phase != PhaseReady || state.Candidate != "3" || state.Problem != nil {
+		t.Fatalf("a check once 2 passes = %+v, want 3 ready", state)
 	}
 }
 
@@ -1142,6 +1149,43 @@ func TestRestoringTheDatabasesNeedsTheMontageServiceStopped(t *testing.T) {
 		}
 		if !tc.restored && host.ran("systemctl stop anas-api") {
 			t.Errorf("%s: the other services stopped although the restore cannot go on", tc.name)
+		}
+	}
+}
+
+// The shared workspace service (ADR 0040) stops on its own before the copies
+// go back and starts after them, like the montage service: a release before
+// it has no such unit, and any other failure to stop it stops the restore.
+func TestRestoringTheDatabasesTakesTheWorkspaceServiceAlong(t *testing.T) {
+	host := newFakeHost()
+	service, _ := newService(t, host)
+	if err := service.restoreDatabases(context.Background(), "20261125T000000Z-1"); err != nil {
+		t.Fatal(err)
+	}
+	restore := slices.IndexFunc(host.calls, func(call string) bool {
+		return strings.HasPrefix(call, "sh -c") && strings.Contains(call, "for store in photos shares family montage workspace;") &&
+			strings.Contains(call, "/srv/a-nas/data/workspace/workspace.db-wal")
+	})
+	stopped := slices.Index(host.calls, "systemctl stop anas-workspace")
+	started := slices.Index(host.calls, "systemctl start anas-workspace")
+	if stopped < 0 || stopped > restore || restore > started {
+		t.Fatalf("calls = %v; want the workspace service stopped, the databases restored and the service started", host.calls)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		fails    error
+		restored bool
+	}{
+		{"no such unit", exitStatus(5), true},
+		{"stop failed", exitStatus(1), false},
+	} {
+		host := newFakeHost()
+		host.fails = map[string]error{"systemctl stop anas-workspace": tc.fails}
+		service, _ := newService(t, host)
+		err := service.restoreDatabases(context.Background(), "20261125T000000Z-1")
+		if restored := host.ran("sh -c"); (err == nil) != tc.restored || restored != tc.restored {
+			t.Errorf("%s: err = %v, restored = %t; calls = %v", tc.name, err, restored, host.calls)
 		}
 	}
 }

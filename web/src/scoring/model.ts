@@ -394,6 +394,9 @@ export interface OutboxState {
   waiting: number;
   // The last attempt failed and the outbox is waiting to try again.
   retrying: boolean;
+  // It failed because the data volume is at its reserve: freeing space,
+  // not the connection, lets the answers through.
+  noSpace?: boolean;
   // The rater's count of answers in the batch, as the server last said.
   rated?: number;
 }
@@ -460,7 +463,7 @@ export class Outbox {
           const rated = await this.send(answer);
           this.queue.shift();
           this.pause = 0;
-          this.publish({ waiting: this.queue.length, retrying: false, rated });
+          this.publish({ waiting: this.queue.length, retrying: false, noSpace: false, rated });
         } catch (caught) {
           if (!this.retryable(caught)) {
             this.queue.shift();
@@ -469,7 +472,7 @@ export class Outbox {
             continue;
           }
           this.pause = Math.min(this.pause ? this.pause * 2 : firstRetry, longestRetry);
-          this.publish({ retrying: true });
+          this.publish({ retrying: true, noSpace: isCode(caught, "insufficient_storage") });
           await new Promise((resolve) => window.setTimeout(resolve, this.pause));
         }
       }
@@ -509,6 +512,16 @@ export const repeatPoor = 0.6;
 // that suggest a rater is not looking.
 export const fastShareAlert = 0.1;
 export const sameRunAlert = 15;
+
+// fitIn is the size a photo of width by height is shown at in a box: whole
+// and as large as fits, a small photo enlarged too, so that every photo
+// fills the wall alike. With the box not measured yet (or in jsdom) the
+// stylesheet alone keeps the photo inside.
+export function fitIn(width: number, height: number, boxWidth: number, boxHeight: number) {
+  if (boxWidth <= 0 || boxHeight <= 0 || width <= 0 || height <= 0) return undefined;
+  const scale = Math.min(boxWidth / width, boxHeight / height);
+  return { inlineSize: Math.round(width * scale), blockSize: Math.round(height * scale) };
+}
 
 // share is how far a batch is: photos with all their raters among all.
 export function share(done: number, total: number): number {

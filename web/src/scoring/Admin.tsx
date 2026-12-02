@@ -211,11 +211,15 @@ function RowCover({ batch }: { batch: ScoringBatch }) {
 
 function BatchProgress({ batch }: { batch: ScoringBatch }) {
   if (batch.state === "importing") {
-    const { files, imported, skipped } = batch.import;
+    const { files, imported, skipped, waitingForSpace } = batch.import;
     return (
       <span className={styles.scProgress}>
         <span>
-          {files === 0 ? "正在读取文件夹" : `已处理 ${formatCount(imported + skipped)} / ${formatCount(files)} 个文件`}
+          {waitingForSpace
+            ? "空间不足，导入已暂停"
+            : files === 0
+              ? "正在读取文件夹"
+              : `已处理 ${formatCount(imported + skipped)} / ${formatCount(files)} 个文件`}
         </span>
         <span className={styles.scBar} aria-hidden="true">
           <span style={{ inlineSize: `${share(imported + skipped, files) * 100}%` }} />
@@ -361,7 +365,13 @@ function BatchDetail({
           导出
         </button>
       </header>
-      {batch.state === "importing" && (
+      {batch.state === "importing" && batch.import.waitingForSpace && (
+        <Notice tone="warning">
+          数据卷剩余空间低于保留容量，导入已暂停；腾出空间后自动继续。已处理{" "}
+          {formatCount(batch.import.imported + batch.import.skipped)} / {formatCount(batch.import.files)} 个文件。
+        </Notice>
+      )}
+      {batch.state === "importing" && !batch.import.waitingForSpace && (
         <Notice tone="info">
           正在导入：
           {batch.import.files === 0
@@ -821,7 +831,7 @@ function NewBatchDialog({ onClose, onCreated }: { onClose: () => void; onCreated
                 </>
               }
             />
-            <MinimumNote />
+            <AnchorNote />
           </>
         )}
       </form>
@@ -1089,13 +1099,11 @@ function DimensionMaker({ onCancel, onMade }: { onCancel: () => void; onMade: (d
   );
 }
 
-function MinimumNote() {
+function AnchorNote() {
   return (
     <p className={styles.scNote}>
       <Info aria-hidden="true" />
       <span>
-        长边不足 2400 像素的照片不加入批次。
-        <br />
         参考照片放在照片文件夹的 <code>_锚点</code> 子文件夹里，文件名以 0–5 的参考分开头，如{" "}
         <code>3.5-湖边日落.jpg</code>。
       </span>
@@ -1105,7 +1113,7 @@ function MinimumNote() {
 
 // Why the import skipped files, as the batch page says it.
 const skipReasons: Record<ScoringBatch["import"]["skippedBy"][number]["reason"], string> = {
-  too_small: "长边不足 2400 像素",
+  too_small: "长边不足 2400 像素", // batches imported by earlier versions only
   unsupported_type: "格式不支持",
   undecodable: "无法解码",
   too_large: "太大",

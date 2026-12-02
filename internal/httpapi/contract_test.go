@@ -19,10 +19,12 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/openapitest"
 )
 
-// Subtitles are WebVTT, which kin-openapi does not decode by itself, and
-// web search sends newline-delimited JSON, checked as an array of its lines.
+// Subtitles are WebVTT and shared pages HTML, which kin-openapi does not
+// decode by itself, and web search sends newline-delimited JSON, checked as
+// an array of its lines.
 func init() {
 	openapi3filter.RegisterBodyDecoder("text/vtt", openapi3filter.FileBodyDecoder)
+	openapi3filter.RegisterBodyDecoder("text/html", openapi3filter.FileBodyDecoder)
 	openapi3filter.RegisterBodyDecoder("application/x-ndjson", decodeLines)
 }
 
@@ -55,8 +57,8 @@ func checkedProduct(t *testing.T, dependencies httpapi.ProductDependencies) http
 // missing session, CSRF token, new password or administrator are the same
 // for every operation and documented by its security and the CSRFToken
 // parameter, so they are not looked up per operation. WebSocket upgrades
-// pass through unchecked. Each checked status is recorded for the report in
-// TestMain.
+// pass through unchecked. The answer is judged by openapitest.Response, as in
+// openapitest.Check, which records it for TestMain.
 func contractChecked(t *testing.T, next http.Handler) http.Handler {
 	t.Helper()
 	router := openapitest.Router(t)
@@ -89,15 +91,8 @@ func contractChecked(t *testing.T, next http.Handler) http.Handler {
 					t.Errorf("validate request %s %s: %v", r.Method, r.URL.Path, err)
 				}
 			}
-			response := &openapi3filter.ResponseValidationInput{
-				RequestValidationInput: input, Status: recorder.Code, Header: recorder.Header(),
-				Options: &openapi3filter.Options{IncludeResponseStatus: true},
-			}
-			response.SetBodyBytes(recorder.Body.Bytes())
-			if err := openapi3filter.ValidateResponse(ctx, response); err != nil {
+			if err := openapitest.Response(input, recorder.Code, recorder.Header(), recorder.Body.Bytes()); err != nil {
 				t.Errorf("validate response %s %s: %d %v", r.Method, r.URL.Path, recorder.Code, err)
-			} else {
-				openapitest.Record(route, recorder.Code)
 			}
 		}
 		maps.Copy(w.Header(), recorder.Header())
@@ -150,6 +145,11 @@ func guardAnswer(recorder *httptest.ResponseRecorder) bool {
 	case status == http.StatusForbidden && (code == "csrf_failed" || code == "password_change_required"):
 		return true
 	case status == http.StatusForbidden && code == "forbidden" && body.Error.Message == "administrator permission is required":
+		return true
+	// The agent posture's own answers (ADR 0040).
+	case status == http.StatusForbidden && code == "forbidden" && (body.Error.Message == httpapi.AgentBrowserRefused || body.Error.Message == httpapi.AgentHostRefused):
+		return true
+	case status == http.StatusTooManyRequests && code == "too_many_attempts":
 		return true
 	}
 	return false

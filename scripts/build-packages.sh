@@ -133,6 +133,8 @@ install -m 0755 "$build/anas-api" "$build/anas-host-agent" "$build/anas-containe
   "$repo/scripts/install-media-pool.sh" "$repo/scripts/install-screensavers.sh" "$lib/"
 install -m 0755 "$repo/scripts/run-kiosk.sh" "$lib/kiosk-launcher"
 install -m 0755 "$repo/deploy/network/phone-hotspot.py" "$lib/phone-hotspot"
+# What Samba tells clients is free: the volume less its reserve (#181).
+install -m 0755 "$repo/deploy/samba/dfree.sh" "$lib/smb-dfree"
 
 # The AI Worker (ADR 0016): its code and the aesthetic scorer's, each model
 # role's manifest and a link to the role's file in its content package, the
@@ -196,7 +198,7 @@ wants() {
   install -d "$units/$1.wants"
   ln -s "../${3:-$2}" "$units/$1.wants/$2"
 }
-for unit in anas-host-agent anas-api anas-photos anas-shares anas-family anas-montage anas-search anas-site \
+for unit in anas-host-agent anas-api anas-photos anas-shares anas-family anas-montage anas-workspace anas-search anas-site \
   anas-assistant-gateway anas-assistant-cron-waker anas-montage-planner; do
   wants multi-user.target "$unit.service"
 done
