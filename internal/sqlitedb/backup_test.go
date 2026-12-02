@@ -264,3 +264,41 @@ func TestKeepNewestRemovesOnlyTheOldestOfItsKind(t *testing.T) {
 		t.Fatalf("KeepNewest() of a folder that is not there = %v", err)
 	}
 }
+
+// The callers report a volume without room once and other errors each time
+// (workspace Upkeep, scoring RunBackups), so a refused copy stays the error
+// even when the old copies cannot be removed either.
+func TestADailyBackupReportsTheCopyBeforeTheRemoval(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files from a folder it may not write")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"a-2026-11-01.db", "a-2026-11-02.db", "a-2026-11-03.db"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	backup := sqlitedb.DailyBackup{
+		Dir: dir, Prefix: "a-", Keep: 2, Day: time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC),
+		Admit: func(int64) error { return errFull },
+	}
+	// The day's copy is there, so the removal's error is the one to hear.
+	if err := sqlitedb.BackUpDaily(context.Background(), backup); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("BackUpDaily() with the day's copy and an old one it cannot remove = %v", err)
+	}
+	// A refused copy is what the caller hears, though removing failed too.
+	backup.Day = backup.Day.AddDate(0, 0, 1)
+	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "store.db"), sqlitedb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	backup.DB = db
+	if err := sqlitedb.BackUpDaily(context.Background(), backup); !errors.Is(err, errFull) || errors.Is(err, os.ErrPermission) {
+		t.Fatalf("BackUpDaily() refused and unable to remove = %v", err)
+	}
+}
