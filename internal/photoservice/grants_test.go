@@ -331,10 +331,7 @@ func TestTheGrantSocketRefusesAnyOtherUID(t *testing.T) {
 		config.GrantSocketPath, config.GrantPeerUID = grantSocket, os.Getuid()+1
 	})
 	r.ready.Store(true)
-	// start waits only for the API socket; Run binds the grant socket after it.
-	waitForSocket(t, grantSocket)
-	// Run sets the socket's mode after binding it and only then serves it, so
-	// the mode is checked once the server has turned this UID away.
+	// start returns only once the grant socket is in place with its mode.
 	if _, err := (photosapi.GrantClient(grantSocket)).List(context.Background()); err == nil || photosapi.GrantErrorCode(err) != "" {
 		t.Fatalf("List() from another UID = %v; want the connection closed unanswered", err)
 	}

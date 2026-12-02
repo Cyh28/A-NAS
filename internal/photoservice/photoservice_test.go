@@ -84,22 +84,23 @@ func start(t *testing.T, configure ...func(*photoservice.Config)) running {
 	}
 	go func() { r.done <- photoservice.Run(ctx, config) }()
 	t.Cleanup(func() { cancel(); <-r.done }) //nolint:errcheck // Waits for Run to stop; tests that expect a clean stop check its error first.
-	waitForSocket(t, r.socket)
-	return r
-}
-
-// waitForSocket waits until socket accepts connections. Run binds its
-// sockets one after another while the test goes on, and a socket file
-// appears on bind, a moment before it accepts.
-func waitForSocket(t *testing.T, socket string) {
-	t.Helper()
+	// A dial succeeds once the main socket is bound, before Run has made the
+	// grant and assistant sockets or set their modes. Run serves none of them
+	// until all are ready, so an answer, even a 401, means they are.
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", r.socket)
+		},
+	}}
 	waitFor(t, func() bool {
-		conn, err := net.Dial("unix", socket)
+		response, err := client.Get("http://photos/")
 		if err == nil {
-			_ = conn.Close()
+			_ = response.Body.Close()
 		}
 		return err == nil
 	})
+	return r
 }
 
 func waitFor(t *testing.T, condition func() bool) {
