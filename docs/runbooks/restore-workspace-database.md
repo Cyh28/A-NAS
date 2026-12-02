@@ -1,7 +1,7 @@
 # 从每天的备份恢复共享工作区
 
 状态：draft
-更新时间：2026-11-27
+更新时间：2026-12-02
 
 ## 目的
 
@@ -14,17 +14,35 @@
 - 权限：NAS 上的 root。
 - 目标：数据卷上的 `/srv/a-nas/data/workspace/`，属主 `a-nas-workspace`。备份在其中的 `backups/workspace-<UTC 日期>.db.gz`，每天一份，留最近 14 份。
 - 风险：备份之后保存的版本、上传的页面与改的名字全部丢失；恢复期间共享工作区不可用（`503 workspace_unavailable`），成员的 agent 调用同样失败。
-- 停止条件：`a-nas-check` 报数据卷不在、只读或不是预期的那块；`gzip -t` 校验备份失败；要恢复的那天没有备份；停服务后它仍不是 `inactive`（服务还开着数据库时移走它，会丢掉正在写的内容）。
+- 停止条件：`a-nas-check` 报数据卷不在、只读或不是预期的那块；gzip 解压校验失败；要恢复的那天没有备份；预检失败；停服务后状态既非 `inactive` 也非 `failed`（服务还开着数据库时移走它，会丢掉正在写的内容）。
 
 ## 步骤
 
-1. 选备份并校验。
+1. 先在服务运行时解压并校验。以下各步使用同一个 root shell，先运行 `a-nas-check`，核对数据卷和剩余空间能容纳一份解压后的数据库，并记下要恢复的 UTC 日期。把示例日期换成所选备份。
+
    ```sh
-   ls -l /srv/a-nas/data/workspace/backups/
-   gzip -t /srv/a-nas/data/workspace/backups/workspace-2026-11-26.db.gz && echo ok
+   cd /srv/a-nas/data/workspace || exit 1
+   ls -lh backups/
+   backup=backups/workspace-2026-11-26.db.gz
+   stage=$(mktemp -d "$PWD/restore-XXXXXXXX") || exit 1
+   printf '本轮恢复目录 %s\n' "$stage"
+   (umask 077 && gzip -dc -- "$backup" > "$stage/workspace.db") || exit 1
+   python3 - "$stage/workspace.db" <<'PY' || exit 1
+   import sqlite3
+   import sys
+   from pathlib import Path
+
+   db = sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)
+   if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+       sys.exit("备份未通过 SQLite 完整性检查")
+   db.execute("SELECT id, latest_version FROM pages LIMIT 0")
+   db.execute("SELECT page_id, version FROM versions LIMIT 0")
+   db.close()
+   PY
+   chown a-nas-workspace:a-nas-workspace "$stage/workspace.db" || exit 1
    ```
-   - 预期：列出 `workspace-<日期>.db.gz`；所选的那份输出 `ok`。
-   - 完成标准：确定要回到的日期。日期是 UTC，北京时间 08:00 前保存的内容算在前一天的备份之后。
+
+   - 完成标准：解压、数据库完整性、共享页面和版本表结构检查全部成功。记录 `$stage` 的绝对路径。失败则保留现库运行，换一份备份或补足空间后从第 1 步重试。备份的 UTC 日期指复制当天；实际恢复点是复制时刻。
 
 2. 停服务。
    ```sh
@@ -36,25 +54,22 @@
 
 3. 留下现在的数据库。只在服务的状态是 `inactive` 或 `failed` 时移动：
    ```sh
-   cd /srv/a-nas/data/workspace
    state=$(systemctl is-active anas-workspace.service)
-   case "$state" in inactive|failed)
-     replaced=replaced-$(date -u +%Y%m%dT%H%M%SZ); mkdir -m 0700 "$replaced"
-     for f in workspace.db workspace.db-wal workspace.db-shm; do [ -e "$f" ] && mv "$f" "$replaced/"; done
-     ls "$replaced";;
-   *) echo "服务是 $state，没有移动";;
-   esac
+   case "$state" in inactive|failed) ;; *) echo "服务是 $state，停止恢复"; exit 1;; esac
+   replaced="$stage/original"
+   mkdir -m 0700 -- "$replaced" || exit 1
+   for f in workspace.db workspace.db-wal workspace.db-shm; do
+     if [ -e "$f" ]; then mv -- "$f" "$replaced/" || exit 1; fi
+   done
    ```
-   - 预期：列出 `workspace.db`（`-wal`、`-shm` 可能没有）。输出“服务是 …，没有移动”时回到第 2 步。
-   - 完成标准：目录里不再有 `workspace.db*`。现在的 `-wal` 与 `-shm` 不能留在原处：SQLite 会把它们写进恢复的数据库。
+   - 完成标准：原文件已移入 `$stage/original`；任一移动失败，保持服务停止，把已经移走的文件逐个移回原位再启动。
 
-4. 解压备份。
+4. 将已校验的库在同一数据卷内改名到运行位置。
+
    ```sh
-   gzip -dc backups/workspace-2026-11-26.db.gz > workspace.db
-   chown a-nas-workspace:a-nas-workspace workspace.db && chmod 0600 workspace.db
+   mv -- "$stage/workspace.db" workspace.db || exit 1
    ```
-   - 预期：`workspace.db` 的属主是 `a-nas-workspace`，权限 `0600`。
-   - 完成标准：`sqlite3 workspace.db 'PRAGMA integrity_check'` 输出 `ok`（NAS 上没有 `sqlite3` 时跳过，第 5 步的检查会发现打不开的库）。
+   - 完成标准：`stat -c '%U %G %a' workspace.db` 输出 `a-nas-workspace a-nas-workspace 600`。
 
 5. 启动服务。
    ```sh
@@ -72,8 +87,8 @@
 
 ## 回滚或恢复
 
-- 恢复的结果不对：停服务，删掉 `workspace.db*`，把 `replaced-…/` 里的文件移回原处，再启动。
-- 确认恢复无误后，`replaced-…/` 由管理员决定删除时间；它占的空间与原来的数据库相同。
+- 结果不对时按第 2 步停服务并核对状态。在本轮 `$stage` 下新建私有目录，先把恢复后生成的 `workspace.db`、`workspace.db-wal`、`workspace.db-shm` 中存在的文件逐个移进去。将 `$stage/original` 中的原文件全部移回工作目录，核对属主与权限，再按第 5 步启动和验证。
+- 确认恢复无误后，由管理员核对第 1 步记下的目录及其中的原库，决定保留到何时。
 
 ## 关联
 
