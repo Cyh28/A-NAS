@@ -26,6 +26,9 @@ set -euo pipefail
 
 root=${ANAS_WORKSPACE_ROOT:-/srv/a-nas/data/workspace}
 files=(workspace.db workspace.db-wal workspace.db-shm)
+# The steps of workspace.db's schema this build has (databaseSchema in
+# internal/workspace/store.go, whose tests hold this number to it).
+schema_steps=2
 
 die() {
   echo "restore-workspace: $*" >&2
@@ -54,14 +57,28 @@ prepare() {
   trap 'rm -f -- "$stage/workspace.db"; rmdir -- "$stage"' EXIT
   trap 'exit 1' HUP INT TERM
   gzip -dc -- "$archive" >"$stage/workspace.db"
-  python3 - "$stage/workspace.db" <<'PY'
+  # The service opens the copy as sqlitedb.Migrate does: version 0 never
+  # comes from it, a version up to schema_steps goes forward, and a newer one
+  # goes back only with the reverse steps the newer build stored.
+  python3 - "$stage/workspace.db" "$schema_steps" <<'PY'
 import sqlite3
 import sys
 from pathlib import Path
 
+steps = int(sys.argv[2])
 db = sqlite3.connect(Path(sys.argv[1]).as_uri() + "?immutable=1&mode=ro", uri=True)
 if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
     sys.exit("workspace backup failed SQLite integrity_check")
+version = db.execute("PRAGMA user_version").fetchone()[0]
+if version < 1:
+    sys.exit(f"workspace backup is at schema version {version}, which the workspace never writes")
+if version > steps:
+    reverse = db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_downgrades'").fetchone()
+    stored = reverse and db.execute(
+        "SELECT count(*) FROM schema_downgrades WHERE version > ? AND version <= ?", (steps, version)
+    ).fetchone()[0]
+    if stored != version - steps:
+        sys.exit(f"workspace backup is at schema version {version} without the steps back to {steps}, this build's")
 db.execute("SELECT id, latest_version FROM pages LIMIT 0")
 db.execute("SELECT page_id, version FROM versions LIMIT 0")
 db.close()
