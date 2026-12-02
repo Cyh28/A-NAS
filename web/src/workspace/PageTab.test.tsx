@@ -173,20 +173,55 @@ describe("共享页面的标签页", () => {
     const user = userEvent.setup();
     render(<PageTab pageId="page_prd" />);
     await frame();
-    addVersion(store, "page_prd", { savedBy: other, via: { kind: "codex", name: "笔记本" }, note: "表格加一列" });
+    await fromFrame({ type: "anas:scrolled", y: 640 });
+    addVersion(store, "page_prd", {
+      savedBy: other,
+      via: { kind: "codex", name: "笔记本" },
+      note: "表格加一列",
+      changed: [2048],
+    });
     const notice = await screen.findByText("bob 经 笔记本 保存了 v3：表格加一列", undefined, { timeout: 6_000 });
     expect((await frame()).getAttribute("src")).toContain("/versions/2/view");
     await user.click(within(notice.parentElement as HTMLElement).getByRole("button", { name: "查看" }));
-    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/3/view");
+    // Shown, it points at what bob's agent changed, as the reader's own version does.
+    expect((await frame()).getAttribute("src")).toBe(
+      "/api/v1/workspace/pages/page_prd/versions/3/view?highlight=2048&scroll=640",
+    );
+    // Two versions on, the last one's changes are not all that changed: it keeps the reader's place instead.
+    addVersion(store, "page_prd", { savedBy: other, note: "改标题", changed: [100] });
+    addVersion(store, "page_prd", { savedBy: other, note: "改表格", changed: [4096] });
+    const later = await screen.findByText(/保存了 v5：改表格$|上传了 v5：改表格$/, undefined, { timeout: 6_000 });
+    await user.click(within(later.parentElement as HTMLElement).getByRole("button", { name: "查看" }));
+    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/5/view?scroll=640");
+  });
+
+  it("opens the version an agent's receipt links to, with what that save changed marked", async () => {
+    addVersion(store, "page_prd", {
+      via: { kind: "claude-code", name: "办公电脑" },
+      note: "把按钮改小",
+      changed: [4321],
+    });
+    addVersion(store, "page_prd", { savedBy: other, note: "改标题", changed: [100] });
+    render(<PageTab pageId="page_prd" version={3} />);
+    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/3/view?highlight=4321");
+    // An older version than the latest, it says so as the version menu's do.
+    expect(await screen.findByText(/^正在看 v3/)).toBeTruthy();
+  });
+
+  it("opens the latest version when a link names one the page does not have", async () => {
+    render(<PageTab pageId="page_prd" version={9} />);
+    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/2/view");
   });
 
   it("opens an older version from the version menu and says so in a notice the member can close", async () => {
     const user = userEvent.setup();
     render(<PageTab pageId="page_prd" />);
     await frame();
+    await fromFrame({ type: "anas:scrolled", y: 900 });
     await user.click(screen.getByRole("button", { name: "版本：v2" }));
     await user.click(await screen.findByRole("menuitem", { name: /^v1/ }));
-    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/1/view");
+    // The older version opens where the member was reading.
+    expect((await frame()).getAttribute("src")).toBe("/api/v1/workspace/pages/page_prd/versions/1/view?scroll=900");
     const notice = await screen.findByText(/^正在看 v1/);
     expect(within(notice.parentElement as HTMLElement).getByRole("button", { name: "看最新" })).toBeTruthy();
     // Picking hides it, so that it covers nothing the member may pick.
@@ -267,20 +302,27 @@ describe("共享页面的标签页", () => {
       blocked: [{ uri: "https://cdn.example.com/a.css", directive: "style-src-elem" }],
     });
     await fromFrame({ type: "anas:blocked", uri: "https://img.example.com/x.png", directive: "img-src" });
+    // Picking an element fetches the image again for its picture: still one address.
+    await fromFrame({ type: "anas:blocked", uri: "https://img.example.com/x.png", directive: "connect-src" });
     await fromFrame({ type: "anas:error", message: "SecurityError: localStorage" });
     // Each is a mark in the bar that opens its list.
     await user.click(screen.getByRole("button", { name: "2 项外网资源未加载" }));
-    expect(screen.getByText("https://img.example.com/x.png")).toBeTruthy();
+    expect(screen.getAllByText("https://img.example.com/x.png")).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "页面脚本出错" }));
     expect(screen.getByText("SecurityError: localStorage")).toBeTruthy();
   });
 
-  it("says so when the page is deleted while it is open", async () => {
+  it("says so when the page is deleted while it is open, and shows it again once it is restored", async () => {
     render(<PageTab pageId="page_prd" />);
     await frame();
+    const [page] = store.pages;
     store.pages = [];
     expect(await screen.findByText("这个页面已被删除", undefined, { timeout: 6_000 })).toBeTruthy();
     expect(screen.queryByTitle(/^页面：/)).toBeNull();
+    // Taken back out of the trash (撤销 on the deleter's toast), it comes back.
+    store.pages = [page];
+    expect(await screen.findByTitle("页面：家庭相册分享 PRD", undefined, { timeout: 6_000 })).toBeTruthy();
+    expect(screen.queryByText("这个页面已被删除")).toBeNull();
   });
 
   it("empties itself when an administrator takes the member out", async () => {
