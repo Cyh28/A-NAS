@@ -98,9 +98,12 @@ staged() {
 }
 
 # swap ASIDE FROM: moves the database's files into the new folder ASIDE, then
-# FROM's into their place.
+# FROM's into their place. A hangup, an interrupt or a closed log pipe does not
+# stop it halfway: the renames take a moment, and half of them would leave the
+# database split between two folders.
 swap() {
   local aside=$1 from=$2 file moved=() placed=()
+  trap '' HUP INT TERM PIPE
   mkdir -m 0700 -- "$aside" || die "$aside exists: this was done already"
   for file in "${files[@]}"; do
     [[ -e $file ]] || continue
@@ -114,12 +117,15 @@ swap() {
   done
 }
 
-# undo REASON: puts back swap's moves so far and fails with REASON.
+# undo REASON: puts back swap's moves so far and fails with REASON. ASIDE goes
+# too, so the same STAGE can be switched again, and an empty original is never
+# taken for a switch done.
 undo() {
   local file left=()
   for file in "${placed[@]}"; do mv -T -- "$file" "$from/$file" || left+=("$file"); done
   for file in "${moved[@]}"; do mv -T -- "$aside/$file" "$file" || left+=("$aside/$file"); done
   ((${#left[@]} == 0)) || die "$1, and could not put back ${left[*]}"
+  rmdir -- "$aside"
   die "$1; the files are back where they were"
 }
 

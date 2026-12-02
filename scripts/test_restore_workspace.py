@@ -180,7 +180,22 @@ class RestoreWorkspaceTest(unittest.TestCase):
         self.assertEqual(ran.returncode, 1)
         self.assertIn("the files are back where they were", ran.stderr)
         self.assertEqual(self.live.read_bytes(), self.backup)
-        self.assertEqual(list((stage / "restored").iterdir()), [])
+        self.assertFalse((stage / "restored").exists())
+        # Nothing of the failed try stands in the way of the next.
+        (stage / "original").chmod(0o700)
+        self.assertEqual(self.run_script("rollback", str(stage)).returncode, 0)
+        self.assertEqual(self.live.read_bytes(), b"running database")
+
+    def test_a_hangup_does_not_stop_a_switch_halfway(self):
+        (self.root / "workspace.db-wal").write_bytes(b"running wal")
+        stage = self.prepare()
+        # Every mv first hangs up on the script, as a closed terminal would.
+        (self.bin / "mv").write_text(f'#!/bin/sh\nkill -HUP "$PPID"\nexec {shutil.which("mv")} "$@"\n')
+        (self.bin / "mv").chmod(0o755)
+        ran = self.run_script("switch", str(stage))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(self.live.read_bytes(), self.backup)
+        self.assertEqual(sorted(path.name for path in (stage / "original").iterdir()), ["workspace.db", "workspace.db-wal"])
 
     def test_switch_takes_only_a_folder_prepare_made(self):
         stage = self.prepare()
