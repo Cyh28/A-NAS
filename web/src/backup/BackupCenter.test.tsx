@@ -372,7 +372,9 @@ describe("BackupCenter", () => {
     (await within(browser).findByRole("button", { name: "恢复 文档" })).focus();
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("dialog", { name: "恢复文件夹" })).toBeTruthy();
-    expect(within(browser).getByRole("button", { name: "全部恢复", hidden: true })).toBeTruthy();
+    // The row did not open: the place in the snapshot is still its top.
+    const place = within(browser).getByRole("navigation", { name: "快照中的位置", hidden: true });
+    expect(within(place).queryByRole("button", { name: "文档", hidden: true })).toBeNull();
   });
 
   it("marks what differs from the space now and restores a whole snapshot into a new folder", async () => {
