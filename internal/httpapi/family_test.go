@@ -12,7 +12,6 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
@@ -32,23 +31,22 @@ func decode(t *testing.T, body *bytes.Buffer, target any) {
 	}
 }
 
-// sendUnreadableParts sends, as the client, a multipart/form-data body whose
-// first part has a header line that is none, and fails unless the answer is
-// that the request is not valid. The contract does not allow such a request,
-// so it does not go through do, which checks the request too.
+// sendUnreadableParts sends, as the client, multipart/form-data bodies that
+// cannot be read, and fails unless the answer is that the request is not
+// valid: one whose first part has a header line that is none, and one that
+// breaks off inside its file. The contract does not allow such a request, so
+// it does not go through do, which checks the request too.
 func sendUnreadableParts(t *testing.T, c *contractClient, method, path string) {
 	t.Helper()
-	request := httptest.NewRequest(method, "http://127.0.0.1:8080"+path, strings.NewReader("--x\r\nnot a header\r\n\r\nvalue\r\n--x--\r\n"))
-	request.AddCookie(c.cookie)
-	request.Header.Set("Content-Type", "multipart/form-data; boundary=x")
-	request.Header.Set("X-CSRF-Token", c.csrf)
-	if c.forwardedFor != "" {
-		request.Header.Set("X-Forwarded-For", c.forwardedFor)
-	}
-	recorder := httptest.NewRecorder()
-	c.handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("%s %s with a body that cannot be read as parts = %d %s, want 422", method, path, recorder.Code, recorder.Body)
+	for name, body := range map[string]string{
+		"a header line that is none": "--x\r\nnot a header\r\n\r\nvalue\r\n--x--\r\n",
+		"ends inside the file":       "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.m4a\"\r\nContent-Type: audio/mp4\r\n\r\nval",
+	} {
+		recorder := httptest.NewRecorder()
+		c.handler.ServeHTTP(recorder, c.request(method, path, body, map[string]string{"Content-Type": "multipart/form-data; boundary=x"}))
+		if recorder.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s %s (%s) = %d %s, want 422", method, path, name, recorder.Code, recorder.Body)
+		}
 	}
 }
 
