@@ -354,11 +354,20 @@ interface Away {
 const nothingAway = (): Away => ({ ended: null, results: new Map() });
 
 /**
- * Whether the member is away from the companion: it rests, the page is hidden, the screen saver is up, or
- * the member asked it to be quiet (asleep until they wake it).
+ * Whether a window fills a phone's screen: the desktop's phone layout with a window shown, read from the
+ * same marks on <main> as the style that hides the companion then (companion.module.css). Nothing it
+ * plays is seen, as on a hidden page.
+ */
+export function behindWindow(): boolean {
+  return document.querySelector("main[data-phone][data-window-shown]") !== null;
+}
+
+/**
+ * Whether the member is away from the companion: it rests, the page is hidden, the screen saver is up, a
+ * window hides it on a phone, or the member asked it to be quiet (asleep until they wake it).
  */
 function awayFrom(paused: boolean): boolean {
-  return paused || document.hidden || localConsoleCovered() || memberQuiet();
+  return paused || document.hidden || localConsoleCovered() || behindWindow() || memberQuiet();
 }
 
 /** How long a turn has run, as the companion says it: "1 分 05 秒", or "12 秒" under a minute. */
@@ -610,6 +619,9 @@ function Card({
     );
   }, []);
   const keepClear = useCallback(() => {
+    // Hidden behind a phone's window, it has nothing to keep clear of, and a step aside would only move the
+    // place it keeps on this device: it comes back where it was once the window goes.
+    if (behindWindow()) return;
     const held = hold.current;
     if (held !== null) {
       if (performance.now() < held.until) return;
@@ -773,6 +785,14 @@ function Card({
       setPaused(false);
     };
     resume.current = wake;
+    // A phone's window going (closed or minimized) is the member coming back to the companion: what waited
+    // is told then. The desktop marks <main> before it says the window on top changed.
+    let behind = behindWindow();
+    const stopWindows = subscribeFocusedWindow(() => {
+      const before = behind;
+      behind = behindWindow();
+      if (before && !behind) wake();
+    });
     setCompanionPaused(document.hidden);
     if (!document.hidden) timer = window.setTimeout(rest, IDLE_MS);
     for (const type of ACTIVITY) window.addEventListener(type, wake, { passive: true });
@@ -782,6 +802,7 @@ function Card({
       resume.current = () => {};
       setCompanionPaused(false);
       window.clearTimeout(timer);
+      stopWindows();
       stopDismissed();
       for (const type of ACTIVITY) window.removeEventListener(type, wake);
       document.removeEventListener("visibilitychange", wake);
@@ -978,7 +999,7 @@ function Card({
   // nothing asleep or locked. On the screen the family shares, no task's name.
   useEffect(() => {
     comeBack.current = (listed = false) => {
-      if (document.hidden || localConsoleCovered() || wakingUp.current) return;
+      if (document.hidden || localConsoleCovered() || behindWindow() || wakingUp.current) return;
       // The list read again comes back late: the member may have gone again meanwhile. What waits waits.
       if (listed && awayFrom(pausedRef.current)) return;
       // Back during a turn: what waits stays until the turn ends, and is told then. A turn of this window counts
@@ -1055,7 +1076,7 @@ function Card({
   useEffect(
     () =>
       onTurnStopped(() => {
-        if (pausedRef.current || document.hidden || localConsoleCovered()) return;
+        if (pausedRef.current || document.hidden || localConsoleCovered() || behindWindow()) return;
         const own = companionState.read().pets[COMPANION_PET];
         if (lockHeld(own?.lock) || (own && readSleep(own.sleep)?.sleeping)) return;
         const line = behaviorLine("stopped");

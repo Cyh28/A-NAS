@@ -147,8 +147,15 @@
  * In the desktop's phone layout (data-phone on its <main>, ui/usePhoneLayout.ts) a window fills the
  * screen, so stepAside.ts finds no free place beside it and leaves the companion in a corner over the
  * window's content. The companion shows only while no window does (data-window-shown), as the feedback
- * button does; hidden, it takes no taps either.
+ * button does, and takes no taps meanwhile; petCard.tsx (behindWindow) counts the member away then.
+ * Transparent rather than visibility: hidden, which WebKit counts as not visible: iOS may pause a muted
+ * video it holds, and a clip VNAS asks for would wait for a start that never comes.
  */
 :global(main[data-phone][data-window-shown]) .layer :global(.dsh-pet-root) {
-  visibility: hidden;
+  opacity: 0;
+}
+/* Its hit area and a clickable bubble take the pointer back for themselves (dsh-pet's css.ts, bubble.ts). */
+:global(main[data-phone][data-window-shown]) .layer :global(.dsh-pet-root),
+:global(main[data-phone][data-window-shown]) .layer :global(.dsh-pet-root *) {
+  pointer-events: none;
 }

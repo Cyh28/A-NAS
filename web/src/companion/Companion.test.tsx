@@ -132,6 +132,18 @@ const mount = async (ui: ReactElement = <Companion />) => {
   return { view, pet, root, videos };
 };
 const left = (rx: number) => `${rx * window.innerWidth - 120}px`;
+/** The desktop in its phone layout, as Desktop marks its <main> (ui/usePhoneLayout.ts). */
+const onPhone = (
+  <main data-phone="">
+    <Companion />
+  </main>
+);
+/** A window shown or gone on a phone, where it fills the screen: the desktop marks <main>, then says what is on top. */
+const phoneWindow = (shown: boolean) =>
+  act(() => {
+    document.querySelector("main")?.toggleAttribute("data-window-shown", shown);
+    publishFocusedWindow(shown ? { id: "photos", x: 0, y: 0, width: 393, height: 600, maximized: false } : null);
+  });
 
 describe("the companion on the desktop", () => {
   it("plays every clip half again as fast as it was recorded", async () => {
@@ -448,6 +460,25 @@ describe("the companion on the desktop", () => {
     await plays("点击回应-元气挥手");
   });
 
+  it("hides behind a window on a phone and takes no taps there, but stays over a computer's", async () => {
+    serve([IDLE]);
+    const { root, pet } = await mount(onPhone);
+    const hidden = () => getComputedStyle(root).opacity === "0";
+    expect(hidden()).toBe(false);
+    phoneWindow(true);
+    expect(hidden()).toBe(true);
+    // Transparent, not visibility: hidden, which iOS may take as a reason to pause its video.
+    expect(getComputedStyle(root).visibility).not.toBe("hidden");
+    // The hit area takes the pointer back for itself otherwise (dsh-pet's css.ts).
+    expect(getComputedStyle(pet).pointerEvents).toBe("none");
+    phoneWindow(false);
+    expect(hidden()).toBe(false);
+    expect(getComputedStyle(pet).pointerEvents).not.toBe("none");
+    act(() => document.querySelector("main")?.removeAttribute("data-phone"));
+    phoneWindow(true);
+    expect(hidden()).toBe(false);
+  });
+
   describe("when the member comes back", () => {
     const notice = (id: string) => ({
       id,
@@ -460,11 +491,11 @@ describe("the companion on the desktop", () => {
     const WAVE = "点击回应-元气挥手";
     const SIGH = "工作状态-垂头叹气冒汗";
     /** The companion on the page, with the notices it finds there listed once. */
-    const arrive = async (names: string[]) => {
+    const arrive = async (names: string[], ui?: ReactElement) => {
       items = [notice("n-1")];
       server.use(http.get("/api/v1/notifications", ({ response }) => response(200).json({ items })));
       serve(names);
-      const mounted = await mount();
+      const mounted = await mount(ui);
       await act(() => loadTaskNotices());
       await settle();
       // The store of notices outlives a test: what the last one left may have looked new here.
@@ -498,6 +529,50 @@ describe("the companion on the desktop", () => {
       hide(false);
       await settle();
       expect(fetched).not.toContain(WAVE);
+    });
+
+    it("keeps a result that came behind a phone's window, taps there included, until the window goes", async () => {
+      await arrive([IDLE, WAVE], onPhone);
+      phoneWindow(true);
+      items = [notice("n-2")];
+      await act(() => loadTaskNotices());
+      await settle();
+      // A tap in the window is the member there, but not with the companion.
+      fireEvent.pointerDown(window);
+      await settle();
+      expect(fetched).not.toContain(WAVE);
+      phoneWindow(false);
+      await plays(WAVE);
+      expect(await screen.findByText("整理照片 有新结果")).toBeInTheDocument();
+    });
+
+    it("tells how a turn ended behind a phone's window once the window goes", async () => {
+      const { sign } = await arrive([IDLE, "工作状态-思考冒泡", SIGH], onPhone);
+      act(() => {
+        startTurn("live0001");
+        reportEvent("live0001", "message.start");
+      });
+      phoneWindow(true);
+      act(() => reportEvent("live0001", "message.complete", { status: "error" }));
+      await settle();
+      expect(fetched).not.toContain(SIGH);
+      phoneWindow(false);
+      await plays(SIGH);
+      expect(sign()).toBe("error");
+    });
+
+    it("waves at once over a computer's window, which does not hide it", async () => {
+      await arrive(
+        [IDLE, WAVE],
+        <main data-window-shown="">
+          <Companion />
+        </main>,
+      );
+      act(() => publishFocusedWindow({ id: "photos", x: 0, y: 0, width: 400, height: 300, maximized: false }));
+      items = [notice("n-2")];
+      await act(() => loadTaskNotices());
+      await plays(WAVE);
+      expect(fetched).toContain(WAVE);
     });
 
     it("does not wave at a result read elsewhere meanwhile", async () => {
@@ -2032,6 +2107,22 @@ describe("walking, throwing and resting", () => {
   };
   const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
   afterEach(() => document.querySelector(`[data-window-id="assistant"]`)?.remove());
+
+  it("neither steps aside behind a phone's window nor moves the place it keeps", async () => {
+    serve([IDLE]);
+    const { root } = await mount(onPhone);
+    await settle();
+    write("position", { x: 0.5, y: 0.5, mode: "instant" });
+    await waitFor(() => expect(root.style.left).toBe(left(0.5)));
+    const kept = saved();
+    act(() => document.querySelector("main")?.toggleAttribute("data-window-shown", true));
+    // Over where it is: on a computer it would step aside (above).
+    openWindow({ x: 0, y: 0, width: 1024, height: 700 });
+    frames(400);
+    expect(queue.size).toBe(0);
+    expect(root.style.left).toBe(left(0.5));
+    expect(saved()).toEqual(kept);
+  });
 
   it("steps aside from a window that opens over it, springing from its corner, without a clip of its own", async () => {
     serve([IDLE]);
