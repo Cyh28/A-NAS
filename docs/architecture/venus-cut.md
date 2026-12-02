@@ -1,0 +1,173 @@
+# Venus 成片页的技术设计
+
+状态：draft
+更新时间：2026-12-02
+
+行为见[规格](../specs/venus-cut.md)。本文写成片页（PRD M5–M9）怎么做：现状、要定的几个做法、契约要改的地方、骨架要动的地方和实施顺序。剪辑中心的整体结构、网页分层与资源分级见[剪辑中心技术设计](videocut-center.md#venus-改版的网页结构)，这里不重复。
+
+## 现状与前提
+
+基线：`origin/videocut-center` 的 `a779d939`（2026-12-02）。
+
+- **网页骨架**（[#690](https://github.com/zhongwater123/A-NAS/issues/690)，PR #698）：`screens/cut/CutPage.tsx` 已有顶栏、中区、检查器、三条轨的布局，每个功能一个 `<Slot id="M…">`；生成中态的段落轨、提示条、顶栏状态标签、窄窗口检查器由骨架维护。`app/` 里 `useEditor`（加锁、修订号、重放、提示）、`useCutStore`（选中镜头、当前段落、播放头、锁、页面状态、等待放入的槽）、`useTimeline`、`useSongStructure`、`useCandidates`、`useImported`、`useExport`、`useAssistant` 已有签名；`usePlayer` 只有播放头，没有播放。
+- **样板链路**（[#699](https://github.com/zhongwater123/A-NAS/issues/699)）：M7-1 候选替换在 `screens/cut/ThisShot.tsx`，从点镜头到替换、撤销都在 MSW 替身上跑通，其他镜头操作照它写。
+- **契约**（[#694](https://github.com/zhongwater123/A-NAS/issues/694)）：成片页要用的操作都已在 `api/paths/videocut.yaml`：时间线、编辑、撤销、候选、代理片、帧、已导入素材、助手、导出、成片下载。剪辑服务里全部回答 501（`internal/videocut/protocol/handler.go`），网页只在替身上能跑。
+- **服务端可沿用的**：首版的出片管线 `internal/videocut/app/render.go`（逐镜渲染后拼接配乐）、相册的视频播放与缩略图、首版二次编辑的修改稿代码（`drafts.go`、`draftops.go`，[ADR 0041](../adr/0041-edit-venus-films-on-one-timeline-per-project.md) 说契约定下后改造或删除）。时间线、候选池、锚点与黑名单要按 Venus 的编辑模型重写。
+- **[#709](https://github.com/zhongwater123/A-NAS/issues/709)（开始页与准备页）在同一批文件上**：它的方案 PR [#719](https://github.com/zhongwater123/A-NAS/pull/719) 改了契约的失败原因（加 `song_unusable`）、设置与曲库，还在 `screens/cut/` 加了 `SongUnusable.tsx`。本方案改契约的部分等 #719 合入后再做。
+- **PRD 12-02 版与骨架有出入**：检查器两个页签、导出中只在顶栏、M8-3 不做等十处，列在[规格](../specs/venus-cut.md#与现有文档契约骨架不一致的地方)。
+- **谁做服务端还没定**（规格待定 D1）。本文按“网页先在替身上做完，服务端一个操作一个操作接上”写，不假定由谁做。
+
+## 核心决策
+
+### 1. 预览在网页里接着放代理片，以配乐为时钟
+
+M6-1 要求点镜头半秒内开播、连续播 10 条无黑场、音乐不断，而且不渲染。做法沿用首版二次编辑的粗预览（[剪辑中心技术设计 · 粗预览](videocut-center.md)）：
+
+- 配乐用一个 `<audio>`，从 `getVideoCutSongAudio` 取（支持 Range）；它的 `currentTime` 换算成成片时间就是播放头。
+- 画面用两个 `<video>` 交替：当前镜头一个，下一镜提前载入代理片（`getVideoCutProxy`）并跳到 `from`；以配乐时间为准切换，不等 `seeked`。`speed` 小于 1 的镜头设 `playbackRate`。
+- 播放头写进 `useCutStore`，每帧都变，所以只有三条轨的指针和时码订阅它。播放器、两个 `<video>` 与 `<audio>` 是页面级资源（`app/resources.ts`），离开成片页释放。
+- 时间线变了（编辑、撤销、换序）时，从 `changedSlots` 的第一个开始重放；正在播的就是那一镜时从它的起点重放。
+- 代理片没好（404 或载入超时）时这一镜显示灰块“加载中”，配乐不停。
+
+这块逻辑放进 `app/player.ts` 的 `usePlayer`，签名补全不改；`M6-1` 插槽里只放画面、传输行与全屏按钮。
+
+### 2. 检查器改为“助手 / 分镜”两个页签（要改骨架）
+
+骨架现在按“有没有选中镜头”在 M7 与 M8 之间二选一；PRD 12-02 版要两个页签、在助手页签时选中不丢。做法：
+
+- `useCutStore` 加一个 `inspectorTab: "assistant" | "shot"`。点镜头卡写 `selectedSlot` 并切到 `shot`；点页签只写 `inspectorTab`；取消选中时切回 `assistant`。
+- `CutPage` 的 `Inspector` 按 `inspectorTab` 选 `M7` 或 `M8`，生成中仍是 `M5-2`；窄窗口的图标栏就是这两个页签。
+- “这一镜”底部的输入框去掉（M8-3 不做），助手只在助手页签；选中镜头时助手输入框上方显示“针对第 N 镜”。
+
+这是骨架代码（`app/cutStore.tsx`、`CutPage.tsx`、`ThisShot.tsx` 改名为“分镜”），按 [web/src/videocut/AGENTS.md](../../web/src/videocut/AGENTS.md) 单独一个子 issue，由骨架负责人审。
+
+### 3. 导出中只在顶栏显示（要改骨架）
+
+PRD 12-02 版去掉导出中的横幅。顶栏的状态由外壳按项目状态写，所以由骨架在顶栏留一个固定位置：`M9-1` 插槽里放“下载”链接、导出中的小字和“导出”按钮（固定最小宽度），顶栏下沿的 2 px 进度线由 `CutPage` 按项目的导出进度画；去掉 `mode === "exporting"` 时的覆盖层与 `M9-2` 插槽，检查器、时间轴、右侧栏的变灰由 `ActionLock` 和页面状态做。下载被拦截改用 toast。
+
+导出进度与估时契约里没有，加在项目上（见[接口变更](#接口变更)）。
+
+### 4. 助手的回复由服务端归类，句子由网页按模板写
+
+M8-6 要求提示句逐字固定、空由程序填、不让模型自由写；M8-5 的一句话结果也有固定格式；M8-7 要按条记赞踩。做法：
+
+- 服务端回复带 `id`（赞踩用）和 `kind`：`results`（候选组）、`answer`（问答的事实字段）、`unsupported`（带类别）、`guide`（带操作）、`fallback`、`none_found`、`search_unavailable`。
+- 网页按 `kind` 和类别从 `ui/messages/cut.ts` 取 PRD 附录 A.3 的定稿句子，用作品上的 `{标签}` 与答案字段填空。问答的“第 3 镜：11 月 20 日 14:32 拍，源素材 12 秒，画面是……”由网页拼，日期时间用 `Intl`。
+- 意图判定放服务端：先用规则覆盖 PRD 列出的全部类别和同义说法，拿不准的归兜底；小模型等 AI 助手 V1 转正的模型接入后再加（规格待定 D3）。规则和类别表有单元测试，测试用例照 PRD M8-6 的例子写。
+
+这样文案只在网页一处，改文案不动服务端；服务端的回答是结构化的，能直接写测试和存档。
+
+### 5. 赞踩与消息存在剪辑服务
+
+M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、时间）和每条消息的存档（原文、识别的意图、回复形态与内容、耗时），产品能导出 CSV。不走 A-NAS 反馈组件。放剪辑服务自己的库：新加两张表，迁移带 Down；删除作品时一起删。CSV 先给一条命令（`anas-videocut export-feedback` 之类），不做页面（规格待定 D4）。
+
+### 6. 导出复用首版的渲染
+
+`render.go` 已经能按镜头逐段从原片渲染、拼上配乐并校验。导出改为从当前时间线的快照出 1080p（横屏 1920×1080，竖屏 1080×1920，30 帧），每镜按 `from`、`to`、`speed` 与 `fitted`（居中裁切）取段，进度按已渲染的镜头数计。渲染好的文件存在项目里，`getVideoCutFilm` 带 `Content-Disposition` 下载，文件名是作品名.mp4。失败原因映射到服务繁忙、空间不足、渲染失败。
+
+## 接口变更
+
+改 `api/paths/videocut.yaml` 与 `api/components/videocut.yaml` 后运行 `make api`，同步改 `web/src/videocut/mocks/`。等 #719 合入后在它的基础上改。
+
+| 地方 | 现在 | 改成 | 为什么 |
+|---|---|---|---|
+| `VideoCutShot.musicBeats` | 1–2 拍 | 改名 `bars`，1–2 小节 | 卡位按小节切；分镜面板显示“2.0 秒·1 小节” |
+| `VideoCutShot.speed` | 最小 0.5 | 去掉下限（大于 0） | PRD 3.1 不设放慢下限 |
+| `VideoCutShot` | 没有原片时长 | 加 `sourceDuration` | M7-2 的时间条按原片整段等比，“源素材 0:14” |
+| `VideoCutPart.label` | 前奏 / 主歌 / 副歌 / 尾奏 | 段落名（内容词或“段落 N”），另加 `section` 保留歌的结构段 | PRD 3.1 段落名 |
+| `VideoCutSongStructure` | 没有强度与拍点 | 加 `energy`（等间隔采样的强度，0–1）与 `beats`（拍点秒数） | M6-4 强度面积图；M6-2 上沿的拍点刻度 |
+| 候选的说明 | 排除方向不符、与相邻同一原片 | 方向不符的排后；同一原片的其他片段可以在；排除已在片中的同一片段与黑名单 | PRD M7-1 |
+| `VideoCutEdit` 的 `replace` | 只有 `beat` | 加可选 `at`（命中帧在原片里的秒数） | 搜索放入以命中帧为中心取段 |
+| `VideoCutFailure` | 四个原因含 `network`，`retries` 最大 3 | 生成失败原因：`busy`、`corrupt_file`、`too_few_assets`、`service_down`（加上 #719 的 `song_unusable`）；`retries` 不设上限 | PRD M5-3：重试不限次，3 次起提示 |
+| `VideoCutExportFailure` | 用生成失败的原因 | 自己的原因：`busy`、`no_space`、`render_failed`；`retries` 不设上限 | PRD M9-4 |
+| `VideoCutProject` | 没有导出进度 | 加 `exportProgress`（`percent`、`remainingSeconds`） | M9-2 的进度线与“约 N 分钟” |
+| `VideoCutProject` | 没有助手的{标签} | 加 `tag` | M8-1 开场白与提示句的填空 |
+| `VideoCutAssistantReply` | `text` + 多组、每组 12 张 | `id`、`kind`、可选的 `group`（标题与最多 6 张，每张带命中帧 `at`）、`answer`、`category` | 决策 4 |
+| 新增 `POST /projects/{id}/assistant/{messageId}/rating` | 没有 | `{rating: up | down | none, reasons?, text?}` | M8-7 |
+| `askVideoCutAssistant` 的说明 | 提到“这一镜”的输入框与 M8-3 | 删去；`slot` 是选中的镜头或播放头所在的镜头 | M8-3 不做；M8-5 的当前镜头 |
+
+## 数据流
+
+- **打开成片页**：外壳按项目状态给出页面状态；生成中读 `useSongStructure` 画空段落块与音乐轴，已完成读 `useTimeline`。项目每 5 秒读一次（骨架已有），状态从生成中变为已完成时 `useWorkEvents` 提示一次。
+- **镜头操作**：组件 → `useEditor`（加锁、带 `baseRevision`）→ `editVideoCutTimeline` / `undoVideoCutTimeline` → 新时间线写进查询缓存 → 播放器从 `changedSlots` 的第一个重放、toast。409 冲突时重新读时间线并清空撤销。
+- **助手**：输入 → `useAssistant`（一次一条，30 秒超时）→ 回复存进成片页共享状态里的对话 → M8 组件按 `kind` 渲染；点候选 → `useEditor` 的 `replace`（带 `at`）；拖候选 → 骨架定的拖放数据格式 → 镜头卡读到后调 `useEditor`。
+- **导出**：`useExport` → `exportVideoCutFilm` → 项目变为导出中，页面只读；轮询项目拿 `exportProgress`；变为已导出时 `useWorkEvents` 触发下载（骨架已做），失败时按 `exportFailure.at` 提示一次。
+- **添加本机文件**（M7-4）：选文件 → 桌面级上传队列（与 #709 的 #780 同一条）→ `addVideoCutProjectAsset` 不带 `fileId` → 等分析完 → `useEditor` 的 `place`；等待的槽记在 `useCutStore.waitingSlots`（骨架已有）。
+
+## 失败路径
+
+| 情况 | 网页 | 服务端 |
+|---|---|---|
+| 修订号对不上 | 提示“作品在别处改过，已刷新”，重读时间线，撤销清空 | `timeline_conflict` 409，不改 |
+| 规则不允许（候选用尽等） | 显示服务端给的原因，按钮回到可点 | `edit_refused` 422 |
+| 导出中、生成中收到编辑 | 按钮本来就灰；仍收到时提示导出中 | `project_state` 409 |
+| 代理片取不到 | 该镜灰块“加载中”，配乐照走 | 404 / 503 |
+| 助手 30 秒没回 | 取消请求，回“搜索超时，请再发一次”，解锁 | 服务端照常完成，结果丢弃 |
+| 检索服务不可用 | 搜索类回“搜索暂不可用，稍后再试”，问答照常 | `search_unavailable` 503 |
+| 导出失败 | toast 带原因与重试；3 次起提示联系我们 | 状态回已完成，记 `exportFailure` |
+| 浏览器拦下自动下载 | toast“下载被浏览器拦截”+“点此下载” | — |
+| 本机文件上传中断 | 槽不变，提示“素材上传中断，已恢复原镜头” | 没收到资产，不改时间线 |
+
+## 代码架构
+
+网页都在 `web/src/videocut/`，每个功能替换自己的插槽，组件放 `screens/cut/`，文案放 `ui/messages/cut.ts`：
+
+| 插槽 | 组件 | 用到的 hook |
+|---|---|---|
+| M5-1、M5-3 | `Making.tsx`（三条进度、估时行、失败与重试） | `useWork`、`useGenerate` |
+| M5-2 | `SettingsReadOnly.tsx` | `useWork`、`useCatalog` |
+| M6-1 | `Player.tsx` | `usePlayer`（补全） |
+| M6-2 | `ShotTrack.tsx`（镜头卡、拍点刻度、播放头拖动） | `useTimeline`、`useSongStructure`、`useCutStore` |
+| M6-3 | `PartOverview.tsx`（点块、拖块换序） | `useTimeline`、`useEditor` |
+| M6-4 | `MusicTrack.tsx` | `useSongStructure` |
+| M6-5 | `UndoButton.tsx`（已有，补提示） | `useEditor` |
+| M7 | `ShotPanel.tsx`（由 `ThisShot.tsx` 改名）、`InPoint.tsx`、`AddFootage.tsx` | `useCandidates`、`useImported`、`useEditor`、`useUpload` |
+| M8 | `Assistant.tsx`、`Reply.tsx`、`Rating.tsx` | `useAssistant`（补全）、`useEditor` |
+| M9-1、M9-3 | `ExportButton.tsx`、`FeedbackButton.tsx` | `useExport`、`useFeedback` |
+
+服务端在 `internal/videocut/`：时间线、候选池、锚点与黑名单、编辑与撤销放 `app/` 与 `domain/`，按 ADR 0041；助手的意图规则放 `app/` 的单独文件，检索走相册已有的向量检索；赞踩的两张表放 `db/`。哪部分由谁做等规格待定 D1。
+
+## 考虑过的替代方案
+
+- **助手的句子由服务端写好整句返回**：网页最简单，但 PRD 附录 A 的文案会分成网页、服务端两处，改一句要两边改；服务端回结构化结果也更好测。所以选决策 4。
+- **导出中继续用覆盖提示条**：骨架已经做好，改动最小；但 PRD 12-02 版明确去掉横幅，且横幅会遮住播放器下沿。按 PRD 改。
+- **预览由服务端实时拼一条低清成片**：网页只播一个文件，但每次改镜头都要重新拼，做不到 1 秒内更新，还占 FFmpeg 槽位。首版二次编辑的粗预览已按网页接放的做法设计，沿用；能否做到“无黑场”要在 Windows 上实测（见风险）。
+
+## 实施顺序
+
+每张子 issue 都挂在成片页的功能 issue 下，行为和测试放在一起；“网页”的子 issue 先在替身上做完，服务端接好一个操作再删替身。
+
+| 顺序 | 子 issue | 依赖 |
+|---|---|---|
+| 1 | 契约与替身：上面“接口变更”整表，`VenusFake` 补导出进度、助手回复形态、赞踩 | #719 合入 |
+| 2 | 骨架调整：检查器两个页签、导出中只在顶栏、去掉 M8-3 入口、处理中头行（骨架负责人审） | 无 |
+| 3 | 网页 M5：生成中态、设置只读、失败与重试 | 1 |
+| 4 | 网页 M6-1、M6-2、M6-4：播放器、镜头轨、音乐轴 | 1 |
+| 5 | 网页 M6-3、M6-5、M7-2、M7-3：换序、撤销、入点、删除，M7-1 按 12-02 版补差 | 1、2、4 |
+| 6 | 网页 M7-4：添加素材到轨道 | 2、5；本机上传依赖 #780 |
+| 7 | 网页 M8：对话流、搜索与放入、问答、判定提示、赞踩 | 1、2 |
+| 8 | 网页 M9：导出、下载、导出失败、反馈 | 1、2；反馈依赖 #774 |
+| 9 | 服务端：时间线、候选、编辑与撤销、锚点与黑名单 | D1 定人 |
+| 10 | 服务端：代理片、帧、生成进度与失败原因 | D1 |
+| 11 | 服务端：导出渲染与下载 | 9、D1 |
+| 12 | 服务端：助手的意图判定、搜索、问答、赞踩存档与导出 | 9、D1、D3 |
+| 13 | 整体验收：三套评测素材按 PRD M5–M9 验收表，写进验收手册 | 3–12 |
+
+2–8 可以并行；9–12 要等 D1 有了答案再细拆。
+
+## 风险
+
+- **服务端没人接**：网页能在替身上做完，但 12-12 前出不了真成片。应对：尽早定 D1；网页按接口顺序先接时间线和导出两条主线（12-01 周会已要求能下载 MP4）。
+- **预览的流畅度**：Windows 机器、HEVC 原片的代理片切换可能卡顿或黑一下。应对：代理片统一 720p H.264；在 Windows 上用三套素材实测“连续播 10 条无黑场”，不达标再考虑预取两镜。
+- **意图判定的准确率**：PRD 要求不支持类别判对 ≥ 90%。规则覆盖不到的说法会落到兜底，偏保守但不会误改成片；用评测句集量准确率，不够再加小模型。
+- **骨架改动和别人的分支冲突**：检查器页签、顶栏都在 `CutPage.tsx`，#719 也改了它。应对：骨架调整单独一个小 PR，先于各功能合入。
+- **与 #719 的契约冲突**：失败原因与设置都在同一份 yaml。应对：等 #719 合入再改，生成文件重新 `make api`，不手工解冲突。
+
+## 关联
+
+- 规格：[Venus 成片页](../specs/venus-cut.md)、[Venus](../specs/venus.md)
+- 架构：[剪辑中心技术设计](videocut-center.md)（网页结构、资源分级、粗预览）
+- ADR：[0041](../adr/0041-edit-venus-films-on-one-timeline-per-project.md)
+- 分支规则：[剪辑中心分支与公共代码](../development/videocut-center-branch.md)
+- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#690](https://github.com/zhongwater123/A-NAS/issues/690)、[#699](https://github.com/zhongwater123/A-NAS/issues/699)、[#709](https://github.com/zhongwater123/A-NAS/issues/709)、[#774](https://github.com/zhongwater123/A-NAS/issues/774)、[#780](https://github.com/zhongwater123/A-NAS/issues/780)
+- 代码：[`web/src/videocut/`](../../web/src/videocut/)、[`internal/videocut/`](../../internal/videocut/)、[`api/paths/videocut.yaml`](../../api/paths/videocut.yaml)
