@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -85,8 +85,14 @@ describe("生成设置", () => {
       expect(audio.currentTime).toBe(42);
       expect(within(row("夏日")).getByText("试听中")).toBeInTheDocument();
       expect(within(row("夏日")).getByRole("button", { name: "听整首" })).toBeInTheDocument();
+      // The 15 seconds count from when it plays: a slow load does not cut them short.
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(within(row("夏日")).getByText("试听中")).toBeInTheDocument();
+      fireEvent.playing(audio);
+      await act(() => vi.advanceTimersByTimeAsync(14_000));
+      expect(within(row("夏日")).getByText("试听中")).toBeInTheDocument();
       // 15 seconds on, 试听中 goes and 听整首 stays.
-      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
       expect(within(row("夏日")).queryByText("试听中")).toBeNull();
       await user.click(within(row("夏日")).getByRole("button", { name: "听整首" }));
       expect(audio.currentTime).toBe(0);
@@ -116,6 +122,11 @@ describe("生成设置", () => {
     fake.songUnusable(workId);
     expect(await screen.findByText("这首歌识别不到节拍，换一首")).toBeInTheDocument();
     await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe("builtin:summer"));
+    // The same file again is the same song: it goes back again.
+    await userEvent.click(within(music).getByRole("button", { name: "导入音乐" }));
+    expect(await within(music).findByText("我的歌.mp3")).toBeInTheDocument();
+    fake.songUnusable(workId);
+    await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe("builtin:summer"));
   });
 
   it("sets the aspect by the files until the member chooses one (M4-2)", async () => {
@@ -141,6 +152,18 @@ describe("生成设置", () => {
     await waitFor(() => expect(fake.project(workId).settings.styleText).toBe("先风景后人物"), { timeout: 3000 });
     await userEvent.click(within(style).getByRole("radio", { name: "人物优先" }));
     await waitFor(() => expect(within(style).queryByRole("textbox")).toBeNull());
+  });
+
+  it("keeps 自定义's last words when 开始生成 follows at once (M4-4, M4-5)", async () => {
+    await open();
+    const style = screen.getByRole("region", { name: "剪辑风格" });
+    await userEvent.click(await within(style).findByRole("radio", { name: "自定义" }));
+    await userEvent.type(await within(style).findByRole("textbox", { name: "自定义" }), "先风景后人物");
+    // Well within the pause that saves the words.
+    await userEvent.click(screen.getByRole("button", { name: "开始生成" }));
+    await waitFor(() => expect(fake.project(workId).state).toBe("uploading"));
+    expect(fake.project(workId).settings.styleText).toBe("先风景后人物");
+    expect(screen.queryByText(/不能|失败/)).toBeNull();
   });
 
   it("reads only once generating was asked for", async () => {

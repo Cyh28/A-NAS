@@ -10,7 +10,7 @@ as JSON:
 
     {"default": "forever",
      "songs": [{"dir": "keshi-Forever", "id": "forever", "title": "Forever",
-                "mood": "安静", "tempo": "slow", "pinned": true}]}
+                "mood": "静谧", "tempo": "slow", "pinned": true}]}
 
 "highlightStart" may give a highlight a person checked. OUT gets catalog.json
 and each song's file as <id><extension>; VideoCut checks the rest when it

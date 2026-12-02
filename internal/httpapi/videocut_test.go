@@ -172,6 +172,13 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	octets := map[string]string{"Content-Type": "application/octet-stream"}
 	owner.do(http.MethodPost, path+"/song/import?name=%E6%88%91%E7%9A%84%E6%AD%8C.mp3", "two minutes of song", octets, http.StatusOK)
 	owner.do(http.MethodGet, path+"/song/audio", "", map[string]string{"Range": "bytes=0-3"}, http.StatusPartialContent)
+	// Back to a song of the catalog, kept before the imported one: the
+	// browser's copy of the imported song is not taken for it.
+	heard := owner.do(http.MethodGet, path+"/song/audio", "", nil, http.StatusOK)
+	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"demo-fast"}`, nil, http.StatusOK)
+	owner.do(http.MethodGet, path+"/song/audio", "", map[string]string{
+		"If-None-Match": heard.Header().Get("ETag"), "If-Modified-Since": heard.Header().Get("Last-Modified"),
+	}, http.StatusOK)
 	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("a.mov", true)+`,`+file("b.mov", false)+`]}`, nil, http.StatusOK)
 	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("c.mov", true)+`]}`, nil, http.StatusConflict)
 	owner.do(http.MethodPost, path+"/generate", `{"requestKey":"g1"}`, nil, http.StatusConflict)

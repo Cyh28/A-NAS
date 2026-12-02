@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
@@ -41,6 +42,10 @@ func (h *handler) serveAudio(w http.ResponseWriter, r *http.Request, audio app.C
 	}
 	w.Header().Set("Content-Type", audio.ContentType)
 	w.Header().Set("Cache-Control", cache)
+	// The project's song changes under one address, and a song kept before
+	// may be older than the one it replaces: a modification time alone
+	// would answer 304 for the song before.
+	w.Header().Set("ETag", fmt.Sprintf(`"%s-%d-%d"`, audio.Tag, info.Size(), info.ModTime().UnixNano()))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", info.ModTime(), audio.File)
 }

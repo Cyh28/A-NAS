@@ -64,10 +64,16 @@ export const useImported = (workId: string) =>
 
 // useWorkMutation is an operation that answers with the project: the
 // answer goes into the cache, so the shell moves on without the next read.
-function useWorkMutation<T = void>(call: (input: T) => Promise<Project>) {
+// scope, when given, runs the mutations that share it one after another.
+function useWorkMutation<T = void>(call: (input: T) => Promise<Project>, scope?: { id: string }) {
   const setWork = useSetWork();
-  return useMutation({ mutationFn: call, onSuccess: setWork });
+  return useMutation({ mutationFn: call, onSuccess: setWork, scope });
 }
+
+// settingsScope orders a project's settings and 开始生成: a change still
+// on its way, as words saved as the field is left, is kept before the
+// settings become the snapshot.
+const settingsScope = (workId: string) => ({ id: `settings:${workId}` });
 
 /** 勾选 and 星标 (M3-3), saved as they change. */
 export function useSelection(workId: string) {
@@ -96,8 +102,8 @@ export function useSelection(workId: string) {
  */
 export function useSettings(workId: string) {
   const toast = useToast();
-  const mutation = useWorkMutation((change: SettingsChange) => updateSettings(workId, change));
-  const imported = useWorkMutation((file: File) => importSong(workId, file));
+  const mutation = useWorkMutation((change: SettingsChange) => updateSettings(workId, change), settingsScope(workId));
+  const imported = useWorkMutation((file: File) => importSong(workId, file), settingsScope(workId));
   const { mutateAsync: change } = mutation;
   const { mutateAsync: send } = imported;
   // The same functions while the page is: an effect may name them.
@@ -122,7 +128,7 @@ export function useGenerate(workId: string) {
   const toast = useToast();
   // Once generating was asked for, the desktop's Venus upload takes the
   // selected files to the photo library (#780).
-  const start = useWorkMutation(() => generate(workId).then(uploadAfter));
+  const start = useWorkMutation(() => generate(workId).then(uploadAfter), settingsScope(workId));
   const again = useWorkMutation(() => retry(workId));
   // The page fires these and forgets them: a refusal is said here, never thrown at it.
   const said = (call: () => Promise<unknown>) => () =>

@@ -177,7 +177,7 @@ func (s *Store) OpenVenusSong(ctx context.Context, owner, id string) (CatalogAud
 	if contentType == "" {
 		contentType = audioType(filepath.Ext(row.Title))
 	}
-	return CatalogAudio{File: file, ContentType: contentType}, nil
+	return CatalogAudio{File: file, ContentType: contentType, Tag: "song-" + row.Sha}, nil
 }
 
 // songMayChange is nil where the project's song may change: before

@@ -2,7 +2,7 @@
 // style, each saved as it changes (useSettings). Once generating was asked
 // for they are the snapshot and read only.
 import { Dialog } from "radix-ui";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { chooseFiles } from "../../../lib/pickedFiles";
 import type { Catalog, Project } from "../../api/client";
@@ -44,10 +44,14 @@ function useListen() {
   const player = usePreview("song");
   const audio = useRef<HTMLAudioElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // The highlight waiting to start: its 15 seconds count from when it
+  // plays, not from the click, so a slow load does not cut it short.
+  const waiting = useRef<string>(undefined);
   const [listening, setListening] = useState<Listening>();
   useEffect(() => () => clearTimeout(timer.current), []);
   const stop = () => {
     clearTimeout(timer.current);
+    waiting.current = undefined;
     player.stop();
     setListening(undefined);
   };
@@ -55,22 +59,27 @@ function useListen() {
     const element = audio.current;
     if (!element) return;
     clearTimeout(timer.current);
+    waiting.current = mode === "highlight" ? song.id : undefined;
     element.src = songAudioURL(song.id);
     element.currentTime = mode === "whole" ? 0 : song.highlightStart;
     player.play(element);
     setListening({ id: song.id, mode });
-    if (mode === "highlight")
-      timer.current = setTimeout(() => {
-        player.stop();
-        setListening({ id: song.id, mode: "heard" });
-      }, HIGHLIGHT_SECONDS * 1000);
+  };
+  const playing = () => {
+    const id = waiting.current;
+    if (id === undefined) return;
+    waiting.current = undefined;
+    timer.current = setTimeout(() => {
+      player.stop();
+      setListening({ id, mode: "heard" });
+    }, HIGHLIGHT_SECONDS * 1000);
   };
   // 试听 again while its highlight plays stops it.
   const highlight = (song: Song) =>
     listening?.id === song.id && listening.mode === "highlight" ? stop() : start(song, "highlight");
   const whole = (song: Song) => start(song, "whole");
   const of = (song: Song) => (listening?.id === song.id ? listening.mode : undefined);
-  const element = <audio ref={audio} onEnded={stop} hidden />;
+  const element = <audio ref={audio} onPlaying={playing} onEnded={stop} hidden />;
   return { highlight, whole, stop, of, element };
 }
 
@@ -113,6 +122,8 @@ export function MusicPicker({ work }: { work: Project }) {
     chooseFiles({ accept: "audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav", multiple: false }, ([file]) => {
       if (!file) return;
       if (!SONG_FORMATS.test(file.name)) return toast(messages.songFormat);
+      // The same file again is the same song: found unusable, it is said again.
+      told.current = undefined;
       void settings.importSong(file);
     });
   const row = (item: Song) => (
@@ -308,12 +319,24 @@ export function StylePicker({ work }: { work: Project }) {
   const { style, styleText = "" } = work.settings;
   const [text, setText] = useState(styleText);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // The words not saved yet: leaving the field, as to click 开始生成, or
+  // the page saves them at once rather than lose them. 开始生成 waits for
+  // that save (useSettings).
+  const unsaved = useRef<string>(undefined);
+  const { set } = settings;
+  const save = useCallback(() => {
+    clearTimeout(timer.current);
+    const value = unsaved.current;
+    unsaved.current = undefined;
+    if (value !== undefined) void set({ styleText: value });
+  }, [set]);
+  useEffect(() => save, [save]);
   const open = editable(work);
   const write = (value: string) => {
     setText(value);
+    unsaved.current = value;
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => void settings.set({ styleText: value }), SAVE_AFTER);
+    timer.current = setTimeout(save, SAVE_AFTER);
   };
   const presets = [...(catalog?.styles ?? []), { id: CUSTOM, label: messages.customStyle }];
   return (
@@ -342,6 +365,7 @@ export function StylePicker({ work }: { work: Project }) {
           value={text}
           disabled={!open}
           onChange={(event) => write(event.target.value)}
+          onBlur={save}
         />
       )}
     </section>

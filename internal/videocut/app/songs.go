@@ -278,7 +278,8 @@ func (s *Store) songRowFor(ctx context.Context, tx *db.Tx, owner, sha, title, co
 	return id, err
 }
 
-// releaseSong removes a finished job's song when its last reference goes.
+// releaseSong removes owner's songs nothing uses any more: a finished job's,
+// or the one a Venus project imported and let go of.
 func (s *Store) releaseSong(ctx context.Context, owner string) {
 	s.songs.Lock()
 	defer s.songs.Unlock()

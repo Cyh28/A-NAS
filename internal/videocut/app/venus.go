@@ -537,6 +537,11 @@ func (s *Store) GenerateVenus(ctx context.Context, owner, id, requestKey string)
 		if selected == 0 {
 			return domain.ErrNothingSelected
 		}
+		// A song still being analysed does not wait; one found unusable is
+		// changed first (这首歌识别不到节拍，换一首).
+		if song := project.settings.Song; song != nil && song.Status == domain.VenusSongUnusable {
+			return domain.ErrVenusSongUnusable
+		}
 		project.row.State = string(domain.VenusUploading)
 		return tx.AddVenusRequest(ctx, owner, requestKey, request, id)
 	})
@@ -573,6 +578,10 @@ func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error 
 	if err == nil && grantID != "" {
 		s.revokeSoon(grantID)
 	}
+	if err == nil {
+		// Its imported song goes unless something else uses it.
+		s.releaseSong(ctx, owner)
+	}
 	return err
 }
 
@@ -601,7 +610,8 @@ func (s *Store) sweepVenus(ctx context.Context, owner, id string, cutoff time.Ti
 		return err
 	}
 	defer unlock()
-	return s.db.Update(ctx, func(tx *db.Tx) error {
+	deleted := false
+	err = s.db.Update(ctx, func(tx *db.Tx) error {
 		project, err := s.readVenus(ctx, tx, owner, id)
 		if err != nil {
 			return err
@@ -612,6 +622,7 @@ func (s *Store) sweepVenus(ctx context.Context, owner, id string, cutoff time.Ti
 		}
 		switch project.state() {
 		case domain.VenusImporting:
+			deleted = true
 			return tx.DeleteVenusProject(ctx, id)
 		case domain.VenusPending:
 			if project.allRead() {
@@ -626,6 +637,11 @@ func (s *Store) sweepVenus(ctx context.Context, owner, id string, cutoff time.Ti
 		project.row.Updated = s.now()
 		return s.keepVenus(ctx, tx, project)
 	})
+	if err == nil && deleted {
+		// Its imported song goes unless something else uses it.
+		s.releaseSong(ctx, owner)
+	}
+	return err
 }
 
 // sweepVenusEvery sweeps every VenusSweepInterval until ctx ends.

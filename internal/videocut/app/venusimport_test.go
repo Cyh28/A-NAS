@@ -25,6 +25,9 @@ type importEnv struct {
 func newImportEnv(t *testing.T) *importEnv {
 	t.Helper()
 	root := t.TempDir()
+	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
+		t.Fatal(err)
+	}
 	e := &importEnv{root: root, media: &songMedia{}, music: &analyzer{}}
 	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
 		t.Fatal(err)
@@ -102,6 +105,47 @@ func TestASongAllin1CannotReadIsUnusableAndTheOneBeforeGoes(t *testing.T) {
 	}
 	if song := e.project("user:alice", project.ID).Settings.Song; song.Status != "unusable" || song.Title != "second.wav" {
 		t.Fatalf("song = %+v", song)
+	}
+	// Generating does not start with it: the member changes it first.
+	if _, err := e.store.GenerateVenus(t.Context(), "user:alice", project.ID, "g"); !errors.Is(err, domain.ErrVenusSongUnusable) {
+		t.Fatalf("generating with an unusable song: %v", err)
+	}
+}
+
+func TestAnImportedSongGoesWhenNothingUsesItAnyMore(t *testing.T) {
+	e := newImportEnv(t)
+	owner := "user:alice"
+	project := e.create(owner, "k", localFile("a.mov", 2))
+	if _, err := e.put(project.ID, "mine.mp3", songBytes(120, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	// Back to a song of the catalog.
+	slow := "demo-slow"
+	if _, err := e.store.SetVenusSettings(t.Context(), owner, project.ID, app.VenusSettingsChange{BuiltinSong: &slow}); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.copies(); n != 0 {
+		t.Fatalf("copies = %d after choosing a song of the catalog, want none", n)
+	}
+	// Imported again, by this project and another: deleting one keeps it
+	// for the other, deleting both lets it go.
+	other := e.create(owner, "k2", localFile("b.mov", 3))
+	for _, id := range []string{project.ID, other.ID} {
+		if _, err := e.put(id, "mine.mp3", songBytes(120, "mine")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.store.DeleteVenusProject(t.Context(), owner, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.copies(); n != 1 {
+		t.Fatalf("copies = %d while another project uses it, want 1", n)
+	}
+	if err := e.store.DeleteVenusProject(t.Context(), owner, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.copies(); n != 0 {
+		t.Fatalf("copies = %d after deleting both, want none", n)
 	}
 }
 

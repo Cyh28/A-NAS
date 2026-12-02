@@ -155,6 +155,8 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusConflict, "song_not_ready", "the song is not analysed yet, or cannot be used")
 	case errors.Is(err, domain.ErrSongStart):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "song_start_unusable", "no usable excerpt starts there")
+	case errors.Is(err, domain.ErrVenusSongUnusable):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "song_unusable", "the song cannot be used: choose another")
 	case errors.Is(err, domain.ErrCatalogUnavailable):
 		httpjson.WriteError(w, http.StatusServiceUnavailable, "catalog_unavailable", "no song catalog is installed")
 	case errors.Is(err, domain.ErrMediaUnavailable):

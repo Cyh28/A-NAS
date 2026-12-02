@@ -57,6 +57,9 @@ var (
 	ErrNothingSelected = errors.New("no file is selected")
 	// ErrCatalogUnavailable: no song catalog is installed (503).
 	ErrCatalogUnavailable = errors.New("no song catalog is installed")
+	// ErrVenusSongUnusable: the project's song is unusable, so generating
+	// cannot start with it (422).
+	ErrVenusSongUnusable = errors.New("the project's song cannot be used")
 )
 
 // VenusLocalFile is a file as the browser tells it. Name, Size and

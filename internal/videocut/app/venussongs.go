@@ -78,10 +78,12 @@ func (s *Store) VenusCatalog() (domain.VenusCatalog, error) {
 	return s.catalog.Catalog(), nil
 }
 
-// CatalogAudio is a song's file to listen to.
+// CatalogAudio is a song's file to listen to. Tag names the song, so that
+// a song served under the same address as another is not taken for it.
 type CatalogAudio struct {
 	File        *os.File
 	ContentType string
+	Tag         string
 }
 
 // OpenCatalogSong opens a song of the catalog to listen to (试听); the
@@ -95,7 +97,7 @@ func (s *Store) OpenCatalogSong(id string) (CatalogAudio, error) {
 	if err != nil {
 		return CatalogAudio{}, err
 	}
-	return CatalogAudio{File: file, ContentType: audioType(song.File)}, nil
+	return CatalogAudio{File: file, ContentType: audioType(song.File), Tag: "catalog-" + song.ID}, nil
 }
 
 // audioType is the media type of a song's file by its extension.
@@ -180,12 +182,14 @@ func (s *Store) SetVenusSettings(ctx context.Context, owner, id string, change V
 	if err := change.check(s.catalog); err != nil {
 		return domain.VenusProject{}, err
 	}
-	return s.changeVenus(ctx, owner, id, false, func(_ *db.Tx, project *venusProject) error {
+	released := false
+	project, err := s.changeVenus(ctx, owner, id, false, func(_ *db.Tx, project *venusProject) error {
 		if project.songChangeable() {
 			// The snapshot's song alone, while it is unusable (#781).
 			if change.BuiltinSong == nil || change.Aspect != nil || change.AspectMode != nil || change.Style != nil || change.StyleText != nil {
 				return domain.ErrProjectState
 			}
+			released = project.settings.Song.Source == domain.VenusSongImported
 			song, _ := s.catalog.Song(*change.BuiltinSong)
 			builtin(&project.settings, song)
 			return nil
@@ -207,11 +211,17 @@ func (s *Store) SetVenusSettings(ctx context.Context, owner, id string, change V
 			settings.StyleText = *change.StyleText
 		}
 		if change.BuiltinSong != nil {
+			released = settings.Song != nil && settings.Song.Source == domain.VenusSongImported
 			song, _ := s.catalog.Song(*change.BuiltinSong)
 			builtin(settings, song)
 		}
 		return nil
 	})
+	if err == nil && released {
+		// The imported song before goes unless something else uses it.
+		s.releaseSong(ctx, owner)
+	}
+	return project, err
 }
 
 // songChangeable reports whether the snapshot's song may change after
