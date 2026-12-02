@@ -408,7 +408,7 @@ export function StylePicker({ work }: { work: Project }) {
           className={styles.styleText}
           aria-label={messages.customStyle}
           placeholder={messages.customPlaceholder}
-          maxLength={10_000}
+          maxLength={100}
           value={text}
           disabled={!open}
           onChange={(event) => write(event.target.value)}

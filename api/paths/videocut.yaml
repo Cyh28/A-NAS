@@ -191,7 +191,7 @@
               aspect: { type: string, minLength: 1 }
               aspectMode: { type: string, enum: [auto, manual] }
               style: { type: string, minLength: 1 }
-              styleText: { type: string, maxLength: 10000, description: "The words of 自定义; kept whatever the style." }
+              styleText: { type: string, maxLength: 100, description: "The words of 自定义; kept whatever the style." }
               builtinSong: { type: string, minLength: 1, description: "A song of the catalog; an imported one has its own operation." }
     responses:
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }

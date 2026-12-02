@@ -135,7 +135,7 @@ schemas:
           auto: the server sets aspect by the selected files, landscape or portrait by which are more, landscape when
           as many. manual once the member chose an aspect: it is not changed for them again.
       style: { type: string, description: "A style's id from the catalog, or custom: styleText then says what the member wants." }
-      styleText: { type: string, maxLength: 10000, description: "自定义: the member's own words for the style; empty, it is as 智能推荐." }
+      styleText: { type: string, maxLength: 100, description: "自定义: the member's own words for the style; empty, it is as 智能推荐." }
       filmDuration: { type: number, minimum: 0, description: "长度 (M4-3), read only: the song's verse and chorus, once its analysis is done." }
   VideoCutFilm:
     type: object

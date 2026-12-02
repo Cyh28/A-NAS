@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
@@ -142,8 +141,10 @@ type VenusSettingsChange struct {
 	BuiltinSong *string `json:"builtinSong,omitempty"`
 }
 
-// MaxVenusStyleText bounds 自定义's words (M4-4).
-const MaxVenusStyleText = 10000
+// MaxVenusStyleText bounds 自定义's words (M4-4): they go whole into the
+// planning prompt (domain.VenusStylePrompt), so a sentence or two, as the
+// user decided on 2026-12-02 (#778).
+const MaxVenusStyleText = 100
 
 // check reports whether the change is one the contract allows.
 func (c VenusSettingsChange) check(catalog *domain.VenusSongs) error {
@@ -159,7 +160,7 @@ func (c VenusSettingsChange) check(catalog *domain.VenusSongs) error {
 	if c.Style != nil && !domain.VenusStyle(*c.Style) {
 		return domain.ErrInvalid
 	}
-	if c.StyleText != nil && (utf8.RuneCountInString(*c.StyleText) > MaxVenusStyleText || !utf8.ValidString(*c.StyleText)) {
+	if c.StyleText != nil && !validText(*c.StyleText, MaxVenusStyleText) {
 		return domain.ErrInvalid
 	}
 	if c.BuiltinSong != nil {

@@ -124,6 +124,7 @@ func TestTheSettingsChangeAsTheMemberChoosesUntilGenerating(t *testing.T) {
 		"a style":        {Style: text("fast")},
 		"a mode":         {AspectMode: text("sometimes")},
 		"too many words": {StyleText: text(string(long))},
+		"a NUL in words": {StyleText: text("先风景\x00后人物")},
 	} {
 		if _, err := set(change); !errors.Is(err, domain.ErrInvalid) {
 			t.Errorf("%s: err = %v", name, err)

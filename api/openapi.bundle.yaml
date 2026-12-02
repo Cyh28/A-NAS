@@ -4938,7 +4938,7 @@ paths:
                   minLength: 1
                 styleText:
                   type: string
-                  maxLength: 10000
+                  maxLength: 100
                   description: The words of 自定义; kept whatever the style.
                 builtinSong:
                   type: string
@@ -19556,7 +19556,7 @@ components:
           description: 'A style''s id from the catalog, or custom: styleText then says what the member wants.'
         styleText:
           type: string
-          maxLength: 10000
+          maxLength: 100
           description: '自定义: the member''s own words for the style; empty, it is as 智能推荐.'
         filmDuration:
           type: number
