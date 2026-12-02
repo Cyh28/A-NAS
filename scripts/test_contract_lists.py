@@ -1,22 +1,18 @@
 """What scripts/contract-lists.sh says of a change to the contract's lists.
 
-The lists name what the contract's checks let pass for now, and only get
-shorter. The tests of internal/httpapi fail when a list and a run differ, in
-both directions, so they cannot tell a line that was added to make them pass
-from one that belongs there: this script can, by the change's base. Each case
-here commits a change on top of a base commit and runs the script there.
+The tests of internal/httpapi fail when a list and a run differ, in both
+directions, so they cannot tell a line that was added to make them pass from
+one that belongs there: this script can, by the change's base. Each case here
+commits a change on top of a base commit and runs the script there.
 """
 
-import os
-import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from gitrepo import Repository
+
 SCRIPT = Path(__file__).with_name("contract-lists.sh")
-GIT = shutil.which("git")
-BASH = shutil.which("bash")
 
 UNCHECKED = "internal/httpapi/testdata/unchecked-operations.txt"
 FINDINGS = "internal/httpapi/testdata/contract-findings.txt"
@@ -48,52 +44,33 @@ CHANGES = {
 }
 
 
-def git(directory, *arguments):
-    environment = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
-    subprocess.run(
-        [GIT, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", *arguments],
-        cwd=directory, check=True, capture_output=True, env=environment,
-    )
-
-
-def write(directory, files):
-    for name, content in files.items():
-        path = Path(directory, name)
-        if content is None:
-            path.unlink()
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8", newline="\n")
-
-
-@unittest.skipUnless(GIT and BASH, "needs git and bash")
 class ContractListsTest(unittest.TestCase):
     def setUp(self):
+        self.repository = self.base()
+
+    def base(self):
+        """A new repository whose one commit holds the base files."""
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
-        self.directory = holder.name
-        git(self.directory, "init", "--quiet", "--initial-branch=main")
-        write(self.directory, BASE)
-        git(self.directory, "add", "--all")
-        git(self.directory, "commit", "--quiet", "--message=base")
+        repository = Repository(holder.name)
+        repository.put(BASE)
+        repository.commit("base")
+        return repository
 
     def change(self, files):
-        write(self.directory, files)
-        git(self.directory, "add", "--all")
-        git(self.directory, "commit", "--quiet", "--allow-empty", "--message=change")
+        self.repository.put(files)
+        self.repository.commit("change")
 
     def run_script(self, event=None, directory=None):
-        environment = {name: value for name, value in os.environ.items() if name != "GITHUB_EVENT_NAME"}
+        environment = {name: value for name, value in self.repository.environment.items() if name != "GITHUB_EVENT_NAME"}
         if event:
             environment["GITHUB_EVENT_NAME"] = event
-        return subprocess.run(
-            [BASH, str(SCRIPT)], cwd=directory or self.directory, capture_output=True, text=True, env=environment,
-        )
+        return self.repository.run(SCRIPT, directory=directory, environment=environment)
 
     def test_a_pull_request_is_compared_with_its_merge_commits_parent(self):
         for name, (files, passes) in CHANGES.items():
             with self.subTest(name):
-                self.setUp()
+                self.repository = self.base()
                 self.change(files)
                 result = self.run_script("pull_request")
                 self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
@@ -101,7 +78,7 @@ class ContractListsTest(unittest.TestCase):
                     self.assertIn("only gets shorter", result.stderr)
 
     def test_a_branch_is_compared_with_where_it_left_origin_main(self):
-        git(self.directory, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.repository.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.change({"README.md": "a commit of the branch\n"})
         self.change({UNCHECKED: BASE[UNCHECKED] + "GET /api/v1/new\n"})
         self.change({"README.md": "a later commit of the branch\n"})
@@ -111,8 +88,8 @@ class ContractListsTest(unittest.TestCase):
         self.assertNotIn("GET /api/v1/a", result.stderr)
 
     def test_a_list_the_base_does_not_have_is_new_as_a_whole(self):
-        git(self.directory, "rm", "--quiet", FINDINGS)
-        git(self.directory, "commit", "--quiet", "--message=base without one list")
+        self.repository.git("rm", "--quiet", FINDINGS)
+        self.repository.commit("base without one list")
         self.change({FINDINGS: "GET /api/v1/a 404 undeclared status\nGET /api/v1/b 404 undeclared status\n"})
         result = self.run_script("pull_request")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -123,12 +100,15 @@ class ContractListsTest(unittest.TestCase):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("not compared", result.stdout)
-        # No repository at all: a copy of the files.
-        with tempfile.TemporaryDirectory() as copy:
-            write(copy, BASE)
-            result = self.run_script(directory=copy)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("not compared", result.stdout)
+        # No repository at all: a copy of the files, where Git looks no
+        # further up than the repository's own temporary directory.
+        copy = self.repository.parent / "copy"
+        for name, content in BASE.items():
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            (copy / name).write_text(content, encoding="utf-8", newline="\n")
+        result = self.run_script(directory=copy)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("not compared", result.stdout)
 
     def test_a_pull_request_without_its_parent_fails(self):
         # The base commit alone, as a checkout of depth 1 leaves a merge commit.

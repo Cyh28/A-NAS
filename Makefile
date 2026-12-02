@@ -49,9 +49,8 @@ all: check
 
 api-install: $(OPENAPI_DEPS_STAMP)
 
-# Fails when a list of what the contract's checks let pass for now has a line
-# that the change's base does not have: internal/httpapi's tests hold the
-# lists to what a run finds, and cannot see a line added to make them pass.
+# Fails when a list of the contract's known gaps has a line its base lacks
+# (docs/development/api-contract.md, 服务端的契约测试).
 contract-lists:
 	scripts/contract-lists.sh
 
@@ -436,21 +435,25 @@ secrets-check:
 # kernel, the date, a test that fails one time in ten. To repeat one package
 # while working on it, call go test yourself.
 #
-# internal/httpapi's tests ask the Product Service every operation of the
-# contract with Schemathesis (automatic_test.go), which they find by
-# ANAS_CONTRACT_TOOL: a virtual environment of its own with the versions
-# tools/schemathesis/requirements.txt pins. Without the variable that test is
-# skipped, and the package no longer tells that an operation lacks a checked
-# success (main_test.go); the race detector's run goes without.
+# internal/httpapi's tests also ask the Product Service every operation of the
+# contract with Schemathesis, which they find by ANAS_CONTRACT_TOOL; without
+# it that test is skipped (docs/development/api-contract.md, 服务端的契约测试).
 CONTRACT_TOOL_VENV ?= $(BUILD_DIR)/schemathesis
 CONTRACT_TOOL_STAMP = $(CONTRACT_TOOL_VENV)/.installed
 
+# $(call pinned-venv,<directory>,<requirements>), the recipe of
+# <directory>/.installed: a virtual environment of its own for one Python
+# tool, with the versions the requirements pin by hash, made anew when they
+# change.
+define pinned-venv
+rm -rf $(1)
+python3 -m venv $(1)
+$(1)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: -r $(2)
+@touch $(1)/.installed
+endef
+
 $(CONTRACT_TOOL_STAMP): tools/schemathesis/requirements.txt
-	rm -rf $(CONTRACT_TOOL_VENV)
-	python3 -m venv $(CONTRACT_TOOL_VENV)
-	$(CONTRACT_TOOL_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: \
-		-r tools/schemathesis/requirements.txt
-	@touch $(CONTRACT_TOOL_STAMP)
+	$(call pinned-venv,$(CONTRACT_TOOL_VENV),$<)
 
 test: web-build $(CONTRACT_TOOL_STAMP)
 	ANAS_CONTRACT_TOOL=$(abspath $(CONTRACT_TOOL_VENV))/bin/schemathesis $(GO) test -count=1 ./...
@@ -487,11 +490,7 @@ AI_SDK_VENV ?= $(BUILD_DIR)/companion-mcp-sdk
 AI_SDK_STAMP = $(AI_SDK_VENV)/.installed
 
 $(AI_SDK_STAMP): ai/assistant/companion-mcp-sdk.txt
-	rm -rf $(AI_SDK_VENV)
-	python3 -m venv $(AI_SDK_VENV)
-	$(AI_SDK_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: \
-		-r ai/assistant/companion-mcp-sdk.txt
-	@touch $(AI_SDK_STAMP)
+	$(call pinned-venv,$(AI_SDK_VENV),$<)
 
 ai-sdk-test: $(AI_SDK_STAMP)
 	cd ai && ANAS_COMPANION_MCP_SDK=required PYTHONDONTWRITEBYTECODE=1 $(abspath $(AI_SDK_VENV))/bin/python -m unittest tests.test_companion_mcp tests.test_desktop_mcp tests.test_worker.ScorerBundleTest
@@ -637,5 +636,5 @@ clean:
 	rm -f $(BUILD_DIR)/anas-api $(BUILD_DIR)/anas-host-agent $(BUILD_DIR)/anas-container-agent $(VALIDATION_MANIFEST)
 	rm -rf $(BUILD_DIR)/check-times
 	rm -rf $(BUILD_DIR)/packages
-	rm -rf $(AI_SDK_VENV)
+	rm -rf $(AI_SDK_VENV) $(CONTRACT_TOOL_VENV)
 	find internal/webui/dist -mindepth 1 ! -name '.keep' -delete
