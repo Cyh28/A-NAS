@@ -146,15 +146,14 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg file
           fi
 
+      # No npm cache: with none, npm ci in web/ took 6–9 seconds against 6
+      # with one (2026-12-02), while every pull request that changed a lockfile
+      # saved its own 106 MB copy that nothing else could restore.
       - name: Set up Node.js
         if: ${{ needs.scope.outputs.docs-only != 'true' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: |
-            web/package-lock.json
-            tools/openapi/package-lock.json
 
       # The runner's ShellCheck is older and judges differently; this is the
       # release the Makefile names, checked against its published SHA-256.
@@ -336,12 +335,11 @@ jobs:
           key: go-system-${{ hashFiles('.go-version') }}-${{ steps.go-day.outputs.day }}
           restore-keys: go-system-${{ hashFiles('.go-version') }}-
 
+      # No npm cache, as in Project checks above.
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
 
       # Assembling the image with debootstrap took two of the job's six
       # minutes. A cached image serves until its build script changes, or for
@@ -364,13 +362,18 @@ jobs:
 
       - name: Build the Debian 13 systemd image
         if: ${{ steps.image-cache.outputs.cache-hit != 'true' }}
-        run: |
-          scripts/build-system-test-image.sh anas-systemd:trixie debian:bookworm
-          docker save --output "$RUNNER_TEMP/anas-systemd.tar" anas-systemd:trixie
+        run: scripts/build-system-test-image.sh anas-systemd:trixie debian:bookworm
 
-      # Saved at once, so that a failing test does not discard the image.
+      # Only main saves the image, at once, so that a failing test does not
+      # discard it. A pull request that changes what the key hashes rebuilds
+      # the image on each run: its own copy (390 MB) could serve no other pull
+      # request, and two such pull requests held four of them on 2026-12-02.
+      - name: Export the Debian 13 systemd image for the cache
+        if: ${{ steps.image-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
+        run: docker save --output "$RUNNER_TEMP/anas-systemd.tar" anas-systemd:trixie
+
       - name: Cache the Debian 13 systemd image
-        if: ${{ steps.image-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.image-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/anas-systemd.tar
