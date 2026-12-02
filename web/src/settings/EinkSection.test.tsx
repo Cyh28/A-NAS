@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { setSession } from "../api/client";
@@ -103,7 +104,13 @@ describe("Settings → 墨水屏", () => {
   });
 
   it("says when this NAS serves no screens", async () => {
-    server.use(http.get("/api/v1/eink/screens", ({ response }) => response(404).json(apiError("not_found"))));
+    // Without the family service the e-ink routes are not registered at all,
+    // so the 404 is outside the contract and the answer is untyped.
+    server.use(
+      http.get("/api/v1/eink/screens", ({ response }) =>
+        response.untyped(HttpResponse.json(apiError("not_found"), { status: 404 })),
+      ),
+    );
     render(<EinkSection />);
 
     expect(await screen.findByText("这台 NAS 还没有墨水屏功能")).toBeInTheDocument();
