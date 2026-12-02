@@ -34,19 +34,30 @@ export function canFeed(mime?: string): mime is string {
 
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-function settled(buffer: SourceBuffer): Promise<void> {
+function settled(buffer: SourceBuffer, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
   if (!buffer.updating) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const done = () => {
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      buffer.removeEventListener("updateend", done);
       buffer.removeEventListener("error", failed);
+      signal.removeEventListener("abort", aborted);
+    };
+    const done = () => {
+      cleanup();
       resolve();
     };
     const failed = () => {
-      buffer.removeEventListener("updateend", done);
+      cleanup();
       reject(new Error("source buffer error"));
     };
-    buffer.addEventListener("updateend", done, { once: true });
-    buffer.addEventListener("error", failed, { once: true });
+    const aborted = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    buffer.addEventListener("updateend", done);
+    buffer.addEventListener("error", failed);
+    signal.addEventListener("abort", aborted);
   });
 }
 
@@ -126,7 +137,7 @@ export class StreamFeed {
         if (done) break;
         await this.append(buffer, value);
       }
-      await settled(buffer);
+      await settled(buffer, this.controller.signal);
       if (!this.closed && this.source.readyState === "open") this.source.endOfStream();
     } catch {
       if (this.closed) return;
@@ -134,7 +145,9 @@ export class StreamFeed {
       if (!this.appended) this.options.onFallback();
       else this.options.onError("播放中断，请重试");
     } finally {
-      if (this.closed) void reader.cancel().catch(() => undefined);
+      // A rejected append can leave the HTTP body open while the fallback starts another transcode.
+      void reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
   }
 
@@ -154,9 +167,9 @@ export class StreamFeed {
   private async append(buffer: SourceBuffer, chunk: Uint8Array) {
     for (;;) {
       try {
-        await settled(buffer);
+        await settled(buffer, this.controller.signal);
         buffer.appendBuffer(chunk as BufferSource);
-        await settled(buffer);
+        await settled(buffer, this.controller.signal);
         this.appended = true;
         return;
       } catch (caught) {
@@ -177,7 +190,7 @@ export class StreamFeed {
     if (end <= buffer.buffered.start(0) + 1) return;
     try {
       buffer.remove(buffer.buffered.start(0), end);
-      await settled(buffer);
+      await settled(buffer, this.controller.signal);
     } catch {
       /* trimming is housekeeping */
     }
