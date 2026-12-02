@@ -70,10 +70,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # With the parent of a pull request's merge commit, which is its base
+      # branch: scripts/contract-lists.sh compares the contract's lists with it.
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       # Go's module and build caches come from the step after this one, not
       # from setup-go. Its key is the hash of go.sum alone: it saved a cache
@@ -403,6 +406,14 @@ jobs:
       # Require all six tests to pass with the device's FFmpeg and libheif (#425).
       - name: Run the real codec tests in the Debian 13 image
         run: scripts/codec-test.sh anas-systemd:trixie
+
+      # The app center's engine against the runner's Docker and Compose: a
+      # plan as Docker reports it, what installs and uninstalls leave behind,
+      # the log limit and the wording of pull failures. No other step compiles
+      # these tests (build tag dockerintegration). The runner's Docker is not
+      # the release's pinned one, which the system test below installs.
+      - name: Run the app center engine's tests against a real Docker
+        run: scripts/app-docker-test.sh anas-systemd:trixie
 
       # The Qdrant content package takes the pinned tarball
       # (scripts/build-content-packages.sh).

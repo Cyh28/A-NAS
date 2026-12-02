@@ -43,11 +43,16 @@ GITLEAKS ?= $(GO) tool -modfile=tools/gitleaks/go.mod gitleaks
 # Packages tested at once under the race detector, as on a 4-core CI runner.
 RACE_PARALLEL ?= 4
 
-.PHONY: all api-install api api-check web-install web-typecheck web-lint web-test web-build fmt skills fmt-check docs-check ops-check vendor-check vet go-lint vuln-check secrets-check test race-test ai-lint ai-test ai-sdk-test root-integration-test codec-test system-test release-key-test publish release image image-test build build-binaries packages check check-steps scoring-module clean
+.PHONY: all api-install api api-check contract-lists web-install web-typecheck web-lint web-test web-build fmt skills fmt-check docs-check ops-check vendor-check vet go-lint vuln-check secrets-check test race-test ai-lint ai-test ai-sdk-test root-integration-test codec-test app-docker-test system-test release-key-test publish release image image-test build build-binaries packages check check-steps scoring-module clean
 
 all: check
 
 api-install: $(OPENAPI_DEPS_STAMP)
+
+# Fails when a list of the contract's known gaps has a line its base lacks
+# (docs/development/api-contract.md, 服务端的契约测试).
+contract-lists:
+	scripts/contract-lists.sh
 
 $(OPENAPI_DEPS_STAMP): tools/openapi/package.json tools/openapi/package-lock.json
 	cd tools/openapi && $(NPM) ci --no-audit --no-fund
@@ -172,6 +177,7 @@ vendor-check:
 
 # Shell scripts, the GitHub workflows (actionlint; zizmor for them and
 # Dependabot's configuration, with its online audits when GH_TOKEN is set),
+# what CI takes for a documentation-only change (scripts/test_ci_scope.py),
 # units and installer conventions, Dependabot's groups (tools/depcheck keeps
 # 0.x web packages out of them), and the AI locks: every pin has a hash, and
 # the runtime's leaves out what ai/requirements.excludes names, which a lock
@@ -179,6 +185,7 @@ vendor-check:
 ops-check:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/docker
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/network
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts
 	@have="$$(shellcheck --version 2>/dev/null | sed -n 's/^version: //p')"; \
 	if [ "$$have" != "$(SHELLCHECK_VERSION)" ]; then echo "ops-check needs ShellCheck $(SHELLCHECK_VERSION); found: $${have:-none}" >&2; exit 1; fi
 	shellcheck $(SHELL_SCRIPTS) $(MAINTAINER_SCRIPTS) $(IMAGE_SCRIPTS)
@@ -427,8 +434,29 @@ secrets-check:
 # result knows nothing of what the sources do not show: the runner's tools and
 # kernel, the date, a test that fails one time in ten. To repeat one package
 # while working on it, call go test yourself.
-test: web-build
-	$(GO) test -count=1 ./...
+#
+# internal/httpapi's tests also ask the Product Service every operation of the
+# contract with Schemathesis, which they find by ANAS_CONTRACT_TOOL; without
+# it that test is skipped (docs/development/api-contract.md, 服务端的契约测试).
+CONTRACT_TOOL_VENV ?= $(BUILD_DIR)/schemathesis
+CONTRACT_TOOL_STAMP = $(CONTRACT_TOOL_VENV)/.installed
+
+# $(call pinned-venv,<directory>,<requirements>), the recipe of
+# <directory>/.installed: a virtual environment of its own for one Python
+# tool, with the versions the requirements pin by hash, made anew when they
+# change.
+define pinned-venv
+rm -rf $(1)
+python3 -m venv $(1)
+$(1)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: -r $(2)
+@touch $(1)/.installed
+endef
+
+$(CONTRACT_TOOL_STAMP): tools/schemathesis/requirements.txt
+	$(call pinned-venv,$(CONTRACT_TOOL_VENV),$<)
+
+test: web-build $(CONTRACT_TOOL_STAMP)
+	ANAS_CONTRACT_TOOL=$(abspath $(CONTRACT_TOOL_VENV))/bin/schemathesis $(GO) test -count=1 ./...
 
 # CI runs this beside `make check`. It leaves out internal/webui, which only
 # serves the built Web assets and runs no goroutines: `make test` covers it
@@ -452,22 +480,20 @@ ai-lint:
 ai-test:
 	cd ai && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -t .
 
-# The companion's MCP server under the real MCP SDK (ai/tests/test_companion_mcp.py),
-# which make ai-test has not got and the assistant's runtime is not built here
-# for: a virtual environment of its own with the SDK Hermes's lock pins
-# (ai/assistant/companion-mcp-sdk.txt). Without the SDK it fails.
+# The companion's and the desktop's MCP servers under the real MCP SDK
+# (ai/tests/test_companion_mcp.py, test_desktop_mcp.py), which make ai-test has
+# not got and the assistant's runtime is not built here for: a virtual
+# environment of its own with the SDK Hermes's lock pins
+# (ai/assistant/companion-mcp-sdk.txt). Without the SDK it fails. A test that
+# skips without the SDK runs nowhere in make check unless it is named here.
 AI_SDK_VENV ?= $(BUILD_DIR)/companion-mcp-sdk
 AI_SDK_STAMP = $(AI_SDK_VENV)/.installed
 
 $(AI_SDK_STAMP): ai/assistant/companion-mcp-sdk.txt
-	rm -rf $(AI_SDK_VENV)
-	python3 -m venv $(AI_SDK_VENV)
-	$(AI_SDK_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary=:all: \
-		-r ai/assistant/companion-mcp-sdk.txt
-	@touch $(AI_SDK_STAMP)
+	$(call pinned-venv,$(AI_SDK_VENV),$<)
 
 ai-sdk-test: $(AI_SDK_STAMP)
-	cd ai && ANAS_COMPANION_MCP_SDK=required PYTHONDONTWRITEBYTECODE=1 $(abspath $(AI_SDK_VENV))/bin/python -m unittest tests.test_companion_mcp tests.test_worker.ScorerBundleTest
+	cd ai && ANAS_COMPANION_MCP_SDK=required PYTHONDONTWRITEBYTECODE=1 $(abspath $(AI_SDK_VENV))/bin/python -m unittest tests.test_companion_mcp tests.test_desktop_mcp tests.test_worker.ScorerBundleTest
 
 # Modifies accounts, groups, and Samba state: disposable privileged container only.
 root-integration-test:
@@ -478,6 +504,12 @@ root-integration-test:
 # Docker, Go and the image from scripts/build-system-test-image.sh.
 codec-test:
 	scripts/codec-test.sh $(SYSTEM_TEST_IMAGE)
+
+# The app center engine's tests against a real Docker, which no other target
+# compiles (build tag dockerintegration): each must be seen to pass; needs
+# Docker with Compose, Go and the image from scripts/build-system-test-image.sh.
+app-docker-test:
+	scripts/app-docker-test.sh $(SYSTEM_TEST_IMAGE)
 
 # Installs the release with apt from a signed repository into a disposable
 # Debian 13 systemd container, then upgrades, rolls back and upgrades again;
@@ -583,7 +615,7 @@ check:
 CHECK_JOBS ?= 4
 CHECK_LOAD ?= $(shell nproc 2>/dev/null || echo 4)
 CHECK_STEPS = web-test test go-lint vet vuln-check build-binaries packages web-typecheck web-lint ai-test ai-sdk-test \
-	ops-check docs-check api-check ai-lint vendor-check fmt-check
+	ops-check docs-check api-check contract-lists ai-lint vendor-check fmt-check
 
 check-steps:
 	@rm -rf $(BUILD_DIR)/check-times && mkdir -p $(BUILD_DIR)/check-times
@@ -604,5 +636,5 @@ clean:
 	rm -f $(BUILD_DIR)/anas-api $(BUILD_DIR)/anas-host-agent $(BUILD_DIR)/anas-container-agent $(VALIDATION_MANIFEST)
 	rm -rf $(BUILD_DIR)/check-times
 	rm -rf $(BUILD_DIR)/packages
-	rm -rf $(AI_SDK_VENV)
+	rm -rf $(AI_SDK_VENV) $(CONTRACT_TOOL_VENV)
 	find internal/webui/dist -mindepth 1 ! -name '.keep' -delete
