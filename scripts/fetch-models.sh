@@ -19,8 +19,10 @@
 # Usage: scripts/fetch-models.sh DIR [MANIFEST...]
 #        scripts/fetch-models.sh --publish DIR MANIFEST...
 # DIR is D:\A-NAS-models (/mnt/d/A-NAS-models in WSL) on Windows and
-# ~/A-NAS-models on macOS. Without MANIFEST, fetch all except the internal evaluation scorer.
-# Pass its manifest explicitly to fetch it. Both forms need jq and gh signed in to an account that can read
+# ~/A-NAS-models on macOS. Without MANIFEST, fetch all except the internal evaluation scorer,
+# which takes its manifest given explicitly, and the montage center's music models (allin1,
+# htdemucs), which are not in the repository while their licence is pending: they come from
+# Hugging Face (docs/runbooks/enable-montage-music.md). Both forms need jq and gh signed in to an account that can read
 # (for --publish, write) the repository; ANAS_ASSETS_REPO names another one.
 set -euo pipefail
 
@@ -43,7 +45,10 @@ root=$(cd -- "$1" && pwd)
 shift
 if [[ $# -eq 0 ]]; then
   for manifest in "$repo"/deploy/models/*.json; do
-    [[ ${manifest##*/} == qwen35-4b-aesthetic-scorer.json ]] || set -- "$@" "$manifest"
+    case ${manifest##*/} in
+      qwen35-4b-aesthetic-scorer.json | allin1-harmonix-all.json | htdemucs.json) ;;
+      *) set -- "$@" "$manifest" ;;
+    esac
   done
 fi
 
