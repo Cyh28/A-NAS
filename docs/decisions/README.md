@@ -53,6 +53,7 @@
 - [2026-10-16：AI 助手在界面上叫 VNAS](2026-10-16-assistant-name-vnas.md)
 - [2026-10-20：助手说“下次从笔记接着聊”的措辞是否调整](2026-10-20-assistant-notes-wording.md)（pending）
 - [2026-11-10：Hermes 的固定提交怎么越过 gateway 运行时](2026-11-10-hermes-gateway-runtime.md)
+- [2026-11-13：VNAS 评分场景用哪个模型当评审](2026-11-13-assistant-eval-judge.md)
 - [2026-11-17：AI 助手 V1 的模型、开启范围、密钥与告知](2026-11-17-assistant-v1-cloud-model.md)
 
 ### 桌面与设置
@@ -63,6 +64,7 @@
 - [2026-10-30：Web 桌面首屏 JavaScript 上限放宽到 200 kB](2026-10-30-desktop-js-budget.md)
 - [2026-10-30：不调节风扇转速](2026-10-30-no-fan-control.md)
 - [2026-11-16：重新启用与删除账号的做法](2026-11-16-account-deletion.md)
+- [2026-12-01：浏览器记住密码，开机动画每个账号只看一次](2026-12-01-remember-password-and-boot-ident-once.md)
 
 ### 虚拟伙伴
 
