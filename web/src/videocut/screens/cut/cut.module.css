@@ -63,3 +63,9 @@
   background: var(--vn-bg);
   object-fit: cover;
 }
+
+/* 配乐不可用，请换一首 (#781). */
+.songUnusable {
+  display: grid;
+  gap: var(--space-2);
+}

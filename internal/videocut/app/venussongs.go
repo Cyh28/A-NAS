@@ -172,12 +172,24 @@ const venusAspectManual = "manual"
 
 // SetVenusSettings changes owner's project id's settings while it is
 // importing or pending, saved as they change (M4). Choosing an aspect makes
-// it manual; making it automatic again sets it by the selection.
+// it manual; making it automatic again sets it by the selection. From
+// uploading on the settings are the snapshot generating took, and only its
+// song changes, to one of the catalog, while it is unusable
+// (songChangeable).
 func (s *Store) SetVenusSettings(ctx context.Context, owner, id string, change VenusSettingsChange) (domain.VenusProject, error) {
 	if err := change.check(s.catalog); err != nil {
 		return domain.VenusProject{}, err
 	}
 	return s.changeVenus(ctx, owner, id, false, func(_ *db.Tx, project *venusProject) error {
+		if project.songChangeable() {
+			// The snapshot's song alone, while it is unusable (#781).
+			if change.BuiltinSong == nil || change.Aspect != nil || change.AspectMode != nil || change.Style != nil || change.StyleText != nil {
+				return domain.ErrProjectState
+			}
+			song, _ := s.catalog.Song(*change.BuiltinSong)
+			builtin(&project.settings, song)
+			return nil
+		}
 		if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
 			return err
 		}
@@ -200,4 +212,22 @@ func (s *Store) SetVenusSettings(ctx context.Context, owner, id string, change V
 		}
 		return nil
 	})
+}
+
+// songChangeable reports whether the snapshot's song may change after
+// generating was asked for (#781; docs/specs/venus-start-prepare.md, 导入的歌):
+// while it is unusable and the project is uploading, queued, or generating
+// before the film is arranged. Interrupted, it waits to be uploading again.
+// Venus does not arrange films yet, so generating counts as before; failing
+// for song_unusable, which allows it too, comes with arranging.
+func (p *venusProject) songChangeable() bool {
+	if song := p.settings.Song; song == nil || song.Status != domain.VenusSongUnusable {
+		return false
+	}
+	switch p.state() {
+	case domain.VenusUploading, domain.VenusQueued, domain.VenusGenerating:
+		return true
+	default:
+		return false
+	}
 }

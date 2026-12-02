@@ -37,6 +37,7 @@ export const prepare = {
   listen: (title: string) => `试听 ${title}`,
   stopListening: (title: string) => `停止 ${title}`,
   listening: "试听中",
+  unusableSong: "不可用",
   whole: "听整首",
   playing: "播放中",
   stop: "停止",

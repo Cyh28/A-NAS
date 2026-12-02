@@ -26,6 +26,9 @@ func newImportEnv(t *testing.T) *importEnv {
 	t.Helper()
 	root := t.TempDir()
 	e := &importEnv{root: root, media: &songMedia{}, music: &analyzer{}}
+	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
+		t.Fatal(err)
+	}
 	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	store, err := app.Open(t.Context(), root, app.Options{Grants: newLibrary(), Media: e.media, Music: e.music, Now: c.now})
 	if err != nil {
@@ -132,5 +135,71 @@ func TestAnImportedSongIsRefusedWhenItCannotBeUsed(t *testing.T) {
 	}
 	if n := e.copies(); n != 0 {
 		t.Fatalf("copies = %d, want none kept", n)
+	}
+}
+
+func TestAfterGeneratingOnlyAnUnusableSongChanges(t *testing.T) {
+	e := newImportEnv(t)
+	owner := "user:alice"
+	project := e.create(owner, "k", localFile("a.mov", 2))
+	if _, err := e.put(project.ID, "mine.mp3", songBytes(120, "garbled")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.GenerateVenus(t.Context(), owner, project.ID, "g"); err != nil {
+		t.Fatal(err)
+	}
+	text := func(s string) *string { return &s }
+	set := func(change app.VenusSettingsChange) error {
+		_, err := e.store.SetVenusSettings(t.Context(), owner, project.ID, change)
+		return err
+	}
+	// Still analysing: nothing changes.
+	if err := set(app.VenusSettingsChange{BuiltinSong: text("demo-slow")}); !errors.Is(err, domain.ErrProjectState) {
+		t.Fatalf("while analysing: %v", err)
+	}
+	if err := e.store.AnalyzeWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Unusable while uploading: the snapshot's song alone, and the state stays.
+	if err := set(app.VenusSettingsChange{BuiltinSong: text("demo-slow"), Style: text("people")}); !errors.Is(err, domain.ErrProjectState) {
+		t.Fatalf("the song with another setting: %v", err)
+	}
+	if _, err := e.put(project.ID, "again.mp3", songBytes(90, "again")); err != nil {
+		t.Fatalf("importing another: %v", err)
+	}
+	if err := e.store.AnalyzeWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := e.project(owner, project.ID)
+	if got.State != domain.VenusUploading || got.Settings.Song.Title != "again.mp3" || got.Settings.Song.Status != "ready" {
+		t.Fatalf("after importing another: %s %+v", got.State, got.Settings.Song)
+	}
+	// Usable again: the snapshot is fixed.
+	if err := set(app.VenusSettingsChange{BuiltinSong: text("demo-slow")}); !errors.Is(err, domain.ErrProjectState) {
+		t.Fatalf("once usable: %v", err)
+	}
+}
+
+func TestAnUnusableSongIsSwappedForOneOfTheCatalogWhileUploading(t *testing.T) {
+	e := newImportEnv(t)
+	owner := "user:alice"
+	project := e.create(owner, "k", localFile("a.mov", 2))
+	if _, err := e.put(project.ID, "mine.mp3", songBytes(120, "garbled")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.GenerateVenus(t.Context(), owner, project.ID, "g"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.AnalyzeWaiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	slow := "demo-slow"
+	changed, err := e.store.SetVenusSettings(t.Context(), owner, project.ID, app.VenusSettingsChange{BuiltinSong: &slow})
+	if err != nil || changed.Settings.Song.ID != "demo-slow" || changed.Settings.FilmDuration == nil || changed.State != domain.VenusUploading {
+		t.Fatalf("swapped = %v %+v", err, changed.Settings)
+	}
+	// Interrupted, it waits to be uploading again.
+	if _, err := e.put(project.ID, "x.mp3", songBytes(60, "garbled")); !errors.Is(err, domain.ErrProjectState) {
+		t.Fatalf("a usable song again: %v", err)
 	}
 }

@@ -22,7 +22,8 @@ import (
 // excerpt, which the first version's films follow, plays no part.
 
 // ImportVenusSong makes body, a file named name, owner's project id's song
-// while it is importing or pending. A file over 100 MiB is ErrSongTooLarge,
+// while it is importing or pending, or the snapshot's song while that one
+// is unusable after generating was asked for (songChangeable, #781). A file over 100 MiB is ErrSongTooLarge,
 // one shorter than 30 seconds or longer than 8 minutes ErrSongLength, one
 // without audio ErrNotAudio. The song before goes unless something else
 // uses it.
@@ -38,7 +39,7 @@ func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, bod
 	if err != nil {
 		return domain.VenusProject{}, err
 	}
-	if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
+	if err := project.songMayChange(); err != nil {
 		return domain.VenusProject{}, err
 	}
 	file, sha, err := s.receive(body)
@@ -73,7 +74,7 @@ func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, bod
 		if err != nil {
 			return err
 		}
-		if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
+		if err := project.songMayChange(); err != nil {
 			return err
 		}
 		songID, err := s.songRowFor(ctx, tx, owner, sha, title, contentType, duration)
@@ -177,4 +178,13 @@ func (s *Store) OpenVenusSong(ctx context.Context, owner, id string) (CatalogAud
 		contentType = audioType(filepath.Ext(row.Title))
 	}
 	return CatalogAudio{File: file, ContentType: contentType}, nil
+}
+
+// songMayChange is nil where the project's song may change: before
+// generating, or after while it is unusable.
+func (p *venusProject) songMayChange() error {
+	if p.songChangeable() {
+		return nil
+	}
+	return p.in(domain.VenusImporting, domain.VenusPending)
 }

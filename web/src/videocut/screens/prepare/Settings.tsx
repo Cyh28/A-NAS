@@ -23,6 +23,16 @@ const HIGHLIGHT_SECONDS = 15;
 
 const editable = (work: Project) => work.state === "importing" || work.state === "pending";
 
+// songChangeable says whether the snapshot's song may change after
+// generating was asked for (#781): while it is unusable, uploading, queued or
+// generating before the film is arranged, or failed for it.
+export const songChangeable = (work: Project) =>
+  work.settings.song?.status === "unusable" &&
+  (work.state === "uploading" ||
+    work.state === "queued" ||
+    (work.state === "generating" && work.progress.percent === 0) ||
+    (work.state === "failed" && work.failure?.reason === "song_unusable"));
+
 // How a row is being listened to (M4-1, A.1): 试听 plays the 15-second
 // highlight and offers 听整首; once it is over only 听整首 stays; 听整首
 // plays the whole song, 播放中, with 停止. Another row puts this one back.
@@ -72,7 +82,10 @@ export function MusicPicker({ work }: { work: Project }) {
   const listen = useListen();
   const [library, setLibrary] = useState(false);
   const song = work.settings.song;
-  const open = editable(work);
+  // Before generating every setting changes; after, only an unusable song,
+  // which is not put back on its own: the member chooses (#781).
+  const before = editable(work);
+  const open = before || songChangeable(work);
   // The last catalog song chosen: an imported song found unusable before
   // generating goes back to it (这首歌识别不到节拍，换一首).
   const lastGood = useRef<string>(undefined);
@@ -80,11 +93,11 @@ export function MusicPicker({ work }: { work: Project }) {
   const { set } = settings;
   useEffect(() => {
     if (song?.source === "builtin" && song.status === "ready") lastGood.current = song.id;
-    if (song?.status !== "unusable" || !open || !catalog || told.current === song.id) return;
+    if (song?.status !== "unusable" || !before || !catalog || told.current === song.id) return;
     told.current = song.id;
     toast(messages.noBeats);
     void set({ builtinSong: lastGood.current ?? catalog.defaults.song });
-  }, [song?.id, song?.source, song?.status, open, catalog, toast, set]);
+  }, [song?.id, song?.source, song?.status, before, catalog, toast, set]);
 
   if (!catalog) return <section className={styles.setting} aria-label={messages.music} />;
   const pinned = catalog.songs.filter((s) => s.pinned);
@@ -128,7 +141,9 @@ export function MusicPicker({ work }: { work: Project }) {
             <span className={styles.muted}>
               {song.status === "analysing"
                 ? messages.analysingBeats
-                : `${messages.importedSong}·${clock(song.duration ?? 0)}`}
+                : song.status === "unusable"
+                  ? messages.unusableSong
+                  : `${messages.importedSong}·${clock(song.duration ?? 0)}`}
             </span>
           </div>
         )}
