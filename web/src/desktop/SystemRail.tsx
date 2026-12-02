@@ -58,7 +58,7 @@ export function SystemRail({
 
   return (
     <>
-      <aside className={styles.systemRail} aria-label="系统快捷栏">
+      <aside className={styles.systemRail} aria-label="系统快捷栏" data-glass="">
         <div className={styles.railGroup}>
           <RailButton
             label="显示桌面"

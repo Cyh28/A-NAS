@@ -195,7 +195,7 @@ export function TransferToasts({ hidden, onOpen }: { hidden: boolean; onOpen: ()
   if (hidden || (!conflicts.length && !hold && !finished.length)) return null;
 
   return (
-    <div className={notices.tcToasts} aria-live="polite">
+    <div className={notices.tcToasts} aria-live="polite" data-glass="">
       {conflicts.slice(0, 1).map(({ batch, names }) => (
         <section
           key={batch.id}

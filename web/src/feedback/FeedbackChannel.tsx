@@ -199,6 +199,8 @@ function FeedbackButton({
     <button
       ref={ref}
       className={`${styles.fbFab} ${dragging ? styles.dragging : ""}`}
+      // Blurred, and may lie under the companion (companion/glassUnder.ts).
+      data-glass=""
       {...ui}
       // Below the status bar and clear of the bottom edge on any screen.
       style={{ top: `clamp(160px, ${top * 100}%, calc(100% - 64px))` }}

@@ -94,7 +94,11 @@ export function Dock({ entries, focusedID, onOpen, onMinimize, onClose }: DockPr
   }, [focusedID, rendered]);
 
   return (
-    <nav className={`${styles.taskShelf} ${entries.length ? styles.visible : ""}`} aria-label="已打开窗口">
+    <nav
+      className={`${styles.taskShelf} ${entries.length ? styles.visible : ""}`}
+      aria-label="已打开窗口"
+      data-glass=""
+    >
       {rendered.map((entry) => {
         const state: DockState = entry.minimized ? "minimized" : entry.id === focusedID ? "focused" : "background";
         // The focused app minimizes on click, like a desktop taskbar; others come to the front.

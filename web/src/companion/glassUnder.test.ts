@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { markWindowsUnder, UNDER_COMPANION, useGlassUnderCompanion } from "./glassUnder";
+import { GLASS, markWindowsUnder, UNDER_COMPANION, useGlassUnderCompanion } from "./glassUnder";
 
 /** An element laid out at the given box: jsdom lays nothing out. */
 function placed(element: HTMLElement, left: number, top: number, width: number, height: number): HTMLElement {
@@ -16,16 +16,27 @@ function appWindow(id: string, left: number, top: number, width: number, height:
   return element;
 }
 
-/** Lets the page hand its changes to the observer. */
-const changes = async () => {
-  await Promise.resolve();
+/** The companion: dsh-pet's root, and in it the stage that holds the video, at the given box. */
+function companion(left: number, top: number): { root: HTMLElement; stage: HTMLElement } {
+  const root = placed(document.createElement("div"), 0, 0, 0, 0);
+  root.className = "dsh-pet-root";
+  const stage = placed(document.createElement("div"), left, top, 240, 135);
+  stage.className = "dsh-pet-stage";
+  root.append(stage);
+  document.body.append(root);
+  return { root, stage };
+}
+
+/** Lets the page hand its changes to the observer, and the frame they asked for run. */
+const frame = async () => {
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 };
 
 afterEach(() => {
   document.body.replaceChildren();
 });
 
-describe("the windows the companion covers", () => {
+describe("the surfaces the companion covers", () => {
   it("marks only the windows its box overlaps, and clears the mark once it no longer does", () => {
     const settings = appWindow("settings", 240, 56, 1020, 700);
     const files = appWindow("files", 700, 300, 520, 330);
@@ -40,69 +51,97 @@ describe("the windows the companion covers", () => {
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(false);
   });
 
+  it("covers nothing with a box of no size, wherever its corner lies", () => {
+    const settings = appWindow("settings", 240, 56, 1020, 700);
+    markWindowsUnder(new DOMRect(400, 300, 0, 0), [settings]);
+    expect(settings.hasAttribute(UNDER_COMPANION)).toBe(false);
+  });
+
   it("follows the companion while it is shown, and leaves no mark behind once it is not", async () => {
     const settings = appWindow("settings", 240, 56, 1020, 700);
-    // The box is the stage that holds the video; the root above it is left out (see the next test).
-    const root = placed(document.createElement("div"), 0, 0, 0, 0);
-    root.className = "dsh-pet-root";
-    const stage = placed(document.createElement("div"), 63, 340, 240, 135);
-    stage.className = "dsh-pet-stage";
-    root.append(stage);
-    document.body.append(root);
+    const { root, stage } = companion(63, 340);
     const { rerender, unmount } = renderHook(({ shown }) => useGlassUnderCompanion(shown), {
       initialProps: { shown: true },
     });
-    await act(changes);
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(true);
     // She walks off the window: her root's style changes.
     placed(stage, 0, 340, 240, 135);
     root.style.left = "0px";
-    await act(changes);
+    await act(frame);
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(false);
     placed(stage, 63, 340, 240, 135);
     root.style.left = "63px";
-    await act(changes);
+    await act(frame);
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(true);
     // Hidden on this device, then shown again.
     rerender({ shown: false });
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(false);
     rerender({ shown: true });
-    await act(changes);
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(true);
     unmount();
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(false);
   });
 
-  it("measures the video's stage, which hangs below her root by the padding under her feet", async () => {
+  it("measures the video's stage, which hangs below her root by the padding under her feet", () => {
     // Her feet 6 px above the title bar; the stage, moved down 11 px, covers its top 5 px.
     const settings = appWindow("settings", 240, 300, 1020, 400);
-    const root = placed(document.createElement("div"), 200, 159, 240, 135);
-    root.className = "dsh-pet-root";
-    root.append(placed(document.createElement("div"), 200, 170, 240, 135));
-    root.firstElementChild?.setAttribute("class", "dsh-pet-stage");
-    document.body.append(root);
+    const { root } = companion(200, 170);
+    placed(root, 200, 159, 240, 135);
     renderHook(() => useGlassUnderCompanion(true));
-    await act(changes);
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(true);
   });
 
   it("looks again once a window's opening animation ends at its full size", async () => {
-    const root = document.createElement("div");
-    root.className = "dsh-pet-root";
-    const stage = placed(document.createElement("div"), 120, 340, 240, 135);
-    stage.className = "dsh-pet-stage";
-    root.append(stage);
-    document.body.append(root);
+    companion(120, 340);
     // Opening, the window starts a little smaller: 10 px short of her box.
     const settings = appWindow("settings", 370, 56, 1000, 700);
     renderHook(() => useGlassUnderCompanion(true));
-    await act(changes);
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(false);
     // At its size it reaches under her; the animation's end changes nothing on the page.
     placed(settings, 340, 56, 1020, 700);
-    act(() => {
-      settings.dispatchEvent(new Event("animationend", { bubbles: true }));
-    });
+    settings.dispatchEvent(new Event("animationend", { bubbles: true }));
+    await act(frame);
     expect(settings.hasAttribute(UNDER_COMPANION)).toBe(true);
+  });
+
+  it("does not measure anything for what changes inside a window, a progress bar or a reply streaming in", async () => {
+    const settings = appWindow("settings", 240, 56, 1020, 700);
+    const bar = document.createElement("div");
+    settings.append(bar);
+    companion(63, 340);
+    renderHook(() => useGlassUnderCompanion(true));
+    const measure = vi.spyOn(settings, "getBoundingClientRect");
+    for (let step = 0; step < 5; step++) {
+      bar.style.width = `${step * 10}%`;
+      bar.className = `step-${step}`;
+      settings.append(document.createElement("p"));
+      bar.dispatchEvent(new Event("transitionend", { bubbles: true }));
+      await act(frame);
+    }
+    expect(measure).not.toHaveBeenCalled();
+    // The window itself moving is looked at, once for the changes of a frame.
+    settings.style.left = "250px";
+    settings.style.top = "60px";
+    settings.className = "moved";
+    await act(frame);
+    expect(measure).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks a blurred toast that comes up under her, and clears it as it goes", async () => {
+    companion(1060, 600);
+    const toasts = document.createElement("div");
+    toasts.setAttribute(GLASS, "");
+    document.body.append(placed(toasts, 0, 0, 0, 0));
+    renderHook(() => useGlassUnderCompanion(true));
+    expect(toasts.hasAttribute(UNDER_COMPANION)).toBe(false);
+    // A transfer finishes: a toast in the stack at the bottom right, under her.
+    placed(toasts, 1000, 640, 300, 80);
+    toasts.append(document.createElement("div"));
+    await act(frame);
+    expect(toasts.hasAttribute(UNDER_COMPANION)).toBe(true);
+    placed(toasts, 0, 0, 0, 0);
+    toasts.replaceChildren();
+    await act(frame);
+    expect(toasts.hasAttribute(UNDER_COMPANION)).toBe(false);
   });
 });

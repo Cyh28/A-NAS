@@ -1995,6 +1995,9 @@ describe("walking, throwing and resting", () => {
     // The press that ends a drag is not a click.
     await settle();
     expect(fetched).not.toContain("点击回应-元气挥手");
+    // Where she was put down is looked at once, in the next frame, for what she now covers (glassUnder.ts);
+    // after that no frame is asked for: nothing keeps running.
+    frames(1);
     expect(queue.size).toBe(0);
     expect(saved()?.rx ?? 0).toBeGreaterThan(0.25);
     expect(Number.parseFloat(root.style.left)).toBeGreaterThan(Number.parseFloat(left(0.25)));

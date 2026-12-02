@@ -271,7 +271,12 @@ function Provider({
         </ErrorBoundary>
       )}
       {(toasts.length > 0 || pollError || composerFailure || summary) && (
-        <aside className={`${palette.shPalette} ${styles.shToasts}`} aria-label="分享通知" aria-live="polite">
+        <aside
+          className={`${palette.shPalette} ${styles.shToasts}`}
+          aria-label="分享通知"
+          aria-live="polite"
+          data-glass=""
+        >
           {composerFailure && (
             <div className={`${styles.shToast} ${styles.shToastPlain}`} role="alert">
               <span className={styles.shToastMark}>
