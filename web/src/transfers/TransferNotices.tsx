@@ -99,7 +99,7 @@ export function TransferIndicator({ onOpen }: { onOpen: () => void }) {
           </small>
         </span>
       </button>
-      <div className={notices.statusTransfersPop} aria-hidden="true">
+      <div className={notices.statusTransfersPop} aria-hidden="true" data-glass="">
         <header>
           <strong>{current.length} 个任务</strong>
           {speed > 0 && <span>{formatRate(speed)}</span>}
@@ -195,7 +195,7 @@ export function TransferToasts({ hidden, onOpen }: { hidden: boolean; onOpen: ()
   if (hidden || (!conflicts.length && !hold && !finished.length)) return null;
 
   return (
-    <div className={notices.tcToasts} aria-live="polite" data-glass="">
+    <div className={notices.tcToasts} aria-live="polite">
       {conflicts.slice(0, 1).map(({ batch, names }) => (
         <section
           key={batch.id}

@@ -1,6 +1,6 @@
 # 伙伴的透明视频盖住毛玻璃时出现亮带
 
-状态：open
+状态：fixed（按第一条假设修复，等实验 NAS 上观察）
 更新时间：2026-12-02
 
 ## 症状与影响
@@ -38,16 +38,16 @@
 
 ## 修复与回归证据
 
-- 修复（按第一条假设）：伙伴的视频框盖住窗口或带毛玻璃的浮层时，给它加 `data-under-companion`，它和它里面的元素都不做模糊；窗口换成默认壁纸色调的实心底，并用 `contain: layout` 保住窗口内固定定位层的边界（[`glassUnder.ts`](../../web/src/companion/glassUnder.ts)、[`desktop.module.css`](../../web/src/desktop/desktop.module.css)）。
+- 修复（按第一条假设）：伙伴的视频框盖住窗口或带毛玻璃的浮层时，给它加 `data-under-companion`，它和它里面的元素都不做模糊（窗口外只有层级在她之下的状态栏与它的传输进度；侧栏、Dock、通知等在她之上，视频不盖它们）；窗口换成默认壁纸色调的实心底，并用 `contain: layout` 保住窗口内固定定位层的边界（[`glassUnder.ts`](../../web/src/companion/glassUnder.ts)、[`desktop.module.css`](../../web/src/desktop/desktop.module.css)）。
 - 测试：[`glassUnder.test.ts`](../../web/src/companion/glassUnder.test.ts) 覆盖标记与解除、量放视频的那一块、窗口里面的变化不测量。它们只能证明标记正确，证明不了亮带消失。
 - 实机：部署到实验 NAS 后，按“假设”第一行的方法观察。看到亮带仍然出现时，说明第一条假设不成立：撤掉这个改动，继续验证后两条。
 
 ## 后续工作
 
-- 实验 NAS 上的观察结果写回本记录：一直没再出现，改为 `resolved`；仍出现，按上一节撤掉并改写假设。
+- 实验 NAS 上的观察结果写回本记录：一直没再出现，改为 `resolved`；仍出现，按上一节撤掉并改写假设，状态改回 `open`。验收项在[已部署功能的实机验收手册](../runbooks/accept-features-on-experimental-nas.md#虚拟伙伴)。
 
 ## 关联
 
 - 规格：[虚拟伙伴（大肥鱼）](../specs/virtual-companion.md#盖住毛玻璃时那一块不用毛玻璃)
 - ADR：不涉及
-- 运行手册：不涉及
+- 运行手册：[已部署功能的实机验收手册](../runbooks/accept-features-on-experimental-nas.md#虚拟伙伴)

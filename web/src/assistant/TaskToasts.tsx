@@ -64,8 +64,6 @@ export function TaskToasts({
       className={styles.vtToasts}
       // VNAS does not look at its own toasts when it reads the desktop.
       data-vnas-overlay=""
-      // Blurred, and may lie under the companion (companion/glassUnder.ts).
-      data-glass=""
       aria-live="polite"
       onPointerEnter={() => setHeld(true)}
       onPointerLeave={() => setHeld(false)}

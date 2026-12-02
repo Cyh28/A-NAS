@@ -10,7 +10,11 @@ import { WINDOW_ID } from "../desktop/windowSnapshot";
  */
 export const UNDER_COMPANION = "data-under-companion";
 
-/** Marks a blurred surface outside the windows that can lie under the companion: toasts, bars, the dock. */
+/**
+ * Marks a blurred surface outside the windows that lies under the companion: the status bar (z-index 70 to her
+ * 76) and what drops from it. The rail, the dock, the toasts and the feedback button are above her, so her video
+ * does not cover them.
+ */
 export const GLASS = "data-glass";
 
 /** What may be marked: every app window, and the surfaces marked GLASS. */
@@ -69,8 +73,6 @@ export function useGlassUnderCompanion(shown: boolean): void {
       markWindowsUnder(null, surfaces());
       return;
     }
-    const check = () =>
-      markWindowsUnder(document.querySelector(COMPANION_BOX)?.getBoundingClientRect() ?? null, surfaces());
     let frame = 0;
     const soon = () => {
       if (frame === 0)
@@ -78,6 +80,14 @@ export function useGlassUnderCompanion(shown: boolean): void {
           frame = 0;
           check();
         });
+    };
+    // A surface outside the windows can grow from its own content (the status bar widens to the left as a transfer
+    // shows in it), which no change on the surface itself tells. (Not in jsdom, which has no ResizeObserver.)
+    const sized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(soon);
+    const check = () => {
+      const all = surfaces();
+      for (const element of all) if (element.hasAttribute(GLASS)) sized?.observe(element);
+      markWindowsUnder(document.querySelector(COMPANION_BOX)?.getBoundingClientRect() ?? null, all);
     };
     const observer = new MutationObserver((records) => {
       if (records.some(moves)) soon();
@@ -99,6 +109,7 @@ export function useGlassUnderCompanion(shown: boolean): void {
     check();
     return () => {
       observer.disconnect();
+      sized?.disconnect();
       if (frame !== 0) cancelAnimationFrame(frame);
       window.removeEventListener("resize", soon);
       document.removeEventListener("animationend", settled, true);

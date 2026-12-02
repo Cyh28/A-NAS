@@ -127,21 +127,29 @@ describe("the surfaces the companion covers", () => {
     expect(measure).toHaveBeenCalledTimes(1);
   });
 
-  it("marks a blurred toast that comes up under her, and clears it as it goes", async () => {
-    companion(1060, 600);
-    const toasts = document.createElement("div");
-    toasts.setAttribute(GLASS, "");
-    document.body.append(placed(toasts, 0, 0, 0, 0));
+  it("marks the status bar under her once it reaches her, and the transfers that drop from it as they come", async () => {
+    // At the top right, under the status bar's right end.
+    companion(1060, 10);
+    const bar = document.createElement("header");
+    bar.setAttribute(GLASS, "");
+    document.body.append(placed(bar, 1310, 8, 48, 36));
     renderHook(() => useGlassUnderCompanion(true));
-    expect(toasts.hasAttribute(UNDER_COMPANION)).toBe(false);
-    // A transfer finishes: a toast in the stack at the bottom right, under her.
-    placed(toasts, 1000, 640, 300, 80);
-    toasts.append(document.createElement("div"));
+    expect(bar.hasAttribute(UNDER_COMPANION)).toBe(false);
+    // Wider by a change on the bar itself, it reaches under her.
+    placed(bar, 1000, 8, 358, 36);
+    bar.className = "wide";
     await act(frame);
-    expect(toasts.hasAttribute(UNDER_COMPANION)).toBe(true);
-    placed(toasts, 0, 0, 0, 0);
-    toasts.replaceChildren();
+    expect(bar.hasAttribute(UNDER_COMPANION)).toBe(true);
+    // A transfer's popover drops from the bar: in it, and blurred on its own.
+    const pop = placed(document.createElement("div"), 1080, 48, 260, 120);
+    pop.setAttribute(GLASS, "");
+    bar.append(pop);
     await act(frame);
-    expect(toasts.hasAttribute(UNDER_COMPANION)).toBe(false);
+    expect(pop.hasAttribute(UNDER_COMPANION)).toBe(true);
+    pop.remove();
+    placed(bar, 1310, 8, 48, 36);
+    bar.className = "";
+    await act(frame);
+    expect(bar.hasAttribute(UNDER_COMPANION)).toBe(false);
   });
 });
