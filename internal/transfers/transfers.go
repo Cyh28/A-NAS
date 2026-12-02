@@ -479,25 +479,45 @@ func (s *Service) finish(t Transfer, state State, failure *Failure) Transfer {
 // flush saves the progress of live transfers.
 func (s *Service) flush(ctx context.Context) {
 	s.mu.Lock()
-	now := s.now()
-	type pending struct {
-		owner string
-		t     Transfer
-	}
-	var dirty []pending
+	var dirty []*liveTransfer
 	for _, live := range s.live {
 		if live.dirty {
-			live.dirty = false
-			live.transfer.UpdatedAt = now
-			dirty = append(dirty, pending{live.owner.ID, live.snapshot(now)})
+			dirty = append(dirty, live)
 		}
 	}
 	s.mu.Unlock()
-	for _, item := range dirty {
-		if err := s.store.save(ctx, item.owner, item.t); err != nil {
-			s.logger.ErrorContext(ctx, "save transfer progress", "transfer_id", item.t.ID, "error", err)
+	for _, live := range dirty {
+		if err := s.flushProgress(ctx, live); err != nil {
+			s.logger.ErrorContext(ctx, "save transfer progress", "transfer_id", live.transfer.ID, "error", err)
 		}
 	}
+}
+
+func (s *Service) flushProgress(ctx context.Context, live *liveTransfer) error {
+	// Reserve the store's single connection before reading the live state. A
+	// final write either already retired this transfer, or follows this save.
+	conn, err := s.store.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	s.mu.Lock()
+	if s.live[live.transfer.ID] != live || !live.dirty {
+		s.mu.Unlock()
+		return nil
+	}
+	now := s.now()
+	live.transfer.UpdatedAt = now
+	t := live.snapshot(now)
+	live.dirty = false
+	s.mu.Unlock()
+	if err := saveTransfer(ctx, conn, live.owner.ID, t); err != nil {
+		s.mu.Lock()
+		live.dirty = true
+		s.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // endAbandoned ends uploads nothing was written to for abandonedAfter.

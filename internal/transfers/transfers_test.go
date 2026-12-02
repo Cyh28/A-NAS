@@ -36,6 +36,32 @@ type fixture struct {
 	changed  []string
 }
 
+func TestLateProgressCannotRecreateCanceledOrRemovedHistory(t *testing.T) {
+	f := newFixture(t)
+	item := f.beginUpload(t, f.alice, "late.txt", 12)
+	s := f.service
+	live := s.live[item.ID]
+	s.progress(live, 3)
+	if _, err := s.Cancel(f.ctx, f.alice, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.flushProgress(f.ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.state(t, f.alice, item.ID); got.State != StateCanceled {
+		t.Fatalf("late save: %+v", got)
+	}
+	if err := s.Remove(f.ctx, f.alice, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.flushProgress(f.ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(f.ctx, f.alice, item.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("removed history: %v", err)
+	}
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
