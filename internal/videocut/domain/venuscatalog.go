@@ -1,0 +1,259 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/zhongwater123/A-NAS/internal/videocutcompute"
+)
+
+// The built-in catalog (docs/architecture/venus-start-prepare.md, 设置与曲库):
+// 10 to 20 songs, each with its mood, whether the page shows it without
+// opening 音乐库, and allin1's structure worked out offline. The songs are
+// licensed for the NAS, not for the public repository, so the catalog is
+// installed next to the store (docs/runbooks/install-videocut-catalog.md) rather
+// than built in; VenusCatalogFile is what is installed.
+
+// MaxVenusCatalogSongs bounds the catalog (VideoCutCatalog.songs).
+const MaxVenusCatalogSongs = 20
+
+// The tempos of the three songs the page shows (固定显示): one each.
+const (
+	VenusFast   = "fast"
+	VenusMedium = "medium"
+	VenusSlow   = "slow"
+)
+
+var venusTempos = []string{VenusFast, VenusMedium, VenusSlow}
+
+// ErrVenusCatalog reports a catalog file VideoCut will not serve.
+var ErrVenusCatalog = errors.New("the song catalog is not valid")
+
+// VenusCatalogFile is the catalog as installed: catalog.json beside the
+// songs' files.
+type VenusCatalogFile struct {
+	// Default is the song a new project starts with; without it the fast one
+	// the page shows.
+	Default string              `json:"default,omitempty"`
+	Songs   []VenusCatalogEntry `json:"songs"`
+}
+
+// VenusCatalogEntry is one song as installed.
+type VenusCatalogEntry struct {
+	ID       string  `json:"id"`
+	Title    string  `json:"title"`
+	File     string  `json:"file"`
+	Duration float64 `json:"duration"`
+	Mood     string  `json:"mood"`
+	Pinned   bool    `json:"pinned"`
+	// Tempo is fast, medium or slow: one each among the pinned songs.
+	Tempo string `json:"tempo,omitempty"`
+	// HighlightStart, when given, is the highlight a person checked
+	// (高潮起点人工核对); it must be on a beat. Without it VenusHighlight.
+	HighlightStart *float64                  `json:"highlightStart,omitempty"`
+	Structure      videocutcompute.Structure `json:"structure"`
+}
+
+// VenusCatalogSong is a song as the catalog shows it (VideoCutCatalogSong).
+type VenusCatalogSong struct {
+	ID             string  `json:"id"`
+	Title          string  `json:"title"`
+	Duration       float64 `json:"duration"`
+	Mood           string  `json:"mood"`
+	HighlightStart float64 `json:"highlightStart"`
+	Pinned         bool    `json:"pinned"`
+}
+
+// VenusCatalogItem is an aspect or a style (VideoCutCatalogItem).
+type VenusCatalogItem struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// VenusCatalogDefaults are what a new project starts with.
+type VenusCatalogDefaults struct {
+	Song   string `json:"song"`
+	Aspect string `json:"aspect"`
+	Style  string `json:"style"`
+}
+
+// VenusCatalog is the catalog as the page reads it (VideoCutCatalog).
+type VenusCatalog struct {
+	Songs    []VenusCatalogSong   `json:"songs"`
+	Aspects  []VenusCatalogItem   `json:"aspects"`
+	Styles   []VenusCatalogItem   `json:"styles"`
+	Defaults VenusCatalogDefaults `json:"defaults"`
+}
+
+// The aspects (M4-2) and style presets (M4-4) a film can take.
+var (
+	VenusAspects = []VenusCatalogItem{{VenusLandscape, "横屏 16:9"}, {VenusPortrait, "竖屏 9:16"}}
+	VenusStyles  = []VenusCatalogItem{{VenusStyleSmart, "智能推荐"}, {"people", "人物优先"}, {"scenery", "风景优先"}, {"chronological", "时间顺序"}}
+)
+
+// VenusBuiltinSong is a song of the catalog with what a project needs of it.
+type VenusBuiltinSong struct {
+	VenusCatalogSong
+	File      string
+	Span      VenusSpan
+	Structure videocutcompute.Structure
+}
+
+// ProjectSong is the song as a project's settings name it.
+func (s VenusBuiltinSong) ProjectSong() *VenusSong {
+	duration := s.Duration
+	return &VenusSong{Source: VenusSongBuiltin, ID: s.ID, Title: s.Title, Duration: &duration, Status: VenusSongReady}
+}
+
+// The sources and states of a project's song (VideoCutProjectSong).
+const (
+	VenusSongBuiltin   = "builtin"
+	VenusSongImported  = "imported"
+	VenusSongAnalysing = "analysing"
+	VenusSongReady     = "ready"
+	VenusSongUnusable  = "unusable"
+)
+
+// VenusSongs is a catalog checked and ready to serve.
+type VenusSongs struct {
+	songs   []VenusBuiltinSong
+	byID    map[string]int
+	initial string
+}
+
+var venusSongID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+var venusSongFormats = []string{".mp3", ".m4a", ".wav", ".flac"}
+
+// NewVenusSongs checks an installed catalog: 1 to 20 songs, each with a
+// file of its own beside catalog.json, a mood, a span a film can be cut to
+// and a highlight on a beat; three pinned, one of each tempo. The pinned
+// come first, fast to slow, then the others as listed.
+func NewVenusSongs(file VenusCatalogFile) (*VenusSongs, error) {
+	if len(file.Songs) == 0 || len(file.Songs) > MaxVenusCatalogSongs {
+		return nil, fmt.Errorf("%w: it has %d songs, not 1 to %d", ErrVenusCatalog, len(file.Songs), MaxVenusCatalogSongs)
+	}
+	catalog := &VenusSongs{byID: map[string]int{}}
+	pinned := map[string]VenusBuiltinSong{}
+	var others []VenusBuiltinSong
+	files := map[string]bool{}
+	for _, entry := range file.Songs {
+		song, err := builtinSong(entry)
+		if err != nil {
+			return nil, err
+		}
+		if _, seen := catalog.byID[entry.ID]; seen || files[entry.File] {
+			return nil, fmt.Errorf("%w: song %q is listed twice", ErrVenusCatalog, entry.ID)
+		}
+		catalog.byID[entry.ID], files[entry.File] = -1, true
+		if !entry.Pinned {
+			others = append(others, song)
+			continue
+		}
+		if !slices.Contains(venusTempos, entry.Tempo) || pinned[entry.Tempo].ID != "" {
+			return nil, fmt.Errorf("%w: pinned song %q needs a tempo of its own among fast, medium and slow", ErrVenusCatalog, entry.ID)
+		}
+		pinned[entry.Tempo] = song
+	}
+	if len(pinned) != len(venusTempos) {
+		return nil, fmt.Errorf("%w: it pins %d songs, not one fast, one medium and one slow", ErrVenusCatalog, len(pinned))
+	}
+	for _, tempo := range venusTempos {
+		catalog.songs = append(catalog.songs, pinned[tempo])
+	}
+	catalog.songs = append(catalog.songs, others...)
+	for i, song := range catalog.songs {
+		catalog.byID[song.ID] = i
+	}
+	catalog.initial = pinned[VenusFast].ID
+	if file.Default != "" {
+		if _, ok := catalog.byID[file.Default]; !ok {
+			return nil, fmt.Errorf("%w: the default song %q is not listed", ErrVenusCatalog, file.Default)
+		}
+		catalog.initial = file.Default
+	}
+	return catalog, nil
+}
+
+func builtinSong(entry VenusCatalogEntry) (VenusBuiltinSong, error) {
+	invalid := func(why string) (VenusBuiltinSong, error) {
+		return VenusBuiltinSong{}, fmt.Errorf("%w: song %q %s", ErrVenusCatalog, entry.ID, why)
+	}
+	switch {
+	case !venusSongID.MatchString(entry.ID):
+		return invalid("needs an id of lowercase letters, digits and dashes")
+	case strings.TrimSpace(entry.Title) == "" || utf8.RuneCountInString(entry.Title) > maxSongTitle:
+		return invalid("needs a title of at most 200 characters")
+	case entry.File != filepath.Base(entry.File) || strings.HasPrefix(entry.File, ".") ||
+		!slices.Contains(venusSongFormats, strings.ToLower(filepath.Ext(entry.File))):
+		return invalid("needs an MP3, M4A, WAV or FLAC file beside catalog.json")
+	case !(entry.Duration >= VenusMinSongSeconds && entry.Duration <= VenusMaxSongSeconds):
+		return invalid("needs to last 30 seconds to 8 minutes")
+	case strings.TrimSpace(entry.Mood) == "":
+		return invalid("needs a mood")
+	case entry.Tempo != "" && !slices.Contains(venusTempos, entry.Tempo):
+		return invalid("has a tempo other than fast, medium or slow")
+	}
+	span, ok := VenusFilmSpan(entry.Structure)
+	if !ok || span.End > entry.Duration {
+		return invalid("has no verse and chorus within it to cut a film to")
+	}
+	highlight := VenusHighlight(entry.Structure, entry.Duration)
+	if entry.HighlightStart != nil {
+		highlight = *entry.HighlightStart
+		if !OnBeat(entry.Structure.Beats, highlight) || highlight+VenusHighlightSeconds > entry.Duration {
+			return invalid("has a highlight that is not on a beat 15 seconds before its end")
+		}
+	}
+	song := VenusBuiltinSong{File: entry.File, Span: span, Structure: entry.Structure}
+	song.ID, song.Title, song.Duration = entry.ID, strings.TrimSpace(entry.Title), entry.Duration
+	song.Mood, song.HighlightStart, song.Pinned = strings.TrimSpace(entry.Mood), highlight, entry.Pinned
+	return song, nil
+}
+
+// Catalog is the catalog as the page reads it.
+func (c *VenusSongs) Catalog() VenusCatalog {
+	songs := make([]VenusCatalogSong, len(c.songs))
+	for i, song := range c.songs {
+		songs[i] = song.VenusCatalogSong
+	}
+	return VenusCatalog{Songs: songs, Aspects: VenusAspects, Styles: VenusStyles,
+		Defaults: VenusCatalogDefaults{Song: c.initial, Aspect: VenusLandscape, Style: VenusStyleSmart}}
+}
+
+// Song is the song of the catalog with id.
+func (c *VenusSongs) Song(id string) (VenusBuiltinSong, bool) {
+	if c == nil {
+		return VenusBuiltinSong{}, false
+	}
+	i, ok := c.byID[id]
+	if !ok {
+		return VenusBuiltinSong{}, false
+	}
+	return c.songs[i], true
+}
+
+// Initial is the song a new project starts with.
+func (c *VenusSongs) Initial() VenusBuiltinSong {
+	song, _ := c.Song(c.initial)
+	return song
+}
+
+// VenusStyle reports whether style is a preset of the catalog or custom.
+func VenusStyle(style string) bool {
+	return style == VenusStyleCustom || slices.ContainsFunc(VenusStyles, func(item VenusCatalogItem) bool { return item.ID == style })
+}
+
+// Limits of a song, built in or imported (docs/specs/venus-start-prepare.md,
+// 配乐; the reasons in docs/architecture/videocut-music.md).
+const (
+	VenusMaxSongBytes   = 100 << 20
+	VenusMinSongSeconds = 30.0
+	VenusMaxSongSeconds = 8 * 60.0
+	maxSongTitle        = 200
+)

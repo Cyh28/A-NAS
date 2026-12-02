@@ -42,6 +42,8 @@ async function answer(run: () => Response | Promise<Response>): Promise<Response
 // preview leaves them to the server. The contract declares 501 for every
 // other (handlers.test.ts).
 export const served = new Set([
+  "GET /api/v1/videocut/catalog",
+  "GET /api/v1/videocut/songs/{songId}/audio",
   "GET /api/v1/videocut/projects",
   "POST /api/v1/videocut/projects",
   "GET /api/v1/videocut/projects/{projectId}",
@@ -49,6 +51,7 @@ export const served = new Set([
   "POST /api/v1/videocut/projects/{projectId}/files",
   "DELETE /api/v1/videocut/projects/{projectId}/files/{fileId}",
   "PATCH /api/v1/videocut/projects/{projectId}/selection",
+  "PATCH /api/v1/videocut/projects/{projectId}/settings",
   "POST /api/v1/videocut/projects/{projectId}/heartbeat",
   "POST /api/v1/videocut/projects/{projectId}/generate",
 ]);

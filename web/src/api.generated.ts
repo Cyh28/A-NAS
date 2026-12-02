@@ -2652,7 +2652,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4) */
+        /**
+         * The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4)
+         * @description The songs are installed on the NAS beside VideoCut's store (docs/runbooks/install-videocut-catalog.md); without them, or with a catalog VideoCut does not accept, it is catalog_unavailable (503), and a new project starts without a song.
+         */
         get: operations["getVideoCutCatalog"];
         put?: never;
         post?: never;
@@ -15370,7 +15373,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
         };
     };
     getVideoCutCatalogSongAudio: {
@@ -15412,7 +15415,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            501: components["responses"]["ProductError"];
         };
     };
     listVideoCutProjects: {
@@ -15671,7 +15673,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     getVideoCutSongStructure: {

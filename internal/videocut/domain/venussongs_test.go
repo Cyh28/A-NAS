@@ -1,0 +1,144 @@
+package domain_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+	"github.com/zhongwater123/A-NAS/internal/videocutcompute"
+)
+
+// bars is a structure of bpm with downbeats every four beats from 0, and
+// sections as label and bars.
+func bars(bpm float64, sections ...any) (videocutcompute.Structure, float64) {
+	beat := 60 / bpm
+	structure := videocutcompute.Structure{BPM: bpm}
+	at := 0
+	for i := 0; i < len(sections); i += 2 {
+		start := at
+		for range sections[i+1].(int) * 4 {
+			t := float64(at) * beat
+			structure.Beats = append(structure.Beats, t)
+			if at%4 == 0 {
+				structure.Downbeats = append(structure.Downbeats, t)
+			}
+			at++
+		}
+		structure.Segments = append(structure.Segments, videocutcompute.Section{Start: float64(start) * beat, End: float64(at) * beat, Label: sections[i].(string)})
+	}
+	return structure, float64(at) * beat
+}
+
+func TestAFilmIsCutToTheFirstVerseAndTheChorusesAfterIt(t *testing.T) {
+	// 120 bpm: a bar is 2 seconds.
+	structure, _ := bars(120, "intro", 4, "verse", 8, "inst", 2, "chorus", 8, "chorus", 4, "verse", 8, "chorus", 8, "outro", 4)
+	span, ok := domain.VenusFilmSpan(structure)
+	if !ok || span != (domain.VenusSpan{Start: 8, End: 52}) {
+		t.Fatalf("span = %+v %v, want the verse at 8 s to the second chorus's end at 52 s", span, ok)
+	}
+	// The sections allin1 finds are a little off the bar lines: the ends
+	// move to the nearest downbeat.
+	structure.Segments[1].Start, structure.Segments[4].End = 8.3, 51.6
+	if span, _ := domain.VenusFilmSpan(structure); span != (domain.VenusSpan{Start: 8, End: 52}) {
+		t.Fatalf("span = %+v, want it on the downbeats", span)
+	}
+}
+
+func TestASongWithoutAVerseOrChorusTakesWhatTheSpecSays(t *testing.T) {
+	structure, _ := bars(120, "chorus", 6, "verse", 8)
+	if span, ok := domain.VenusFilmSpan(structure); !ok || span != (domain.VenusSpan{Start: 0, End: 12}) {
+		t.Fatalf("a chorus first: %+v %v", span, ok)
+	}
+	structure, _ = bars(120, "intro", 10, "inst", 40)
+	if span, ok := domain.VenusFilmSpan(structure); !ok || span != (domain.VenusSpan{Start: 0, End: 60}) {
+		t.Fatalf("no chorus: %+v %v, want the first 60 seconds", span, ok)
+	}
+	if _, ok := domain.VenusFilmSpan(videocutcompute.Structure{Beats: []float64{1, 2}}); ok {
+		t.Fatal("without downbeats a song cannot be used")
+	}
+}
+
+func TestTheHighlightStartsOnTheBeatNearestTheFirstChorus(t *testing.T) {
+	structure, duration := bars(120, "intro", 4, "verse", 8, "chorus", 8, "outro", 4)
+	structure.Segments[2].Start = 24.2
+	if at := domain.VenusHighlight(structure, duration); at != 24 {
+		t.Fatalf("highlight = %v, want the beat at 24", at)
+	}
+	// A chorus that leaves less than 15 seconds: the last beat that does.
+	structure, duration = bars(120, "verse", 8, "chorus", 4)
+	if at := domain.VenusHighlight(structure, duration); at != duration-15 || !domain.OnBeat(structure.Beats, at) {
+		t.Fatalf("highlight = %v of %v", at, duration)
+	}
+}
+
+func entry(id, tempo string, pinned bool) domain.VenusCatalogEntry {
+	structure, duration := bars(120, "intro", 2, "verse", 8, "chorus", 8, "outro", 2)
+	return domain.VenusCatalogEntry{ID: id, Title: "歌 " + id, File: id + ".mp3", Duration: duration, Mood: "安静",
+		Tempo: tempo, Pinned: pinned, Structure: structure}
+}
+
+func TestTheCatalogShowsOneFastMediumAndSlowSongFirst(t *testing.T) {
+	songs, err := domain.NewVenusSongs(domain.VenusCatalogFile{Songs: []domain.VenusCatalogEntry{
+		entry("other", "", false), entry("slow", domain.VenusSlow, true), entry("fast", domain.VenusFast, true),
+		entry("medium", domain.VenusMedium, true),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := songs.Catalog()
+	var ids []string
+	for _, song := range catalog.Songs {
+		ids = append(ids, song.ID)
+		if song.Mood == "" || song.HighlightStart != 20 || song.Duration != 40 {
+			t.Fatalf("song = %+v", song)
+		}
+	}
+	if want := "fast medium slow other"; strings.Join(ids, " ") != want {
+		t.Fatalf("songs = %v, want %s", ids, want)
+	}
+	if catalog.Defaults.Song != "fast" || catalog.Defaults.Aspect != "16:9" || catalog.Defaults.Style != "smart" {
+		t.Fatalf("defaults = %+v", catalog.Defaults)
+	}
+	if song, ok := songs.Song("medium"); !ok || song.Span != (domain.VenusSpan{Start: 4, End: 36}) {
+		t.Fatalf("medium = %+v %v", song, ok)
+	}
+}
+
+func TestACatalogVideoCutCannotServeIsRefused(t *testing.T) {
+	pinned := func() []domain.VenusCatalogEntry {
+		return []domain.VenusCatalogEntry{entry("fast", domain.VenusFast, true), entry("medium", domain.VenusMedium, true), entry("slow", domain.VenusSlow, true)}
+	}
+	off := 3.3
+	for name, change := range map[string]func([]domain.VenusCatalogEntry) []domain.VenusCatalogEntry{
+		"two fast":   func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[1].Tempo = domain.VenusFast; return s },
+		"two pinned": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[2].Pinned = false; return s },
+		"a path":     func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].File = "../fast.mp3"; return s },
+		"not audio":  func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].File = "fast.txt"; return s },
+		"the same id": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry {
+			return append(s, entry("fast", "", false))
+		},
+		"no mood":      func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].Mood = " "; return s },
+		"off the beat": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].HighlightStart = &off; return s },
+		"no downbeats": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry {
+			s[0].Structure.Downbeats = nil
+			return s
+		},
+		"too short":       func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].Duration = 20; return s },
+		"an id with caps": func(s []domain.VenusCatalogEntry) []domain.VenusCatalogEntry { s[0].ID = "Fast"; return s },
+	} {
+		if _, err := domain.NewVenusSongs(domain.VenusCatalogFile{Songs: change(pinned())}); !errors.Is(err, domain.ErrVenusCatalog) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := domain.NewVenusSongs(domain.VenusCatalogFile{Default: "other", Songs: pinned()}); !errors.Is(err, domain.ErrVenusCatalog) {
+		t.Errorf("a default not listed: err = %v", err)
+	}
+	checked := 22.0
+	songs := pinned()
+	songs[0].HighlightStart = &checked
+	catalog, err := domain.NewVenusSongs(domain.VenusCatalogFile{Default: "slow", Songs: songs})
+	if err != nil || catalog.Catalog().Songs[0].HighlightStart != 22 || catalog.Initial().ID != "slow" {
+		t.Fatalf("a checked highlight and a default: %v", err)
+	}
+}

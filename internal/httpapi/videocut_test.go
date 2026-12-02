@@ -83,6 +83,10 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "videocut"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The demo catalog stands in for the licensed songs.
+	if err := app.WriteDemoCatalog(filepath.Join(dir, "videocut", app.CatalogDir)); err != nil {
+		t.Fatal(err)
+	}
 	// Jobs are queued and polled here; no job runs.
 	videoCutStore, err := app.Open(t.Context(), filepath.Join(dir, "videocut"),
 		app.Options{Grants: photoservice.LocalGrants(photoService, sessions, nil, logger), Logger: logger,
@@ -157,6 +161,13 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 		t.Fatalf("created %+v", project)
 	}
 	path := "/api/v1/videocut/projects/" + project.ID
+	// The catalog and the settings (#776, #777): 试听 by range.
+	owner.do(http.MethodGet, "/api/v1/videocut/catalog", "", nil, http.StatusOK)
+	owner.do(http.MethodGet, "/api/v1/videocut/songs/demo-slow/audio", "", map[string]string{"Range": "bytes=0-3"}, http.StatusPartialContent)
+	owner.do(http.MethodGet, "/api/v1/videocut/songs/other/audio", "", nil, http.StatusNotFound)
+	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"demo-slow","aspect":"9:16","style":"custom","styleText":"先风景后人物"}`, nil, http.StatusOK)
+	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"other"}`, nil, http.StatusBadRequest)
+	bob.do(http.MethodPatch, path+"/settings", `{"style":"smart"}`, nil, http.StatusNotFound)
 	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("a.mov", true)+`,`+file("b.mov", false)+`]}`, nil, http.StatusOK)
 	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("c.mov", true)+`]}`, nil, http.StatusConflict)
 	owner.do(http.MethodPost, path+"/generate", `{"requestKey":"g1"}`, nil, http.StatusConflict)

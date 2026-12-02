@@ -4579,6 +4579,7 @@ paths:
     get:
       operationId: getVideoCutCatalog
       summary: The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4)
+      description: The songs are installed on the NAS beside VideoCut's store (docs/runbooks/install-videocut-catalog.md); without them, or with a catalog VideoCut does not accept, it is catalog_unavailable (503), and a new project starts without a song.
       responses:
         '200':
           description: The catalog
@@ -4588,7 +4589,7 @@ paths:
                 $ref: '#/components/schemas/VideoCutCatalog'
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
+        '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/songs/{songId}/audio:
     get:
@@ -4619,8 +4620,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '416':
           description: The range is outside the song.
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects:
     get:
       operationId: listVideoCutProjects
@@ -4876,8 +4875,6 @@ paths:
         '404':
           $ref: '#/components/responses/ProductError'
         '409':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/song:
     get:

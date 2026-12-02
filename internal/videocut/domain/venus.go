@@ -55,6 +55,8 @@ var (
 	ErrFilesUnread = errors.New("a file of the list is not read yet")
 	// ErrNothingSelected: no file is selected (422).
 	ErrNothingSelected = errors.New("no file is selected")
+	// ErrCatalogUnavailable: no song catalog is installed (503).
+	ErrCatalogUnavailable = errors.New("no song catalog is installed")
 )
 
 // VenusLocalFile is a file as the browser tells it. Name, Size and

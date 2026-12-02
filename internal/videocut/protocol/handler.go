@@ -42,8 +42,8 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 	// Venus's operations (#694): the contract came first, and VideoCut
 	// serves an operation as it is built; until then it answers 501.
 	routes := map[string]route{
-		"GET /catalog":                                      notImplemented,
-		"GET /songs/{songID}/audio":                         notImplemented,
+		"GET /catalog":                                      h.catalog,
+		"GET /songs/{songID}/audio":                         h.catalogSong,
 		"GET /projects":                                     h.venusProjects,
 		"POST /projects":                                    h.createVenusProject,
 		"GET /projects/{projectID}":                         h.venusProject,
@@ -51,7 +51,7 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		"POST /projects/{projectID}/files":                  h.addVenusFiles,
 		"DELETE /projects/{projectID}/files/{fileID}":       h.removeVenusFile,
 		"PATCH /projects/{projectID}/selection":             h.selectVenusFiles,
-		"PATCH /projects/{projectID}/settings":              notImplemented,
+		"PATCH /projects/{projectID}/settings":              h.setVenusSettings,
 		"GET /projects/{projectID}/song":                    notImplemented,
 		"POST /projects/{projectID}/song/import":            notImplemented,
 		"GET /projects/{projectID}/song/audio":              notImplemented,
@@ -155,6 +155,8 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusConflict, "song_not_ready", "the song is not analysed yet, or cannot be used")
 	case errors.Is(err, domain.ErrSongStart):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "song_start_unusable", "no usable excerpt starts there")
+	case errors.Is(err, domain.ErrCatalogUnavailable):
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "catalog_unavailable", "no song catalog is installed")
 	case errors.Is(err, domain.ErrMediaUnavailable):
 		h.logger.WarnContext(r.Context(), "media worker unavailable", "error", err)
 		httpjson.WriteError(w, http.StatusServiceUnavailable, "media_unavailable", "the media worker is not available")

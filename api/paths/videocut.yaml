@@ -18,10 +18,13 @@
   get:
     operationId: getVideoCutCatalog
     summary: "The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4)"
+    description: >-
+      The songs are installed on the NAS beside VideoCut's store (docs/runbooks/install-videocut-catalog.md); without them, or
+      with a catalog VideoCut does not accept, it is catalog_unavailable (503), and a new project starts without a song.
     responses:
       "200": { description: The catalog, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutCatalog" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "503": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/songs/{songId}/audio:
   get:
     operationId: getVideoCutCatalogSongAudio
@@ -34,7 +37,6 @@
       "206": { description: Partial audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "416": { description: The range is outside the song. }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects:
   get:
     operationId: listVideoCutProjects
@@ -196,7 +198,6 @@
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/song:
   get:
     operationId: getVideoCutSongStructure

@@ -343,7 +343,7 @@ func (s *Store) CreateVenusProject(ctx context.Context, owner, requestKey string
 		now := s.now()
 		project := &venusProject{
 			row:      db.VenusProjectRow{ID: newID("project"), Owner: owner, State: string(domain.VenusImporting), Reported: now, Created: now, Updated: now},
-			settings: domain.DefaultVenusSettings(),
+			settings: s.newVenusSettings(),
 			files:    []db.VenusFileRow{},
 		}
 		if err := project.put(files); err != nil {

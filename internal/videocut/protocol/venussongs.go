@@ -1,0 +1,49 @@
+package protocol
+
+import (
+	"net/http"
+
+	"github.com/zhongwater123/A-NAS/internal/accounts"
+	"github.com/zhongwater123/A-NAS/internal/httpjson"
+	"github.com/zhongwater123/A-NAS/internal/videocut/app"
+)
+
+// The catalog and the settings (M4; docs/architecture/venus-start-prepare.md,
+// 设置与曲库).
+
+func (h *handler) catalog(w http.ResponseWriter, r *http.Request, _ accounts.User) {
+	catalog, err := h.store.VenusCatalog()
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, catalog)
+}
+
+// catalogSong serves a song of the catalog to listen to, with Range support.
+func (h *handler) catalogSong(w http.ResponseWriter, r *http.Request, _ accounts.User) {
+	audio, err := h.store.OpenCatalogSong(r.PathValue("songID"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	defer func() { _ = audio.File.Close() }()
+	info, err := audio.File.Stat()
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", audio.ContentType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, "", info.ModTime(), audio.File)
+}
+
+func (h *handler) setVenusSettings(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	var change app.VenusSettingsChange
+	if !httpjson.Read(w, r, maxVenusBytes, &change) {
+		return
+	}
+	project, err := h.store.SetVenusSettings(r.Context(), user.ID, r.PathValue("projectID"), change)
+	h.answerVenus(w, r, project, err)
+}

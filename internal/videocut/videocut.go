@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/accountid"
@@ -203,6 +204,11 @@ type LocalConfig struct {
 // stops the store. The API's requests carry the headers the service's
 // socket would. Development leaves no planning markers.
 func Local(ctx context.Context, root string, config LocalConfig) (http.Handler, func(context.Context, string) error, func(), error) {
+	// Development has no licensed songs unless they are installed: the demo
+	// catalog stands in for them (docs/runbooks/install-videocut-catalog.md).
+	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
+		return nil, nil, nil, err
+	}
 	store, err := app.Open(ctx, root, config.options(config.Grants, nil, config.Logger))
 	if err != nil {
 		return nil, nil, nil, err
