@@ -30,14 +30,18 @@ debian_of_tag() {
 }
 
 # newest_release COMMIT: the Debian version of COMMIT's newest release tag,
-# or nothing when it has none.
+# or nothing when it has none; it fails when dpkg cannot rank two of them.
 newest_release() {
   local tag version newest=
   while read -r tag; do
     version=$(debian_of_tag "$tag") || continue
-    if [[ -z $newest ]] || dpkg --compare-versions "$version" gt "$newest"; then newest=$version; fi
+    if [[ -n $newest ]]; then
+      dpkg --compare-versions "$version" gt "$newest" ||
+        { (($? == 1)) && continue; echo "release-version: dpkg cannot rank $version and $newest" >&2; exit 1; }
+    fi
+    newest=$version
   done < <(git -C "$repo" tag --points-at "$1" --list 'v[0-9]*')
-  [[ -n $newest ]] && echo "$newest"
+  [[ -z $newest ]] || echo "$newest"
 }
 
 # dev_version BASE DATE N COMMIT: a development build N first-parent commits
@@ -110,7 +114,10 @@ if [[ "${1:-}" == --check ]]; then
   expect "1.0.2~dev20261120.2+g$(git -C "$scratch" rev-parse --short=12 HEAD)" bash "$0" "$scratch"
   in_scratch tag v1.0.2-rc.1
   expect 1.0.2~rc.1 bash "$0" "$scratch"
+  # The candidate tagged again as the release wins, though Git lists the
+  # candidate first and, with an empty versionsort.suffix, ranks it newer.
   in_scratch tag v1.0.2
+  in_scratch config tag.sort -refname
   in_scratch config versionsort.suffix ""
   expect 1.0.2 bash "$0" "$scratch"
   in_scratch commit --allow-empty -m four
@@ -130,7 +137,8 @@ date=$(TZ=UTC git -C "$repo" log -1 --format=%cd --date=format-local:%Y%m%d HEAD
 # release, such as v1.1, is excluded and the next one asked for.
 excluded=()
 while tag=$(git -C "$repo" describe --tags --first-parent --abbrev=0 --match 'v[0-9]*' "${excluded[@]}" HEAD 2>/dev/null); do
-  if base=$(newest_release "$tag^{commit}"); then
+  base=$(newest_release "$tag^{commit}")
+  if [[ -n $base ]]; then
     count=$(git -C "$repo" rev-list --count --first-parent "$tag..HEAD")
     if ((count == 0)); then echo "$base"; else dev_version "$base" "$date" "$count" "$commit"; fi
     exit 0
