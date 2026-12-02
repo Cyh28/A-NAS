@@ -160,7 +160,8 @@ func TestADailyBackupIsGzippedOnceADayAndTheNewestStay(t *testing.T) {
 	}
 
 	// A crash between publishing the archive and pruning can leave old
-	// dates behind. Retry the same day without copying the database again.
+	// dates behind. The same day's next run removes them without asking for
+	// room (room is false) or copying the database again.
 	for _, day := range []string{"01", "02", "03"} {
 		if err := os.WriteFile(filepath.Join(backups, "a-2026-11-"+day+".db.gz"), nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -176,6 +177,20 @@ func TestADailyBackupIsGzippedOnceADayAndTheNewestStay(t *testing.T) {
 	}
 	if got := names(); !slices.Equal(got, []string{"a-2026-11-02.db.gz", "a-2026-11-03.db.gz", "a-2026-11-27.db.gz", "b-2026-11-26.db"}) {
 		t.Fatalf("same-day retention retry left %v", got)
+	}
+
+	// A day without room for its copy still removes the old ones over Keep,
+	// and says it found no room.
+	if err := os.WriteFile(filepath.Join(backups, "a-2026-11-04.db.gz"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := backup
+	refused.Day = backup.Day.AddDate(0, 0, 1)
+	if err := sqlitedb.BackUpDaily(ctx, refused); !errors.Is(err, errFull) {
+		t.Fatalf("BackUpDaily() without room the next day = %v", err)
+	}
+	if got := names(); !slices.Equal(got, []string{"a-2026-11-03.db.gz", "a-2026-11-04.db.gz", "a-2026-11-27.db.gz", "b-2026-11-26.db"}) {
+		t.Fatalf("a refused day's retention left %v", got)
 	}
 	room = true
 	for range 3 {
@@ -243,5 +258,9 @@ func TestKeepNewestRemovesOnlyTheOldestOfItsKind(t *testing.T) {
 	}
 	if want := []string{"a-2026-11-02.db", "a-2026-11-03.db", "a-notes.txt", "b-2026-10-01.db"}; !slices.Equal(names, want) {
 		t.Fatalf("left %v; want %v", names, want)
+	}
+	// A store whose first copy was refused has no backups folder yet.
+	if err := sqlitedb.KeepNewest(filepath.Join(dir, "backups"), "a-", ".db", 2); err != nil {
+		t.Fatalf("KeepNewest() of a folder that is not there = %v", err)
 	}
 }
