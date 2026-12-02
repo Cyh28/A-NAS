@@ -197,13 +197,19 @@ export function Desktop({
   // The companion asked to talk (companion/petCard.tsx): the VNAS window, small, beside the companion, at
   // the latest conversation. A VNAS window already in view only comes to the front, as it is. Opened small,
   // it gets back the size, place and maximizing it had before once it is closed, so VNAS opens as ever from
-  // the launcher.
+  // the launcher. A phone fills every window (desktop.module.css), VNAS's as well: there it only opens, at
+  // the latest conversation, and its size and place stay as they were. Offered only while VNAS is ready here,
+  // as the launcher's entry is.
   const chatOpened = useRef<{ x: number; y: number; width: number; height: number; maximized: boolean } | null>(null);
   const openChat = useCallback(
     (beside: DOMRect | null) => {
       const vnas = windows.find((window) => window.id === "assistant");
       if (vnas?.open && !vnas.minimized) {
         open("assistant");
+        return;
+      }
+      if (phone) {
+        open("assistant", { latest: true });
         return;
       }
       // Opened small once already and not yet closed: what it had before that stays what it gets back.
@@ -229,7 +235,7 @@ export function Desktop({
       });
       dispatch({ type: "resize", id: "assistant", width, height });
     },
-    [open, windows],
+    [open, windows, phone],
   );
   const vnasOpen = isOpen("assistant");
   const vnasMaximized = windows.some((window) => window.id === "assistant" && window.maximized);
@@ -509,7 +515,7 @@ export function Desktop({
             }
             onOpenTaskRun={showTaskRun}
             onOpenHealth={() => openSettings("overview", "health")}
-            onOpenChat={openChat}
+            onOpenChat={assistantReady ? openChat : undefined}
           />
         </ShellPart>
         <ShellPart name="feedback">

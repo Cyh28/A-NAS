@@ -451,6 +451,10 @@ export function AssistantPanel({
     };
   }, [gateway.client]);
 
+  // The latest conversation, once the list is in (it lists the most recent first); none, a new one. Another
+  // conversation opened before the list is in, by the member, a new prompt, a toast or the companion's card,
+  // wins: the list read before it does not take the window away from it.
+  const [toLatest, setToLatest] = useState<{ from: string | undefined }>();
   // A prompt that did not go in started no turn here: the companion does not follow the conversation for it.
   const thread = useAssistantThread(gateway, activeId, {
     onCreated: setActiveId,
@@ -458,7 +462,16 @@ export function AssistantPanel({
     beforePrompt,
     promptFailed: withdrawTurn,
   });
-  const { send, cancel: stopReply, liveId } = thread;
+  const { send: sendPrompt, cancel: stopReply, liveId } = thread;
+  // A prompt sent before the list is in keeps the window where it is sent: its conversation is made only once
+  // the gateway answers (onCreated), and the list must not take the window to the latest one before that.
+  const send = useCallback(
+    (text: string) => {
+      setToLatest(undefined);
+      return sendPrompt(text);
+    },
+    [sendPrompt],
+  );
   // A stop counts from this window's request, for the companion too (companion/workStatus.ts). Its
   // commands first: the companion answers the stop after the idle animation they put back.
   const cancel = useCallback(() => {
@@ -502,10 +515,6 @@ export function AssistantPanel({
   // for the member, from another conversation or from the memory or the tasks, at its cards (toCards).
   const [intentBefore, setIntentBefore] = useState<typeof intent>();
   const [toCards, setToCards] = useState<{ conversation: string }>();
-  // The latest conversation, once the list is in (it lists the most recent first); none, a new one. Another
-  // conversation opened before the list is in, by the member, a new prompt, a toast or the companion's card,
-  // wins: the list read before it does not take the window away from it.
-  const [toLatest, setToLatest] = useState<{ from: string | undefined }>();
   if (toLatest && toLatest.from !== activeId) setToLatest(undefined);
   else if (toLatest && sessionsLoaded) {
     setToLatest(undefined);
@@ -513,7 +522,9 @@ export function AssistantPanel({
   }
   if (intentBefore !== intent) {
     setIntentBefore(intent);
-    setToLatest(undefined);
+    // Another request replaces the wait for the list; the desktop clearing this one once it is handled
+    // (intent undefined) does not.
+    if (intent) setToLatest(undefined);
     if (intent?.conversationId) {
       setActiveId(intent.conversationId);
       setView("chat");
@@ -756,7 +767,14 @@ export function AssistantPanel({
                 正在连接 VNAS
               </span>
             )}
-            {/* A narrow window has no conversation list (assistant.module.css): its new conversation is here. */}
+            {/* A narrow window has no conversation list (assistant.module.css): its new conversation, and the
+                way back to the conversation from the memory or the tasks, are here. */}
+            {view !== "chat" && (
+              <button type="button" className={styles.asHeadNew} onClick={() => setView("chat")}>
+                <ChevronLeft />
+                回到对话
+              </button>
+            )}
             {view === "chat" && activeId && (
               <button
                 type="button"

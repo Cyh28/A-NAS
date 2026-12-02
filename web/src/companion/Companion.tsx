@@ -53,7 +53,8 @@ export interface CompanionOpeners {
   onOpenHealth?: () => void;
   /**
    * Opens VNAS to talk to it: its window, small, beside the companion (whose box on the page is given), at
-   * the latest conversation; a VNAS window already in view only comes to the front.
+   * the latest conversation; a VNAS window already in view only comes to the front. Left out while VNAS is
+   * not ready on this device for this account: a click then only plays the click response.
    */
   onOpenChat?: (beside: DOMRect | null) => void;
 }

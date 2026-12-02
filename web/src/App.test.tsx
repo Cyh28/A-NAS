@@ -12,7 +12,7 @@ import type { AppShortcut, Transfer } from "./api.generated";
 import { resetSystemUpdate } from "./systemupdate/status";
 import { healthyState, metricsState, session as signIn } from "./test/fixtures";
 import { appsHandlers } from "./test/handlers/apps";
-import { assistantHandlers } from "./test/handlers/assistant";
+import { assistantHandlers, assistantSession } from "./test/handlers/assistant";
 import { containerSnapshot, dockerHandlers } from "./test/handlers/docker";
 import { entry, filesHandlers, folder, ownSpace, sharedSpace, space } from "./test/handlers/files";
 import { photosHandlers } from "./test/handlers/photos";
@@ -25,6 +25,7 @@ import { accountHandlers, alice } from "./test/handlers/users";
 import { webSearchStatus } from "./test/handlers/websearch";
 import { apiError, http, server } from "./test/server";
 import { transferStore } from "./transfers/store";
+import { phoneLayoutQuery } from "./ui/usePhoneLayout";
 import { resetWebSearch } from "./websearch/status";
 
 // The trash and the transfer center count how often the desktop renders and
@@ -245,7 +246,7 @@ describe("A-NAS v1.0.1 desktop", () => {
   });
 
   it("opens VNAS small beside the companion asked to talk, and only brings it up once it is in view", async () => {
-    serveDesktop();
+    serveDesktop({ assistant: { available: true } });
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "和伙伴说话" }));
@@ -257,8 +258,89 @@ describe("A-NAS v1.0.1 desktop", () => {
     expect(within(screen.getByRole("dialog", { name: "VNAS" })).getByRole("button", { name: "还原VNAS" })).toBeTruthy();
   });
 
+  it("opens VNAS at the latest conversation when its list comes after the desktop took the companion's request", async () => {
+    serveDesktop({ assistant: { available: true } });
+    let asked = 0;
+    let listIn = () => {};
+    const listed = new Promise<void>((resolve) => {
+      listIn = resolve;
+    });
+    const gateway = ws.link(`ws://${window.location.host}/api/v1/assistant/ws`);
+    server.use(
+      // Before assistantHandlers' list: within one server.use call the earlier handler answers.
+      http.get("/api/v1/assistant/sessions", async ({ response }) => {
+        asked += 1;
+        await listed;
+        // The most recent first, as the product service lists them.
+        return response(200).json({
+          sessions: [
+            assistantSession("20261021_100000_bbbbbb", { title: "整理相册", messageCount: 2 }),
+            assistantSession("20261021_090000_aaaaaa", { title: "操作桌面", messageCount: 2 }),
+          ],
+        });
+      }),
+      ...assistantHandlers(),
+      gateway.addEventListener("connection", () => {}),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "和伙伴说话" }));
+    const vnas = await screen.findByRole("dialog", { name: "VNAS" });
+    // The window is up and asked for its list; the desktop has taken its request (onIntentHandled) meanwhile.
+    await waitFor(() => expect(asked).toBe(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    listIn();
+    expect(await within(vnas).findByRole("heading", { level: 2, name: "整理相册" })).toBeInTheDocument();
+  });
+
+  it("opens VNAS on a phone as every window opens there, its size and place as they were", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === phoneLayoutQuery,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    serveDesktop({ assistant: { available: true } });
+    const gateway = ws.link(`ws://${window.location.host}/api/v1/assistant/ws`);
+    server.use(
+      ...assistantHandlers(),
+      gateway.addEventListener("connection", () => {}),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "和伙伴说话" }));
+    const vnas = await screen.findByRole("dialog", { name: "VNAS" });
+    // The phone's layout fills it (.desktop-shell[data-phone] .app-window); 520×560 is the desktop's.
+    expect(vnas.style).toMatchObject({ left: "260px", top: "54px", width: "1040px", height: "700px" });
+  });
+
+  it("opens no VNAS window from the companion while VNAS is not ready here", async () => {
+    let read = 0;
+    serveDesktop();
+    server.use(
+      http.get("/api/v1/assistant/status", ({ response }) => {
+        read += 1;
+        return response(200).json({ available: false, reason: "no_key" });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    const companion = await screen.findByRole("button", { name: "和伙伴说话" });
+    await waitFor(() => expect(read).toBeGreaterThan(0));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    // The companion only plays its click response (companion/petCard.tsx), with nothing to open.
+    await user.click(companion);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("dialog", { name: "VNAS" })).toBeNull();
+  });
+
   it("gives VNAS its own size back once the small window the companion opened is closed", async () => {
     serveDesktop({ assistant: { available: true } });
+    // VNAS's list and its gateway, which say nothing.
+    const gateway = ws.link(`ws://${window.location.host}/api/v1/assistant/ws`);
+    server.use(
+      ...assistantHandlers(),
+      gateway.addEventListener("connection", () => {}),
+    );
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "和伙伴说话" }));
