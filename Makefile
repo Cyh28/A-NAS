@@ -43,11 +43,17 @@ GITLEAKS ?= $(GO) tool -modfile=tools/gitleaks/go.mod gitleaks
 # Packages tested at once under the race detector, as on a 4-core CI runner.
 RACE_PARALLEL ?= 4
 
-.PHONY: all api-install api api-check web-install web-typecheck web-lint web-test web-build fmt skills fmt-check docs-check ops-check vendor-check vet go-lint vuln-check secrets-check test race-test ai-lint ai-test ai-sdk-test root-integration-test codec-test app-docker-test system-test release-key-test publish release image image-test build build-binaries packages check check-steps scoring-module clean
+.PHONY: all api-install api api-check contract-lists web-install web-typecheck web-lint web-test web-build fmt skills fmt-check docs-check ops-check vendor-check vet go-lint vuln-check secrets-check test race-test ai-lint ai-test ai-sdk-test root-integration-test codec-test app-docker-test system-test release-key-test publish release image image-test build build-binaries packages check check-steps scoring-module clean
 
 all: check
 
 api-install: $(OPENAPI_DEPS_STAMP)
+
+# Fails when a list of what the contract's checks let pass for now has a line
+# that the change's base does not have: internal/httpapi's tests hold the
+# lists to what a run finds, and cannot see a line added to make them pass.
+contract-lists:
+	scripts/contract-lists.sh
 
 $(OPENAPI_DEPS_STAMP): tools/openapi/package.json tools/openapi/package-lock.json
 	cd tools/openapi && $(NPM) ci --no-audit --no-fund
@@ -610,7 +616,7 @@ check:
 CHECK_JOBS ?= 4
 CHECK_LOAD ?= $(shell nproc 2>/dev/null || echo 4)
 CHECK_STEPS = web-test test go-lint vet vuln-check build-binaries packages web-typecheck web-lint ai-test ai-sdk-test \
-	ops-check docs-check api-check ai-lint vendor-check fmt-check
+	ops-check docs-check api-check contract-lists ai-lint vendor-check fmt-check
 
 check-steps:
 	@rm -rf $(BUILD_DIR)/check-times && mkdir -p $(BUILD_DIR)/check-times
