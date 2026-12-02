@@ -223,6 +223,7 @@ jobs:
         if: ${{ needs.scope.outputs.docs-only != 'true' }}
         env:
           ANAS_QDRANT_REQUIRED: "1"
+          ANAS_EINK_FONTS_REQUIRED: "1"
           ANAS_MONTAGE_PYTHON: python3
           GH_TOKEN: ${{ github.token }}
         run: make check CHECK_FLAGS=
@@ -304,6 +305,7 @@ jobs:
       - name: Run the Go tests with the race detector
         env:
           ANAS_QDRANT_REQUIRED: "1"
+          ANAS_EINK_FONTS_REQUIRED: "1"
           ANAS_MONTAGE_PYTHON: python3
         run: make race-test
 

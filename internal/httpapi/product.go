@@ -130,8 +130,6 @@ type productHandler struct {
 	mux   *http.ServeMux
 	// pictures decodes one uploaded avatar or wallpaper at a time.
 	pictures *semaphore.Weighted
-	// devices holds off clients that keep presenting refused device tokens.
-	devices deviceLimiter
 	// attention tells whether the NAS needs an administrator, which e-ink
 	// screens are told with their pictures; nil never does.
 	attention func(context.Context) bool

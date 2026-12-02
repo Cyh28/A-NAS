@@ -1,8 +1,12 @@
 package familyapi
 
 import (
+	"errors"
 	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/zhongwater123/A-NAS/internal/eink"
 )
 
 // A screen's report is read field by field; a malformed field is left out
@@ -24,5 +28,41 @@ func TestDeviceReport(t *testing.T) {
 			report.Firmware != "" || report.History != "" || report.Fail != "" {
 			t.Errorf("%s was kept: %+v", bad, report)
 		}
+	}
+}
+
+// A shown that is no key the NAS hands out reads as none, so nothing else
+// reaches family.db.
+func TestDeviceAskKeepsOnlyKeys(t *testing.T) {
+	for _, bad := range []string{"", "0123456789abcdef", "0123456789ABCDEF:bw", "0123456789abcdef:bw:x", strings.Repeat("a", 1<<20)} {
+		if shown, _, _ := deviceAsk(url.Values{"shown": {bad}}); shown != "" {
+			t.Errorf("shown %.30q reads as %.30q", bad, shown)
+		}
+	}
+}
+
+// Fonts that could not be read are read again on the next picture; once
+// read they are kept.
+func TestFontsAreReadAgainAfterAFailure(t *testing.T) {
+	loads := 0
+	missing := true
+	cache := &fontCache{load: func() (*eink.Fonts, error) {
+		loads++
+		if missing {
+			return nil, errors.New("e-ink font: missing")
+		}
+		return &eink.Fonts{}, nil
+	}}
+	if _, err := cache.get(); err == nil {
+		t.Fatal("missing fonts were found")
+	}
+	missing = false
+	for range 2 {
+		if f, err := cache.get(); f == nil || err != nil {
+			t.Fatalf("fonts back in place: %v, %v", f, err)
+		}
+	}
+	if loads != 2 {
+		t.Errorf("the fonts were read %d times, want 2", loads)
 	}
 }

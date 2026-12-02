@@ -9,14 +9,17 @@ import (
 	"time"
 )
 
-// fonts loads Noto Sans CJK as the NAS has it. Development machines and CI
-// install fonts-noto-cjk; without it the screens cannot draw, so the tests
-// fail rather than skip.
+// fonts loads Noto Sans CJK as the NAS has it, from the Debian package
+// fonts-noto-cjk. Without it the drawing tests skip, unless
+// ANAS_EINK_FONTS_REQUIRED=1, as CI sets (docs/development/testing.md).
 func fonts(t *testing.T) *Fonts {
 	t.Helper()
 	f, err := LoadFonts(FontDir)
+	if err != nil && os.Getenv("ANAS_EINK_FONTS_REQUIRED") != "1" {
+		t.Skipf("%v (install fonts-noto-cjk to draw the screens)", err)
+	}
 	if err != nil {
-		t.Fatalf("%v (install the Debian package fonts-noto-cjk)", err)
+		t.Fatalf("%v (install fonts-noto-cjk)", err)
 	}
 	return f
 }

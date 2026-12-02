@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
+	"github.com/zhongwater123/A-NAS/internal/eink"
 	"github.com/zhongwater123/A-NAS/internal/family"
 	"github.com/zhongwater123/A-NAS/internal/photos"
 )
@@ -83,13 +84,20 @@ func TestEinkScreensKeepToTheContract(t *testing.T) {
 		t.Fatalf("nothing changed, yet the answer is %+v", answer)
 	}
 	// The picture is the board drawn now, keyed as next said; the bar is the
-	// time of this question, white on black.
-	picture := screen.do(http.MethodGet, "/api/v1/eink/screen.bin?h="+key[:16], "", bearer, http.StatusOK)
-	if picture.Body.Len() != 48000 || picture.Header().Get("X-Content-Hash")+":bw" != key {
-		t.Fatalf("picture of %d bytes keyed %q, want 48000 keyed %q", picture.Body.Len(), picture.Header().Get("X-Content-Hash"), key)
-	}
-	if bar := screen.do(http.MethodGet, "/api/v1/eink/screen-bar.bin", "", bearer, http.StatusOK); bar.Body.Len() != 5920 {
-		t.Fatalf("bar of %d bytes, want 5920", bar.Body.Len())
+	// time of this question, white on black. Without fonts-noto-cjk both are
+	// unavailable, which CI does not allow (docs/development/testing.md).
+	if _, err := eink.LoadFonts(eink.FontDir); err != nil && os.Getenv("ANAS_EINK_FONTS_REQUIRED") != "1" {
+		t.Logf("%v: checking that pictures are unavailable instead", err)
+		screen.do(http.MethodGet, "/api/v1/eink/screen.bin?h="+key[:16], "", bearer, http.StatusServiceUnavailable)
+		screen.do(http.MethodGet, "/api/v1/eink/screen-bar.bin", "", bearer, http.StatusServiceUnavailable)
+	} else {
+		picture := screen.do(http.MethodGet, "/api/v1/eink/screen.bin?h="+key[:16], "", bearer, http.StatusOK)
+		if picture.Body.Len() != 48000 || picture.Header().Get("X-Content-Hash")+":bw" != key {
+			t.Fatalf("picture of %d bytes keyed %q, want 48000 keyed %q", picture.Body.Len(), picture.Header().Get("X-Content-Hash"), key)
+		}
+		if bar := screen.do(http.MethodGet, "/api/v1/eink/screen-bar.bin", "", bearer, http.StatusOK); bar.Body.Len() != 5920 {
+			t.Fatalf("bar of %d bytes, want 5920", bar.Body.Len())
+		}
 	}
 
 	var list struct {
