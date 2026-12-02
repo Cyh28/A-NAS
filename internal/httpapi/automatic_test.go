@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -29,13 +30,11 @@ import (
 )
 
 // contractTool names the environment variable that holds the path of
-// Schemathesis (tools/schemathesis pins it; `make test` installs it and sets
-// the variable). Without it the test below is skipped, and TestMain compares
-// less.
+// Schemathesis, which `make test` installs and names. Without it the test
+// below is skipped, and TestMain compares less.
 const contractTool = "ANAS_CONTRACT_TOOL"
 
-// findingsList names the answers that leave the contract and are known. Like
-// uncheckedList it only gets shorter.
+// findingsList names the answers that leave the contract and are known.
 const findingsList = "testdata/contract-findings.txt"
 
 // automaticRan is set once the tool has asked every operation it is sent to:
@@ -52,6 +51,16 @@ var unasked = []struct{ prefix, why string }{
 	{"/api/v1/web-search", "a search asks engines on the internet"},
 }
 
+// unaskedPaths matches the paths of unasked: the tool is told to leave them
+// out, and the test that it did.
+var unaskedPaths = func() *regexp.Regexp {
+	var prefixes []string
+	for _, part := range unasked {
+		prefixes = append(prefixes, regexp.QuoteMeta(part.prefix))
+	}
+	return regexp.MustCompile("^(" + strings.Join(prefixes, "|") + ")(/|$)")
+}()
+
 // unaskable are operations the tool is sent to and cannot make a request
 // for, and why.
 var unaskable = map[string]string{
@@ -65,18 +74,17 @@ const maxAnswer = 16 << 20
 // A tool asks the Product Service what the contract allows, operation by
 // operation, and every answer has to keep to the contract. Schemathesis makes
 // the requests from the contract; they pass through a proxy in this test,
-// where openapitest.Answer, the check the tests of this package use, judges
-// each answer and records the successes. So an operation counts as checked
-// (uncheckedList) whether a test here or the tool got a successful answer of
-// it, by one rule.
+// where openapitest.Response, the check openapitest.Check makes for the tests
+// of this package, judges each answer and records the successes. So an
+// operation counts as checked (uncheckedList) whether a test here or the tool
+// got a successful answer of it, by one rule.
 //
 // The Product Service is the real binary with the fake host
 // (ANAS_HOSTSTATE_MODE=fake), as the preview stack of the fake-preview skill:
 // nothing of the machine it runs on is changed. Only the phase of the tool
 // that takes its requests from the contract's limits runs, with one worker
-// and a fixed seed: on 2026-12-02 that gave the same operations a successful
-// answer in four runs from an empty state, where four workers, or the phases
-// that draw requests at random, differed by a few operations a run.
+// and a fixed seed, so that every run asks the same and gets the same
+// successes (docs/development/api-contract.md, 服务端的契约测试).
 func TestTheProductServiceKeepsToTheContractForWhatAToolAsks(t *testing.T) {
 	tool := os.Getenv(contractTool)
 	if tool == "" {
@@ -103,7 +111,7 @@ func TestTheProductServiceKeepsToTheContractForWhatAToolAsks(t *testing.T) {
 		_, path, _ := strings.Cut(operation, " ")
 		asked, why := got.asked[operation], unaskable[operation]
 		switch {
-		case !sentTo(path):
+		case unaskedPaths.MatchString(path):
 			if asked {
 				t.Errorf("the tool asked %s, which it is not sent to", operation)
 			}
@@ -117,11 +125,7 @@ func TestTheProductServiceKeepsToTheContractForWhatAToolAsks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var found []string
-	for finding := range got.findings {
-		found = append(found, finding)
-	}
-	slices.Sort(found)
+	found := slices.Sorted(maps.Keys(got.findings))
 	if unlisted := difference(found, known); len(unlisted) > 0 {
 		var lines []string
 		for _, finding := range unlisted {
@@ -138,16 +142,6 @@ func TestTheProductServiceKeepsToTheContractForWhatAToolAsks(t *testing.T) {
 	if !t.Failed() {
 		automaticRan.Store(true)
 	}
-}
-
-// sentTo tells whether the tool is sent to the operations of path.
-func sentTo(path string) bool {
-	for _, part := range unasked {
-		if path == part.prefix || strings.HasPrefix(path, part.prefix+"/") {
-			return false
-		}
-	}
-	return true
 }
 
 // startProductService builds cmd/anas-api, starts it with the fake host and
@@ -210,8 +204,8 @@ func startProductService(t *testing.T) string {
 }
 
 // signInAsAdministrator enables the first administrator of a new Product
-// Service, with a password made here, and returns its session's cookie and
-// CSRF token.
+// Service, with a password made here, and returns the session that enabling
+// signs in: its cookie and CSRF token.
 func signInAsAdministrator(t *testing.T, product string) (cookie, token string) {
 	t.Helper()
 	secret := make([]byte, 16)
@@ -222,30 +216,25 @@ func signInAsAdministrator(t *testing.T, product string) (cookie, token string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []struct {
-		path string
-		want int
-	}{{"/api/v1/setup/admin", http.StatusCreated}, {"/api/v1/session", http.StatusOK}} {
-		response, err := http.Post(product+step.path, "application/json", bytes.NewReader(account))
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		if err != nil || response.StatusCode != step.want {
-			t.Fatalf("POST %s = %d %s, %v; want %d", step.path, response.StatusCode, body, err, step.want)
-		}
-		var session struct {
-			Token string `json:"csrfToken"`
-		}
-		if err := json.Unmarshal(body, &session); err != nil {
-			t.Fatal(err)
-		}
-		token = session.Token
-		for _, set := range response.Cookies() {
-			if set.Name == "anas_session" {
-				cookie = set.Value
-			}
+	response, err := http.Post(product+"/api/v1/setup/admin", "application/json", bytes.NewReader(account))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/v1/setup/admin = %d %s, %v; want 201", response.StatusCode, body, err)
+	}
+	var session struct {
+		Token string `json:"csrfToken"`
+	}
+	if err := json.Unmarshal(body, &session); err != nil {
+		t.Fatal(err)
+	}
+	token = session.Token
+	for _, set := range response.Cookies() {
+		if set.Name == "anas_session" {
+			cookie = set.Value
 		}
 	}
 	if cookie == "" || token == "" {
@@ -262,13 +251,9 @@ func askEveryOperation(t *testing.T, tool, address, cookie, token string) {
 	if err := os.WriteFile(contract, api.Bundle, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var prefixes []string
-	for _, part := range unasked {
-		prefixes = append(prefixes, regexp.QuoteMeta(part.prefix))
-	}
 	command := exec.Command(tool, "run", contract, "--url", address,
 		"--header", "Cookie: anas_session="+cookie, "--header", "X-CSRF-Token: "+token,
-		"--exclude-path-regex", "^("+strings.Join(prefixes, "|")+")(/|$)",
+		"--exclude-path-regex", unaskedPaths.String(),
 		// The requests the contract's limits give, one after the other.
 		"--phases", "coverage", "--mode", "positive", "--workers", "1", "--seed", "1",
 		// The answers are judged here, not by the tool: one check of its own
@@ -336,7 +321,7 @@ func (a *answers) through(t *testing.T, product string) http.Handler {
 func (a *answers) judge(method, target string, status int, header http.Header, body []byte, whole bool) {
 	a.Lock()
 	defer a.Unlock()
-	operation, err := openapitest.OperationOf(method, target)
+	operation, input, err := openapitest.Find(method, target)
 	if err != nil {
 		// Before its requests the tool tries what the server takes at all,
 		// on paths of its own.
@@ -349,17 +334,17 @@ func (a *answers) judge(method, target string, status int, header http.Header, b
 	if !whole {
 		return
 	}
-	operation, kind, detail, err := openapitest.Answer(method, target, status, header, body)
-	if err != nil {
-		a.outside = append(a.outside, fmt.Sprintf("%s %s: %v", method, target, err))
+	err = openapitest.Response(input, status, header, body)
+	if err == nil {
 		return
 	}
-	if kind == "" {
-		return
+	kind := "wrong body"
+	if errors.Is(err, openapitest.ErrUndeclaredStatus) {
+		kind = "undeclared status"
 	}
 	finding := fmt.Sprintf("%s %d %s", operation, status, kind)
 	if _, seen := a.findings[finding]; !seen {
-		detail = strings.Join(strings.Fields(detail), " ")
+		detail := strings.Join(strings.Fields(err.Error()), " ")
 		a.findings[finding] = detail[:min(len(detail), 240)]
 	}
 }

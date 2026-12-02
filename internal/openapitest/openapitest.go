@@ -8,6 +8,8 @@ package openapitest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -78,68 +80,45 @@ func Check(t testing.TB, request *http.Request, recorder *httptest.ResponseRecor
 	if err := openapi3filter.ValidateRequest(context.Background(), input); err != nil {
 		t.Fatalf("validate %s %s request: %v", request.Method, request.URL.Path, err)
 	}
-	// A status the contract does not declare for the operation fails too.
-	response := &openapi3filter.ResponseValidationInput{RequestValidationInput: input, Status: recorder.Code, Header: recorder.Header(),
-		Options: &openapi3filter.Options{IncludeResponseStatus: true}}
-	response.SetBodyBytes(recorder.Body.Bytes())
-	if err := openapi3filter.ValidateResponse(context.Background(), response); err != nil {
+	if err := Response(input, recorder.Code, recorder.Header(), recorder.Body.Bytes()); err != nil {
 		t.Fatalf("validate %s %s response: %v", request.Method, request.URL.Path, err)
 	}
-	Record(route, recorder.Code)
 }
 
-// The ways an answer a tool got can leave the contract (Answer).
-const (
-	// UndeclaredStatus: the contract declares no such status for the operation.
-	UndeclaredStatus = "undeclared status"
-	// WrongBody: the status is declared, and the body or the headers are not
-	// what the contract says of it.
-	WrongBody = "wrong body"
-)
+// ErrUndeclaredStatus is how an answer leaves the contract when the contract
+// declares no such status for the operation (Response).
+var ErrUndeclaredStatus = errors.New("the contract declares no such status for the operation")
 
-// Answer checks the answer to a request that a tool made from the contract
-// (internal/httpapi runs one over every operation): the status has to be one
-// the contract declares for the operation, and the body what it says of that
-// status. It returns the operation, as WithoutSuccess names it, and, for an
-// answer that leaves the contract, in which way and the validator's words.
-// An answer that keeps to it is recorded as one Check accepted is. The request
-// is not checked: the tool made it from the contract, and how the server
-// takes what the contract allows is what is asked here.
-func Answer(method, target string, status int, header http.Header, body []byte) (operation, kind, detail string, err error) {
-	request, route, params, err := find(method, target)
-	if err != nil {
-		return "", "", "", err
-	}
-	operation = route.Method + " " + route.Path
-	if route.Operation.Responses.Status(status) == nil && route.Operation.Responses.Default() == nil {
-		return operation, UndeclaredStatus, "", nil
-	}
-	response := &openapi3filter.ResponseValidationInput{
-		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: request, PathParams: params, Route: route},
-		Status:                 status, Header: header, Options: &openapi3filter.Options{IncludeResponseStatus: true},
-	}
+// Response is the one check of an answer against the contract, whoever made
+// the request: a test of this repository (Check) or a tool (Find). It fails
+// unless the contract declares the status for input's operation, with
+// ErrUndeclaredStatus, and unless the body and headers are what the contract
+// says of that status. An answer that keeps to it is recorded for
+// WithoutSuccess.
+func Response(input *openapi3filter.RequestValidationInput, status int, header http.Header, body []byte) error {
+	response := &openapi3filter.ResponseValidationInput{RequestValidationInput: input, Status: status, Header: header,
+		Options: &openapi3filter.Options{IncludeResponseStatus: true}}
 	response.SetBodyBytes(body)
 	if err := openapi3filter.ValidateResponse(context.Background(), response); err != nil {
-		return operation, WrongBody, err.Error(), nil
+		if responses := input.Route.Operation.Responses; responses.Status(status) == nil && responses.Default() == nil {
+			return fmt.Errorf("%w: %w", ErrUndeclaredStatus, err)
+		}
+		return err
 	}
-	Record(route, status)
-	return operation, "", "", nil
+	Record(input.Route, status)
+	return nil
 }
 
-// OperationOf names the contract's operation that a request for target (a
-// path and its query) is for, as WithoutSuccess names it.
-func OperationOf(method, target string) (string, error) {
-	_, route, _, err := find(method, target)
-	if err != nil {
-		return "", err
-	}
-	return route.Method + " " + route.Path, nil
-}
-
-func find(method, target string) (*http.Request, *routers.Route, map[string]string, error) {
+// Find returns the contract's operation that a request for target (a path
+// and its query) asks, named as WithoutSuccess names it, and the input
+// Response checks the answer with. It is for a request a tool made from the
+// contract (internal/httpapi runs one over every operation): the request is
+// not checked, since how the server takes what the contract allows is what
+// the tool asks.
+func Find(method, target string) (string, *openapi3filter.RequestValidationInput, error) {
 	document, err := contract()
 	if err != nil {
-		return nil, nil, nil, err
+		return "", nil, err
 	}
 	// The router matches a request against the address of the contract's
 	// server, wherever the Product Service that answered listens.
@@ -148,14 +127,17 @@ func find(method, target string) (*http.Request, *routers.Route, map[string]stri
 	}
 	request, err := http.NewRequest(method, target, nil)
 	if err != nil {
-		return nil, nil, nil, err
+		return "", nil, err
 	}
 	found, err := router()
 	if err != nil {
-		return nil, nil, nil, err
+		return "", nil, err
 	}
 	route, params, err := found.FindRoute(request)
-	return request, route, params, err
+	if err != nil {
+		return "", nil, err
+	}
+	return name(route.Method, route.Path), &openapi3filter.RequestValidationInput{Request: request, PathParams: params, Route: route}, nil
 }
 
 // Operations lists every operation of the contract, as WithoutSuccess names
@@ -168,11 +150,16 @@ func Operations() ([]string, error) {
 	var operations []string
 	for path, item := range document.Paths.Map() {
 		for method := range item.Operations() {
-			operations = append(operations, method+" "+path)
+			operations = append(operations, name(method, path))
 		}
 	}
 	slices.Sort(operations)
 	return operations, nil
+}
+
+// name is how this package names an operation: "METHOD /path".
+func name(method, path string) string {
+	return method + " " + path
 }
 
 // declaresSuccess tells whether the contract has a 2xx answer for the
@@ -198,7 +185,7 @@ var checked = struct {
 // Record notes that an exchange on route answered status and kept to the
 // contract.
 func Record(route *routers.Route, status int) {
-	operation := route.Method + " " + route.Path
+	operation := name(route.Method, route.Path)
 	checked.Lock()
 	defer checked.Unlock()
 	if checked.statuses[operation] == nil {
@@ -220,7 +207,7 @@ func WithoutSuccess() ([]string, error) {
 	var missing []string
 	for path, item := range document.Paths.Map() {
 		for method, declared := range item.Operations() {
-			operation := method + " " + path
+			operation := name(method, path)
 			if !declaresSuccess(declared) {
 				continue
 			}
