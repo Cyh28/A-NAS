@@ -21,7 +21,7 @@ import { getShare, listMessages, listShareNotifications, listShares, type Share,
 import { Avatar, nameOf } from "./avatars";
 import { errorText, isUnread, shareTitle } from "./format";
 import palette from "./palette.module.css";
-import { sharesListKey, sharesQueryClient, unreadKey } from "./queries";
+import { noticesKey, sharesDetailKey, sharesListKey, sharesQueryClient, unreadKey } from "./queries";
 import styles from "./toasts.module.css";
 
 // The send dialog loads its code and the window's styles when first opened,
@@ -88,6 +88,11 @@ interface Toast {
   text?: string;
 }
 const toastLife = 10_000;
+// The notice cursor after a read, and the notices of it to toast.
+interface Notices {
+  cursor: number;
+  fresh: ShareNotification[];
+}
 const countUnread = (items: Share[] | null | undefined, userId: string) =>
   (items ?? []).filter((share) => isUnread(share, userId)).length;
 const noUnread: Unread = { received: 0, sent: 0 };
@@ -115,13 +120,12 @@ function Provider({
   const [queries] = useState(sharesQueryClient);
   const [focus, setFocus] = useState<Focus>();
   const [draft, setDraft] = useState<FileEntry[]>();
-  // A notice or a local change reloads the list and the unread counts.
+  // A notice or a local change reloads the list, the unread counts and the
+  // share on show.
   const changed = useCallback(() => {
-    void queries.invalidateQueries({ queryKey: sharesListKey });
-    void queries.invalidateQueries({ queryKey: unreadKey });
+    for (const queryKey of [sharesListKey, unreadKey, sharesDetailKey]) void queries.invalidateQueries({ queryKey });
   }, [queries]);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [pollError, setPollError] = useState("");
   // Why the send dialog closed on its own: its code did not download, which
   // lasts until a reload, or it failed.
   const [composerFailure, setComposerFailure] = useState("");
@@ -130,70 +134,68 @@ function Provider({
   useLayoutEffect(() => {
     visible.current = active && !draft;
   });
+  // Where this browser stopped reading the account's notices.
   const key = `anas:shares:notifications:${userId}`;
-  const [delivered, setDelivered] = useState(0);
-  useEffect(() => {
-    if (!delivered) return;
-    // Commit the cursor after the fetched notices have been rendered; never jump
-    // to a server high-water mark while earlier pages remain unprocessed.
+  const [stored] = useState(() => {
     try {
-      localStorage.setItem(key, String(delivered));
+      return Number(localStorage.getItem(key)) || 0;
+    } catch {
+      return 0; /* Storage unavailable. */
+    }
+  });
+  // The notices after the cursor are read every five seconds while the page
+  // shows, with the window closed too, page by page until none are left. The first read catches up
+  // on the backlog without a toast for each notice: the summary below says
+  // what is unread. Later reads bring the notices to toast, less those of the
+  // conversation the member has in front.
+  const notices = useQuery(
+    {
+      queryKey: noticesKey,
+      queryFn: async ({ signal }): Promise<Notices> => {
+        const previous = queries.getQueryData<Notices>(noticesKey);
+        let cursor = previous?.cursor ?? stored;
+        const fresh: ShareNotification[] = [];
+        for (;;) {
+          const items = await listShareNotifications(cursor, signal);
+          const page = items.filter((item) => item.id > cursor).sort((a, b) => a.id - b.id);
+          if (!page.length) break;
+          fresh.push(...page);
+          cursor = page[page.length - 1].id;
+          if (items.length < 100) break;
+        }
+        if (!previous) return { cursor, fresh: [] };
+        const inFront = (item: ShareNotification) =>
+          visible.current &&
+          document.visibilityState !== "hidden" &&
+          currentThread.current?.id === item.shareId &&
+          currentThread.current?.recipientId === item.recipientId;
+        return { cursor, fresh: fresh.filter((item) => !inFront(item)) };
+      },
+      refetchInterval: 5000,
+    },
+    queries,
+  );
+  const [noticed, setNoticed] = useState<Notices>();
+  if (notices.data !== noticed) {
+    setNoticed(notices.data);
+    const fresh = notices.data?.fresh ?? [];
+    if (fresh.length) setToasts((previous) => merge(previous, fresh));
+  }
+  const cursor = notices.data?.cursor ?? stored;
+  useEffect(() => {
+    if (cursor === stored) return;
+    // The cursor moves on after the notices read up to it have been rendered,
+    // never to a later one while earlier notices are still unread.
+    try {
+      localStorage.setItem(key, String(cursor));
     } catch {
       /* Private browsing still gets in-memory reminders. */
     }
-  }, [delivered, key]);
-  useEffect(() => {
-    let stopped = false,
-      busy = false,
-      cursor = 0,
-      caughtUp = false;
-    try {
-      cursor = Number(localStorage.getItem(key)) || 0;
-    } catch {
-      /* Storage unavailable. */
-    }
-    const poll = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        let more = true;
-        while (more && !stopped) {
-          const items = await listShareNotifications(cursor);
-          if (stopped) return;
-          const fresh = items.filter((item) => item.id > cursor).sort((a, b) => a.id - b.id);
-          if (!fresh.length) break;
-          if (caughtUp) {
-            const live = fresh.filter(
-              (item) =>
-                !(
-                  visible.current &&
-                  document.visibilityState !== "hidden" &&
-                  currentThread.current?.id === item.shareId &&
-                  currentThread.current?.recipientId === item.recipientId
-                ),
-            );
-            setToasts((previous) => merge(previous, live));
-          }
-          cursor = fresh[fresh.length - 1].id;
-          setDelivered(cursor);
-          changed();
-          more = items.length === 100;
-        }
-        caughtUp = true;
-        setPollError("");
-      } catch (error) {
-        if (!stopped) setPollError(errorText(error));
-      } finally {
-        busy = false;
-      }
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), 5000);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [key, changed]);
+    changed();
+  }, [cursor, stored, key, changed]);
+  // The error of the latest read; closing it hides it until a read fails again.
+  const [closedError, setClosedError] = useState<Error | null>(null);
+  const pollError = notices.error && notices.error !== closedError ? errorText(notices.error) : "";
   // The rail and the list's tabs count unread shares, with the window closed
   // too; a notice or local read reloads them, and a slow poll covers another
   // device. A failed read keeps the last counts; the notice poll reports
@@ -289,7 +291,11 @@ function Provider({
                 <Share2 />
               </span>
               <p>分享通知暂不可用：{pollError}</p>
-              <button className={styles.shToastClose} aria-label="关闭通知错误" onClick={() => setPollError("")}>
+              <button
+                className={styles.shToastClose}
+                aria-label="关闭通知错误"
+                onClick={() => setClosedError(notices.error)}
+              >
                 <X />
               </button>
             </div>
