@@ -130,7 +130,7 @@ Hermes 只从成员自己的 `config.yaml` 读的几项，由 root 为每个成�
 
 [#115](https://github.com/zhongwater123/A-NAS/issues/115)：[`scripts/system-test.sh`](../../scripts/system-test.sh) 的最后一节执行 [`ai/assistant-spike/system-test.sh`](../../ai/assistant-spike/system-test.sh)。前面的系统测试已用真实安装器、Host Agent 与 Product Service 建出数据卷、管理员 owner、成员 alice 及其空间与 ACL；这一节再经 API 建 bob，装上沙箱单元，由成员自己写入样本文件（[`seed.sh`](../../ai/assistant-spike/seed.sh)），给 alice 的空间拍快照，然后跑探针、执行层、Agent空间与配额检查，输出布局清单。
 
-- 运行环境可选：CI 中没有它，只检查沙箱、执行层与布局；设 `ANAS_SYSTEM_TEST_ASSISTANT_RUNTIME=<runtime.tar.gz>` 时另跑工具集核对，并以 alice 的身份起真实的 `hermes serve`。
+- 运行环境可选：CI 中没有它，只检查沙箱、执行层与布局；设 `ANAS_SYSTEM_TEST_ASSISTANT_RUNTIME=<runtime.tar.gz>` 时另跑工具集核对（[`toolsets-check.py`](../../ai/assistant-spike/toolsets-check.py)）与网关地址核对（[`route-check.py`](../../ai/assistant-spike/route-check.py)），并以 alice 的身份起真实的 `hermes serve`。这两项核对在 CI 里打 INFO 跳过，升级 Hermes 后要靠带运行环境的这一次。
 - Host Agent 还没有的部分由 [`assistant-layout.sh`](../../ai/assistant-spike/assistant-layout.sh) 代替，按 [`acl.go`](../../internal/hostops/linux/acl.go) 的写法建目录与 ACL（属主 `root:root`、不带 setgid、`setfacl --set` 写完整 ACL，保留名上的非目录与 Agent空间位置上不归 root 所有的目录先挪开）；装助手的部分是 [`assistant-install.sh`](../../ai/assistant-spike/assistant-install.sh)；spike 的 [`setup.sh`](../../ai/assistant-spike/setup.sh) 也用 `assistant-layout.sh spaces` 建空间。
 - 这两个脚本**只能在一次性的 spike 与系统测试容器中运行，不能在实验 NAS 上跑**（[#116](https://github.com/zhongwater123/A-NAS/issues/116)）：它们以 root 按路径 `chown`、`setfacl`，包括成员可写的共享空间，会跟随链接，控制这些目录的人就能借此拿到 root。
 - 结果（2026-10-15）：系统测试 220 项通过，其中助手一节 91 项；alice 的探针 39 项与执行层 15 项通过；alice 的助手以真实 UID 20101 运行，第一次模型请求就带 A-NAS 的 MCP 工具。之后：执行方移入文件代理后 240 项（2026-10-15），开放工具后 258 项（2026-10-16）。
