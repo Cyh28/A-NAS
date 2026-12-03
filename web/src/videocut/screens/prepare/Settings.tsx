@@ -48,6 +48,10 @@ const ofCatalog = (song: Song): Listenable => ({
   highlightStart: song.highlightStart,
 });
 
+// RETRY_AFTER is how long the page waits to choose a song again for an
+// unusable one, when choosing failed.
+const RETRY_AFTER = 10_000;
+
 // useListen plays one song at a time on the page's song preview. It shows
 // no progress, only the row's words.
 function useListen() {
@@ -57,6 +61,9 @@ function useListen() {
   // The highlight waiting to start: its 15 seconds count from when it
   // plays, not from the click, so a slow load does not cut it short.
   const waiting = useRef<string>(undefined);
+  // Each start's turn: a song that cannot be played, as when its file is
+  // gone, puts its row back, unless another start came since.
+  const turn = useRef(0);
   const [listening, setListening] = useState<Listening>();
   useEffect(() => () => clearTimeout(timer.current), []);
   const stop = () => {
@@ -72,7 +79,10 @@ function useListen() {
     waiting.current = mode === "highlight" ? song.id : undefined;
     element.src = song.url;
     element.currentTime = mode === "whole" ? 0 : song.highlightStart;
-    player.play(element);
+    const mine = ++turn.current;
+    void player.play(element).then((played) => {
+      if (!played && turn.current === mine) stop();
+    });
     setListening({ id: song.id, mode });
   };
   const playing = () => {
@@ -89,7 +99,8 @@ function useListen() {
     listening?.id === song.id && listening.mode === "highlight" ? stop() : start(song, "highlight");
   const whole = (song: Listenable) => start(song, "whole");
   const of = (song: Listenable) => (listening?.id === song.id ? listening.mode : undefined);
-  const element = <audio ref={audio} onPlaying={playing} onEnded={stop} hidden />;
+  // An error, while loading or later, puts the row back too.
+  const element = <audio ref={audio} onPlaying={playing} onEnded={stop} onError={stop} hidden />;
   return { highlight, whole, stop, of, element };
 }
 
@@ -109,21 +120,32 @@ export function MusicPicker({ work }: { work: Project }) {
   // generating goes back to it (这首歌识别不到节拍，换一首). A song gone from
   // the catalog, as when it is replaced, goes to the catalog's default.
   const lastGood = useRef<string>(undefined);
+  // The unusable song said, and the change tried for it: one that fails,
+  // as when the network is down, is tried again a while later.
   const told = useRef<string>(undefined);
+  const tried = useRef<string>(undefined);
+  const [retry, setRetry] = useState(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(retryTimer.current), []);
   const { set } = settings;
   useEffect(() => {
     if (song?.source === "builtin" && song.status === "ready") lastGood.current = song.id;
-    if (song?.status !== "unusable" || !before || !catalog || told.current === song.id) return;
-    told.current = song.id;
-    if (song.source === "builtin") {
+    if (song?.status !== "unusable" || !before || !catalog) return;
+    const attempt = `${song.id}:${retry}`;
+    if (tried.current === attempt) return;
+    tried.current = attempt;
+    const gone = song.source === "builtin";
+    if (told.current !== song.id) {
+      told.current = song.id;
       const fallback = catalog.songs.find((s) => s.id === catalog.defaults.song);
-      toast(messages.songGone(fallback?.title ?? ""));
-      void set({ builtinSong: catalog.defaults.song });
-      return;
+      toast(gone ? messages.songGone(fallback?.title ?? "") : messages.noBeats);
     }
-    toast(messages.noBeats);
-    void set({ builtinSong: lastGood.current ?? catalog.defaults.song });
-  }, [song?.id, song?.source, song?.status, before, catalog, toast, set]);
+    void set({ builtinSong: gone ? catalog.defaults.song : (lastGood.current ?? catalog.defaults.song) }).then((ok) => {
+      if (ok) return;
+      clearTimeout(retryTimer.current);
+      retryTimer.current = setTimeout(() => setRetry((n) => n + 1), RETRY_AFTER);
+    });
+  }, [song?.id, song?.source, song?.status, before, catalog, toast, set, retry]);
 
   if (!catalog) return <section className={styles.setting} aria-label={messages.music} />;
   const pinned = catalog.songs.filter((s) => s.pinned);
@@ -141,6 +163,7 @@ export function MusicPicker({ work }: { work: Project }) {
       if (!SONG_FORMATS.test(file.name)) return toast(messages.songFormat);
       // The same file again is the same song: found unusable, it is said again.
       told.current = undefined;
+      tried.current = undefined;
       void settings.importSong(file);
     });
   const row = (item: Song) => (

@@ -28,8 +28,9 @@ func (h *handler) catalogSong(w http.ResponseWriter, r *http.Request, _ accounts
 		h.fail(w, r, err)
 		return
 	}
-	// A catalog song does not change under its URL.
-	h.serveAudio(w, r, audio, "private, max-age=86400")
+	// A catalog replaced may keep a song's id for another file, so the
+	// browser asks again each time; the ETag answers 304 while it is the same.
+	h.serveAudio(w, r, audio, "private, no-cache")
 }
 
 // serveAudio sends a song's file, which it closes, with Range support.

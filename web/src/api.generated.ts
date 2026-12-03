@@ -15652,6 +15652,13 @@ export interface operations {
                     "audio/*": string;
                 };
             };
+            /** @description The browser's copy, by its ETag, is still the song: asked again each time, as the file under the address may change. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: components["responses"]["ProductError"];
             /** @description The range is outside the song. */
             416: {
@@ -16012,6 +16019,13 @@ export interface operations {
                 content: {
                     "audio/*": string;
                 };
+            };
+            /** @description The browser's copy, by its ETag, is still the song: asked again each time, as the file under the address may change. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: components["responses"]["ProductError"];
             /** @description The range is outside the song. */

@@ -25,9 +25,6 @@ type importEnv struct {
 func newImportEnv(t *testing.T) *importEnv {
 	t.Helper()
 	root := t.TempDir()
-	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
-		t.Fatal(err)
-	}
 	e := &importEnv{root: root, media: &songMedia{}, music: &analyzer{}}
 	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
 		t.Fatal(err)

@@ -284,7 +284,7 @@ func (s *Store) releaseSong(ctx context.Context, owner string) {
 	s.songs.Lock()
 	defer s.songs.Unlock()
 	if err := s.db.ForgetUnusedSongs(ctx, owner); err != nil {
-		s.logger.WarnContext(ctx, "releasing a finished job's song failed", "error", err)
+		s.logger.WarnContext(ctx, "releasing unused songs failed", "error", err)
 		return
 	}
 	s.removeUnusedCopies(ctx)

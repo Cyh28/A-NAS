@@ -4699,6 +4699,8 @@ paths:
               schema:
                 type: string
                 format: binary
+        '304':
+          description: 'The browser''s copy, by its ETag, is still the song: asked again each time, as the file under the address may change.'
         '404':
           $ref: '#/components/responses/ProductError'
         '416':
@@ -5045,6 +5047,8 @@ paths:
               schema:
                 type: string
                 format: binary
+        '304':
+          description: 'The browser''s copy, by its ETag, is still the song: asked again each time, as the file under the address may change.'
         '404':
           $ref: '#/components/responses/ProductError'
         '416':

@@ -162,10 +162,12 @@ func (s *Store) catalogSong(project *venusProject) {
 	}
 	found, ok := s.catalog.Song(song.ID)
 	if !ok {
-		song.Status, song.HighlightStart = domain.VenusSongUnusable, nil
+		song.Status, song.HighlightStart, project.settings.FilmDuration = domain.VenusSongUnusable, nil, nil
 		return
 	}
-	project.settings.Song = found.ProjectSong()
+	// The same id may name another file, as when the licensed song takes
+	// the test song's place: its span, and the film's length, go with it.
+	builtin(&project.settings, found)
 }
 
 // OpenVenusSong opens owner's project id's song to listen to: a song of the

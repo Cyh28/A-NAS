@@ -13,10 +13,15 @@ export function singlePlayer() {
     current = null;
   };
   return {
+    // play answers whether the element began to play: false when the
+    // browser refused it or the media could not be loaded.
     play: (element: HTMLMediaElement) => {
       if (current !== element) stop();
       current = element;
-      void element.play().catch(() => undefined);
+      return element.play().then(
+        () => true,
+        () => false,
+      );
     },
     stop,
   };

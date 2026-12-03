@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
@@ -109,6 +110,23 @@ describe("生成设置", () => {
     }
   });
 
+  it("puts a row back when its song cannot be played", async () => {
+    const music = await open();
+    const row = (title: string) => within(music).getByRole("radio", { name: title }).parentElement as HTMLElement;
+    // The browser refuses it, as when the file cannot be loaded.
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(
+      new DOMException("no source", "NotSupportedError"),
+    );
+    await userEvent.click(await within(music).findByRole("button", { name: "试听 夏日" }));
+    await waitFor(() => expect(within(row("夏日")).queryByText("试听中")).toBeNull());
+    expect(within(music).getByRole("button", { name: "试听 夏日" })).toBeInTheDocument();
+    // An error once it played puts it back too.
+    await userEvent.click(within(music).getByRole("button", { name: "试听 在路上" }));
+    expect(within(row("在路上")).getByText("试听中")).toBeInTheDocument();
+    fireEvent.error(music.querySelector("audio") as HTMLAudioElement);
+    expect(within(row("在路上")).queryByText("试听中")).toBeNull();
+  });
+
   it("imports a song, and goes back to the song before when it has no beats", async () => {
     const music = await open();
     await within(music).findAllByRole("radio");
@@ -141,6 +159,29 @@ describe("生成设置", () => {
     await open();
     expect(await screen.findByText("原来的配乐已不在曲库里，换成了「夏日」")).toBeInTheDocument();
     await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe("builtin:summer"));
+  });
+
+  it("tries the catalog's default again when choosing it failed", async () => {
+    const settings = fake.project(workId).settings;
+    settings.song = { source: "builtin", id: "builtin:gone", title: "旧歌", duration: 90, status: "unusable" };
+    // The first change does not reach the server.
+    server.use(
+      http.patch("/api/v1/videocut/projects/{projectId}/settings", () => HttpResponse.error(), { once: true }),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await open();
+      expect(await screen.findByText("原来的配乐已不在曲库里，换成了「夏日」")).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(fake.project(workId).settings.song?.id).toBe("builtin:gone");
+      // A while later it is tried again, and not said again.
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe("builtin:summer"));
+      // The first toast is gone by now: a second would show.
+      expect(screen.queryByText("原来的配乐已不在曲库里，换成了「夏日」")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sets the aspect by the files until the member chooses one (M4-2)", async () => {
@@ -193,6 +234,34 @@ describe("生成设置", () => {
     await waitFor(() => expect(fake.project(workId).state).toBe("uploading"));
     expect(fake.project(workId).settings.styleText).toBe("先风景后人物");
     expect(screen.queryByText(/不能|失败/)).toBeNull();
+  });
+
+  it("saves the style while a song uploads, and 开始生成 waits for the song (M4-1, M4-5)", async () => {
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    server.use(
+      http.post("/api/v1/videocut/projects/{projectId}/song/import", async ({ params, response }) => {
+        await arrived;
+        return response(200).json(
+          fake.chooseSong(params.projectId, { source: "imported", id: "song:我的歌.mp3", title: "我的歌.mp3" }),
+        );
+      }),
+    );
+    const music = await open();
+    await within(music).findAllByRole("radio");
+    picked.files = [new File(["x"], "我的歌.mp3")];
+    await userEvent.click(within(music).getByRole("button", { name: "导入音乐" }));
+    // The song still uploading, the style is saved at once.
+    const style = screen.getByRole("region", { name: "剪辑风格" });
+    await userEvent.click(await within(style).findByRole("radio", { name: "人物优先" }));
+    await waitFor(() => expect(fake.project(workId).settings.style).toBe("people"));
+    // 开始生成 waits for the song, which then is the snapshot's.
+    await userEvent.click(screen.getByRole("button", { name: "开始生成" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(fake.project(workId).state).toBe("pending");
+    arrive();
+    await waitFor(() => expect(fake.project(workId).state).toBe("uploading"));
+    expect(fake.project(workId).settings.song?.id).toBe("song:我的歌.mp3");
   });
 
   it("reads only once generating was asked for", async () => {

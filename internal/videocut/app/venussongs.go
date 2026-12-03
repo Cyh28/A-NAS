@@ -157,6 +157,10 @@ func (c VenusSettingsChange) check(catalog *domain.VenusSongs) error {
 	if c.AspectMode != nil && *c.AspectMode != domain.VenusAspectAuto && *c.AspectMode != venusAspectManual {
 		return domain.ErrInvalid
 	}
+	// An aspect is chosen by hand: with auto the server sets it.
+	if c.Aspect != nil && c.AspectMode != nil && *c.AspectMode == domain.VenusAspectAuto {
+		return domain.ErrInvalid
+	}
 	if c.Style != nil && !domain.VenusStyle(*c.Style) {
 		return domain.ErrInvalid
 	}

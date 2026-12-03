@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-audio/audio"
 	"github.com/go-audio/wav"
+	"github.com/google/renameio/v2"
 
 	"github.com/zhongwater123/A-NAS/internal/atomicfile"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
@@ -115,7 +116,7 @@ func demoStructure(bpm float64) (videocutcompute.Structure, float64) {
 
 // writeDemoWAV writes the clicks at path as a mono 16-bit WAV, in place
 // of the file there once it is whole.
-func writeDemoWAV(path string, structure videocutcompute.Structure, duration float64) (err error) {
+func writeDemoWAV(path string, structure videocutcompute.Structure, duration float64) error {
 	samples := make([]int, int(duration*demoRate))
 	click := func(at, pitch float64) {
 		first := int(at * demoRate)
@@ -131,19 +132,19 @@ func writeDemoWAV(path string, structure videocutcompute.Structure, duration flo
 		}
 		click(beat, pitch)
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".demo-*.wav")
+	// renameio, as atomicfile uses, fills a temporary file beside path and
+	// renames it into place; the encoder seeks back to write the header, so
+	// it takes the file rather than bytes. The demo catalog is made again
+	// when it is lost, so the directory is not synced (atomicfile.WriteCache).
+	file, err := renameio.NewPendingFile(path, renameio.WithTempDir(filepath.Dir(path)), renameio.WithStaticPermissions(0o600))
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(file.Name())
-		}
-	}()
+	defer func() { _ = file.Cleanup() }()
 	encoder := wav.NewEncoder(file, demoRate, 16, 1, 1)
 	err = encoder.Write(&audio.IntBuffer{Format: &audio.Format{NumChannels: 1, SampleRate: demoRate}, Data: samples, SourceBitDepth: 16})
-	if err = errors.Join(err, encoder.Close(), file.Sync(), file.Close()); err != nil {
+	if err = errors.Join(err, encoder.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return file.CloseAtomicallyReplace()
 }

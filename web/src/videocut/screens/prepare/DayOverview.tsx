@@ -234,7 +234,7 @@ function Preview({ entry, frame }: { entry: LocalEntry; frame?: string }) {
   const [share, setShare] = useState(0);
   const source = useObjectURL(playing ? entry.file : undefined);
   useEffect(() => {
-    if (playing && source && video.current) player.play(video.current);
+    if (playing && source && video.current) void player.play(video.current);
   }, [playing, source, player]);
   useEffect(() => () => clearTimeout(timer.current), []);
   const enter = () => {

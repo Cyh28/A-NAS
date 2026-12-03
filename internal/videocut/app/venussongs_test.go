@@ -18,12 +18,8 @@ import (
 // newCatalogEnv is a Venus store with the demo catalog installed.
 func newCatalogEnv(t *testing.T) *venusEnv {
 	t.Helper()
-	root := t.TempDir()
-	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
-		t.Fatal(err)
-	}
-	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
-	return &venusEnv{t: t, store: openStore(t, root, newLibrary(), c.now), clock: c}
+	e, _ := catalogEnvAt(t)
+	return e
 }
 
 func TestTheDemoCatalogIsServedWithItsSongs(t *testing.T) {
@@ -118,13 +114,14 @@ func TestTheSettingsChangeAsTheMemberChoosesUntilGenerating(t *testing.T) {
 		long[i] = '字'
 	}
 	for name, change := range map[string]app.VenusSettingsChange{
-		"nothing":        {},
-		"a song not had": {BuiltinSong: text("other")},
-		"an aspect":      {Aspect: text("4:3")},
-		"a style":        {Style: text("fast")},
-		"a mode":         {AspectMode: text("sometimes")},
-		"too many words": {StyleText: text(string(long))},
-		"a NUL in words": {StyleText: text("先风景\x00后人物")},
+		"nothing":         {},
+		"a song not had":  {BuiltinSong: text("other")},
+		"an aspect":       {Aspect: text("4:3")},
+		"a style":         {Style: text("fast")},
+		"a mode":          {AspectMode: text("sometimes")},
+		"an aspect, auto": {Aspect: text("9:16"), AspectMode: text("auto")},
+		"too many words":  {StyleText: text(string(long))},
+		"a NUL in words":  {StyleText: text("先风景\x00后人物")},
 	} {
 		if _, err := set(change); !errors.Is(err, domain.ErrInvalid) {
 			t.Errorf("%s: err = %v", name, err)
@@ -141,42 +138,87 @@ func TestTheSettingsChangeAsTheMemberChoosesUntilGenerating(t *testing.T) {
 	}
 }
 
-func TestASongTheCatalogNoLongerHasIsUnusable(t *testing.T) {
+// replaceCatalog rewrites the installed catalog by replace and opens the
+// store again, as when a catalog is installed and the service restarted.
+func replaceCatalog(t *testing.T, e *venusEnv, root string, replace func(string) string) {
+	t.Helper()
+	path := filepath.Join(root, app.CatalogDir, app.CatalogFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(replace(string(data))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.store = openStore(t, root, newLibrary(), e.clock.now)
+}
+
+// catalogEnvAt is newCatalogEnv, with the root the store and its catalog
+// are under.
+func catalogEnvAt(t *testing.T) (*venusEnv, string) {
+	t.Helper()
 	root := t.TempDir()
-	dir := filepath.Join(root, app.CatalogDir)
-	if err := app.WriteDemoCatalog(dir); err != nil {
+	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
 		t.Fatal(err)
 	}
 	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
-	store := openStore(t, root, newLibrary(), c.now)
-	e := &venusEnv{t: t, store: store, clock: c}
+	return &venusEnv{t: t, store: openStore(t, root, newLibrary(), c.now), clock: c}, root
+}
+
+func TestASongTheCatalogNoLongerHasIsUnusable(t *testing.T) {
+	e, root := catalogEnvAt(t)
 	owner := "user:alice"
 	project := e.create(owner, "k", localFile("a.mov", 2))
 	if song := project.Settings.Song; song.ID != "demo-fast" || song.Status != "ready" || song.HighlightStart == nil {
 		t.Fatalf("song = %+v", song)
 	}
 	// The catalog is replaced by one without demo-fast.
-	data, err := os.ReadFile(filepath.Join(dir, app.CatalogFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	replaced := strings.ReplaceAll(string(data), `"demo-fast"`, `"demo-quick"`)
-	if err := os.WriteFile(filepath.Join(dir, app.CatalogFile), []byte(replaced), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	e.store = openStore(t, root, newLibrary(), c.now)
-	if song := e.project(owner, project.ID).Settings.Song; song.ID != "demo-fast" || song.Status != "unusable" || song.HighlightStart != nil {
-		t.Fatalf("a song gone from the catalog = %+v", song)
+	replaceCatalog(t, e, root, func(catalog string) string {
+		return strings.ReplaceAll(catalog, `"demo-fast"`, `"demo-quick"`)
+	})
+	// Unusable, and so is the film's length it gave.
+	if settings := e.project(owner, project.ID).Settings; settings.Song.ID != "demo-fast" || settings.Song.Status != "unusable" ||
+		settings.Song.HighlightStart != nil || settings.FilmDuration != nil {
+		t.Fatalf("a song gone from the catalog = %+v, length %v", settings.Song, settings.FilmDuration)
 	}
 	if _, err := e.store.GenerateVenus(t.Context(), owner, project.ID, "g"); !errors.Is(err, domain.ErrVenusSongUnusable) {
 		t.Fatalf("generating with it: %v", err)
 	}
 	quick := "demo-quick"
 	changed, err := e.store.SetVenusSettings(t.Context(), owner, project.ID, app.VenusSettingsChange{BuiltinSong: &quick})
-	if err != nil || changed.Settings.Song.Status != "ready" || changed.Settings.Song.HighlightStart == nil {
+	if err != nil || changed.Settings.Song.Status != "ready" || changed.Settings.Song.HighlightStart == nil || changed.Settings.FilmDuration == nil {
 		t.Fatalf("the catalog's song instead: %v %+v", err, changed.Settings.Song)
+	}
+}
+
+func TestASongOfTheCatalogIsReadAsTheCatalogInstalledHasIt(t *testing.T) {
+	e, root := catalogEnvAt(t)
+	owner := "user:alice"
+	project := e.create(owner, "k", localFile("a.mov", 2))
+	// What demo-slow is now.
+	other := e.create(owner, "k2", localFile("b.mov", 3))
+	slow := "demo-slow"
+	want, err := e.store.SetVenusSettings(t.Context(), owner, other.ID, app.VenusSettingsChange{BuiltinSong: &slow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *want.Settings.FilmDuration == *project.Settings.FilmDuration {
+		t.Fatalf("demo-fast and demo-slow cut to the same length %v", *want.Settings.FilmDuration)
+	}
+	// The catalog replaced keeps the id demo-fast for another song, as when
+	// the licensed song takes the test song's place.
+	replaceCatalog(t, e, root, func(catalog string) string {
+		catalog = strings.ReplaceAll(catalog, `"demo-fast"`, `"swapped"`)
+		catalog = strings.ReplaceAll(catalog, `"demo-slow"`, `"demo-fast"`)
+		return strings.ReplaceAll(catalog, `"swapped"`, `"demo-slow"`)
+	})
+	settings := e.project(owner, project.ID).Settings
+	if settings.Song.ID != "demo-fast" || settings.Song.Status != "ready" || *settings.Song.Duration != *want.Settings.Song.Duration ||
+		*settings.Song.HighlightStart != *want.Settings.Song.HighlightStart || *settings.FilmDuration != *want.Settings.FilmDuration {
+		t.Fatalf("demo-fast after the catalog changed = %+v, length %v; want %+v, length %v",
+			settings.Song, *settings.FilmDuration, want.Settings.Song, *want.Settings.FilmDuration)
 	}
 }

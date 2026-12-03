@@ -2,7 +2,7 @@
 // signatures are the skeleton's (#695); what is marked for a feature is
 // filled in by that feature's issue without changing how pages call it.
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { errorText } from "../../api/errorMessages";
@@ -70,10 +70,29 @@ function useWorkMutation<T = void>(call: (input: T) => Promise<Project>, scope?:
   return useMutation({ mutationFn: call, onSuccess: setWork, scope });
 }
 
-// settingsScope orders a project's settings and 开始生成: a change still
-// on its way, as words saved as the field is left, is kept before the
-// settings become the snapshot.
+// A project's settings go in two queues, and 开始生成 waits for both, so a
+// change still on its way, as words saved as the field is left, is kept
+// before the settings become the snapshot. The song has its own: a song
+// imported takes its time to upload, and a song of the catalog chosen
+// after it must still land last, while the aspect and style need not wait
+// for either.
 const settingsScope = (workId: string) => ({ id: `settings:${workId}` });
+const songScope = (workId: string) => ({ id: `song:${workId}` });
+
+// songSettled resolves once no change of workId's song is on its way.
+function songSettled(client: QueryClient, workId: string) {
+  const cache = client.getMutationCache();
+  const busy = () =>
+    cache.getAll().some((m) => m.options.scope?.id === songScope(workId).id && m.state.status === "pending");
+  if (!busy()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const unsubscribe = cache.subscribe(() => {
+      if (busy()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
 
 /** 勾选 and 星标 (M3-3), saved as they change. */
 export function useSelection(workId: string) {
@@ -103,8 +122,10 @@ export function useSelection(workId: string) {
 export function useSettings(workId: string) {
   const toast = useToast();
   const mutation = useWorkMutation((change: SettingsChange) => updateSettings(workId, change), settingsScope(workId));
-  const imported = useWorkMutation((file: File) => importSong(workId, file), settingsScope(workId));
+  const chosen = useWorkMutation((change: SettingsChange) => updateSettings(workId, change), songScope(workId));
+  const imported = useWorkMutation((file: File) => importSong(workId, file), songScope(workId));
   const { mutateAsync: change } = mutation;
+  const { mutateAsync: choose } = chosen;
   const { mutateAsync: send } = imported;
   // The same functions while the page is: an effect may name them.
   const said = useCallback(
@@ -118,9 +139,13 @@ export function useSettings(workId: string) {
       ),
     [toast],
   );
-  const set = useCallback((to: SettingsChange) => said(change(to)), [said, change]);
+  // A song of the catalog queues with the songs imported.
+  const set = useCallback(
+    (to: SettingsChange) => said(to.builtinSong === undefined ? change(to) : choose(to)),
+    [said, change, choose],
+  );
   const importOne = useCallback((file: File) => said(send(file)), [said, send]);
-  return { set, importSong: importOne, saving: mutation.isPending || imported.isPending };
+  return { set, importSong: importOne, saving: mutation.isPending || chosen.isPending || imported.isPending };
 }
 
 /** 开始生成 (M4-5) and retrying a failed project (M5-3). */
@@ -128,7 +153,14 @@ export function useGenerate(workId: string) {
   const toast = useToast();
   // Once generating was asked for, the desktop's Venus upload takes the
   // selected files to the photo library (#780).
-  const start = useWorkMutation(() => generate(workId).then(uploadAfter), settingsScope(workId));
+  const client = useQueryClient();
+  const start = useWorkMutation(
+    () =>
+      songSettled(client, workId)
+        .then(() => generate(workId))
+        .then(uploadAfter),
+    settingsScope(workId),
+  );
   const again = useWorkMutation(() => retry(workId));
   // The page fires these and forgets them: a refusal is said here, never thrown at it.
   const said = (call: () => Promise<unknown>) => () =>

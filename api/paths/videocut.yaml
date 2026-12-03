@@ -35,6 +35,7 @@
     responses:
       "200": { description: Audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
       "206": { description: Partial audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
+      "304": { description: "The browser's copy, by its ETag, is still the song: asked again each time, as the file under the address may change." }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "416": { description: The range is outside the song. }
 /api/v1/videocut/projects:
@@ -244,6 +245,7 @@
     responses:
       "200": { description: Audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
       "206": { description: Partial audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
+      "304": { description: "The browser's copy, by its ETag, is still the song: asked again each time, as the file under the address may change." }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "416": { description: The range is outside the song. }
 /api/v1/videocut/projects/{projectId}/heartbeat:

@@ -163,7 +163,13 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	path := "/api/v1/videocut/projects/" + project.ID
 	// The catalog and the settings (#776, #777): 试听 by range.
 	owner.do(http.MethodGet, "/api/v1/videocut/catalog", "", nil, http.StatusOK)
-	owner.do(http.MethodGet, "/api/v1/videocut/songs/demo-slow/audio", "", map[string]string{"Range": "bytes=0-3"}, http.StatusPartialContent)
+	// A catalog replaced may keep the id for another file: asked again each
+	// time, it is 304 while the file is the same.
+	catalogSong := owner.do(http.MethodGet, "/api/v1/videocut/songs/demo-slow/audio", "", map[string]string{"Range": "bytes=0-3"}, http.StatusPartialContent)
+	if got := catalogSong.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("a catalog song's Cache-Control = %q", got)
+	}
+	owner.do(http.MethodGet, "/api/v1/videocut/songs/demo-slow/audio", "", map[string]string{"If-None-Match": catalogSong.Header().Get("ETag")}, http.StatusNotModified)
 	owner.do(http.MethodGet, "/api/v1/videocut/songs/other/audio", "", nil, http.StatusNotFound)
 	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"demo-slow","aspect":"9:16","style":"custom","styleText":"先风景后人物"}`, nil, http.StatusOK)
 	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"other"}`, nil, http.StatusBadRequest)
