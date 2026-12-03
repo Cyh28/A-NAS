@@ -331,12 +331,11 @@ func TestTheGrantSocketRefusesAnyOtherUID(t *testing.T) {
 		config.GrantSocketPath, config.GrantPeerUID = grantSocket, os.Getuid()+1
 	})
 	r.ready.Store(true)
-	// start returns only once the grant socket is in place with its mode.
-	if _, err := (photosapi.GrantClient(grantSocket)).List(context.Background()); err == nil || photosapi.GrantErrorCode(err) != "" {
-		t.Fatalf("List() from another UID = %v; want the connection closed unanswered", err)
-	}
 	if info, err := os.Stat(grantSocket); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("grant socket mode = %v, %v", info, err)
+	}
+	if _, err := (photosapi.GrantClient(grantSocket)).List(context.Background()); err == nil || photosapi.GrantErrorCode(err) != "" {
+		t.Fatalf("List() from another UID = %v; want the connection closed unanswered", err)
 	}
 }
 
