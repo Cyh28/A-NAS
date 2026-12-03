@@ -36,6 +36,7 @@ import { focusedWindowBox, subscribeFocusedWindow } from "../desktop/focusedWind
 import { isLocalConsole, localConsoleCovered, onLocalConsoleDismissed } from "../lib/localConsole";
 import { companionPhysics, companionWeights, installedAnimations, workStatusTexts } from "./animations";
 import { BEHAVIORS, behaviorLine, shortDetail } from "./behaviors";
+import { behindWindow, useBehindWindow, watchBehindWindow } from "./behindWindow";
 import type { CompanionOpeners, InstalledAnimations } from "./Companion";
 import styles from "./companion.module.css";
 import { prefersMov } from "./dsh-pet/client/pet/animation/media";
@@ -354,15 +355,6 @@ interface Away {
 const nothingAway = (): Away => ({ ended: null, results: new Map() });
 
 /**
- * Whether a window fills a phone's screen: the desktop's phone layout with a window shown, read from the
- * same marks on <main> as the style that hides the companion then (companion.module.css). Nothing it
- * plays is seen, as on a hidden page.
- */
-export function behindWindow(): boolean {
-  return document.querySelector("main[data-phone][data-window-shown]") !== null;
-}
-
-/**
  * Whether the member is away from the companion: it rests, the page is hidden, the screen saver is up, a
  * window hides it on a phone, or the member asked it to be quiet (asleep until they wake it).
  */
@@ -525,6 +517,10 @@ function Card({
   const clipSpeed = useClipSpeed();
   const [paused, setPaused] = useState(() => document.hidden);
   const pausedRef = useRef(paused);
+  // Behind a phone's window the companion is transparent (companion.module.css), and inert as well: out of
+  // the Tab order and of what a screen reader reads, its hit area and its spoken lines included, so a key
+  // that leaves the window does not land on it unseen and ask it something, or put it to sleep.
+  const hidden = useBehindWindow();
   /**
    * A sleep or wake written while the page is hidden or under the local console's screen saver: it is
    * applied when the member is back, its animations being videos too.
@@ -785,13 +781,11 @@ function Card({
       setPaused(false);
     };
     resume.current = wake;
-    // A phone's window going (closed or minimized) is the member coming back to the companion: what waited
-    // is told then. The desktop marks <main> before it says the window on top changed.
-    let behind = behindWindow();
-    const stopWindows = subscribeFocusedWindow(() => {
-      const before = behind;
-      behind = behindWindow();
-      if (before && !behind) wake();
+    // A phone's window going (closed or minimized), or the page widened out of the phone layout with a
+    // window shown, is the member coming back to the companion: what waited is told then. It goes by the
+    // marks on <main>, which a resize changes without a word about the window on top.
+    const stopWindows = watchBehindWindow((behind) => {
+      if (!behind) wake();
     });
     setCompanionPaused(document.hidden);
     if (!document.hidden) timer = window.setTimeout(rest, IDLE_MS);
@@ -1296,6 +1290,7 @@ function Card({
       ref={clipSpeed}
       style={layer}
       className={styles.layer}
+      inert={hidden}
       data-companion-work={work}
       data-companion-trouble={trouble ? "" : undefined}
       data-companion-rest={paused ? "" : undefined}

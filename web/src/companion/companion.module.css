@@ -154,7 +154,11 @@
 :global(main[data-phone][data-window-shown]) .layer :global(.dsh-pet-root) {
   opacity: 0;
 }
-/* Its hit area and a clickable bubble take the pointer back for themselves (dsh-pet's css.ts, bubble.ts). */
+/*
+ * Its hit area and a clickable bubble take the pointer back for themselves (dsh-pet's css.ts, bubble.ts).
+ * petCard.tsx also makes the layer inert meanwhile, which keeps keys and screen readers off it too; this
+ * rule holds from the first frame, before the layer hears the marks change.
+ */
 :global(main[data-phone][data-window-shown]) .layer :global(.dsh-pet-root),
 :global(main[data-phone][data-window-shown]) .layer :global(.dsh-pet-root *) {
   pointer-events: none;

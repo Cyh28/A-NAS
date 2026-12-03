@@ -471,12 +471,18 @@ describe("the companion on the desktop", () => {
     expect(getComputedStyle(root).visibility).not.toBe("hidden");
     // The hit area takes the pointer back for itself otherwise (dsh-pet's css.ts).
     expect(getComputedStyle(pet).pointerEvents).toBe("none");
+    // Out of the Tab order and of what a screen reader reads too: a key leaving the window must not
+    // land on it unseen, ask it something with Enter or put it to sleep with Esc.
+    await waitFor(() => expect(pet.closest("[inert]")).not.toBeNull());
     phoneWindow(false);
     expect(hidden()).toBe(false);
     expect(getComputedStyle(pet).pointerEvents).not.toBe("none");
+    await waitFor(() => expect(pet.closest("[inert]")).toBeNull());
     act(() => document.querySelector("main")?.removeAttribute("data-phone"));
     phoneWindow(true);
     expect(hidden()).toBe(false);
+    await settle();
+    expect(pet.closest("[inert]")).toBeNull();
   });
 
   describe("when the member comes back", () => {
@@ -559,6 +565,43 @@ describe("the companion on the desktop", () => {
       phoneWindow(false);
       await plays(SIGH);
       expect(sign()).toBe("error");
+    });
+
+    it("tells how a turn ended behind a window it went behind as the page narrowed, once the window goes", async () => {
+      // A computer's window: narrowed into the phone layout, the window hides the companion without the
+      // window on top changing.
+      const { sign } = await arrive(
+        [IDLE, "工作状态-思考冒泡", SIGH],
+        <main data-window-shown="">
+          <Companion />
+        </main>,
+      );
+      act(() => publishFocusedWindow({ id: "photos", x: 0, y: 0, width: 400, height: 300, maximized: false }));
+      act(() => {
+        startTurn("live0001");
+        reportEvent("live0001", "message.start");
+      });
+      act(() => document.querySelector("main")?.toggleAttribute("data-phone", true));
+      act(() => reportEvent("live0001", "message.complete", { status: "error" }));
+      await settle();
+      expect(fetched).not.toContain(SIGH);
+      // The window closes: the turn's end is told then, not at the next input.
+      phoneWindow(false);
+      await plays(SIGH);
+      expect(sign()).toBe("error");
+    });
+
+    it("waves at a result that came behind a phone's window once the page is widened out of the phone layout", async () => {
+      // The window stays shown and on top: only the layout changes.
+      await arrive([IDLE, WAVE], onPhone);
+      phoneWindow(true);
+      items = [notice("n-2")];
+      await act(() => loadTaskNotices());
+      await settle();
+      expect(fetched).not.toContain(WAVE);
+      act(() => document.querySelector("main")?.removeAttribute("data-phone"));
+      await plays(WAVE);
+      expect(await screen.findByText("整理照片 有新结果")).toBeInTheDocument();
     });
 
     it("waves at once over a computer's window, which does not hide it", async () => {

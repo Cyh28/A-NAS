@@ -229,6 +229,29 @@ describe("what VNAS says and where it puts the companion", () => {
     }
   });
 
+  it("does not step aside behind a phone's window, VNAS's own included, and goes where it is asked", async () => {
+    // On a phone VNAS is the window that fills the screen: the companion is hidden behind it, and a step
+    // aside would only move the place it keeps on this device (petCard.tsx keepClear).
+    // The window laid out as above, where on a computer it steps aside to the left.
+    const main = document.createElement("main");
+    main.toggleAttribute("data-phone", true);
+    main.toggleAttribute("data-window-shown", true);
+    const element = document.createElement("section");
+    element.dataset.windowId = "assistant";
+    const laid = { offsetLeft: 260, offsetTop: 54, offsetWidth: 700, offsetHeight: 600 };
+    for (const [name, value] of Object.entries(laid)) Object.defineProperty(element, name, { value });
+    main.append(element);
+    document.body.append(main);
+    publishFocusedWindow({ id: "assistant", x: 260, y: 54, width: 700, height: 600, maximized: false });
+    try {
+      expect(await run("position", { x: 0.5, y: 0.5, mode: "spring" })).toEqual(ok({ x: 0.5, y: 0.5 }));
+      expect(leaf("position")).toEqual({ x: 0.5, y: 0.5, mode: "spring" });
+    } finally {
+      publishFocusedWindow(null);
+      main.remove();
+    }
+  });
+
   it("moves it within the page and throws it", async () => {
     expect(await run("position", { x: 1.5, y: -0.2, mode: "spring" })).toEqual(ok({ x: 1, y: 0 }));
     expect(leaf("position")).toEqual({ x: 1, y: 0, mode: "spring" });
