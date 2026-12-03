@@ -92,11 +92,17 @@ interface Toast {
   text?: string;
 }
 const toastLife = 10_000;
-// The notice cursor after a read, and the notices of it to toast.
+// What a read brought for one toast: its latest notice and how many came.
+interface Arrival {
+  notice: ShareNotification;
+  count: number;
+}
+// The notice cursor after a read, and what it brought to toast.
 interface Notices {
   cursor: number;
-  fresh: ShareNotification[];
+  fresh: Arrival[];
 }
+const toastKey = (notice: ShareNotification) => `${notice.kind}:${notice.shareId}:${notice.recipientId}`;
 const noUnread: Unread = { received: 0, sent: 0 };
 
 function Provider({
@@ -149,30 +155,39 @@ function Provider({
   // shows, with the window closed too, page by page until none are left. The
   // first read catches up on the backlog without a toast for each notice: the
   // summary below says what is unread. Later reads bring the notices to
-  // toast, less those of the conversation the member has in front. A page
-  // that fails ends the read; the next one starts again from the cursor.
+  // toast, less those of the conversation the member has in front. Neither
+  // holds every notice of a long absence: the backlog only moves the cursor
+  // on, and later notices fold into one entry per toast as they are read. A
+  // page that fails ends the read; the next one starts again from the cursor.
   const notices = useQuery(
     {
       queryKey: noticesKey,
       queryFn: async ({ signal }): Promise<Notices> => {
         const previous = queries.getQueryData<Notices>(noticesKey);
         let cursor = previous?.cursor ?? stored;
-        const fresh: ShareNotification[] = [];
-        for (;;) {
-          const items = await listShareNotifications(cursor, signal);
-          const page = items.filter((item) => item.id > cursor).sort((a, b) => a.id - b.id);
-          if (!page.length) break;
-          fresh.push(...page);
-          cursor = page[page.length - 1].id;
-          if (items.length < 100) break;
-        }
-        if (!previous) return { cursor, fresh: [] };
+        const fresh = new Map<string, Arrival>();
         const inFront = (item: ShareNotification) =>
           visible.current &&
           document.visibilityState !== "hidden" &&
           currentThread.current?.id === item.shareId &&
           currentThread.current?.recipientId === item.recipientId;
-        return { cursor, fresh: fresh.filter((item) => !inFront(item)) };
+        for (;;) {
+          const items = await listShareNotifications(cursor, signal);
+          const page = items.filter((item) => item.id > cursor).sort((a, b) => a.id - b.id);
+          if (!page.length) break;
+          cursor = page[page.length - 1].id;
+          if (previous)
+            for (const notice of page) {
+              if (inFront(notice)) continue;
+              const key = toastKey(notice);
+              const count = (fresh.get(key)?.count ?? 0) + 1;
+              // A later notice moves its toast to the top.
+              fresh.delete(key);
+              fresh.set(key, { notice, count });
+            }
+          if (items.length < 100) break;
+        }
+        return { cursor, fresh: [...fresh.values()] };
       },
       refetchInterval: 5000,
     },
@@ -340,10 +355,10 @@ function Provider({
   );
 }
 
-function merge(previous: Toast[], notices: ShareNotification[]): Toast[] {
+function merge(previous: Toast[], arrivals: Arrival[]): Toast[] {
   const next = [...previous];
-  for (const notice of notices) {
-    const key = `${notice.kind}:${notice.shareId}:${notice.recipientId}`;
+  for (const { notice, count } of arrivals) {
+    const key = toastKey(notice);
     const index = next.findIndex((item) => item.key === key);
     const old = index >= 0 ? next.splice(index, 1)[0] : undefined;
     // A changed toast moves to the top and fetches its newest text again,
@@ -354,7 +369,7 @@ function merge(previous: Toast[], notices: ShareNotification[]): Toast[] {
       shareId: notice.shareId,
       recipientId: notice.recipientId,
       kind: notice.kind,
-      count: (old?.count ?? 0) + 1,
+      count: (old?.count ?? 0) + count,
       latest: notice.messageId ?? notice.id,
     });
   }

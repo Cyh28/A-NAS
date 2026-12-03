@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { HttpResponse } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
@@ -209,6 +210,32 @@ it("refreshes desktop unread counts with the share window closed and no new noti
   }
 });
 
+it("keeps the last unread counts when the server answers counts outside the contract", async () => {
+  vi.useFakeTimers();
+  let malformed = false;
+  server.use(...sharesHandlers());
+  server.use(
+    // The contract has a number where the second answer has an object, which
+    // the rail would try to render.
+    http.untyped.get(`${window.location.origin}/api/v1/shares/unread`, () =>
+      HttpResponse.json(malformed ? { received: { count: 2 }, sent: 0 } : { received: 1, sent: 0 }),
+    ),
+  );
+  function Badge() {
+    return <output>{useShares().unread.received}</output>;
+  }
+  render(
+    <SharesProvider userId="bob" active={false} windowVisible={false} onOpen={() => undefined}>
+      <Badge />
+    </SharesProvider>,
+  );
+  await tick();
+  expect(screen.getByRole("status").textContent).toBe("1");
+  malformed = true;
+  await tick(30_000);
+  expect(screen.getByRole("status").textContent).toBe("1");
+});
+
 it("reads the open share and its save jobs again at once when the shares change", async () => {
   vi.useFakeTimers();
   server.use(...sharesHandlers({ received: [memberShare()] }));
@@ -320,6 +347,33 @@ it("shows a failed notice read until it is closed or a read succeeds, and again 
   fail = false;
   await tick(5000);
   expect(screen.queryByText(failure)).toBeNull();
+});
+
+it("counts every notice of a long absence in its conversation's one toast", async () => {
+  vi.useFakeTimers();
+  let notices: ReturnType<typeof notice>[] = [];
+  // No list holds s1 or s2, so the toasts keep their plain wording.
+  server.use(...sharesHandlers());
+  server.use(
+    http.get("/api/v1/shares/notifications", ({ query, response }) => {
+      const after = Number(query.get("after"));
+      return response(200).json({ items: notices.filter((item) => item.id > after).slice(0, 100) });
+    }),
+  );
+  render(
+    <SharesProvider userId="bob" active={false} onOpen={() => undefined}>
+      <div />
+    </SharesProvider>,
+  );
+  await tick();
+  notices = [
+    ...Array.from({ length: 101 }, (_, index) => notice(index + 1, { messageId: index + 1 })),
+    notice(102, { shareId: "s2", kind: "share" }),
+  ];
+  await tick(5000);
+  expect(screen.getAllByLabelText("关闭分享通知")).toHaveLength(2);
+  expect(screen.getByText("101 条")).toBeTruthy();
+  expect(localStorage.getItem("anas:shares:notifications:bob")).toBe("102");
 });
 
 it("reads the notice backlog again after a failed page, still without a toast for each notice", async () => {
