@@ -128,7 +128,7 @@ print("\n== time between stored OCR results (positive gaps under 15 min; include
 times = sorted(datetime.datetime.fromisoformat(r[6]) for r in readings)
 gaps = [(b - a).total_seconds() for a, b in itertools.pairwise(times) if 0 < (b - a).total_seconds() < 900]
 if gaps:
-    p90 = statistics.quantiles(gaps, n=10)[-1] if len(gaps) > 1 else gaps[0]
+    p90 = statistics.quantiles(gaps, n=10, method="inclusive")[-1] if len(gaps) > 1 else gaps[0]
     print(f"  gaps: {len(gaps)}, median {statistics.median(gaps):.0f} s, p90 {p90:.0f} s")
 per_day = collections.Counter(t.astimezone().date().isoformat() for t in times)
 for day, count in sorted(per_day.items()):
