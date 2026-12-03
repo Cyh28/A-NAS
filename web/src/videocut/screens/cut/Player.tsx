@@ -1,9 +1,11 @@
 // 播放器 (M6-1): the picture as large as the room left allows, the shot
 // playing under it, and the transport row. Playing the film is the page's
 // player's (app/player.ts); this renders the song and the two pictures it
-// plays, and the buttons.
+// plays, and the buttons. The picture's frame is 16:9 whatever the work's
+// aspect (the user's decision of 12-03, as the prototype draws it); a 9:16
+// film shows inside it.
 import { Maximize, Pause, Play } from "lucide-react";
-import { type CSSProperties, type RefObject, useRef, useSyncExternalStore } from "react";
+import { type RefObject, useRef, useSyncExternalStore } from "react";
 
 import { useCut } from "../../app/cutStore";
 import { useTimeline } from "../../app/features";
@@ -13,24 +15,17 @@ import { messages } from "../../ui/messages";
 import layout from "../layout.module.css";
 import styles from "./player.module.css";
 
-// ratioOf is an aspect as the catalog names it (16:9, 9:16) as a number; the
-// picture is 16:9 when the name is not one.
-function ratioOf(aspect: string): number {
-  const [width, height] = aspect.split(":").map(Number);
-  return width > 0 && height > 0 ? width / height : 16 / 9;
-}
-
 export function Player({ workId, aspect }: { workId: string; aspect: string }) {
-  const player = useRef<HTMLElement>(null);
+  const screen = useRef<HTMLDivElement>(null);
   const { audio, pictures } = usePlayerMedia(workId);
   const view = usePlayerView();
   const { toggle } = usePlayer(workId);
   const length = useTimeline(workId, false).data?.duration ?? 0;
   const [first, second] = pictures;
   return (
-    <section ref={player} className={styles.player} aria-label={messages.player}>
+    <section className={styles.player} aria-label={messages.player}>
       <div className={styles.stage}>
-        <div className={styles.screen} style={{ "--aspect": ratioOf(aspect) } as CSSProperties}>
+        <div ref={screen} className={styles.screen}>
           <video ref={first} className={styles.picture} data-front={view.front === 0} muted playsInline />
           <video ref={second} className={styles.picture} data-front={view.front === 1} muted playsInline />
           {!view.picture && <div className={styles.loading}>{messages.pictureLoading}</div>}
@@ -55,7 +50,7 @@ export function Player({ workId, aspect }: { workId: string; aspect: string }) {
         <span className={styles.tag}>{messages.previewTag}</span>
         <span className={`${styles.tag} ${layout.wideOnly}`}>{aspect}</span>
         <span className={layout.wideOnly}>
-          <FullScreen target={player} />
+          <FullScreen target={screen} />
         </span>
       </div>
     </section>
@@ -83,9 +78,10 @@ const onFullScreenChange = (changed: () => void) => {
   return () => document.removeEventListener("fullscreenchange", changed);
 };
 
-// FullScreen puts the player, its transport row with it, over the screen,
-// and takes it back.
-function FullScreen({ target }: { target: RefObject<HTMLElement | null> }) {
+// FullScreen puts the picture alone over the screen (M6-1: 全屏只放预览),
+// the shot playing still in its corner, and takes it back; the transport row
+// stays on the page.
+function FullScreen({ target }: { target: RefObject<HTMLDivElement | null> }) {
   const full = useSyncExternalStore(onFullScreenChange, () => !!document.fullscreenElement);
   const turn = () => {
     const done = full ? document.exitFullscreen() : target.current?.requestFullscreen();

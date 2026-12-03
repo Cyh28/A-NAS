@@ -5,7 +5,7 @@
 // the blank between, takes the selection away. While the film plays into
 // another part, the player turns the track to it (app/player.ts).
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import type { Shot } from "../../api/client";
 import { select, useCut, useCutStore } from "../../app/cutStore";
@@ -33,9 +33,21 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
   const timeline = useTimeline(workId, false).data;
   const activePart = useCut((state) => state.activePart);
   const selected = useCut((state) => state.selectedSlot);
-  // While the film exports or an edit is made, the cards cannot be clicked (M7, M9-2); the playhead still moves.
-  const locked = useCut((state) => state.mode === "exporting" || state.busy);
+  // While an edit is made, the cards cannot be clicked (M7); while the film
+  // exports nothing in the track can be, nor the playhead dragged (M9-2).
+  // The playhead still moves as the film plays.
+  const exporting = useCut((state) => state.mode === "exporting");
+  const busy = useCut((state) => state.busy);
+  const locked = exporting || busy;
   const row = useRef<HTMLDivElement>(null);
+  // The drag going on, ended when the track goes (the film made again) or the
+  // film starts exporting under it: neither lets go of the pointer, and
+  // dragging left true would keep the next drag from pausing the film.
+  const dragEnd = useRef<(() => void) | null>(null);
+  useEffect(() => () => dragEnd.current?.(), []);
+  useEffect(() => {
+    if (exporting) dragEnd.current?.();
+  }, [exporting]);
   const part = timeline?.parts.find((p) => p.index === activePart) ?? timeline?.parts[0];
   if (!timeline || !part) return null;
   const shots = timeline.shots.filter((shot) => shot.part === part.index);
@@ -61,6 +73,7 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
   // playhead drags the playhead: the film pauses, and the playhead stays
   // where it is let go. The selection stays.
   const press = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (exporting) return;
     if (event.target === event.currentTarget) {
       if (!locked) store.set(select(null));
       return;
@@ -78,18 +91,20 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
     element.setPointerCapture(event.pointerId);
     const move = (moved: PointerEvent) => to(moved.clientX);
     const end = () => {
+      dragEnd.current = null;
       store.set({ dragging: false });
       element.removeEventListener("pointermove", move);
       element.removeEventListener("pointerup", end);
       element.removeEventListener("pointercancel", end);
     };
+    dragEnd.current = end;
     element.addEventListener("pointermove", move);
     element.addEventListener("pointerup", end);
     element.addEventListener("pointercancel", end);
   };
 
   return (
-    <section className={styles.shotTrack} aria-label={messages.shotTrack}>
+    <section className={styles.shotTrack} aria-label={messages.shotTrack} data-exporting={exporting}>
       <p className={styles.tools}>
         <span className={styles.partName}>{part.label}</span>
         <span>{`${clock(part.start)}–${clock(part.end)}`}</span>
@@ -122,6 +137,11 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
               aria-pressed={selected === shot.slot}
               disabled={locked}
               onClick={() => store.set(select(selected === shot.slot ? null : shot.slot))}
+              // The space bar on a card clicks it, as on any button: it is
+              // kept from the page's play and pause (app/shortcuts.ts).
+              onKeyDown={(event) => {
+                if (event.key === " ") event.stopPropagation();
+              }}
             >
               <img className={styles.frame} src={frameURL(workId, shot.assetId, shot.from)} alt="" loading="lazy" />
               <span className={styles.index}>{shot.slot}</span>

@@ -1,5 +1,5 @@
 /* 播放器 (M6-1): the picture takes the room the transport row leaves, as
-   large as its aspect allows; the page never scrolls for it. */
+   large as a 16:9 frame can be; the page never scrolls for it. */
 .player {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
@@ -18,11 +18,17 @@
 
 .screen {
   position: relative;
-  width: min(100cqw, calc(100cqh * var(--aspect)));
-  aspect-ratio: var(--aspect);
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: var(--radius-sm);
   background: #000;
+}
+
+/* Full screen, the browser sizes it to the screen; the picture keeps its
+   proportions inside (object-fit). */
+.screen:fullscreen {
+  border-radius: 0;
 }
 
 /* Two pictures take turns; only the one in front shows. */

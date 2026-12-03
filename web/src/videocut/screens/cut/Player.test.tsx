@@ -120,16 +120,21 @@ describe("the player (M6-1)", () => {
     expect(playhead()).toHaveTextContent(/^0:04\.4$/);
     expect(within(player).getByText(messages.playingShot("主歌", 3))).toBeInTheDocument();
 
-    // The space bar, with focus on the play button, and with focus on a
-    // shot card: it pauses and plays, and clicks neither.
+    // The space bar, with focus on the play button: it pauses and plays, and
+    // does not click the button again.
     await userEvent.keyboard(" ");
     expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
     expect(playing.has(song())).toBe(false);
+    await userEvent.keyboard(" ");
+    expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
+    // With focus on a shot card it clicks the card (the same card again:
+    // the selection goes), and the film plays on.
     await userEvent.click(card(3));
     expect(card(3)).toHaveAttribute("aria-pressed", "true");
     await userEvent.keyboard(" ");
+    expect(card(3)).toHaveAttribute("aria-pressed", "false");
     expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
-    expect(card(3)).toHaveAttribute("aria-pressed", "true");
+    expect(playing.has(song())).toBe(true);
 
     // At the end it stops, on the last shot's last frame.
     songAt(30);
@@ -137,10 +142,68 @@ describe("the player (M6-1)", () => {
     expect(playhead()).toHaveTextContent(/^0:30\.0$/);
     expect(front().currentTime).toBe(2);
     expect(playing.has(front())).toBe(false);
-    // Played again, it starts from the beginning.
+    // Played again, it stays there; once the playhead is moved, it plays from there.
     await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(playhead()).toHaveTextContent(/^0:30\.0$/);
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
+    expect(playing.has(song())).toBe(false);
+    await userEvent.click(card(14));
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(song().currentTime).toBe(26);
+    expect(playing.has(song())).toBe(true);
+  });
+
+  it("frames a 9:16 film in 16:9, and puts the picture alone in full screen", async () => {
+    // A made film's settings cannot be changed: set as if chosen on the prepare page.
+    fake.project(workId).settings.aspect = "9:16";
+    // jsdom has no full screen: the page's request is taken here.
+    const request = vi.fn(() => Promise.resolve());
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", { value: request, configurable: true });
+    try {
+      await openFilm();
+      const player = screen.getByRole("region", { name: messages.player });
+      expect(within(player).getByText("9:16")).toBeInTheDocument();
+      // The frame is the stylesheet's 16:9, not the work's aspect.
+      const frame = found(front().parentElement, "frame");
+      expect(frame.getAttribute("style")).toBeNull();
+
+      await userEvent.click(within(player).getByRole("button", { name: messages.fullScreen }));
+      expect(request).toHaveBeenCalledTimes(1);
+      const target = request.mock.contexts[0] as unknown as HTMLElement;
+      expect(target).toBe(frame);
+      expect(within(target).queryByRole("button")).toBeNull();
+    } finally {
+      delete (HTMLElement.prototype as { requestFullscreen?: unknown }).requestFullscreen;
+    }
+  });
+
+  it("puts a shot it was not waiting with where the song is, as when a short shot is passed", async () => {
+    await openFilm();
+    await userEvent.click(screen.getByRole("button", { name: messages.play }));
+    songAt(0.5);
+    // A timeupdate a second late passes slot 2: slot 3 (4–6 s) was not waiting behind.
+    const third = fake.timeline(workId).shots[2];
+    const seeks = watchTimes();
+    songAt(4.5);
+    expect(screen.getByText(messages.playingShot("主歌", 3))).toBeInTheDocument();
+    expect(front().currentTime).toBe(third.from + 0.5);
+    expect(seeks(front()).at(-1)).toBe(third.from + 0.5);
+  });
+
+  it("while the film exports, plays but takes no drag on the timeline", async () => {
+    await openFilm();
+    act(() => {
+      fake.options.advanceOnRead = false;
+      fake.export(workId, "e");
+    });
+    expect(await screen.findByText(messages.status.exporting)).toBeInTheDocument();
+    expect(getComputedStyle(shotTrack()).pointerEvents).toBe("none");
+    // Even a press that reaches the band moves nothing.
+    const band = found(card(2).parentElement?.querySelector("[data-drag]"), "band");
+    fireEvent.pointerDown(band, { clientX: 150, pointerId: 1 });
     expect(playhead()).toHaveTextContent(/^0:00\.0$/);
-    expect(song().currentTime).toBe(0);
+    await userEvent.click(screen.getByRole("button", { name: messages.play }));
+    expect(playing.has(song())).toBe(true);
   });
 
   it("shows grey and 加载中 for a shot whose video cannot be loaded, while the song and the playhead go on", async () => {
@@ -355,6 +418,36 @@ describe("the shot track (M6-2)", () => {
     fireEvent.pointerDown(knob, { clientX: 260, pointerId: 2 });
     expect(playhead()).toHaveTextContent(/^0:03\.9$/);
     expect(within(shotTrack()).getByText("前奏")).toBeInTheDocument();
+  });
+
+  it("ends a drag the track cannot finish: when it goes, or when the film starts exporting", () => {
+    const client = new QueryClient();
+    client.setQueryData(keys.timeline(workId), fake.timeline(workId));
+    const store = createCutStore({ mode: "ready" });
+    const track = () => (
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <CutProvider store={store}>
+            <ShotTrack workId={workId} />
+          </CutProvider>
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+    const band = () => found(card(1).parentElement?.querySelector("[data-drag]"), "band");
+
+    // Gone mid-drag, as when the film is made again: no pointerup comes.
+    const { unmount } = render(track());
+    fireEvent.pointerDown(band(), { clientX: 10, pointerId: 1 });
+    expect(store.get().dragging).toBe(true);
+    unmount();
+    expect(store.get().dragging).toBe(false);
+
+    // The film starts exporting mid-drag.
+    render(track());
+    fireEvent.pointerDown(band(), { clientX: 10, pointerId: 2 });
+    expect(store.get().dragging).toBe(true);
+    act(() => store.set({ mode: "exporting" }));
+    expect(store.get().dragging).toBe(false);
   });
 
   it("draws a tick for each beat once the song has them", () => {

@@ -175,8 +175,10 @@ export class FilmPlayer {
     const film = this.film;
     const audio = this.audio;
     if (!film || !audio || this.view.playing) return;
-    // Played to the end, it starts again.
-    if (this.written >= film.duration - SAME) this.store.set({ playhead: 0 });
+    // Played to the end, it stays on the last frame: the member moves the
+    // playhead (a card, a part, a drag) to play again (the user's decision
+    // of 12-03, as the prototype plays it).
+    if (this.written >= film.duration - SAME) return;
     const attempt = ++this.attempt;
     this.setView({ playing: true });
     begin(audio, () => {
@@ -285,10 +287,17 @@ export class FilmPlayer {
     if (!shot) return;
     const key = keyOf(shot);
     let front = this.view.front;
+    let exact = jump;
     if (jump || key !== this.showing) {
       const back: 0 | 1 = front === 0 ? 1 : 0;
       if (this.pictures[back].shot === key) front = back;
-      else this.load(this.pictures[front], shot);
+      else {
+        // Not the one waiting (a short shot passed between two timeupdates,
+        // as in a tab in the background): loaded now, it is put where the
+        // song is rather than at its in point.
+        this.load(this.pictures[front], shot);
+        exact = true;
+      }
       this.showing = key;
       const behind = this.pictures[front === 0 ? 1 : 0];
       halt(behind.element);
@@ -296,7 +305,7 @@ export class FilmPlayer {
       if (next) this.load(behind, next);
       this.setView({ front });
     }
-    this.place(this.pictures[front], shot, t, jump);
+    this.place(this.pictures[front], shot, t, exact);
     this.lookAgain();
   }
 

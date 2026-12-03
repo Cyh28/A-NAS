@@ -32,7 +32,7 @@
 .column {
   position: relative;
   display: grid;
-  grid-template-rows: 12px 84px;
+  grid-template-rows: 12px 96px;
   flex-basis: 0;
   min-width: 48px;
 }
@@ -133,7 +133,8 @@
   content: "";
 }
 
-/* 音乐轴: 56 high, 36 in a low window; it cannot be clicked. */
+/* 音乐轴: 56 high, 48 up to 1023 wide, 36 in a low window whatever its
+   width; it cannot be clicked. */
 .music {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
@@ -179,11 +180,28 @@
   background: var(--vn-brand);
 }
 
+/* While the film exports the whole timeline is read only (M9-2): the shot
+   track takes no pointer, so the playhead is not dragged either (the music
+   track never takes one). The skeleton greys the tracks
+   (screens/layout.module.css). */
+.shotTrack[data-exporting="true"] {
+  pointer-events: none;
+}
+
+/* The window's widths and heights as the skeleton draws them: 1021 and 748
+   here are a 1023 wide and a 799 high window. The low window comes last, so
+   it wins when both hold. */
+@container venus (max-width: 1021px) {
+  .music {
+    height: 48px;
+  }
+}
+
 @container venus (max-height: 748px) {
   .music {
     height: 36px;
   }
   .column {
-    grid-template-rows: 12px 60px;
+    grid-template-rows: 12px 72px;
   }
 }
