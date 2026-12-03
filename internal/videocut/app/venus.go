@@ -441,8 +441,8 @@ func (p *venusProject) put(files []domain.VenusLocalFile) error {
 // RemoveVenusFile takes a file out of owner's project id (跳过). Taking
 // out the last one deletes the project, and dropped says so: a project
 // without files is of no use (2026-12-02 user decision).
-func (s *Store) RemoveVenusFile(ctx context.Context, owner, id, fileID string) (project domain.VenusProject, dropped bool, err error) {
-	project, err = s.changeVenus(ctx, owner, id, false, func(tx *db.Tx, project *venusProject) error {
+func (s *Store) RemoveVenusFile(ctx context.Context, owner, id, fileID string) (domain.VenusProject, bool, error) {
+	answer, err := s.changeVenus(ctx, owner, id, false, func(tx *db.Tx, project *venusProject) error {
 		if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
 			return err
 		}
@@ -455,7 +455,7 @@ func (s *Store) RemoveVenusFile(ctx context.Context, owner, id, fileID string) (
 	if errors.Is(err, errVenusDropped) {
 		return domain.VenusProject{}, true, nil
 	}
-	return project, false, err
+	return answer, false, err
 }
 
 // dropIfEmpty deletes project when no file is left in it, answering
@@ -641,7 +641,8 @@ func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error 
 // SweepVenus does what two minutes without a 报到 means
 // (docs/specs/venus.md#网页报到): an importing project is dropped, a
 // pending one loses the files not read yet and keeps the rest, or is
-// dropped when none is left, and an uploading one is interrupted.
+// dropped when none is left, and an uploading one is interrupted. None of
+// it is the member's doing, so updatedAt stays as it was.
 func (s *Store) SweepVenus(ctx context.Context) error {
 	cutoff := s.now().Add(-VenusReportTimeout)
 	due, err := s.db.VenusUnreported(ctx, cutoff)
@@ -692,7 +693,6 @@ func (s *Store) sweepVenus(ctx context.Context, owner, id string, cutoff time.Ti
 		default:
 			return nil
 		}
-		project.row.Updated = s.now()
 		return s.keepVenus(ctx, tx, project)
 	})
 	if err == nil && deleted {

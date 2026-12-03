@@ -4,6 +4,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext } from "react";
 
+import { APIError } from "../../api/client";
+import { errorCodeText } from "../../api/errorMessages";
 import { deleteProject, getProject, isGone, listProjects, type Project } from "../api/client";
 import { localImport } from "./localImport";
 import { useShown } from "./shown";
@@ -40,9 +42,11 @@ export function useWorks() {
 
 export { isGone };
 
-// isFull is whether making a project failed because the member keeps as
-// many as they may: they delete some first.
-export const isFull = (error: unknown) => error instanceof APIError && error.code === "too_many_projects";
+// limitText says a limit the server refused a request by (422), as
+// too_many_projects, in the words of api/errorMessages.ts; undefined for a
+// failure that retrying may get past.
+export const limitText = (error: unknown) =>
+  error instanceof APIError && error.status === 422 ? errorCodeText(error.code, "videocut") : undefined;
 
 /** One project: its state, progress and settings, read again while its work goes on, and no more once it is gone. */
 export function useWork(workId: string) {

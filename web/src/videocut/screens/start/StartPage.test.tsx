@@ -209,6 +209,21 @@ describe("the start page", () => {
     expect(within(screen.getByRole("region", { name: "导入" })).getByText("200段")).toBeInTheDocument();
   });
 
+  it("asks to delete some first when the member keeps 999 projects already (作品已满)", async () => {
+    const kept = { name: "kept.mov", size: 1000, modifiedAt: "2026-11-20T08:00:00Z", read: true, duration: 8 };
+    for (let i = 0; i < 999; i++) fake.create(`kept-${i}`, [kept]);
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    const next = await within(panel).findByRole("button", { name: "下一步" });
+    await waitFor(() => expect(next).toBeEnabled());
+    await userEvent.click(next);
+    expect(await screen.findByText("作品已满999个，请先删除一些不要的作品")).toBeInTheDocument();
+    // Still on the start page, the list kept for after deleting some.
+    expect(within(panel).getByText("1段")).toBeInTheDocument();
+  });
+
   it("shows the projects newest first with their state, the sample last, and deletes one after asking (M1-1, M1-2)", async () => {
     const older = fake.create("k1", [
       { name: "a.mp4", size: 1, modifiedAt: "2026-11-20T08:00:00Z", read: true },

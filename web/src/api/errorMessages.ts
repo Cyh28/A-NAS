@@ -119,6 +119,7 @@ const domains = {
     too_many_files: "一个作品最多 200 段素材",
     file_too_large: "单段素材不能超过 4 GB",
     too_many_stars: "最多星标 5 段",
+    too_many_projects: "作品已满999个，请先删除一些不要的作品",
     files_unread: "还有素材没读完，读完再开始生成",
     nothing_selected: "至少勾选1段",
     song_unusable: "配乐不可用，请换一首",

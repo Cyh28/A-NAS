@@ -454,6 +454,27 @@ func TestSkippingTheLastFileDeletesTheProject(t *testing.T) {
 	}
 }
 
+// The sweep is not the member's doing: what it drops or interrupts keeps
+// its updatedAt, so the list does not reorder by it (2026-12-02 user
+// decision, docs/specs/venus-start-prepare.md 排序).
+func TestTheSweepKeepsUpdatedAt(t *testing.T) {
+	e := newVenusEnv(t)
+	pending := e.create("user:alice", "k1", localFile("a.mov", 2))
+	pending = e.add("user:alice", pending.ID, localFile("b.mov", 0))
+	uploading := e.create("user:alice", "k2", localFile("c.mov", 2))
+	uploading, err := e.store.GenerateVenus(t.Context(), "user:alice", uploading.ID, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sweepAfter(app.VenusReportTimeout)
+	if after := e.project("user:alice", pending.ID); len(after.Files) != 1 || !after.Updated.Equal(pending.Updated) {
+		t.Fatalf("pending swept: %d files, updatedAt %v, was %v", len(after.Files), after.Updated, pending.Updated)
+	}
+	if after := e.project("user:alice", uploading.ID); after.State != domain.VenusUploadInterrupted || !after.Updated.Equal(uploading.Updated) {
+		t.Fatalf("uploading swept: %s, updatedAt %v, was %v", after.State, after.Updated, uploading.Updated)
+	}
+}
+
 func TestAReportForAProjectGoneIsNotFound(t *testing.T) {
 	e := newVenusEnv(t)
 	project := e.create("user:alice", "k", localFile("a.mov", 0))
