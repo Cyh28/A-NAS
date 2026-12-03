@@ -639,6 +639,8 @@ check "systemd accepts every installed A-NAS unit" \
 check "the Host Agent writes its Samba configuration once it serves" \
   journal_wait 60 "$installed_at" 'data volume reconciled' -u anas-host-agent
 check "smbd then listens only on the loopback and SMB interface's addresses" smbd_listens_only_on_its_interfaces
+check "Samba disables SMB3 directory leases for changes made through Web files (#9)" \
+  test "$(testparm -s --parameter-name='smb3 directory leases' /etc/samba/smb.conf 2>/dev/null)" = No
 
 # --- Every service runs under its production unit (issue #38).
 # One unit per check: systemctl is-active A B succeeds when any of them is (#423).
