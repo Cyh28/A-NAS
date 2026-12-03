@@ -135,7 +135,7 @@ describe("the start page", () => {
     const back = await screen.findByRole("region", { name: "导入" });
     server.use(
       http.delete("/api/v1/videocut/projects/{projectId}/files/{fileId}", ({ response }) =>
-        response(409).json({ error: { code: "project_state", message: "x" } }),
+        response(403).json({ error: { code: "forbidden", message: "x" } }),
       ),
     );
     const remove = within(back).getByRole("button", { name: "去掉 b.mov" });
@@ -143,6 +143,25 @@ describe("the start page", () => {
     await userEvent.click(remove);
     expect(await screen.findByText("没能去掉这段，请重试")).toBeInTheDocument();
     expect(within(back).getByText("2段")).toBeInTheDocument();
+  });
+
+  it("says × is too late once the project is generated, and lets the list go", async () => {
+    render(<VideoCutPanel poll={60_000} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov"), video("b.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getAllByText("已导入")).toHaveLength(2));
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    await screen.findByRole("region", { name: "按天概览" });
+    const [made] = fake.list().items;
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+    // Generated in another tab: this one has not read it again yet.
+    fake.generate(made.id, "g");
+    await userEvent.click(within(back).getByRole("button", { name: "去掉 b.mov" }));
+    expect(await screen.findByText("作品已开始生成，不能再去掉")).toBeInTheDocument();
+    expect(screen.queryByText("没能去掉这段，请重试")).not.toBeInTheDocument();
+    expect(await within(back).findByText("把这趟旅行的视频拖到这里")).toBeInTheDocument();
   });
 
   it("keeps the project's list through a failed read and empties once it is generated (M2-2)", async () => {

@@ -4,8 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext } from "react";
 
-import { APIError } from "../../api/client";
-import { deleteProject, getProject, listProjects, type Project } from "../api/client";
+import { deleteProject, getProject, isGone, listProjects, type Project } from "../api/client";
 import { localImport } from "./localImport";
 import { useShown } from "./shown";
 
@@ -39,9 +38,7 @@ export function useWorks() {
   });
 }
 
-// isGone is whether a read says the project is gone: only the server's
-// not_found does; a failed read may succeed the next time.
-export const isGone = (error: unknown) => error instanceof APIError && error.code === "not_found";
+export { isGone };
 
 /** One project: its state, progress and settings, read again while its work goes on, and no more once it is gone. */
 export function useWork(workId: string) {

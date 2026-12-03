@@ -14,6 +14,7 @@ import {
   getSongStructure,
   getTimeline,
   importSong,
+  isPastImport,
   listCandidates,
   listImported,
   type Project,
@@ -23,6 +24,7 @@ import {
   updateSelection,
   updateSettings,
 } from "../api/client";
+import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { photoAlbum } from "./album";
 import { useLocked } from "./cutStore";
@@ -211,7 +213,9 @@ export function useLocalFiles(store: LocalImport = localImport) {
  */
 export function useLocalImport() {
   const { entries, panel } = useLocalFiles();
+  const toast = useToast();
   const setWork = useSetWork();
+  const client = useQueryClient();
   const make = useMutation({
     mutationFn: () => localImport.create(),
     onSuccess: setWork,
@@ -227,10 +231,18 @@ export function useLocalImport() {
     retry: (key: string) => localImport.retry(key, panel),
     // ×: off the list before 下一步, out of the project's list after (by
     // its fileId; without one there is nothing to take out yet). A refusal
-    // is the caller's to tell.
+    // is said here, never thrown at the page: once the project is generated
+    // nothing comes off it, and it is read again so the panel lets it go.
     remove: async (key: string, fileId?: string) => {
       if (!panel) return localImport.forget(key);
-      if (fileId) setWork(await localImport.skip(panel, fileId, key));
+      if (!fileId) return;
+      try {
+        setWork(await localImport.skip(panel, fileId, key));
+      } catch (error) {
+        if (!isPastImport(error)) return toast(messages.removeFailed);
+        toast(messages.removeTooLate);
+        await client.invalidateQueries({ queryKey: keys.work(panel) });
+      }
     },
     // Generated, the project is no longer the list's: the panel is empty again.
     leave: (workId: string) => localImport.leavePanel(workId),

@@ -30,6 +30,7 @@ export const start = {
   createFailed: "没能建好作品，请重试",
   addFailed: "没能加进作品，请重试",
   removeFailed: "没能去掉这段，请重试",
+  removeTooLate: "作品已开始生成，不能再去掉",
   feedbackSource: "列表",
   card: {
     importing: (read: number, total: number) => `导入中 ${read}/${total}`,

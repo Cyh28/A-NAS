@@ -124,8 +124,6 @@ function FileList({
   const length = entries.reduce((sum, entry) => sum + (entry.metadata?.duration ?? 0), 0);
   const days = daysName(entries.map((entry) => entry.metadata?.takenAt));
   const fileIdOf = (key: string) => project?.files.find((file) => keyOf(file, Date.parse(file.modifiedAt)) === key)?.id;
-  const remove = (key: string, fileId: string | undefined) =>
-    local.remove(key, fileId).catch(() => toast(messages.removeFailed));
   const next = () => {
     if (local.project) return nav.openWork(local.project);
     local.create().then(
@@ -149,7 +147,7 @@ function FileList({
         {entries.map((entry) => {
           const fileId = fileIdOf(entry.key);
           // In the project, × waits until the server lists the file.
-          const onRemove = local.project && !fileId ? undefined : () => remove(entry.key, fileId);
+          const onRemove = local.project && !fileId ? undefined : () => local.remove(entry.key, fileId);
           return <FileRow key={entry.key} entry={entry} onRetry={() => local.retry(entry.key)} onRemove={onRemove} />;
         })}
       </ul>

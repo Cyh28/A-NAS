@@ -1,7 +1,7 @@
 // The VideoCut API (api/paths/videocut.yaml), called only from app/. Until
 // VideoCut serves an operation it answers 501, and tests and the preview
 // answer it from ../mocks.
-import { call, client, rawBody } from "../../api/client";
+import { APIError, call, client, rawBody } from "../../api/client";
 import { requestKey } from "../../api/requestKey";
 import type { components } from "../../api.generated";
 
@@ -20,6 +20,15 @@ export type AssistantReply = Schemas["VideoCutAssistantReply"];
 export type Catalog = Schemas["VideoCutCatalog"];
 
 const project = (projectId: string) => ({ params: { path: { projectId } } });
+
+// isGone is whether an answer says the project is gone: only the server's
+// not_found does; a failed request may succeed the next time. Of a request
+// naming a file, it may mean only the file is gone.
+export const isGone = (error: unknown) => error instanceof APIError && error.code === "not_found";
+
+// isPastImport is whether an answer says the project's list takes no more
+// changes: it was generated (project_state), so asking again gets the same.
+export const isPastImport = (error: unknown) => error instanceof APIError && error.code === "project_state";
 
 export async function listNotices(signal?: AbortSignal): Promise<VideoCutNotice[]> {
   return (await call(client.GET("/api/v1/videocut/notices", { signal }))).items;
