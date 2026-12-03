@@ -163,6 +163,9 @@ free_uid() {
 # Prints the one key line of a .pub file, or stops.
 read_key() {
   local file=$1 line info bits type
+  # The file sits in a folder another account owns: root reads a plain file
+  # there, never one a link points to.
+  [ ! -L "$file" ] || die "$file is a symbolic link; give the key file itself"
   [ -f "$file" ] || die "no such file: $file"
   line=$(tr -d '\r' <"$file" | sed -e '/^[[:space:]]*$/d' -e '/^#/d')
   [ -n "$line" ] || die "$file holds no key"
