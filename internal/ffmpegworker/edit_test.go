@@ -906,9 +906,11 @@ func TestRealFFmpegPortraitFilm(t *testing.T) {
 
 // TestRealFFmpegSparseSourcesSlowed slows sources with no frame in the
 // little of them a slowed segment reads: one frame a second, and a phone
-// recording that sends no frames while the screen stands still. FFmpeg (6.1
-// and 7.1) passes on the first frame after that span, so the segment has
-// every frame rather than none.
+// recording that sends no frames while the screen stands still. When a frame
+// follows that span, FFmpeg (6.1 and 7.1) passes it on, so the segment has
+// every frame rather than none. A span after the source's last frame still
+// gives nothing, slowed or not: that is older than slowing without a bound and
+// is not tested here.
 func TestRealFFmpegSparseSourcesSlowed(t *testing.T) {
 	tools, ok := LocalTools()
 	if !ok {

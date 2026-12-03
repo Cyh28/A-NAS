@@ -120,10 +120,10 @@ type FramesResult struct {
 // Portrait. Slow (1 or more, no upper bound) stretches the source with
 // setpts, so it reads Frames/FilmRate/Slow seconds of it and does not freeze:
 // each film frame shows the source frame of its moment, and a source with
-// more than FilmRate×Slow frames a second loses the rest to fps. A picture of another shape than the film's is fitted
-// inside it on black bars; Blurred sets it on a blurred copy of itself
-// instead, and Cropped scales it to cover the film and cuts it about the
-// centre. FadeFrames fade the last frames to black. Offset is the frame at
+// more than FilmRate×Slow frames a second loses the rest to fps. A picture of
+// another shape than the film's is fitted inside it on black bars; Blurred
+// sets it on a blurred copy of itself instead, and Cropped scales it to cover
+// the film and cuts it about the centre. FadeFrames fade the last frames to black. Offset is the frame at
 // which the segment starts in the film: the timestamps carry it, so
 // segments written one after another play continuously.
 type SegmentRequest struct {
