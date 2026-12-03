@@ -2,11 +2,20 @@ import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../test/server";
-import { generate, getProject } from "../api/client";
+import {
+  addFiles,
+  createProject,
+  deleteProject,
+  generate,
+  getProject,
+  removeFile,
+  report,
+  updateSelection,
+} from "../api/client";
 import type { Metadata } from "../lib/localRead";
-import { VenusFake } from "../mocks/fake";
+import { SAMPLE_ID, VenusFake } from "../mocks/fake";
 import { videocutHandlers } from "../mocks/handlers";
-import { createLocalImport, type LocalImport, missingFiles } from "./localImport";
+import { createLocalImport, ListEmptied, type LocalImport, missingFiles } from "./localImport";
 
 const modified = Date.parse("2026-11-20T08:00:00Z");
 const video = (name: string, bytes = 10) => new File([new Uint8Array(bytes)], name, { lastModified: modified });
@@ -264,6 +273,79 @@ describe("reading files in the browser", () => {
     expect((await getProject(id)).files[1]).toMatchObject({ readFailed: false, selected: true });
   });
 
+  it("tells a retry that reads while its failure is still being told, and selects it again", async () => {
+    const reader = fakeReader();
+    // The next file told waits until let go; answered says it was answered.
+    let hold = false;
+    let release = () => {};
+    const held = new Promise<void>((go) => {
+      release = go;
+    });
+    let answered: Promise<unknown> = Promise.resolve();
+    const store = createLocalImport({
+      reader,
+      run: (task) => task(),
+      api: {
+        create: createProject,
+        add: (projectId, files) => {
+          if (!hold) return addFiles(projectId, files);
+          hold = false;
+          const told = held.then(() => addFiles(projectId, files));
+          answered = told;
+          return told;
+        },
+        remove: removeFile,
+        report,
+        delete: deleteProject,
+        select: updateSelection,
+      },
+    });
+    stores.push(store);
+    await store.addToPanel([video("a.mov")]);
+    await settled(store);
+    const { id } = await store.create();
+    reader.held.add("bad.mov");
+    await store.addToProject(id, [video("bad.mov")], 1);
+    hold = true;
+    reader.letGo();
+    await vi.waitFor(() => expect(store.getSnapshot().entries[1].state).toBe("failed"));
+    // 重试 while the failure is being told; its answer comes before the
+    // file is read again.
+    reader.broken = false;
+    reader.held.add("bad.mov");
+    const retried = store.retry(store.getSnapshot().entries[1].key, id);
+    release();
+    await answered;
+    await new Promise((go) => setTimeout(go, 0));
+    reader.letGo();
+    expect(await retried).toBe(true);
+    expect((await getProject(id)).files[1]).toMatchObject({ read: true, readFailed: false, selected: true });
+  });
+
+  it("tells nothing more to a project generated before a retry was selected again", async () => {
+    const { store, reader } = tab();
+    await store.addToPanel([video("a.mov"), video("bad.mov")]);
+    await settled(store);
+    const { id } = await store.create();
+    reader.broken = false;
+    server.use(
+      http.patch(
+        "/api/v1/videocut/projects/{projectId}/selection",
+        // The network dropped.
+        () => HttpResponse.error(),
+        { once: true },
+      ),
+    );
+    expect(await store.retry(store.getSnapshot().entries[1].key, id)).toBe(true);
+    expect((await generate(id)).state).toBe("uploading");
+    requests = [];
+    await store.tick();
+    expect(requests).toEqual([`POST /api/v1/videocut/projects/${encodeURIComponent(id)}/files`]);
+    requests = [];
+    await store.tick();
+    expect(requests).toEqual([]);
+  });
+
   it("forgets a project's files once the server says it is gone, and stops telling it", async () => {
     const { store, reader } = tab();
     reader.held.add("b.mov");
@@ -290,7 +372,7 @@ describe("reading files in the browser", () => {
     await tab().store.addToProject(
       id,
       Array.from({ length: 198 }, (_, i) => video(`other-${i}.mov`)),
-      199,
+      1,
     );
     expect(await store.addToPanel([video("b.mov"), video("c.mov")], (await getProject(id)).fileCount)).toMatchObject({
       taken: 1,
@@ -299,13 +381,60 @@ describe("reading files in the browser", () => {
     expect((await getProject(id)).fileCount).toBe(200);
   });
 
+  it("counts what this tab is still adding, so a second choice made at once takes what is left (继续选择)", async () => {
+    const { store } = tab();
+    await store.addToPanel([video("a.mov")]);
+    await settled(store);
+    const { id } = await store.create();
+    const count = (await getProject(id)).fileCount;
+    // Both are chosen before the server answers the first: the count read
+    // last is the same for both.
+    const first = store.addToPanel(
+      Array.from({ length: 150 }, (_, i) => video(`first-${i}.mov`)),
+      count,
+    );
+    const second = store.addToPanel(
+      Array.from({ length: 100 }, (_, i) => video(`second-${i}.mov`)),
+      count,
+    );
+    expect(await first).toMatchObject({ taken: 150, overLimit: 0 });
+    expect(await second).toMatchObject({ taken: 49, overLimit: 51 });
+    expect((await getProject(id)).fileCount).toBe(200);
+  });
+
+  it("forgets the files the server would not add", async () => {
+    const { store } = tab();
+    await store.addToPanel([video("a.mov")]);
+    await settled(store);
+    const { id } = await store.create();
+    // Another tab filled the project since it was read.
+    await tab().store.addToProject(
+      id,
+      Array.from({ length: 199 }, (_, i) => video(`other-${i}.mov`)),
+      1,
+    );
+    await expect(store.addToPanel([video("b.mov")], 1)).rejects.toMatchObject({ code: "too_many_files" });
+    expect(store.getSnapshot().entries.map((e) => e.file.name)).toEqual(["a.mov"]);
+  });
+
+  it("makes no project when every file is taken off while 下一步 makes it", async () => {
+    const { store } = tab();
+    await store.addToPanel([video("a.mov"), video("b.mov")]);
+    await settled(store);
+    const making = store.create();
+    for (const { key } of store.getSnapshot().entries) store.forget(key);
+    await expect(making).rejects.toBeInstanceOf(ListEmptied);
+    expect(fake.list().items.filter((item) => item.id !== SAMPLE_ID)).toEqual([]);
+    expect(store.getSnapshot()).toMatchObject({ entries: [], panel: undefined });
+  });
+
   it("reports a project only while it has files waiting to be read here", async () => {
     const { store, reader } = tab();
     await store.addToPanel([video("a.mov")]);
     await settled(store);
     const { id } = await store.create();
     reader.held.add("b.mov");
-    await store.addToProject(id, [video("b.mov")], 199);
+    await store.addToProject(id, [video("b.mov")], 1);
     requests = [];
     await store.tick();
     expect(requests).toEqual([`POST /api/v1/videocut/projects/${encodeURIComponent(id)}/heartbeat`]);
@@ -329,7 +458,7 @@ describe("files added to a pending project (添加素材)", () => {
     fake.settings(made.id, { builtinSong: "builtin:road" });
     const added = Array.from({ length: 5 }, (_, i) => video(`new-${i}.mov`));
     for (const file of added) a.reader.held.add(file.name);
-    await a.store.addToProject(made.id, added, 198);
+    await a.store.addToProject(made.id, added, 2);
     return { a, id: made.id, originals: [video("a.mov"), video("b.mov")] };
   }
 
@@ -373,6 +502,21 @@ describe("files added to a pending project (添加素材)", () => {
     for (const entry of b.store.getSnapshot().entries)
       expect(entry).toMatchObject({ state: "read", metadata: { duration: 8, width: 1920, height: 1080 } });
     expect(b.store.getSnapshot().entries.every((e) => e.frame)).toBe(true);
+  });
+
+  it("selects again a file whose reading failed once it reads, chosen again after a reload", async () => {
+    const a = tab();
+    await a.store.addToPanel([video("a.mov"), video("bad.mov")]);
+    await settled(a.store);
+    const made = await a.store.create();
+    expect(made.files[1]).toMatchObject({ readFailed: true, selected: false });
+    const reader = fakeReader();
+    reader.broken = false;
+    const b = tab(reader);
+    b.store.rechoose(await getProject(made.id), [video("a.mov"), video("bad.mov")]);
+    await vi.waitFor(async () =>
+      expect((await getProject(made.id)).files[1]).toMatchObject({ readFailed: false, selected: true }),
+    );
   });
 
   it("leaves another tab's files alone, and takes them once read (两个标签页同时添加素材)", async () => {

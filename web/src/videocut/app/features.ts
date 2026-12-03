@@ -28,7 +28,7 @@ import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { photoAlbum } from "./album";
 import { useLocked } from "./cutStore";
-import { type LocalImport, localImport, MAX_FILES, missingFiles, noneHere, useEntryOf } from "./localImport";
+import { type LocalImport, localImport, missingFiles, noneHere, useEntryOf } from "./localImport";
 import { useNav } from "./nav";
 import { venusUpload } from "./venusUpload";
 
@@ -337,7 +337,7 @@ export function useProjectFiles(work: Project) {
     minutesLeft: minutesLeft[work.id],
     entryOf,
     missing: missingFiles(work, entries),
-    add: (files: File[]) => said(localImport.addToProject(work.id, files, MAX_FILES - work.fileCount)),
+    add: (files: File[]) => said(localImport.addToProject(work.id, files, work.fileCount)),
     // Whether it read; asked again while it reads, it answers the same.
     retry: (key: string) => localImport.retry(key, work.id),
     // Whether the file was taken out. Skipping the last file deleted the

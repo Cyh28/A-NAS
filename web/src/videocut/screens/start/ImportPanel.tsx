@@ -7,7 +7,7 @@ import { type DragEvent, useEffect, useState } from "react";
 import { carriesFiles, chooseFiles, pickedFromDrop } from "../../../lib/pickedFiles";
 import type { Project } from "../../api/client";
 import { useLocalImport } from "../../app/features";
-import { type Added, keyOf, type LocalEntry } from "../../app/localImport";
+import { type Added, keyOf, ListEmptied, type LocalEntry } from "../../app/localImport";
 import { useNav } from "../../app/nav";
 import { isGone, limitText, useWork } from "../../app/works";
 import { daysName } from "../../lib/days";
@@ -128,8 +128,11 @@ function FileList({
     if (local.project) return nav.openWork(local.project);
     local.create().then(
       (work) => nav.openWork(work.id),
-      // A limit, as the projects a member keeps, is said as it is.
-      (error: unknown) => toast(limitText(error) ?? messages.createFailed),
+      // Every file was taken off while it was made: the list is empty, as
+      // asked. A limit, as the projects a member keeps, is said as it is.
+      (error: unknown) => {
+        if (!(error instanceof ListEmptied)) toast(limitText(error) ?? messages.createFailed);
+      },
     );
   };
   return (

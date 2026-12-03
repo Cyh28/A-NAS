@@ -196,6 +196,43 @@ describe("the start page", () => {
     expect(await within(back).findByText("把这趟旅行的视频拖到这里")).toBeInTheDocument();
   });
 
+  it("adds as many as the project's count on the server leaves room for, files another tab added counted (继续选择)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov")]);
+    const next = await within(screen.getByRole("region", { name: "导入" })).findByRole("button", { name: "下一步" });
+    await waitFor(() => expect(next).toBeEnabled());
+    await userEvent.click(next);
+    await screen.findByRole("region", { name: "按天概览" });
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    await screen.findByRole("region", { name: "导入" });
+    const [made] = fake.list().items;
+    // Another tab added 198 more.
+    fake.addFiles(
+      made.id,
+      Array.from({ length: 198 }, (_, i) => ({
+        name: `other-${i}.mov`,
+        size: 10,
+        modifiedAt: new Date(modified).toISOString(),
+        read: true,
+        duration: 8,
+        width: 1920,
+        height: 1080,
+      })),
+    );
+    // The panel reads its project again before more are chosen.
+    let reads = 0;
+    const read = ({ request }: { request: Request }) => {
+      if (request.method === "GET" && new URL(request.url).pathname.endsWith(encodeURIComponent(made.id))) reads += 1;
+    };
+    server.events.on("response:mocked", read);
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+    server.events.removeListener("response:mocked", read);
+    drop([video("b.mov"), video("c.mov")]);
+    expect(await screen.findByText("已取前200段")).toBeInTheDocument();
+    await waitFor(() => expect(fake.project(made.id).fileCount).toBe(200));
+  });
+
   it("says what it left of a drop: past 4 GiB, other formats and past 200 (不支持的格式和超限)", async () => {
     render(<VideoCutPanel poll={30} />);
     await screen.findByText("把这趟旅行的视频拖到这里");

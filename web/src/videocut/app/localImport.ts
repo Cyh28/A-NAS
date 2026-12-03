@@ -11,7 +11,9 @@ import { useCallback } from "react";
 import {
   addFiles,
   createProject,
+  deleteProject,
   isGone,
+  isPastImport,
   type LocalFile,
   type Project,
   removeFile,
@@ -51,6 +53,13 @@ export interface Added {
   overLimit: number;
 }
 
+/** 下一步 found its list empty once the project was made: every file was taken off (×) meanwhile. */
+export class ListEmptied extends Error {
+  constructor() {
+    super("every file was taken off the list");
+  }
+}
+
 export interface Reader {
   metadata(file: File): Promise<Metadata>;
   frame(file: File): Promise<Blob>;
@@ -61,6 +70,7 @@ export interface ImportAPI {
   add(projectId: string, files: LocalFile[]): Promise<Project>;
   remove(projectId: string, fileId: string): Promise<Project | undefined>;
   report(projectId: string): Promise<unknown>;
+  delete(projectId: string): Promise<unknown>;
   select(projectId: string, files: { fileId: string; selected: boolean }[]): Promise<Project>;
 }
 
@@ -98,6 +108,7 @@ export function createLocalImport({
     add: addFiles,
     remove: removeFile,
     report,
+    delete: deleteProject,
     select: updateSelection,
   },
   run = importPool,
@@ -127,6 +138,11 @@ export function createLocalImport({
   // list again until it answers, or the project would wait for them and be
   // dropped two minutes later.
   let dropping: { projectId: string; fileId: string }[] = [];
+  // How many files this tab is adding to each project that the server has
+  // not answered yet: a project's count as last read leaves them out.
+  const sending = new Map<string, number>();
+  // Each entry's telling under way (tell).
+  const telling = new Map<number, Promise<void>>();
 
   const unread = (entry: Entry) => entry.state === "waiting" || entry.state === "reading";
   const estimate = () => {
@@ -201,16 +217,35 @@ export function createLocalImport({
 
   // tell sends what was read of an entry to its project; one the server
   // did not take is told again with the next 报到. A retry that read is
-  // told once it is selected again too.
-  async function tell(id: number) {
+  // told once it is selected again too. A project generated meanwhile
+  // takes nothing more, and is told nothing more. An entry's tellings go
+  // one after another, so the server never takes an older one last (a
+  // failure still being told when 重试 reads it).
+  function tell(id: number): Promise<void> {
+    const next = (telling.get(id) ?? Promise.resolve()).then(() => tellNow(id));
+    telling.set(id, next);
+    const done = () => {
+      if (telling.get(id) === next) telling.delete(id);
+    };
+    next.then(done, done);
+    return next;
+  }
+
+  async function tellNow(id: number) {
     const entry = byId(id);
     const projectId = entry?.projectId;
-    if (!entry || !projectId || unread(entry)) return;
+    if (!entry || !projectId || entry.told || unread(entry)) return;
+    // What was told is the entry as it was: one changed meanwhile is told
+    // again as it is now.
+    const toldAs = () => {
+      if (byId(id) === entry) update(id, { told: true, retried: false });
+    };
     let project: Project;
     try {
       project = answered(await api.add(projectId, [local(entry)]));
     } catch (error) {
       if (isGone(error)) lost(projectId);
+      else if (isPastImport(error)) toldAs();
       return;
     }
     if (entry.retried && entry.state === "read") {
@@ -219,10 +254,10 @@ export function createLocalImport({
         if (file && !file.selected) answered(await api.select(projectId, [{ fileId: file.id, selected: true }]));
       } catch (error) {
         // Not found, the file was taken out meanwhile: nothing to select.
-        if (!isGone(error)) return;
+        if (!isGone(error) && !isPastImport(error)) return;
       }
     }
-    update(id, { told: true, retried: false });
+    toldAs();
   }
 
   // drop takes out of their projects' lists the files taken off the start
@@ -235,8 +270,9 @@ export function createLocalImport({
       try {
         last = answered(await api.remove(removal.projectId, removal.fileId));
       } catch (error) {
-        // Not found, the file or the project is gone already.
-        if (!isGone(error)) continue;
+        // Not found, the file or the project is gone already; past
+        // importing, the project was generated with the file, read.
+        if (!isGone(error) && !isPastImport(error)) continue;
       }
       dropping = dropping.filter((d) => d !== removal);
     }
@@ -338,6 +374,13 @@ export function createLocalImport({
     const sentRead = new Set(draft.filter((e) => !unread(e)).map((e) => e.key));
     const project = answered(await api.create(draft.map(local)));
     const kept = new Set(entries.filter((e) => !e.projectId).map((e) => e.key));
+    if (kept.size === 0) {
+      // Every file was taken off (×) meanwhile: no project is wanted. One
+      // left behind is dropped two minutes later, or shows on the start
+      // page to be deleted.
+      await api.delete(project.id).catch(() => undefined);
+      throw new ListEmptied();
+    }
     for (const file of project.files)
       if (!kept.has(projectFileKey(file))) dropping.push({ projectId: project.id, fileId: file.id });
     entries = entries.map((e) => (e.projectId ? e : { ...e, projectId: project.id, told: sentRead.has(e.key) }));
@@ -369,43 +412,43 @@ export function createLocalImport({
      * 下一步 makes a project of them, then added to that project.
      */
     async addToPanel(files: File[], fileCount?: number): Promise<Added> {
-      // The project's own count, as the server last said it, takes in files
-      // another tab added; this tab's is what it has before the first answer.
-      if (panel)
-        return this.addToProject(
-          panel,
-          files,
-          MAX_FILES - (fileCount ?? entries.filter((e) => e.projectId === panel).length),
-        );
+      if (panel) return this.addToProject(panel, files, fileCount);
       return take(files, undefined, MAX_FILES - entries.filter((e) => !e.projectId).length).added;
     },
 
     /**
      * Files added to a project (添加素材, 继续选择): the server has them in
      * its list at once, not read, so generating waits for them; each is
-     * told again once read. room is how many more the project takes.
+     * told again once read. fileCount is the project's count as last read,
+     * which takes in files another tab added; without it, this tab's own.
      */
-    async addToProject(projectId: string, files: File[], room: number): Promise<Added> {
+    async addToProject(projectId: string, files: File[], fileCount?: number): Promise<Added> {
+      const own = entries.filter((e) => e.projectId === projectId).length;
+      const used = fileCount === undefined ? own : fileCount + (sending.get(projectId) ?? 0);
       // The estimate before: files the server did not take leave it as it was.
       const before = reading.get(projectId);
       const kept = before && { ...before };
-      const { added, taken } = take(files, projectId, Math.max(0, room));
-      if (taken.length > 0) {
-        try {
-          answered(
-            await api.add(
-              projectId,
-              taken.map((entry) => local(entry)),
-            ),
-          );
-        } catch (error) {
-          // By id: one being read already is another object by now.
-          const refused = new Set(taken.map((e) => e.id));
-          entries = entries.filter((e) => !refused.has(e.id));
-          if (kept) reading.set(projectId, kept);
-          changed();
-          throw error;
-        }
+      const { added, taken } = take(files, projectId, Math.max(0, MAX_FILES - used));
+      if (taken.length === 0) return added;
+      sending.set(projectId, (sending.get(projectId) ?? 0) + taken.length);
+      try {
+        answered(
+          await api.add(
+            projectId,
+            taken.map((entry) => local(entry)),
+          ),
+        );
+      } catch (error) {
+        // By id: their reading has changed the entries since.
+        const refused = new Set(taken.map((e) => e.id));
+        entries = entries.filter((e) => !refused.has(e.id));
+        if (kept) reading.set(projectId, kept);
+        changed();
+        throw error;
+      } finally {
+        const left = (sending.get(projectId) ?? 0) - taken.length;
+        if (left > 0) sending.set(projectId, left);
+        else sending.delete(projectId);
       }
       return added;
     },
@@ -463,7 +506,8 @@ export function createLocalImport({
     /**
      * 重新选择文件 after a reload: the files the project's list has are taken
      * back by name, size and modification time; the others are not its own
-     * and are left. Those the server has not read yet are read again.
+     * and are left. Those the server has not read yet are read again, and
+     * those whose reading failed are selected again once they read.
      * matched counts the files taken back now, left those not in the list;
      * a file this tab has already is neither.
      */
@@ -486,11 +530,12 @@ export function createLocalImport({
           state: "waiting",
           projectId: project.id,
           told: false,
-          // One whose reading failed is read again as 重试 reads it: selected again once read.
+          // Its reading failed before: once read it is selected again, as
+          // a 重试 is (重试成功自动勾回).
           retried: Boolean(known.readFailed),
         };
         entries = [...entries, entry];
-        matched.push({ id: entry.id, known: known.read && !known.readFailed ? metadataOf(known) : undefined });
+        matched.push({ id: entry.id, known: known.read && !known.readFailed ? serverMetadata(known) : undefined });
       }
       changed();
       // Read already, the frame is what is wanted here; the server needs nothing.
@@ -513,8 +558,8 @@ export function createLocalImport({
   };
 }
 
-// metadataOf is what the server read of a file, as this tab reads it.
-function metadataOf(file: Project["files"][number]): Metadata {
+// serverMetadata is what the server read of a file, as this tab reads it.
+function serverMetadata(file: Project["files"][number]): Metadata {
   const metadata: Metadata = { duration: file.duration ?? 0, width: file.width ?? 0, height: file.height ?? 0 };
   if (file.takenAt) metadata.takenAt = file.takenAt;
   return metadata;
