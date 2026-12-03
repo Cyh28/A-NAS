@@ -219,6 +219,7 @@ function Rail({ making, open, setOpen }: { making: boolean; open: boolean; setOp
         type="button"
         className={styles.railIcon}
         title={messages.assistant}
+        aria-label={messages.assistant}
         aria-pressed={open && shown === "assistant"}
         onClick={() => turnTo("assistant")}
       >
@@ -228,6 +229,7 @@ function Rail({ making, open, setOpen }: { making: boolean; open: boolean; setOp
         type="button"
         className={styles.railIcon}
         title={messages.thisShot}
+        aria-label={messages.thisShot}
         aria-pressed={open && shown === "shot"}
         aria-disabled={selected === null}
         onClick={() => (selected === null ? toast(messages.pickShotFirst) : turnTo("shot"))}
