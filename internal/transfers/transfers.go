@@ -322,12 +322,21 @@ func (s *Service) Pause(ctx context.Context, owner accounts.User, id string) (Tr
 		s.mu.Unlock()
 		return Transfer{}, ErrState
 	}
-	live.transfer.State = StatePaused
-	live.transfer.UpdatedAt = s.now()
-	t := live.snapshot(s.now())
 	s.mu.Unlock()
-	if err := s.store.save(ctx, owner.ID, t); err != nil {
+	return s.pause(ctx, live)
+}
+
+// pause saves a live upload as paused, unless it ended meanwhile.
+func (s *Service) pause(ctx context.Context, live *liveTransfer) (Transfer, error) {
+	t, saved, err := s.saveLive(ctx, live, func() bool {
+		live.transfer.State = StatePaused
+		return true
+	})
+	if err != nil {
 		return Transfer{}, err
+	}
+	if !saved {
+		return Transfer{}, ErrState
 	}
 	t.decorate()
 	return t, nil
@@ -494,17 +503,24 @@ func (s *Service) flush(ctx context.Context) {
 }
 
 func (s *Service) flushProgress(ctx context.Context, live *liveTransfer) error {
-	// Reserve the store's single connection before reading the live state. A
-	// final write either already retired this transfer, or follows this save.
+	_, _, err := s.saveLive(ctx, live, func() bool { return live.dirty })
+	return err
+}
+
+// saveLive saves a live transfer when change, run under mu, says to. It
+// reserves the store's single connection before it reads the live state, so a
+// final write either already retired the transfer, and nothing is saved, or
+// follows this save; a write that is not final goes through here.
+func (s *Service) saveLive(ctx context.Context, live *liveTransfer, change func() bool) (Transfer, bool, error) {
 	conn, err := s.store.db.Conn(ctx)
 	if err != nil {
-		return err
+		return Transfer{}, false, err
 	}
 	defer func() { _ = conn.Close() }()
 	s.mu.Lock()
-	if s.live[live.transfer.ID] != live || !live.dirty {
+	if s.live[live.transfer.ID] != live || !change() {
 		s.mu.Unlock()
-		return nil
+		return Transfer{}, false, nil
 	}
 	now := s.now()
 	live.transfer.UpdatedAt = now
@@ -515,9 +531,9 @@ func (s *Service) flushProgress(ctx context.Context, live *liveTransfer) error {
 		s.mu.Lock()
 		live.dirty = true
 		s.mu.Unlock()
-		return err
+		return Transfer{}, false, err
 	}
-	return nil
+	return t, true, nil
 }
 
 // endAbandoned ends uploads nothing was written to for abandonedAfter.
