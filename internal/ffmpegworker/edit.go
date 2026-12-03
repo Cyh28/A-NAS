@@ -118,8 +118,9 @@ type FramesResult struct {
 // SegmentRequest renders Frames frames (at FilmRate) of a video from Start
 // seconds as MPEG-TS, H.264 without sound: 1920×1080, or 1080×1920 when
 // Portrait. Slow (1 or more, no upper bound) stretches the source with
-// setpts, so it reads Frames/FilmRate/Slow seconds of it and every source
-// frame in them shows. A picture of another shape than the film's is fitted
+// setpts, so it reads Frames/FilmRate/Slow seconds of it and does not freeze:
+// each film frame shows the source frame of its moment, and a source with
+// more than FilmRate×Slow frames a second loses the rest to fps. A picture of another shape than the film's is fitted
 // inside it on black bars; Blurred sets it on a blurred copy of itself
 // instead, and Cropped scales it to cover the film and cuts it about the
 // centre. FadeFrames fade the last frames to black. Offset is the frame at

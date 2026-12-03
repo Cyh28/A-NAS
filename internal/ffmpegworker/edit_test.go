@@ -904,6 +904,52 @@ func TestRealFFmpegPortraitFilm(t *testing.T) {
 	}
 }
 
+// TestRealFFmpegSparseSourcesSlowed slows sources with no frame in the
+// little of them a slowed segment reads: one frame a second, and a phone
+// recording that sends no frames while the screen stands still. FFmpeg (6.1
+// and 7.1) passes on the first frame after that span, so the segment has
+// every frame rather than none.
+func TestRealFFmpegSparseSourcesSlowed(t *testing.T) {
+	tools, ok := LocalTools()
+	if !ok {
+		t.Skip("FFmpeg is not installed")
+	}
+	sparse := realSample(t, tools, "sparse.mp4", "-f lavfi -i testsrc2=size=640x360:rate=1:duration=6 -c:v libx264 -pix_fmt yuv420p")
+	// No frames from 1 s to 5 s.
+	still := realSample(t, tools, "still.mp4", "-f lavfi -i testsrc2=size=640x360:rate=30:duration=7 -vf select=not(between(t\\,1\\,4.99)) -fps_mode vfr -c:v libx264 -pix_fmt yuv420p")
+	local := Local{Tools: tools}
+	for _, test := range []struct {
+		name    string
+		file    *os.File
+		request SegmentRequest
+	}{
+		// 2.5 s lies halfway between the frames at 2 s and 3 s.
+		{"one a second, 100 times slower", sparse, SegmentRequest{Start: 2.5, Frames: 30, Slow: 100}},
+		{"one a second, past stillSlow", sparse, SegmentRequest{Start: 2.5, Frames: 30, Slow: 1e9, Portrait: true, Cropped: true}},
+		{"standing still, 100 times slower", still, SegmentRequest{Start: 3, Frames: 30, Slow: 100}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := local.Segment(context.Background(), test.file, test.request)
+			if err != nil {
+				t.Fatalf("Segment(%+v) error = %v", test.request, err)
+			}
+			data, err := io.ReadAll(body)
+			_ = body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "segment.ts")
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			info := probeJSON(t, tools, path, "-count_frames", "-show_entries", "stream=nb_read_frames")
+			if streams := info["streams"].([]any); len(streams) != 1 || streams[0].(map[string]any)["nb_read_frames"] != strconv.Itoa(test.request.Frames) {
+				t.Errorf("segment streams = %v, want %d frames", streams, test.request.Frames)
+			}
+		})
+	}
+}
+
 // TestRealFFmpegSamples checks that the raw samples are those music analysis
 // reads: mono 22,050 Hz as the music probe (P2) decoded them for beat_this,
 // and stereo 44.1 kHz for allin1, both FFmpeg's own float output.
