@@ -1,5 +1,5 @@
 import { ChevronDown, Disc3, Mic2 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { APIError } from "../api/client";
 import { coverURL, getLyrics } from "./api";
@@ -16,6 +16,7 @@ import {
   unknownAlbum,
 } from "./library";
 import styles from "./music.module.css";
+import { usePlaybackTime } from "./player";
 
 type LyricsState = { trackId: string; lyrics?: Lyrics; missing?: boolean; failed?: boolean };
 // A song without lyrics has none to load; one with lyrics has nothing until they arrive.
@@ -151,7 +152,7 @@ export function NowPlaying({ onClose }: { onClose: () => void }) {
 function LyricsView({ lyrics }: { lyrics: Lyrics }) {
   const { player } = useMusic();
   // Playback time changes several times per line. Only a new line changes the lyrics view.
-  const active = useSyncExternalStore(player.time.subscribe, () => activeLine(lyrics, player.time.get().position));
+  const active = usePlaybackTime(player, (time) => activeLine(lyrics, time.position));
   const container = useRef<HTMLDivElement>(null);
   // Reading back through the lyrics pauses following for a few seconds.
   const manual = useRef(0);
