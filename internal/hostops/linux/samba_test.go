@@ -67,12 +67,9 @@ const (
 	restartSamba = "systemctl try-restart --no-block smbd.service"
 )
 
-// smbd opens its listening sockets only when it starts, and an open session
-// keeps the directory leases it negotiated through a reload, so the Host Agent
-// restarts it when the addresses or ports it listens on, or directory
-// leases, change, and otherwise only has it reload, which keeps the open SMB
-// sessions (docs/investigations/2026-11-04-smbd-starts-before-dhcp-address.md,
-// docs/investigations/2026-11-30-smb-directory-cache-after-web-restore.md).
+// The Host Agent restarts smbd when a setting a reload does not bring to the
+// open sessions changes, where it listens or directory leases, and otherwise
+// only has it reload, which keeps the open SMB sessions.
 func TestSambaRestartsOnlyWhenWhatOpenSessionsKeepChanges(t *testing.T) {
 	debian := "[global]\n   workgroup = WORKGROUP\n   server role = standalone server\n"
 	// An earlier release listened the same way and granted directory leases.

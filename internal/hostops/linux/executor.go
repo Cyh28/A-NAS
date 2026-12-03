@@ -372,7 +372,7 @@ func (e *Executor) applySambaConfiguration(ctx context.Context) error {
     server min protocol = SMB3_00
     smb encrypt = required
     server signing = mandatory
-    # File Broker changes can leave Windows directory leases stale.
+    # Changes made outside smbd (the File Broker, restores) leave Windows directory leases stale.
     smb3 directory leases = no
     unix extensions = no
     interfaces = %s
@@ -429,15 +429,12 @@ func (e *Executor) applySambaConfiguration(ctx context.Context) error {
 	if err := atomicfile.SyncDir(filepath.Dir(configurationPath)); err != nil {
 		return err
 	}
-	// smbd opens its listening sockets only when it starts, and a reload
-	// keeps them. Under Debian's configuration, before the first one A-NAS
-	// writes, it listens on every address; only a restart makes it listen on
-	// the SMB interface alone. Likewise an open SMB session keeps the
-	// directory leases it negotiated through a reload. Restarting ends the
-	// open sessions, so it happens only when one of sambaRestartSettings
-	// changes. A stopped smbd stays stopped, and systemd starts it as its
-	// unit says, waiting for the interface's address
-	// (docs/investigations/2026-11-04-smbd-starts-before-dhcp-address.md).
+	// Under Debian's configuration, before the first one A-NAS writes, smbd
+	// listens on every address; only a restart makes it listen on the SMB
+	// interface alone. Restarting ends the open sessions, so it happens only
+	// when one of sambaRestartSettings changes. A stopped smbd stays stopped,
+	// and systemd starts it as its unit says, waiting for the interface's
+	// address (docs/investigations/2026-11-04-smbd-starts-before-dhcp-address.md).
 	command, args, what := "smbcontrol", []string{"all", "reload-config"}, "reload"
 	if restart {
 		command, args, what = "systemctl", []string{"try-restart", "--no-block", "smbd.service"}, "restart smbd for"
