@@ -60,8 +60,12 @@ const shotAt = (file: Project["files"][number]) => {
 export interface Album {
   /** The videos the library has already of files, by index: undefined for one it has not. */
   known(files: File[]): Promise<(string | undefined)[]>;
-  /** Uploads a file and resolves with its video's id once the library made it; UploadStopped when it will not. */
-  upload(file: File): Promise<string>;
+  /**
+   * Uploads files as one batch of the transfer queue, so the desktop says
+   * once that they were uploaded; each promise resolves with its file's
+   * video once the library made it, UploadStopped when it will not.
+   */
+  upload(files: File[]): Promise<string>[];
 }
 
 export interface UploadAPI {
@@ -106,16 +110,21 @@ export function createVenusUpload({
 } = {}) {
   let album: Album | undefined;
   const jobs = new Map<string, Job>();
-  // The uploads under way, by file: a job started again after one stopped
-  // waits for the same upload instead of queuing the file a second time.
+  // The uploads by file, until the file is given its video: a job started
+  // again, or tried again after one file failed, waits for the same upload
+  // instead of queuing the file a second time. A failed one is forgotten,
+  // and queued again on the next try.
   const sending = new Map<File, Promise<string>>();
-  const send = (to: Album, file: File) => {
-    let sent = sending.get(file);
-    if (!sent) {
-      sent = to.upload(file).finally(() => sending.delete(file));
-      sending.set(file, sent);
+  const send = (to: Album, files: File[]) => {
+    const fresh = files.filter((file) => !sending.has(file));
+    if (fresh.length) {
+      const sent = to.upload(fresh);
+      fresh.forEach((file, i) => {
+        sending.set(file, sent[i]);
+        sent[i].catch(() => sending.delete(file));
+      });
     }
-    return sent;
+    return new Map(files.map((file) => [file, sending.get(file) ?? Promise.reject(new UploadStopped("not queued"))]));
   };
   let snapshot: Readonly<Record<string, UploadState>> = {};
   const listeners = new Set<() => void>();
@@ -180,13 +189,16 @@ export function createVenusUpload({
         const assetId = known[i];
         if (assetId && current(job)) await give(job, fileId, assetId);
       }
+      // One batch for what is left; given in order, shot first first.
+      const sent = send(to, [...job.left.values()]);
       for (const [fileId, file] of job.left) {
         if (!current(job)) return;
-        const assetId = await send(to, file).catch((error: unknown) => {
+        const assetId = await (sent.get(file) as Promise<string>).catch((error: unknown) => {
           throw fromAlbum(error);
         });
         if (!current(job)) return;
         await give(job, fileId, assetId);
+        sending.delete(file);
       }
       if (job.left.size === 0) {
         // Videos given while interrupted wait for resume to move it on.

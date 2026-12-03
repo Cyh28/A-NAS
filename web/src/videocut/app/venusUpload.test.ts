@@ -39,14 +39,18 @@ function fakeAlbum(had: string[] = []) {
     async known(files: File[]) {
       return files.map((file) => (had.includes(file.name) ? `asset:had:${file.name}` : undefined));
     },
-    async upload(file: File) {
-      album.tries += 1;
-      if (album.held) await new Promise<void>((go) => waiting.push(go));
-      const failing = album.failing;
-      album.failing = undefined;
-      if (failing) throw failing;
-      album.uploaded.push(file.name);
-      return `asset:${file.name}`;
+    batches: [] as string[][],
+    upload(files: File[]) {
+      album.batches.push(files.map((file) => file.name));
+      return files.map(async (file) => {
+        album.tries += 1;
+        if (album.held) await new Promise<void>((go) => waiting.push(go));
+        const failing = album.failing;
+        album.failing = undefined;
+        if (failing) throw failing;
+        album.uploaded.push(file.name);
+        return `asset:${file.name}`;
+      });
     },
     letGo() {
       album.held = false;
@@ -107,6 +111,8 @@ describe("the desktop's Venus upload", () => {
     expect(upload.getSnapshot()[project.id]).toMatchObject({ files: 3, given: 0, missing: 0 });
     await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
     expect(album.uploaded).toEqual(["a1.mov", "c3.mov"]);
+    // The files the library had not, as one batch: the desktop says once that they were uploaded.
+    expect(album.batches).toEqual([["a1.mov", "c3.mov"]]);
     const files = fake.project(project.id).files;
     expect(files.find((file) => file.name === "b2.mov")?.assetId).toBe("asset:had:b2.mov");
     // Done: nothing left for this tab.
@@ -238,6 +244,18 @@ describe("the desktop's Venus upload", () => {
     await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
   });
 
+  it("queues again only the file whose upload failed, not those that made their video", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"]);
+    const album = fakeAlbum();
+    album.failing = new TypeError("Failed to fetch");
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.batches).toEqual([["a1.mov", "b2.mov"], ["a1.mov"]]);
+    expect(album.uploaded).toEqual(["b2.mov", "a1.mov"]);
+  });
+
   it("takes a file given a video elsewhere as given, and goes on with the others", async () => {
     const { project, entries } = uploading(["a1.mov", "b2.mov"]);
     const album = fakeAlbum();
@@ -245,7 +263,9 @@ describe("the desktop's Venus upload", () => {
     const upload = venus(entries);
     upload.setAlbum(album);
     upload.start(project);
-    await vi.waitFor(() => expect(album.tries).toBe(1));
+    // Both queued at once, as one batch of the transfer queue.
+    await vi.waitFor(() => expect(album.tries).toBe(2));
+    expect(album.batches).toEqual([["a1.mov", "b2.mov"]]);
     // Meanwhile another tab gave a1 a video of its own.
     fake.addVideo(project.id, "other-tab", "asset:other", project.files[0].id);
     album.letGo();

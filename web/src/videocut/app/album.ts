@@ -1,7 +1,7 @@
 // The photo library's part of Venus's upload (#780, venusUpload.ts): the
 // member's personal library is asked which files it has already, by name,
 // size and modification time, and the others go to it through the desktop's
-// transfer queue (tus, resumable), each answered with the video it became.
+// transfer queue (tus, resumable) as one batch, each answered with the video it became.
 import { listPhotoLibraries, matchPhotoAssets, photoDestination, waitForPhotoUpload } from "../../photos/api";
 import { transferStore } from "../../transfers/store";
 import { messages } from "../ui/messages";
@@ -26,25 +26,34 @@ export const photoAlbum: Album = {
     );
     return files.map((_, i) => matches[i]?.assetId);
   },
-  async upload(file) {
-    const libraryId = await personalLibrary();
-    // reuse: the same bytes already in the library are that video.
-    const batch = transferStore.enqueue([{ file }], {
-      spaceId: "",
-      spaceKind: "private",
-      folders: [],
-      parentId: "",
-      label: messages.uploadLabel,
-      destination: photoDestination(libraryId, { reuse: true }),
+  upload(files) {
+    const queued = (async () => {
+      const libraryId = await personalLibrary();
+      // One batch for the project's files; reuse: the same bytes already in
+      // the library are that video.
+      const batch = transferStore.enqueue(
+        files.map((file) => ({ file })),
+        {
+          spaceId: "",
+          spaceKind: "private",
+          folders: [],
+          parentId: "",
+          label: messages.uploadLabel,
+          destination: photoDestination(libraryId, { reuse: true }),
+        },
+      );
+      return transferStore.getSnapshot().uploads.filter((upload) => upload.batch === batch);
+    })();
+    return files.map(async (file) => {
+      const key = (await queued).find((upload) => upload.file === file)?.key;
+      const sent = key ? await transferStore.settled(key) : undefined;
+      // Canceled, failed or gone from the queue: trying again would only queue it again.
+      if (sent?.phase !== "completed" || !sent.transferId)
+        throw new UploadStopped(sent?.phase === "canceled" ? messages.uploadCanceled : messages.uploadFailed);
+      const status = await waitForPhotoUpload(sent.transferId);
+      if (status.state !== "done" || !status.assetId)
+        throw new UploadStopped(status.error?.message || messages.uploadFailed);
+      return status.assetId;
     });
-    const key = transferStore.getSnapshot().uploads.find((upload) => upload.batch === batch)?.key;
-    const sent = key ? await transferStore.settled(key) : undefined;
-    // Canceled, failed or gone from the queue: trying again would only queue it again.
-    if (sent?.phase !== "completed" || !sent.transferId)
-      throw new UploadStopped(sent?.phase === "canceled" ? messages.uploadCanceled : messages.uploadFailed);
-    const status = await waitForPhotoUpload(sent.transferId);
-    if (status.state !== "done" || !status.assetId)
-      throw new UploadStopped(status.error?.message || messages.uploadFailed);
-    return status.assetId;
   },
 };
