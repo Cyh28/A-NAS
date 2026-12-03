@@ -588,16 +588,20 @@ describe("VenusFake for the start and prepare pages", () => {
     expect(order()).toEqual([making.id, other.id, SAMPLE_ID]);
   });
 
-  it("names a project by its selected files' days until generating, numbering a name taken", () => {
+  it("names a project by the days its selected files were shot, numbering a name taken", () => {
     const fake = stepped();
     const on = (name: string, takenAt: string) => ({ ...file(name), takenAt });
+    // Two days with videos, five apart: 2天, the days there are.
     const days = [on("a.mp4", "2026-11-02T09:00:00+08:00"), on("b.mp4", "2026-11-07T23:30:00+08:00")];
     const first = fake.create("k1", days).project;
-    expect(first.name).toBe("11-02至11-07·6天");
+    expect(first.name).toBe("11-02至11-07·2天");
     const second = fake.create("k2", days).project;
-    expect(second.name).toBe("11-02至11-07·6天（2）");
+    expect(second.name).toBe("11-02至11-07·2天（2）");
     fake.select(second.id, [{ fileId: second.files[1].id, selected: false }]);
     expect(second.name).toBe("11-02·1天");
+    fake.select(second.id, [{ fileId: second.files[0].id, selected: false }]);
+    expect(second.name).toBe("未知日期");
+    expect(fake.create("k4", [file("e.mp4")]).project.name).toBe("未知日期（2）");
     const year = fake.create("k3", [
       on("c.mp4", "2025-12-31T20:00:00+08:00"),
       on("d.mp4", "2026-01-01T08:00:00+08:00"),

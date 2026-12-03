@@ -25,7 +25,7 @@ import type {
   VideoCutSongStructure,
   VideoCutTimeline,
 } from "../../api.generated";
-import { formatDate } from "../../lib/time";
+import { daysName } from "../lib/days";
 
 // FakeError is an answer other than success: its status and error code.
 export class FakeError extends Error {
@@ -432,7 +432,8 @@ export class VenusFake {
     const at = this.now();
     const project: VideoCutProject = {
       id: this.nextId("project"),
-      name: formatDate(at, { month: "long", day: "numeric" }),
+      // putFiles names it by its files' days.
+      name: "",
       sample: false,
       state: "importing",
       createdAt: at,
@@ -514,23 +515,14 @@ export class VenusFake {
     this.rename(project);
   }
 
-  // rename names the project by its selected files' days: 11-02至11-07·6天,
-  // with the years once they differ, and a number after a name another of
-  // the projects has. Without a day to go by it keeps its name. A stand-in
-  // for the server's rule (docs/specs/venus-start-prepare.md, 名称): the
-  // number's form is the fake's own.
+  // rename names the project by the days of its selected files read well,
+  // as the server does (domain.VenusName, UniqueVenusName): 11-02至11-07·2天
+  // counts the days with videos, 未知日期 without any, and a number follows
+  // a name another of the projects has.
   private rename(project: VideoCutProject) {
-    // takenAt's own offset is the day the phone's album shows.
-    const days = project.files
-      .filter((file) => file.selected && file.takenAt)
-      .map((file) => file.takenAt!.slice(0, 10))
-      .sort();
-    if (days.length === 0) return;
-    const first = days[0];
-    const last = days[days.length - 1];
-    const span = Math.round((Date.parse(last) - Date.parse(first)) / 86_400_000) + 1;
-    const day = (date: string) => (first.slice(0, 4) === last.slice(0, 4) ? date.slice(5) : date);
-    const base = `${day(first)}${first === last ? "" : `至${day(last)}`}·${span}天`;
+    const base = daysName(
+      project.files.filter((file) => file.selected && file.read && !file.readFailed).map((file) => file.takenAt),
+    );
     const taken = new Set(
       [...this.stored.values()].filter((s) => s.project.id !== project.id).map((s) => s.project.name),
     );
