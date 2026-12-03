@@ -72,6 +72,14 @@ function songAt(t: number) {
   });
 }
 
+// watchTimes records what is written to an element's currentTime from now
+// on (a seek), and still writes it.
+function watchTimes() {
+  const set = vi.spyOn(HTMLMediaElement.prototype, "currentTime", "set");
+  return (element: HTMLMediaElement) =>
+    set.mock.calls.filter((_, i) => set.mock.contexts[i] === element).map(([t]) => t);
+}
+
 // load says a picture has a frame to show, or could not be loaded.
 function load(video: HTMLVideoElement, ok = true) {
   act(() => {
@@ -155,6 +163,62 @@ describe("the player (M6-1)", () => {
     expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
   });
 
+  it("turns to the next shot waiting at its in point without a seek, and puts a picture that drifts back", async () => {
+    await openFilm();
+    for (const picture of pictures()) load(picture);
+    await userEvent.click(screen.getByRole("button", { name: messages.play }));
+    const first = front();
+    const next = found(
+      pictures().find((picture) => picture !== first),
+      "picture behind",
+    );
+    const from = fake.timeline(workId).shots[1].from;
+    expect(next.currentTime).toBe(from);
+    const seeks = watchTimes();
+
+    songAt(2.1);
+    expect(front()).toBe(next);
+    expect(seeks(next)).toEqual([]);
+    expect(playing.has(next)).toBe(true);
+    // jsdom's picture does not move on: half a second in, it is more than 0.3 s behind the song.
+    songAt(2.5);
+    expect(seeks(next)).toEqual([from + 0.5]);
+  });
+
+  it("plays the film from where in the song it starts", async () => {
+    server.use(
+      http.get("/api/v1/videocut/projects/{projectId}/song", ({ params, response }) =>
+        response(200).json({ ...fake.songStructure(params.projectId), from: 10 }),
+      ),
+    );
+    await openFilm();
+    await waitFor(() => expect(song().currentTime).toBe(10));
+    expect(playhead()).toHaveTextContent(/^0:00\.0$/);
+    await userEvent.click(screen.getByRole("button", { name: messages.play }));
+    songAt(14.4);
+    expect(playhead()).toHaveTextContent(/^0:04\.4$/);
+    expect(screen.getByText(messages.playingShot("主歌", 3))).toBeInTheDocument();
+    await userEvent.click(card(5));
+    expect(song().currentTime).toBe(18);
+  });
+
+  it("lets the song and the pictures go when the page is left", async () => {
+    // jsdom loads nothing, so its elements are always empty; a browser's would be idle by now.
+    vi.spyOn(HTMLMediaElement.prototype, "networkState", "get").mockReturnValue(HTMLMediaElement.NETWORK_IDLE);
+    await openFilm();
+    await userEvent.click(screen.getByRole("button", { name: messages.play }));
+    const media = [song(), ...pictures()];
+    expect(media.every((element) => element.hasAttribute("src"))).toBe(true);
+    expect(playing.has(song())).toBe(true);
+
+    await userEvent.click(screen.getByRole("button", { name: messages.back }));
+    expect(await screen.findByRole("button", { name: fake.project(workId).name })).toBeInTheDocument();
+    for (const element of media) {
+      expect(element.hasAttribute("src")).toBe(false);
+      expect(playing.has(element)).toBe(false);
+    }
+  });
+
   it("plays a shot slowed past 1/16 at 1/16, then holds its last frame to the end of its slot", async () => {
     const timeline = fake.timeline(workId);
     // Slot 2 (2–4 s) takes 0.06 s of its video: 1/33 speed, slower than a browser plays.
@@ -169,7 +233,8 @@ describe("the player (M6-1)", () => {
     await userEvent.click(screen.getByRole("button", { name: messages.play }));
     songAt(2.5);
     expect(front().playbackRate).toBe(SLOWEST);
-    expect(front().currentTime).toBeCloseTo(1 + 0.5 * SLOWEST);
+    // It plays on from its in point, where it waited: 0.03 s behind the song is within the drift allowed.
+    expect(front().currentTime).toBe(1);
     expect(playing.has(front())).toBe(true);
     // 0.06 s of video at 1/16 lasts 0.96 s: from 2.96 s on it holds.
     songAt(3.2);
@@ -238,8 +303,11 @@ describe("the shot track (M6-2)", () => {
     expect(song().currentTime).toBe(0);
     expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
 
-    // Into 主歌: the track turns to it; slot 1 stays selected and in the inspector.
+    // Into 主歌: the track turns to it, and the song goes on, never sought
+    // back; slot 1 stays selected and in the inspector.
+    const seeks = watchTimes();
     songAt(4.2);
+    expect(seeks(song())).toEqual([4.2]);
     expect(await within(shotTrack()).findByText("主歌")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: messages.shot(1) })).toBeNull();
     expect(card(3)).toBeInTheDocument();
@@ -340,5 +408,9 @@ describe("while the film is being made", () => {
     await waitFor(() => expect(music.querySelectorAll("[data-bound]")).toHaveLength(3));
     expect(screen.queryByRole("region", { name: messages.player })).toBeNull();
     expect(document.querySelector("audio")).toBeNull();
+    // With no player, the space bar is the focused button's: 返回 goes back.
+    act(() => screen.getByRole("button", { name: messages.back }).focus());
+    await userEvent.keyboard(" ");
+    expect(await screen.findByRole("button", { name: project.name })).toBeInTheDocument();
   });
 });

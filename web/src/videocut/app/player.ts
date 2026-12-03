@@ -10,11 +10,12 @@
 // The playhead is the page's (useCutStore): the player writes it as the song
 // plays, and whatever else writes it (a shot selected, a part clicked, the
 // playhead dragged, an edit playing again from its first changed shot) is a
-// seek the player follows. Playing or paused is the player's alone.
+// seek the player follows. Playing or paused is the player's alone; the
+// shot track, which may not call it, writes dragging, and the player pauses.
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 
 import type { Shot } from "../api/client";
-import { type CutStore, useCut, useCutStore } from "./cutStore";
+import { type CutState, type CutStore, useCut, useCutStore } from "./cutStore";
 import { useSongStructure, useTimeline } from "./features";
 import { projectSongURL, proxyURL } from "./media";
 import { perPage, releaseMedia } from "./resources";
@@ -94,6 +95,7 @@ export class FilmPlayer {
   private showing: string | undefined; // the shot the front picture shows (keyOf)
   private written = 0; // the playhead as the player last wrote or followed it
   private part: number | undefined; // the part the playhead was last in
+  private dragging = false; // whether the member was dragging the playhead
   private frame = 0;
   private attempt = 0; // a play refused late does not pause a later play
 
@@ -137,6 +139,7 @@ export class FilmPlayer {
     }
     off.push(this.store.subscribe(() => this.follow()));
     this.written = this.store.get().playhead;
+    this.dragging = this.store.get().dragging;
     return () => {
       this.pause();
       for (const undo of off) undo();
@@ -192,18 +195,23 @@ export class FilmPlayer {
     cancelAnimationFrame(this.frame);
     const audio = this.audio;
     const film = this.film;
-    // Where the song got to since the last frame.
-    if (this.view.playing && audio && film)
-      this.write(Math.min(Math.max(audio.currentTime - film.songFrom, 0), film.duration));
+    const played = this.view.playing;
+    this.setView({ playing: false });
     if (audio) halt(audio);
     for (const picture of this.pictures) halt(picture.element);
-    this.setView({ playing: false });
+    // Where the song got to since the last frame.
+    if (played && audio && film) this.write(Math.min(Math.max(audio.currentTime - film.songFrom, 0), film.duration));
   };
 
   readonly toggle = () => (this.view.playing ? this.pause() : this.play());
 
-  // follow takes a playhead someone else wrote as a seek.
+  // follow takes a playhead someone else wrote as a seek, and pauses when
+  // the member starts dragging the playhead.
   private follow() {
+    const { dragging } = this.store.get();
+    const started = dragging && !this.dragging;
+    this.dragging = dragging;
+    if (started) this.pause();
     const t = this.store.get().playhead;
     if (Math.abs(t - this.written) > SAME) this.seek(t);
   }
@@ -215,8 +223,7 @@ export class FilmPlayer {
     if (!film || !audio) return;
     const at = Math.min(Math.max(t, 0), film.duration);
     audio.currentTime = film.songFrom + at;
-    if (at !== t) this.write(at);
-    this.turnTo(at);
+    this.write(at);
     this.show(at, true);
   }
 
@@ -246,24 +253,30 @@ export class FilmPlayer {
     this.show(film.duration, true);
   }
 
+  // write writes the playhead, and the part it is in, in one change: written
+  // apart, the part's change would reach follow with the playhead not yet
+  // written, and it would seek the song back to it.
   private write(t: number) {
     this.written = t;
-    this.turnTo(t);
-    this.store.set({ playhead: t });
+    this.store.set({ playhead: t, ...this.turnTo(t) });
   }
 
-  // turnTo shows the playhead's part on the shot track once the playhead
-  // crosses into it; the selection and the inspector stay as they are.
-  private turnTo(t: number) {
+  // turnTo is the change that shows the playhead's part on the shot track
+  // once the playhead crosses into it; the selection and the inspector stay
+  // as they are.
+  private turnTo(t: number): Partial<CutState> {
     const part = shotAt(this.film?.shots, t)?.part;
-    if (part === undefined || part === this.part) return;
+    if (part === undefined || part === this.part) return {};
     this.part = part;
-    if (this.store.get().activePart !== part) this.store.set({ activePart: part });
+    return this.store.get().activePart === part ? {} : { activePart: part };
   }
 
   // show puts the shot playing at t in front, with the next one waiting
   // behind. A new shot, or a jump, lays both again; within a shot it only
-  // keeps the picture with the song.
+  // keeps the picture with the song. Played into the next shot, the picture
+  // turned to front is the one waiting at its in point: it plays from there,
+  // and is put where the song is only if that is more than DRIFT away, so
+  // the frame it has ready is not thrown away by a seek.
   private show(t: number, jump: boolean) {
     const film = this.film;
     if (!film || this.pictures.length < 2) return;
@@ -282,10 +295,8 @@ export class FilmPlayer {
       const next = film.shots[index + 1];
       if (next) this.load(behind, next);
       this.setView({ front });
-      this.place(this.pictures[front], shot, t, true);
-    } else {
-      this.place(this.pictures[front], shot, t, false);
     }
+    this.place(this.pictures[front], shot, t, jump);
     this.lookAgain();
   }
 
@@ -305,9 +316,10 @@ export class FilmPlayer {
     element.currentTime = shot.from;
   }
 
-  // place keeps the front picture where the song is: at the right frame, at
-  // the shot's rate, playing while the song plays, and holding its last
-  // frame once a shot slowed past SLOWEST has run out of video.
+  // place keeps the front picture where the song is: at the right frame
+  // after a jump, within DRIFT of it while it plays, at the shot's rate,
+  // playing while the song plays, and holding its last frame once a shot
+  // slowed past SLOWEST has run out of video.
   private place(picture: Picture, shot: Shot, t: number, jump: boolean) {
     const element = picture.element;
     const { at, held } = sourceAt(shot, t);
@@ -341,7 +353,7 @@ const startOf = (shots: readonly Shot[] | undefined, slot: number | null) => sho
 // usePlayer does not answer the playhead: it moves every frame, and the
 // player would redraw with it. What shows it reads useCut((s) => s.playhead),
 // and only the tracks' pointer and the time code do. Nor does it answer
-// whether the film plays: usePlaying does, for what shows it.
+// whether the film plays: usePlayerView does, for what shows it.
 export function usePlayer(workId: string) {
   const store = useCutStore();
   const player = players(store);

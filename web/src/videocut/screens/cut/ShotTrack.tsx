@@ -11,7 +11,6 @@ import type { Shot } from "../../api/client";
 import { select, useCut, useCutStore } from "../../app/cutStore";
 import { useTimeline } from "../../app/features";
 import { frameURL } from "../../app/media";
-import { usePlayer } from "../../app/player";
 import { clock, duration } from "../../lib/time";
 import { messages } from "../../ui/messages";
 import styles from "./tracks.module.css";
@@ -36,7 +35,6 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
   const selected = useCut((state) => state.selectedSlot);
   // While the film exports or an edit is made, the cards cannot be clicked (M7, M9-2); the playhead still moves.
   const locked = useCut((state) => state.mode === "exporting" || state.busy);
-  const { pause } = usePlayer(workId);
   const row = useRef<HTMLDivElement>(null);
   const part = timeline?.parts.find((p) => p.index === activePart) ?? timeline?.parts[0];
   if (!timeline || !part) return null;
@@ -69,7 +67,8 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
     }
     if (!(event.target instanceof Element) || !event.target.closest("[data-drag]")) return;
     event.preventDefault();
-    pause();
+    // The player pauses when dragging starts: the blocks of the page do not call one another.
+    store.set({ dragging: true });
     const to = (x: number) => {
       const t = timeAt(x);
       if (t !== undefined) store.set({ playhead: Math.min(t, part.end - SHORT_OF_END) });
@@ -79,6 +78,7 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
     element.setPointerCapture(event.pointerId);
     const move = (moved: PointerEvent) => to(moved.clientX);
     const end = () => {
+      store.set({ dragging: false });
       element.removeEventListener("pointermove", move);
       element.removeEventListener("pointerup", end);
       element.removeEventListener("pointercancel", end);

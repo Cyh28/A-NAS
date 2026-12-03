@@ -50,16 +50,21 @@ function Film({ work }: { work: Project }) {
 
   // Ctrl+Z (⌘Z) undoes, the space bar plays and pauses, and Esc takes the
   // selection away, as a press on the shot track's blank does (app/shortcuts.ts).
+  // While the film is being made, or failed, there is no player and no
+  // shot track: the space bar and Esc are left to the page.
   const page = useRef<HTMLDivElement>(null);
+  const made = !isMaking(mode);
   useShortcuts(page, {
     undo: () => {
       if (editor.canUndo) void editor.undo();
     },
-    playPause: player.toggle,
-    deselect: () => {
-      const { mode: now, busy } = store.get();
-      if (now !== "exporting" && !busy) store.set(select(null));
-    },
+    playPause: made ? player.toggle : undefined,
+    deselect: made
+      ? () => {
+          const { mode: now, busy } = store.get();
+          if (now !== "exporting" && !busy) store.set(select(null));
+        }
+      : undefined,
   });
 
   // The top bar keeps its place while the film exports (M9-2: no banner).
