@@ -464,7 +464,8 @@ export class TransferStore {
       server: this.snapshot.server.filter((transfer) => transfer.id !== transferId),
     });
     this.pruneBatches();
-    if (transferId) void removeTransfer(transferId).catch(() => undefined);
+    // Another destination's upload is no transfer of the NAS's list.
+    if (transferId && !local?.target.destination) void removeTransfer(transferId).catch(() => undefined);
   }
 
   async clearFinished() {
@@ -1021,15 +1022,12 @@ function sameMetadata(left: Record<string, string> = {}, right: Record<string, s
 const uploadAddress = (destination: UploadDestination, id: string) =>
   `${destination.endpoint}/${encodeURIComponent(id)}`;
 
-// terminate cancels an upload at another destination by tus termination;
-// one that cannot be reached expires there on its own.
+// terminate cancels an upload at another destination by tus termination,
+// as tus-js-client sends it; one that cannot be reached expires there on
+// its own.
 async function terminate(url: string) {
   try {
-    await fetch(url, {
-      method: "DELETE",
-      credentials: "same-origin",
-      headers: { "Tus-Resumable": "1.0.0", ...csrfHeader("DELETE") },
-    });
+    await Upload.terminate(url, { headers: csrfHeader("DELETE") });
   } catch {
     // Unreachable: the destination drops it later.
   }

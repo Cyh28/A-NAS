@@ -20,6 +20,8 @@ describe("reading a video in the browser", () => {
     expect(refusal({ name: "IMG_0001.MOV", size: 1 })).toBeUndefined();
     expect(refusal({ name: "a.m4v", size: 4 * 1024 ** 3 })).toBeUndefined();
     expect(refusal({ name: "a.mkv", size: 1 })).toBe("format");
+    // An empty file is no video: the server would refuse the whole list.
+    expect(refusal({ name: "IMG_0002.MOV", size: 0 })).toBe("format");
     expect(refusal({ name: "a.mp4", size: 4 * 1024 ** 3 + 1 })).toBe("too_large");
   });
 

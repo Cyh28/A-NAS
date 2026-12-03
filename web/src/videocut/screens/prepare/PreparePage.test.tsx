@@ -46,6 +46,7 @@ vi.mock("../../app/album", () => ({
   photoAlbum: {
     known: async (files: File[]) => files.map(() => undefined),
     upload: () => new Promise<string>(() => undefined),
+    cancel: () => undefined,
   },
 }));
 

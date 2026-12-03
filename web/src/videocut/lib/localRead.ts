@@ -14,9 +14,12 @@ export const MAX_FILE_BYTES = 4 * 1024 ** 3;
 
 export type Refusal = "format" | "too_large";
 
-/** Why a file is not one Venus takes, or undefined when it is. */
+/**
+ * Why a file is not one Venus takes, or undefined when it is. An empty file
+ * is no video, and the server refuses a list that tells one (size at least 1).
+ */
 export function refusal(file: Pick<File, "name" | "size">): Refusal | undefined {
-  if (!FORMATS.test(file.name)) return "format";
+  if (!FORMATS.test(file.name) || file.size < 1) return "format";
   if (file.size > MAX_FILE_BYTES) return "too_large";
   return undefined;
 }

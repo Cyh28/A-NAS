@@ -17,6 +17,11 @@ async function personalLibrary() {
   return own.id;
 }
 
+// The transfer queue's upload of each file Venus queued, until it settles;
+// and the files canceled before the queue had them, which it is not given.
+const queuedUploads = new Map<File, string>();
+const withdrawn = new WeakSet<File>();
+
 export const photoAlbum: Album = {
   async known(files) {
     if (files.length === 0) return [];
@@ -27,12 +32,16 @@ export const photoAlbum: Album = {
     return files.map((_, i) => matches[i]?.assetId);
   },
   upload(files) {
+    for (const file of files) withdrawn.delete(file);
     const queued = (async () => {
       const libraryId = await personalLibrary();
+      // Canceled while the library was being asked for: not queued at all.
+      const wanted = files.filter((file) => !withdrawn.has(file));
+      if (wanted.length === 0) return [];
       // One batch for the project's files; reuse: the same bytes already in
       // the library are that video.
       const batch = transferStore.enqueue(
-        files.map((file) => ({ file })),
+        wanted.map((file) => ({ file })),
         {
           spaceId: "",
           spaceKind: "private",
@@ -42,18 +51,32 @@ export const photoAlbum: Album = {
           destination: photoDestination(libraryId, { reuse: true }),
         },
       );
-      return transferStore.getSnapshot().uploads.filter((upload) => upload.batch === batch);
+      const uploads = transferStore.getSnapshot().uploads.filter((upload) => upload.batch === batch);
+      for (const upload of uploads) queuedUploads.set(upload.file, upload.key);
+      return uploads;
     })();
     return files.map(async (file) => {
       const key = (await queued).find((upload) => upload.file === file)?.key;
       const sent = key ? await transferStore.settled(key) : undefined;
+      if (key && queuedUploads.get(file) === key) queuedUploads.delete(file);
       // Canceled, failed or gone from the queue: trying again would only queue it again.
       if (sent?.phase !== "completed" || !sent.transferId)
-        throw new UploadStopped(sent?.phase === "canceled" ? messages.uploadCanceled : messages.uploadFailed);
+        throw new UploadStopped(
+          sent?.phase === "canceled" || withdrawn.has(file) ? messages.uploadCanceled : messages.uploadFailed,
+        );
       const status = await waitForPhotoUpload(sent.transferId);
       if (status.state !== "done" || !status.assetId)
         throw new UploadStopped(status.error?.message || messages.uploadFailed);
       return status.assetId;
     });
+  },
+  cancel(files) {
+    for (const file of files) {
+      withdrawn.add(file);
+      const key = queuedUploads.get(file);
+      queuedUploads.delete(file);
+      // One already sent stays: the library is adding it.
+      if (key) transferStore.cancel(key);
+    }
   },
 };

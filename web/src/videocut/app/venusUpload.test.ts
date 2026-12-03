@@ -56,6 +56,10 @@ function fakeAlbum(had: string[] = []) {
       album.held = false;
       for (const go of waiting.splice(0)) go();
     },
+    canceled: [] as string[],
+    cancel(files: File[]) {
+      album.canceled.push(...files.map((file) => file.name));
+    },
   } satisfies Album & Record<string, unknown>;
   return album;
 }
@@ -157,6 +161,37 @@ describe("the desktop's Venus upload", () => {
     upload.start(project);
     await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
     expect(calls.give).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the uploads still on their way for a project found gone", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const upload = venus(entries, api(), 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(album.tries).toBe(2));
+    // Deleted in another tab: the next 报到 finds it gone.
+    fake.remove(project.id);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
+    expect(album.canceled).toEqual(["a1.mov", "b2.mov"]);
+  });
+
+  it("stop cancels the uploads of a project deleted here", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(album.tries).toBe(2));
+    upload.stop(project.id);
+    expect(upload.getSnapshot()[project.id]).toBeUndefined();
+    expect(album.canceled).toEqual(["a1.mov", "b2.mov"]);
+    // A file given meanwhile would have nothing to go to: none is.
+    album.letGo();
+    await new Promise((wait) => setTimeout(wait, 50));
+    expect(fake.project(project.id).files.every((file) => file.upload !== "done")).toBe(true);
   });
 
   it("orders by when files were shot, whatever their offsets, those without a time last", async () => {

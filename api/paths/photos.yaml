@@ -797,7 +797,7 @@
         headers:
           Upload-Offset: { required: true, schema: { type: integer, minimum: 0 } }
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "404": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "404": { description: "The upload is unknown, canceled or expired: tus's own answer, as HEAD gives it, so the browser sends this file again from the start" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "507": { $ref: "../components/common.yaml#/responses/ProductError" }
   delete:

@@ -9,6 +9,7 @@ import { errorCodeText } from "../../api/errorMessages";
 import { deleteProject, getProject, isGone, listProjects, type Project } from "../api/client";
 import { localImport } from "./localImport";
 import { useShown } from "./shown";
+import { venusUpload } from "./venusUpload";
 
 // Poll is how often projects are read again: 5 seconds, less in tests.
 export const Poll = createContext(5_000);
@@ -101,8 +102,10 @@ export function useRemoveWork() {
   return useMutation({
     mutationFn: (workId: string) => deleteProject(workId),
     onSuccess: (_, workId) => {
-      // Its files read in the browser go with it (资源分级).
+      // Its files read in the browser go with it (资源分级), and so do the
+      // uploads of its videos still on their way: its work stops.
       localImport.dropProject(workId);
+      venusUpload.stop(workId);
       return client.invalidateQueries({ queryKey: keys.works });
     },
   });

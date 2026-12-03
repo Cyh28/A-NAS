@@ -7227,7 +7227,7 @@ paths:
         '403':
           $ref: '#/components/responses/ProductError'
         '404':
-          $ref: '#/components/responses/ProductError'
+          description: 'The upload is unknown, canceled or expired: tus''s own answer, as HEAD gives it, so the browser sends this file again from the start'
         '409':
           $ref: '#/components/responses/ProductError'
         '507':

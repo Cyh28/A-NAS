@@ -66,6 +66,11 @@ export interface Album {
    * video once the library made it, UploadStopped when it will not.
    */
   upload(files: File[]): Promise<string>[];
+  /**
+   * Cancels the uploads of files still on their way, as when their project
+   * went away: their promises reject with UploadStopped.
+   */
+  cancel(files: File[]): void;
 }
 
 export interface UploadAPI {
@@ -121,7 +126,9 @@ export function createVenusUpload({
       const sent = to.upload(fresh);
       fresh.forEach((file, i) => {
         sending.set(file, sent[i]);
-        sent[i].catch(() => sending.delete(file));
+        sent[i].catch(() => {
+          if (sending.get(file) === sent[i]) sending.delete(file);
+        });
       });
     }
     return new Map(files.map((file) => [file, sending.get(file) ?? Promise.reject(new UploadStopped("not queued"))]));
@@ -144,11 +151,25 @@ export function createVenusUpload({
     changed();
   };
 
+  // abandon finishes a job whose project went away or went on without this
+  // tab: the uploads of its files still on their way are canceled, so the
+  // queue does not go on sending videos no project will be given. A file
+  // another job of this tab still waits for keeps its upload.
+  const abandon = (job: Job) => {
+    const wanted = new Set(
+      [...jobs.values()].filter((other) => other !== job).flatMap((other) => [...other.left.values()]),
+    );
+    const files = [...job.left.values()].filter((file) => sending.has(file) && !wanted.has(file));
+    for (const file of files) sending.delete(file);
+    finish(job);
+    if (files.length) album?.cancel(files);
+  };
+
   const fail = (job: Job, error: unknown) => {
     if (!current(job)) return;
     job.state.failure = error instanceof Error ? error.message : String(error);
     // A project that went on or went away needs nothing more from this tab.
-    if (gone(error)) return finish(job);
+    if (gone(error)) return abandon(job);
     if (lasting(error)) {
       // No more tries and no more reports: two minutes on, the server
       // interrupts the project, and resume starts the upload again.
@@ -278,6 +299,14 @@ export function createVenusUpload({
       jobs.set(project.id, job);
       changed();
       void run(job);
+    },
+    /**
+     * Stops a project's upload once it is deleted (its work stops): the
+     * uploads of its files still on their way are canceled.
+     */
+    stop(projectId: string) {
+      const job = jobs.get(projectId);
+      if (job) abandon(job);
     },
     /** Stops everything; for the tests. */
     clear() {

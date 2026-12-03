@@ -18423,7 +18423,13 @@ export interface operations {
                 content?: never;
             };
             403: components["responses"]["ProductError"];
-            404: components["responses"]["ProductError"];
+            /** @description The upload is unknown, canceled or expired: tus's own answer, as HEAD gives it, so the browser sends this file again from the start */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             409: components["responses"]["ProductError"];
             507: components["responses"]["ProductError"];
         };
