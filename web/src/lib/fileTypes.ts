@@ -1,3 +1,4 @@
+import audioFormats from "../../../internal/mediatype/audio-formats.json";
 import videoExtensions from "../../../internal/mediatype/video-extensions.json";
 
 // What a file is, judged by its name: a label for lists and whether the
@@ -5,31 +6,12 @@ import videoExtensions from "../../../internal/mediatype/video-extensions.json";
 
 export type FileCategory = "image" | "video" | "audio" | "pdf" | "sheet" | "document" | "archive" | "other";
 
-// The music library indexes these file extensions (internal/music/metadata.go).
-const audioExtensions = new Set([
-  "mp3",
-  "flac",
-  "m4a",
-  "aac",
-  "ogg",
-  "oga",
-  "opus",
-  "wav",
-  "ape",
-  "wma",
-  "wv",
-  "aif",
-  "aiff",
-  "dsf",
-  "dff",
-]);
-
 // fileCategory sorts a file into the kinds a list tells apart by icon.
 export function fileCategory(name: string): FileCategory {
   const extension = (name.includes(".") ? name.split(".").pop()?.toLocaleLowerCase("en-US") : "") ?? "";
   if (isPreviewableImage(name)) return "image";
   if (isVideoFile(name)) return "video";
-  if (audioExtensions.has(extension)) return "audio";
+  if (isAudioFile(name)) return "audio";
   if (extension === "pdf") return "pdf";
   if (["xls", "xlsx", "csv"].includes(extension)) return "sheet";
   if (["doc", "docx", "txt", "md"].includes(extension)) return "document";
@@ -106,6 +88,12 @@ export function isPreviewableImage(name: string): boolean {
 export function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot < 0 ? "" : name.slice(dot).toLocaleLowerCase("en-US");
+}
+
+// isAudioFile follows the music library's formats (internal/mediatype), which
+// it indexes, plays or decodes to play.
+export function isAudioFile(name: string): boolean {
+  return Object.hasOwn(audioFormats, extensionOf(name));
 }
 
 // isVideoFile follows the server's video types (internal/mediatype), which

@@ -36,7 +36,7 @@
 - When：成员再次打开“音乐”或点击“重新扫描”。
 - Then：只有新增或内容变化的文件被重新读取；改名或移动的歌曲保留原有身份，收藏、歌单和播放记录不受影响；已删除的歌曲从音乐库消失。
 
-文件管理把音乐库支持的格式显示为“音频”，回收站使用音频图标。扩展名不区分大小写。
+文件管理、分享和传输中心把音乐库支持的格式（[扩展名表](../../internal/mediatype/audio-formats.json)，扫描也读它）显示为“音频”，回收站使用音频图标。扩展名不区分大小写。
 
 ### 播放浏览器不能播放的格式
 
@@ -94,5 +94,5 @@
 - 规格：[基础存储与共享](basic-storage-and-sharing.md)、[统一身份与文件授权](unified-identity-and-file-acl.md)
 - 架构：[架构总览](../architecture/OVERVIEW.md)、[存储与文件架构](../architecture/storage-and-files.md)
 - ADR：[ADR 0018：音乐以文件代理原地索引](../adr/0018-index-music-in-place-through-the-file-broker.md)、[ADR 0008](../adr/0008-use-unified-linux-identities-and-filesystem-acls.md)、[ADR 0006](../adr/0006-use-a-managed-photo-library.md)
-- 代码：[音乐库](../../internal/music/music.go)、[扫描](../../internal/music/scan.go)、[元数据](../../internal/music/metadata.go)、[FFmpeg Worker](../../internal/ffmpegworker/protocol.go)、[封面](../../internal/music/covers.go)、[HTTP 接口](../../internal/musicapi/musicapi.go)、[音乐窗口](../../web/src/music/MusicPanel.tsx)、[播放器](../../web/src/music/player.ts)、[音乐库模型](../../web/src/music/library.ts)
+- 代码：[音乐库](../../internal/music/music.go)、[扫描](../../internal/music/scan.go)、[元数据](../../internal/music/metadata.go)、[音频扩展名表](../../internal/mediatype/audio-formats.json)、[FFmpeg Worker](../../internal/ffmpegworker/protocol.go)、[封面](../../internal/music/covers.go)、[HTTP 接口](../../internal/musicapi/musicapi.go)、[音乐窗口](../../web/src/music/MusicPanel.tsx)、[播放器](../../web/src/music/player.ts)、[音乐库模型](../../web/src/music/library.ts)
 - 测试：见“验收证据”
