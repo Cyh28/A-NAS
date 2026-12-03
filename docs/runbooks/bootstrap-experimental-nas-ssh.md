@@ -24,7 +24,7 @@
 |---|---|---|---|
 | `root` | 设备所有者按运行手册执行 root 步骤 | 本机控制台，或在已有会话中 `su -`。没有 SSH 钥匙：原有的一把 2026-11-23 停用（[决定记录](../decisions/2026-11-23-developer-ssh-accounts.md)）；SSH 不接受 root 的密码 | 全部 |
 | `guoyi`（UID 1000） | 设备所有者的个人账号，Debian 安装时创建；开发机 B 也用它做只读联调 | 密码，或自己 `~/.ssh/authorized_keys` 中的钥匙（开发机 B 一把） | 不在 `sudo`；在 `systemd-journal`（读全部系统日志）与 `anas-eval`（读写 `/srv/eval`）中，用于检查开发者的工作；读不到成员数据与开发者的 home |
-| `anas-dev`（UID 1001） | 部署者暂存发布包与 root 脚本（[部署手册](deploy-a-nas-packages.md)） | 自己 `~/.ssh/authorized_keys` 中的钥匙：开发机 A、开发机 B，另有两把带限制的临时钥匙（一把已过期） | 无特权组；端口转发只能到 `127.0.0.1:8080`（`99-a-nas-dev.conf`）。root 运行它暂存的脚本前先核对 SHA-256 |
+| `anas-dev`（UID 1001） | 部署者暂存发布包与 root 脚本（[部署手册](deploy-a-nas-packages.md)） | 自己 `~/.ssh/authorized_keys` 中的钥匙（现有哪些钥匙以 NAS 上的文件为准） | 无特权组；端口转发只能到 `127.0.0.1:8080`（`99-a-nas-dev.conf`）。root 运行它暂存的脚本前先核对 SHA-256 |
 | 开发者 `dev-<缩写>`（UID 1000–1999） | 实习生等开发者：只读排查、看日志、在 `/srv/eval` 跑评测；由设备所有者按[开发者账号手册](manage-developer-ssh-accounts.md)开设和撤销 | 只认 root 名下 `/etc/ssh/authorized_keys/<账号>` 中的钥匙 | `anas-devs`、`anas-eval`、`systemd-journal`；名单用 `nas-dev-account.sh list` 查看，不写入仓库 |
 
 ## 开发机 B 的连接配置

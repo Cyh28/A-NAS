@@ -48,9 +48,9 @@
 
 每次用到新版本的脚本时做一次。
 
-1. 在开发机上从当前 `main` 取脚本，以 `anas-dev` 传到 NAS，记下 SHA-256：
+1. 在开发机上从当前 `main` 取脚本，以 `anas-dev` 传到 NAS，记下 SHA-256。在 Git Bash 中运行：Windows PowerShell 5.1 在两个程序之间传管道时会改动字节，传过去的脚本与 `main` 的不同。
 
-   ```powershell
+   ```bash
    git fetch origin
    git show origin/main:scripts/nas-dev-account.sh | ssh a-nas-dev 'cat > ~/nas-dev-account.sh'
    ssh a-nas-dev 'sha256sum ~/nas-dev-account.sh'

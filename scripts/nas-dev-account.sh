@@ -93,7 +93,6 @@ effective_sshd() {
 }
 
 cmd_setup() {
-  require_root
   command -v sshd >/dev/null || die "sshd is not installed"
   command -v setfacl >/dev/null || die "setfacl is missing (package acl)"
   grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config ||
@@ -197,7 +196,6 @@ EOF
 
 cmd_add() {
   [ $# -eq 2 ] || usage
-  require_root
   require_setup
   local user=$1 file=$2 key fingerprint uid home keys existing
   valid_name "$user"
@@ -244,7 +242,6 @@ cmd_add() {
 
 cmd_list() {
   [ $# -eq 0 ] || usage
-  require_root
   require_setup
   local user expires users
   mapfile -t users < <(developers)
@@ -263,7 +260,6 @@ cmd_list() {
 
 cmd_revoke() {
   [ $# -eq 1 ] || usage
-  require_root
   require_setup
   local user=$1 stamp
   valid_name "$user"
@@ -289,6 +285,7 @@ cmd_revoke() {
 
 main() {
   [ $# -ge 1 ] || usage
+  require_root
   local command=$1
   shift
   case $command in
