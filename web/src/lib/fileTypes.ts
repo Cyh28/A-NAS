@@ -5,12 +5,31 @@ import videoExtensions from "../../../internal/mediatype/video-extensions.json";
 
 export type FileCategory = "image" | "video" | "audio" | "pdf" | "sheet" | "document" | "archive" | "other";
 
+// The music library indexes these file extensions (internal/music/metadata.go).
+const audioExtensions = new Set([
+  "mp3",
+  "flac",
+  "m4a",
+  "aac",
+  "ogg",
+  "oga",
+  "opus",
+  "wav",
+  "ape",
+  "wma",
+  "wv",
+  "aif",
+  "aiff",
+  "dsf",
+  "dff",
+]);
+
 // fileCategory sorts a file into the kinds a list tells apart by icon.
 export function fileCategory(name: string): FileCategory {
   const extension = (name.includes(".") ? name.split(".").pop()?.toLocaleLowerCase("en-US") : "") ?? "";
   if (isPreviewableImage(name)) return "image";
   if (isVideoFile(name)) return "video";
-  if (["mp3", "flac", "wav", "m4a", "aac"].includes(extension)) return "audio";
+  if (audioExtensions.has(extension)) return "audio";
   if (extension === "pdf") return "pdf";
   if (["xls", "xlsx", "csv"].includes(extension)) return "sheet";
   if (["doc", "docx", "txt", "md"].includes(extension)) return "document";
