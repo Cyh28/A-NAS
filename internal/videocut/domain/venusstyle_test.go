@@ -10,9 +10,12 @@ import (
 )
 
 func TestTheStyleIsWordsForThePlanningModel(t *testing.T) {
+	// 智能推荐 says nothing, and 时间顺序 keeps the shooting order instead
+	// (VenusPlanning).
 	for _, style := range domain.VenusStyles {
 		said := domain.VenusStylePrompt(domain.VenusSettings{Style: style.ID})
-		if (style.ID == domain.VenusStyleSmart) != (said == "") {
+		quiet := style.ID == domain.VenusStyleSmart || style.ID == domain.VenusStyleChronological
+		if quiet != (said == "") || strings.HasSuffix(said, "。") {
 			t.Errorf("%s says %q", style.ID, said)
 		}
 	}
@@ -27,6 +30,10 @@ func TestTheStyleIsWordsForThePlanningModel(t *testing.T) {
 	}
 	if said := domain.VenusStylePrompt(domain.VenusSettings{Style: domain.VenusStyleCustom, StyleText: " "}); said != "" {
 		t.Errorf("an empty custom box is 智能推荐, said %q", said)
+	}
+	// The member's words follow any style's sentence.
+	if said := domain.VenusStylePrompt(domain.VenusSettings{Style: domain.VenusStylePeople, StyleText: " 多拍孩子 "}); said != "多用有人物的镜头，风景镜头照样可以用；多拍孩子" {
+		t.Errorf("people with words = %q", said)
 	}
 }
 

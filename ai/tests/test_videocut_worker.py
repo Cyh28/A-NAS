@@ -293,15 +293,18 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(turned["answer"]["parts"][1]["pictures"][0]["beats"], ["v2-0/1"])
 
     def test_a_venus_style_reaches_the_planning_model(self):
-        # The sample VideoCut's domain test checks VenusPlanning against (#778): the style's sentence is the ask,
-        # and only 时间顺序 keeps the shooting order.
+        # The sample VideoCut's domain test checks VenusPlanning against (#778): the style's sentence and the member's
+        # words are the ask, after the default instruction and a ；, and only 时间顺序 keeps the shooting order.
         sample = Path(__file__).resolve().parents[2] / "internal/videocut/domain/testdata/venus-style-planning.json"
         cards = [described("v1-0", "photo:a", 0.0, 10.0), described("v2-0", "photo:b", 0.0, 12.0)]
         for entry in json.loads(sample.read_text(encoding="utf-8")):
             planning = entry["planning"]
-            with self.subTest(style=entry["settings"]["style"]):
+            with self.subTest(settings=entry["settings"]):
                 data = worker.op_plan_brief({"step": "pick", "cards": cards, "music": brief_music(), **planning}, {})["data"]
-                self.assertIn(planning["ask"], data["instruction"])
+                if planning["ask"]:
+                    self.assertTrue(data["instruction"].endswith("的短片；" + planning["ask"]), data["instruction"])
+                else:
+                    self.assertTrue(data["instruction"].endswith("的短片"), data["instruction"])
                 self.assertEqual(data["order"], "shooting" if planning["chronological"] else "free")
                 self.assertEqual("按拍摄时间顺序" in data["instruction"], planning["chronological"])
                 self.assertTrue(data["instruction"].startswith(("按拍摄时间顺序，把", "把")), data["instruction"])

@@ -2,7 +2,7 @@
 // style, each saved as it changes (useSettings). Once generating was asked
 // for they are the snapshot and read only.
 import { Dialog } from "radix-ui";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { chooseFiles } from "../../../lib/pickedFiles";
 import type { Catalog, Project } from "../../api/client";
@@ -363,13 +363,17 @@ const SAVE_AFTER = 800;
 // characters, and never refused by it.
 const MAX_STYLE_TEXT = 100;
 
-/** 剪辑风格 (M4-4): the presets and 自定义, whose words are saved as they are written. */
+/**
+ * 剪辑风格 (M4-4): the presets and 自定义. The member's words, saved as they
+ * are written, follow whichever style is chosen (#778).
+ */
 export function StylePicker({ work }: { work: Project }) {
   const catalog = useCatalog().data;
   const settings = useSettings(work.id);
   const { style, styleText = "" } = work.settings;
   const [text, setText] = useState(styleText);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const note = useId();
   // The words not saved yet: leaving the field, as to click 开始生成, or
   // the page saves them at once rather than lose them. 开始生成 waits for
   // that save (useSettings).
@@ -407,18 +411,20 @@ export function StylePicker({ work }: { work: Project }) {
           </button>
         ))}
       </div>
-      {style === CUSTOM && (
-        <textarea
-          className={styles.styleText}
-          aria-label={messages.customStyle}
-          placeholder={messages.customPlaceholder}
-          maxLength={MAX_STYLE_TEXT}
-          value={text}
-          disabled={!open}
-          onChange={(event) => write(event.target.value)}
-          onBlur={save}
-        />
-      )}
+      <textarea
+        className={styles.styleText}
+        aria-label={messages.customStyle}
+        aria-describedby={note}
+        placeholder={messages.customPlaceholder}
+        maxLength={MAX_STYLE_TEXT}
+        value={text}
+        disabled={!open}
+        onChange={(event) => write(event.target.value)}
+        onBlur={save}
+      />
+      <p id={note} className={styles.styleNote}>
+        {messages.customNote}
+      </p>
     </section>
   );
 }

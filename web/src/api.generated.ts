@@ -2825,7 +2825,7 @@ export interface paths {
         head?: never;
         /**
          * The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)
-         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom, with styleText. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.
+         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom; styleText follows any of them. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.
          */
         patch: operations["updateVideoCutSettings"];
         trace?: never;
@@ -9420,7 +9420,7 @@ export interface components {
             aspectMode: "auto" | "manual";
             /** @description A style's id from the catalog, or custom: styleText then says what the member wants. */
             style: string;
-            /** @description 自定义: the member's own words for the style; empty, it is as 智能推荐. */
+            /** @description The member's own words, put after the chosen preset's sentence whatever the style; with custom they are all the style says, and empty, it is as 智能推荐. */
             styleText?: string;
             /** @description 长度 (M4-3), read only: the song's verse and chorus, once its analysis is done. */
             filmDuration?: number;
@@ -15897,7 +15897,7 @@ export interface operations {
                     /** @enum {string} */
                     aspectMode?: "auto" | "manual";
                     style?: string;
-                    /** @description The words of 自定义; kept whatever the style. */
+                    /** @description The member's own words; they follow whichever style is chosen. */
                     styleText?: string;
                     /** @description A song of the catalog; an imported one has its own operation. */
                     builtinSong?: string;

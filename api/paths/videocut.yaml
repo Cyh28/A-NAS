@@ -173,8 +173,8 @@
     description: >-
       While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode
       auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed
-      (400). style is a preset of the catalog or custom, with
-      styleText. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only
+      (400). style is a preset of the catalog or custom;
+      styleText follows any of them. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only
       while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed
       for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is
       not unusable.
@@ -191,7 +191,7 @@
               aspect: { type: string, minLength: 1 }
               aspectMode: { type: string, enum: [auto, manual] }
               style: { type: string, minLength: 1 }
-              styleText: { type: string, maxLength: 100, description: "The words of 自定义; kept whatever the style." }
+              styleText: { type: string, maxLength: 100, description: "The member's own words; they follow whichever style is chosen." }
               builtinSong: { type: string, minLength: 1, description: "A song of the catalog; an imported one has its own operation." }
     responses:
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }

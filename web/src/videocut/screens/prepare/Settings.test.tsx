@@ -166,8 +166,21 @@ describe("生成设置", () => {
     expect(text).toHaveAttribute("maxlength", "100");
     await userEvent.type(text, "先风景后人物");
     await waitFor(() => expect(fake.project(workId).settings.styleText).toBe("先风景后人物"), { timeout: 3000 });
+    // The words stay, and follow any style's sentence (#778).
     await userEvent.click(within(style).getByRole("radio", { name: "人物优先" }));
-    await waitFor(() => expect(within(style).queryByRole("textbox")).toBeNull());
+    await waitFor(() => expect(fake.project(workId).settings.style).toBe("people"));
+    expect(within(style).getByRole("textbox", { name: "自定义" })).toHaveValue("先风景后人物");
+    expect(fake.project(workId).settings.styleText).toBe("先风景后人物");
+  });
+
+  it("takes the member's words with any style, saying they follow its sentence (M4-4)", async () => {
+    await open();
+    const style = screen.getByRole("region", { name: "剪辑风格" });
+    expect(await within(style).findByRole("radio", { name: "智能推荐" })).toHaveAttribute("aria-checked", "true");
+    const text = within(style).getByRole("textbox", { name: "自定义" });
+    expect(text).toHaveAccessibleDescription("这段话会接在所选风格后面；选“自定义”时只用这段话");
+    await userEvent.type(text, "多拍孩子的笑脸");
+    await waitFor(() => expect(fake.project(workId).settings.styleText).toBe("多拍孩子的笑脸"), { timeout: 3000 });
   });
 
   it("keeps 自定义's last words when 开始生成 follows at once (M4-4, M4-5)", async () => {
