@@ -453,6 +453,9 @@ func (s *Store) RemoveVenusFile(ctx context.Context, owner, id, fileID string) (
 		return dropIfEmpty(ctx, tx, project)
 	})
 	if errors.Is(err, errVenusDropped) {
+		// Deleted, as by DeleteVenusProject: its imported song goes unless
+		// something else uses it.
+		s.releaseSong(ctx, owner)
 		return domain.VenusProject{}, true, nil
 	}
 	return answer, false, err
@@ -685,6 +688,7 @@ func (s *Store) sweepVenus(ctx context.Context, owner, id string, cutoff time.Ti
 			}
 			project.dropFiles(func(file db.VenusFileRow) bool { return !file.Read })
 			if err := dropIfEmpty(ctx, tx, project); errors.Is(err, errVenusDropped) {
+				deleted = true
 				return nil
 			} else if err != nil {
 				return err

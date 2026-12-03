@@ -157,6 +157,26 @@ func TestAnImportedSongGoesWhenNothingUsesItAnyMore(t *testing.T) {
 	}
 }
 
+// Skipping the last file deletes the project, and its imported song goes
+// with it as when the project is deleted.
+func TestAnImportedSongGoesWithAProjectItsLastFileLeft(t *testing.T) {
+	e := newImportEnv(t)
+	owner := "user:alice"
+	project := e.create(owner, "k", localFile("a.mov", 2))
+	if _, err := e.put(project.ID, "mine.mp3", songBytes(120, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.copies(); n != 1 {
+		t.Fatalf("copies = %d after importing, want 1", n)
+	}
+	if _, dropped, err := e.store.RemoveVenusFile(t.Context(), owner, project.ID, project.Files[0].ID); err != nil || !dropped {
+		t.Fatalf("RemoveVenusFile = %v, %v; want the project dropped", dropped, err)
+	}
+	if n := e.copies(); n != 0 {
+		t.Fatalf("copies = %d after the project went, want none", n)
+	}
+}
+
 func TestAnImportedSongIsRefusedWhenItCannotBeUsed(t *testing.T) {
 	e := newImportEnv(t)
 	project := e.create("user:alice", "k", localFile("a.mov", 2))

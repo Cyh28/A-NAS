@@ -49,8 +49,10 @@ beforeEach(() => {
 
 afterEach(() => localImport.clear());
 
-async function open() {
-  render(<VideoCutPanel poll={30} />);
+// poll is how often the panel reads the project again; a test that moves a
+// fake clock on gives a long one, or every read in between runs (#719 review 3).
+async function open(poll = 30) {
+  render(<VideoCutPanel poll={poll} />);
   await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
   return screen.findByRole("region", { name: "配乐" });
 }
@@ -80,7 +82,7 @@ describe("生成设置", () => {
   });
 
   it("listens to a song's highlight, then offers the whole song, with no progress bar (M4-1, A.1)", async () => {
-    const music = await open();
+    const music = await open(60_000);
     const row = (title: string) => within(music).getByRole("radio", { name: title }).parentElement as HTMLElement;
     await within(music).findByRole("button", { name: "试听 夏日" });
     // By default: 试听, the title, its category and its length.
