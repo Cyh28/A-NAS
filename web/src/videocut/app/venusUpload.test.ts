@@ -177,6 +177,43 @@ describe("the desktop's Venus upload", () => {
     expect(album.canceled).toEqual(["a1.mov", "b2.mov"]);
   });
 
+  it("goes on when another resume came first, rather than taking the project as gone", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const calls = api();
+    // The member's 继续上传 resumed it just before this tab's own check did.
+    calls.resume.mockImplementationOnce(async (id: string) => {
+      await resumeUpload(id);
+      throw new APIError(409, "project_state");
+    });
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(album.tries).toBe(1));
+    fake.interrupt(project.id);
+    await vi.waitFor(() => expect(calls.resume).toHaveBeenCalled());
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.canceled).toEqual([]);
+  });
+
+  it("ensure starts an upload this tab has files for once, and not again after it ended", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    const calls = api();
+    const upload = venus(entries, calls);
+    upload.setAlbum(album);
+    // Read as uploading, though no answer to 开始生成 came to this tab.
+    upload.ensure(project);
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
+    // A read from before the last give does not start it over.
+    upload.ensure(project);
+    expect(upload.getSnapshot()[project.id]).toBeUndefined();
+    expect(album.tries).toBe(1);
+  });
+
   it("stop cancels the uploads of a project deleted here", async () => {
     const { project, entries } = uploading(["a1.mov", "b2.mov"]);
     const album = fakeAlbum();

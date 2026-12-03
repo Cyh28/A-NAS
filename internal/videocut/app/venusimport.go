@@ -99,10 +99,13 @@ func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, bod
 		answer = project.answer()
 		return nil
 	})
+	// The copy kept above is no song's when the project changed meanwhile,
+	// as when another tab asked to generate while the song streamed in:
+	// it goes now rather than waiting for another song's cleanup.
+	s.removeUnusedCopies(ctx)
 	if err != nil {
 		return domain.VenusProject{}, err
 	}
-	s.removeUnusedCopies(ctx)
 	s.wakeAnalysis()
 	return answer, nil
 }

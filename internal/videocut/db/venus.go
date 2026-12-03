@@ -158,10 +158,13 @@ func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, files []
 }
 
 // ReportVenus keeps at as owner's project id's last 报到; ErrNotFound
-// when owner has no such project.
-func (c *conn) ReportVenus(ctx context.Context, owner, id string, at time.Time) error {
-	result, err := c.q.ExecContext(ctx, "UPDATE venus_projects SET reported_at = ? WHERE id = ? AND owner_user_id = ?",
-		sqlitedb.FormatTime(at), id, owner)
+// when owner has no such project, or it is importing and its last 报到 was
+// at lapsed or before: such a one is dropped, and a late 报到 does not
+// bring it back.
+func (c *conn) ReportVenus(ctx context.Context, owner, id string, at, lapsed time.Time) error {
+	result, err := c.q.ExecContext(ctx, `UPDATE venus_projects SET reported_at = ? WHERE id = ? AND owner_user_id = ?
+		AND NOT (state = 'importing' AND reported_at <= ?)`,
+		sqlitedb.FormatTime(at), id, owner, sqlitedb.FormatTime(lapsed))
 	if err != nil {
 		return err
 	}

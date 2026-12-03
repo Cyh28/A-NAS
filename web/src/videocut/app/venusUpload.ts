@@ -145,9 +145,14 @@ export function createVenusUpload({
   // was under way.
   const current = (job: Job) => jobs.get(job.project.id) === job && !job.state.stopped;
 
+  // The projects whose upload this tab ended: ensure leaves them be, so a
+  // read from before the last give does not start it over.
+  const ended = new Set<string>();
+
   const finish = (job: Job) => {
     clearInterval(job.timer);
     if (jobs.get(job.project.id) === job) jobs.delete(job.project.id);
+    ended.add(job.project.id);
     changed();
   };
 
@@ -210,6 +215,8 @@ export function createVenusUpload({
         const assetId = known[i];
         if (assetId && current(job)) await give(job, fileId, assetId);
       }
+      // Gone or stopped while the library was asked: nothing is queued.
+      if (!current(job)) return;
       // One batch for what is left; given in order, shot first first.
       const sent = send(to, [...job.left.values()]);
       for (const [fileId, file] of job.left) {
@@ -239,7 +246,15 @@ export function createVenusUpload({
   async function check(job: Job) {
     job.project = await api.get(job.project.id);
     if (job.project.state !== "upload_interrupted" || !navigator.onLine) return;
-    job.project = await api.resume(job.project.id);
+    try {
+      job.project = await api.resume(job.project.id);
+    } catch (error) {
+      // Resumed meanwhile by the member, another tab or a second check: it
+      // is no longer interrupted, which says nothing of it having gone on.
+      // Where it stands now decides, as the next give does.
+      if (!(error instanceof APIError && error.status === 409 && error.code === "project_state")) throw error;
+      job.project = await api.get(job.project.id);
+    }
   }
 
   // A report every 30 seconds while files are left, which also finds an
@@ -278,6 +293,7 @@ export function createVenusUpload({
       const before = jobs.get(project.id);
       if (before && !before.state.stopped) return;
       if (before) finish(before);
+      ended.delete(project.id);
       const here = entries();
       const wanted = project.files
         .filter((file) => file.selected && !file.readFailed && file.upload !== "done")
@@ -299,6 +315,16 @@ export function createVenusUpload({
       jobs.set(project.id, job);
       changed();
       void run(job);
+    },
+    /**
+     * Starts the upload of a project read as uploading that this tab has
+     * files of and no upload for, as when the answer to 开始生成 was lost
+     * or another tab asked for it. One this tab ran or stopped is left as
+     * it is: start (resume) takes it on again.
+     */
+    ensure(project: Project) {
+      if (project.state !== "uploading" || jobs.has(project.id) || ended.has(project.id)) return;
+      this.start(project);
     },
     /**
      * Stops a project's upload once it is deleted (its work stops): the

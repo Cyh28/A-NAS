@@ -58,8 +58,17 @@ func TestWithoutAValidCatalogThereIsNoneAndProjectsHaveNoSong(t *testing.T) {
 	if _, err := e.store.VenusCatalog(); !errors.Is(err, domain.ErrCatalogUnavailable) {
 		t.Fatalf("no catalog: %v", err)
 	}
-	if project := e.create("user:alice", "k", localFile("a.mov", 2)); project.Settings.Song != nil || project.Settings.FilmDuration != nil {
+	project := e.create("user:alice", "k", localFile("a.mov", 2))
+	if project.Settings.Song != nil || project.Settings.FilmDuration != nil {
 		t.Fatalf("settings = %+v", project.Settings)
+	}
+	// Without a catalog no song of it is found or chosen; nothing panics.
+	if _, err := e.store.OpenCatalogSong("demo-fast"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("listening without a catalog: %v", err)
+	}
+	song := "demo-fast"
+	if _, err := e.store.SetVenusSettings(t.Context(), "user:alice", project.ID, app.VenusSettingsChange{BuiltinSong: &song}); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("choosing a song without a catalog: %v", err)
 	}
 	root := t.TempDir()
 	dir := filepath.Join(root, app.CatalogDir)

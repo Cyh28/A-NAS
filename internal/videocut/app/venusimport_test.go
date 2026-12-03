@@ -60,6 +60,39 @@ func (e *importEnv) copies() int {
 	return n
 }
 
+// generateWhileReading asks to generate the project once the song starts
+// streaming in, as another tab may.
+type generateWhileReading struct {
+	io.Reader
+	ask func()
+}
+
+func (r *generateWhileReading) Read(p []byte) (int, error) {
+	if r.ask != nil {
+		r.ask()
+		r.ask = nil
+	}
+	return r.Reader.Read(p)
+}
+
+// A song still streaming in when the project is asked to generate is
+// refused, and its copy does not stay behind on the data volume.
+func TestASongRefusedAfterItArrivedLeavesNoCopy(t *testing.T) {
+	e := newImportEnv(t)
+	project := e.create("user:alice", "k", localFile("a.mov", 2))
+	body := &generateWhileReading{Reader: bytes.NewReader(songBytes(200, "late")), ask: func() {
+		if _, err := e.store.GenerateVenus(t.Context(), "user:alice", project.ID, "g"); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, err := e.store.ImportVenusSong(t.Context(), "user:alice", project.ID, "迟到的歌.mp3", body); !errors.Is(err, domain.ErrProjectState) {
+		t.Fatalf("import = %v, want ErrProjectState", err)
+	}
+	if n := e.copies(); n != 0 {
+		t.Fatalf("%d song copies stay behind", n)
+	}
+}
+
 func TestAnImportedSongIsReadyOnceAllin1FoundItsVerseAndChorus(t *testing.T) {
 	e := newImportEnv(t)
 	project := e.create("user:alice", "k", localFile("a.mov", 2))

@@ -311,6 +311,33 @@ func TestRequestsThatChangeAProjectCountAsAReport(t *testing.T) {
 	}
 }
 
+// An importing project two minutes without a 报到 is dropped from then on,
+// also before the sweep comes for it: it is not listed or found, and a late
+// 报到 or file does not bring it back (#719 review).
+func TestALapsedImportingProjectIsGoneBeforeItIsSwept(t *testing.T) {
+	e := newVenusEnv(t)
+	importing := e.create("user:alice", "k", localFile("a.mov", 0))
+	e.clock.advance(app.VenusReportTimeout)
+	if _, err := e.store.VenusProject(t.Context(), "user:alice", importing.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("GET = %v, want not found", err)
+	}
+	list, err := e.store.VenusProjects(t.Context(), "user:alice")
+	if err != nil || len(list) != 1 || list[0].ID != app.VenusSampleID {
+		t.Fatalf("list = %+v, %v; want the sample alone", list, err)
+	}
+	if _, err := e.store.AddVenusFiles(t.Context(), "user:alice", importing.ID, []domain.VenusLocalFile{localFile("a.mov", 2)}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("POST .../files = %v, want not found", err)
+	}
+	if err := e.store.ReportVenus(t.Context(), "user:alice", importing.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a late 报到 = %v, want not found", err)
+	}
+	// The sweep removes it as it would have.
+	e.sweepAfter(0)
+	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", importing.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("after the sweep: %v", err)
+	}
+}
+
 func TestARepeatedRequestKeyAnswersTheSameProject(t *testing.T) {
 	e := newVenusEnv(t)
 	files := []domain.VenusLocalFile{localFile("a.mov", 2)}

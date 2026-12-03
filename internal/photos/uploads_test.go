@@ -155,6 +155,36 @@ func TestResumableUploadReusesTheSameBytesOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+// A photo the library had before modification times were kept is found by
+// its file once a reusing upload of the same file met it, so the next
+// project does not send it again (#719 review); only under its own name.
+func TestAReusedUploadLeavesItsFileKeyOnTheAsset(t *testing.T) {
+	service, _, _ := newService(t)
+	ctx := t.Context()
+	private, _ := libraries(t, service, alice)
+	content := pngBytes(t, 0x43)
+	existing := importPhoto(t, service, alice, private.ID, "", "same.png", content)
+	key := photos.FileKey{Name: "same.png", Size: int64(len(content)), ModifiedMS: modified}
+	if matches, err := service.MatchAssets(ctx, alice, private.ID, []photos.FileKey{key}); err != nil || matches[0] != "" {
+		t.Fatalf("before = %q, %v", matches, err)
+	}
+	renamed := sendUpload(t, service, alice, photos.UploadRequest{LibraryID: private.ID, Name: "other.png", ModifiedMS: modified + 1, Reuse: true}, content, 1<<20)
+	if !renamed.Reused || renamed.AssetID != existing.ID {
+		t.Fatalf("reuse under another name = %+v", renamed)
+	}
+	other := photos.FileKey{Name: "other.png", Size: key.Size, ModifiedMS: modified + 1}
+	if matches, err := service.MatchAssets(ctx, alice, private.ID, []photos.FileKey{other}); err != nil || matches[0] != "" {
+		t.Fatalf("another name matched = %q, %v", matches, err)
+	}
+	reused := sendUpload(t, service, alice, photos.UploadRequest{LibraryID: private.ID, Name: "same.png", ModifiedMS: modified, Reuse: true}, content, 1<<20)
+	if !reused.Reused || reused.AssetID != existing.ID {
+		t.Fatalf("reuse = %+v", reused)
+	}
+	if matches, err := service.MatchAssets(ctx, alice, private.ID, []photos.FileKey{key}); err != nil || matches[0] != existing.ID {
+		t.Fatalf("after = %q, %v, want %s", matches, err, existing.ID)
+	}
+}
+
 func TestResumableUploadBelongsToItsUploader(t *testing.T) {
 	ctx := context.Background()
 	service, _, _ := newService(t)

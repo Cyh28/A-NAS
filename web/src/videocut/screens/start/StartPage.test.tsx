@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
 import { localImport } from "../../app/localImport";
+import { venusUpload } from "../../app/venusUpload";
 import { SAMPLE_ID, VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
 import { VideoCutPanel } from "../../VideoCutPanel";
@@ -33,14 +34,19 @@ function drop(files: File[]) {
 }
 
 let fake: VenusFake;
+let startUpload: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   fake = new VenusFake({ advanceOnRead: false });
   server.use(...videocutHandlers(fake, http));
+  // A project generated in another tab is uploaded from this one when it
+  // has the files: venusUpload's, tested there.
+  startUpload = vi.spyOn(venusUpload, "start").mockImplementation(() => undefined);
 });
 
 afterEach(() => {
   localImport.clear();
   reading.held.clear();
+  startUpload.mockRestore();
 });
 
 describe("the start page", () => {
@@ -163,6 +169,8 @@ describe("the start page", () => {
     expect(await screen.findByText("作品已开始生成，不能再去掉")).toBeInTheDocument();
     expect(screen.queryByText("没能去掉这段，请重试")).not.toBeInTheDocument();
     expect(await within(back).findByText("把这趟旅行的视频拖到这里")).toBeInTheDocument();
+    // Read as uploading, this tab uploads the files it has.
+    await waitFor(() => expect(startUpload).toHaveBeenCalledWith(expect.objectContaining({ id: made.id })));
   });
 
   it("keeps the project's list through a failed read and empties once it is generated (M2-2)", async () => {

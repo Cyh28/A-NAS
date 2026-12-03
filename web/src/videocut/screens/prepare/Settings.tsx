@@ -404,12 +404,23 @@ export function StylePicker({ work }: { work: Project }) {
   // the page saves them at once rather than lose them. 开始生成 waits for
   // that save (useSettings).
   const unsaved = useRef<string>(undefined);
+  // The words the project has, as last read.
+  const kept = useRef(styleText);
+  useEffect(() => {
+    kept.current = styleText;
+  }, [styleText]);
   const { set } = settings;
   const save = useCallback(() => {
     clearTimeout(timer.current);
     const value = unsaved.current;
     unsaved.current = undefined;
-    if (value !== undefined) void set({ styleText: value });
+    if (value === undefined) return;
+    void set({ styleText: value }).then((saved) => {
+      // Not saved (the page said why): the field shows the words the
+      // project has, which 开始生成 would take, unless newer ones were
+      // written meanwhile.
+      if (!saved && unsaved.current === undefined) setText(kept.current);
+    });
   }, [set]);
   useEffect(() => save, [save]);
   const open = editable(work);

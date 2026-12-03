@@ -156,6 +156,9 @@ func (s *Store) VenusProjects(ctx context.Context, owner string) ([]domain.Venus
 	}
 	out := make([]domain.VenusSummary, 0, len(rows)+1)
 	for _, row := range rows {
+		if s.lapsed(row.VenusProjectRow) {
+			continue
+		}
 		out = append(out, venusSummary(row.VenusProjectRow, row.VenusCounts))
 	}
 	return append(out, venusSample().VenusSummary), nil
@@ -170,7 +173,18 @@ func (s *Store) VenusProject(ctx context.Context, owner, id string) (domain.Venu
 	if err != nil {
 		return domain.VenusProject{}, err
 	}
+	if s.lapsed(project.row) {
+		return domain.VenusProject{}, domain.ErrNotFound
+	}
 	return project.answer(), nil
+}
+
+// lapsed reports whether an importing project went VenusReportTimeout
+// without a 报到: it is dropped, so it is not found from then on, also
+// before the sweep comes for it, and nothing brings it back
+// (docs/specs/venus.md#网页报到; api/paths/videocut.yaml, GET).
+func (s *Store) lapsed(row db.VenusProjectRow) bool {
+	return row.State == string(domain.VenusImporting) && !row.Reported.After(s.now().Add(-VenusReportTimeout))
 }
 
 // venusQueryer is the database or a transaction in it.
@@ -227,6 +241,9 @@ func (s *Store) changeVenus(ctx context.Context, owner, id string, reported bool
 		project, err := s.readVenus(ctx, tx, owner, id)
 		if err != nil {
 			return err
+		}
+		if s.lapsed(project.row) {
+			return domain.ErrNotFound
 		}
 		if err := change(tx, project); errors.Is(err, errVenusUnchanged) {
 			answer = project.answer()
@@ -553,7 +570,8 @@ func (s *Store) ReportVenus(ctx context.Context, owner, id string) error {
 	if id == VenusSampleID {
 		return nil
 	}
-	err := s.db.ReportVenus(ctx, owner, id, s.now())
+	now := s.now()
+	err := s.db.ReportVenus(ctx, owner, id, now, now.Add(-VenusReportTimeout))
 	if errors.Is(err, db.ErrNotFound) {
 		return domain.ErrNotFound
 	}

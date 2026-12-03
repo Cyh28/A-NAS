@@ -236,6 +236,24 @@ describe("生成设置", () => {
     await waitFor(() => expect(fake.project(workId).settings.styleText).toBe("多拍孩子的笑脸"), { timeout: 3000 });
   });
 
+  it("shows the words the project has when saving 自定义's words fails (M4-4)", async () => {
+    await open();
+    const style = screen.getByRole("region", { name: "剪辑风格" });
+    const text = await within(style).findByRole("textbox", { name: "自定义" });
+    await userEvent.type(text, "多拍孩子的笑脸");
+    await waitFor(() => expect(fake.project(workId).settings.styleText).toBe("多拍孩子的笑脸"), { timeout: 3000 });
+    server.use(
+      http.patch("/api/v1/videocut/projects/{projectId}/settings", ({ response }) =>
+        response(409).json({ error: { code: "project_state", message: "x" } }),
+      ),
+    );
+    await userEvent.type(text, "，少拍风景");
+    fireEvent.blur(text);
+    // Not saved: 开始生成 would take the words before, so the field shows them.
+    await waitFor(() => expect(text).toHaveValue("多拍孩子的笑脸"));
+    expect(fake.project(workId).settings.styleText).toBe("多拍孩子的笑脸");
+  });
+
   it("keeps 自定义's last words when 开始生成 follows at once (M4-4, M4-5)", async () => {
     await open();
     const style = screen.getByRole("region", { name: "剪辑风格" });

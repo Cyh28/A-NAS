@@ -194,7 +194,8 @@ export function useGenerate(workId: string) {
         .then(uploadAfter),
     settingsScope(workId),
   );
-  const again = useWorkMutation(() => retry(workId));
+  // A failure in the upload step is retried by uploading again (失败 · 上传).
+  const again = useWorkMutation(() => retry(workId).then(uploadAfter));
   // The page fires these and forgets them: a refusal is said here, never thrown at it.
   const said = (call: () => Promise<unknown>) => () =>
     call().then(
