@@ -66,7 +66,7 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 	// given, and still a 报到; another is a conflict, and the grant takes
 	// nothing more.
 	if file.AssetID == assetID {
-		if err := s.db.ReportVenus(ctx, id, s.now()); err != nil {
+		if err := s.db.ReportVenus(ctx, owner, id, s.now()); err != nil {
 			return domain.VenusAsset{}, err
 		}
 		return venusAsset(*file), nil

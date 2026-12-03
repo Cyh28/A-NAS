@@ -268,7 +268,10 @@ export function createLocalImport({
     let last: Project | undefined;
     for (const removal of dropping.filter((d) => !projectId || d.projectId === projectId)) {
       try {
-        last = answered(await api.remove(removal.projectId, removal.fileId));
+        const removed = await api.remove(removal.projectId, removal.fileId);
+        // Its last file taken out, the project was deleted with it.
+        if (removed) last = answered(removed);
+        else lost(removal.projectId);
       } catch (error) {
         // Not found, the file or the project is gone already; past
         // importing, the project was generated with the file, read.

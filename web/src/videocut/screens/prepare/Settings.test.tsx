@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
 import { localImport } from "../../app/localImport";
+import { venusUpload } from "../../app/venusUpload";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
 import { VideoCutPanel } from "../../VideoCutPanel";
@@ -33,6 +34,14 @@ beforeEach(() => {
   fake = new VenusFake({ advanceOnRead: false });
   server.use(...videocutHandlers(fake, http));
   workId = fake.create("k", [file("a.mov"), file("v.mov", 1080, 1920)]).project.id;
+  // This tab has the project's files, as after 下一步: 开始生成 needs them here.
+  const modified = Date.parse("2026-11-20T08:00:00Z");
+  localImport.rechoose(
+    fake.project(workId),
+    ["a.mov", "v.mov"].map((name) => new File([new Uint8Array(1000)], name, { lastModified: modified })),
+  );
+  // Generating starts the desktop's upload: venusUpload's, tested there.
+  vi.spyOn(venusUpload, "start").mockImplementation(() => undefined);
   // jsdom plays nothing.
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue();
@@ -137,6 +146,7 @@ describe("生成设置", () => {
     await userEvent.click(within(music).getByRole("button", { name: "导入音乐" }));
     expect(await within(music).findByText("我的歌.mp3")).toBeInTheDocument();
     // Analysed, 试听 plays its highlight from the project's song.
+    fake.songReady(workId);
     await userEvent.click(await within(music).findByRole("button", { name: "试听 我的歌.mp3" }));
     const audio = music.querySelector("audio") as HTMLAudioElement;
     expect(audio.src).toContain(`/api/v1/videocut/projects/${encodeURIComponent(workId)}/song/audio`);

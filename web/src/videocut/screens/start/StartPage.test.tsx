@@ -105,7 +105,8 @@ describe("the start page", () => {
       http.delete("/api/v1/videocut/projects/{projectId}/files/{fileId}", async ({ params, response }) => {
         removals += 1;
         await answered;
-        return response(200).json(fake.removeFile(params.projectId, params.fileId));
+        const left = fake.removeFile(params.projectId, params.fileId);
+        return left ? response(200).json(left) : response(204).empty();
       }),
     );
     await userEvent.click(remove);

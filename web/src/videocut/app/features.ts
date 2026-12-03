@@ -353,7 +353,9 @@ export function useProjectFiles(work: Project) {
     // Whether the file was taken out. Skipping the last file deleted the
     // project (useAfterSkip).
     skip: (fileId: string, key = "") =>
-      said(localImport.skip(work.id, fileId, key).then((left) => (afterSkip(left), true))).then((done) => done === true),
+      said(localImport.skip(work.id, fileId, key).then((left) => (afterSkip(left), true))).then(
+        (done) => done === true,
+      ),
     rechoose: (files: File[]) => localImport.rechoose(work, files),
   };
 }
