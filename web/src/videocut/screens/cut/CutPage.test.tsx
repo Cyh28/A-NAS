@@ -91,15 +91,38 @@ describe("the inspector's tabs (M8-1)", () => {
     await userEvent.click(screen.getByText(messages.collapse));
     expect(inspector()).toHaveAttribute("data-open", "false");
 
+    // A shot card opens the panel on 分镜 (the prototype's selectClip).
     await userEvent.click(card(2));
     expect(shotIcon).toHaveAttribute("aria-disabled", "false");
-    await userEvent.click(shotIcon);
     expect(inspector()).toHaveAttribute("data-open", "true");
     expect(shotIcon).toHaveAttribute("aria-pressed", "true");
     expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
-    // The open tab's icon closes it.
+    // The open tab's icon closes it, and opens it again.
     await userEvent.click(shotIcon);
     expect(inspector()).toHaveAttribute("data-open", "false");
+    await userEvent.click(shotIcon);
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
+  });
+
+  it("opens the folded panel on every shot card clicked, from 助手 or closed", async () => {
+    await openFilm();
+    expect(inspector()).toHaveAttribute("data-open", "false");
+    await userEvent.click(card(1));
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    expect(within(shotPanel()).getByText(messages.shot(1))).toBeInTheDocument();
+
+    // Closed, then another card: open again, on that shot.
+    await userEvent.click(screen.getByText(messages.collapse));
+    expect(inspector()).toHaveAttribute("data-open", "false");
+    await userEvent.click(card(2));
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
+
+    // Taking the selection away (the same card again) leaves the panel open, on 助手.
+    await userEvent.click(card(2));
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
   });
 
   it("says 处理中 in its head once an edit has taken a second", async () => {

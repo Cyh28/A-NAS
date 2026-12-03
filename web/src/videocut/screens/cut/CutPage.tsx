@@ -193,14 +193,19 @@ function Processing() {
 // Rail is the inspector folded under 1200 wide (M6-6): while the film is made,
 // one button opens the settings; once it is made, the two tabs as icons. One
 // opens its tab over the player, and closes it again. 分镜 with no shot
-// selected is greyed, and a click says to select one first. While the film
-// exports both icons are greyed and cannot be clicked (M9-2).
+// selected is greyed, and a click says to select one first. A shot card
+// opens the panel on 分镜, as the prototype's selectClip does; at 1200 wide
+// and more the open state shows nothing. While the film exports both icons
+// are greyed and cannot be clicked (M9-2).
 function Rail({ mode, open, setOpen }: { mode: CutMode; open: boolean; setOpen: (open: boolean) => void }) {
   const store = useCutStore();
   const toast = useToast();
   const selected = useCut((state) => state.selectedSlot);
   const shown = useCut((state) => shownTab(state.inspectorTab, state.selectedSlot));
   const exporting = mode === "exporting";
+  useEffect(() => {
+    if (selected !== null) setOpen(true);
+  }, [selected, setOpen]);
   if (isMaking(mode)) {
     return (
       <button
