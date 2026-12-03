@@ -2,6 +2,7 @@ package photosapi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -124,9 +125,19 @@ func (s uploadStore) GetUpload(ctx context.Context, id string) (tusd.Upload, err
 		return nil, tusd.ErrNotFound
 	}
 	if _, err := s.service.UploadStatus(ctx, principal, id); err != nil {
-		return nil, tusd.ErrNotFound
+		return nil, s.lookupFailure(ctx, err)
 	}
 	return &upload{store: s, principal: principal, id: id}, nil
+}
+
+// lookupFailure answers a lookup of an upload. Only one that is gone or
+// not the caller's is not found: a client takes that to start the file over,
+// so a fault reading the store answers as itself and the client asks again.
+func (s uploadStore) lookupFailure(ctx context.Context, err error) error {
+	if errors.Is(err, photos.ErrNotFound) {
+		return tusd.ErrNotFound
+	}
+	return s.failure(ctx, err)
 }
 
 func (s uploadStore) AsTerminatableUpload(value tusd.Upload) tusd.TerminatableUpload {
@@ -144,7 +155,7 @@ type upload struct {
 func (u *upload) GetInfo(ctx context.Context) (tusd.FileInfo, error) {
 	status, err := u.store.service.UploadStatus(ctx, u.principal, u.id)
 	if err != nil {
-		return tusd.FileInfo{}, tusd.ErrNotFound
+		return tusd.FileInfo{}, u.store.lookupFailure(ctx, err)
 	}
 	return tusd.FileInfo{ID: u.id, Size: status.Size, Offset: status.Offset}, nil
 }
