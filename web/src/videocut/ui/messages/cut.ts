@@ -25,7 +25,7 @@ export const cut = {
   processing: "处理中",
   exportProgress: "导出进度",
   // A toast that always offers the download: a browser may block it without a word (M9-1).
-  exported: (size: string) => `已导出，正在下载到浏览器默认位置 · 1080p · ${size}`,
+  exported: (size?: string) => `已导出，正在下载到浏览器默认位置 · 1080p${size ? ` · ${size}` : ""}`,
   downloadHere: "点此下载",
   exportFailed: "导出失败",
   done: {

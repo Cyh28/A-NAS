@@ -133,25 +133,39 @@ describe("exporting, in the top bar only (M9-2)", () => {
     expect(await screen.findByRole("progressbar", { name: messages.exportProgress })).toBeInTheDocument();
     expect(screen.getByText(messages.status.exporting)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "M9-2" })).toBeNull();
-    // Read only, the player still there, and the tabs still turn.
+    // Read only: the inspector, its rail and the timeline cannot be clicked,
+    // and show what they showed; the player stays.
     for (const candidate of candidatesIn(shotPanel())) expect(candidate).toBeDisabled();
+    expect(tab(messages.assistant)).toBeDisabled();
+    expect(tab(messages.thisShot)).toBeDisabled();
+    for (const name of [messages.assistant, messages.thisShot]) {
+      expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
+    }
+    expect(card(2)).toBeDisabled();
+    expect(card(4)).toBeDisabled();
+    for (const part of within(screen.getByRole("region", { name: "M6-3" })).getAllByRole("button")) {
+      expect(part).toBeDisabled();
+    }
+    expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "M6-1" })).toBeInTheDocument();
-    await userEvent.click(tab(messages.assistant));
-    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
 
-    // Done: the line goes.
+    // Done: the line goes, and the page can be changed again.
     act(() => {
       fake.step(workId);
     });
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
     expect(screen.queryByText(messages.status.exporting)).toBeNull();
+    expect(tab(messages.assistant)).toBeEnabled();
+    expect(card(4)).toBeEnabled();
   });
 });
 
 // displayAt is the display the page's stylesheets give a class in a window
-// of width: the container queries measure the content, 2 px narrower than the
-// window (screens/layout.module.css). jsdom lays nothing out, so the rules
-// are read as the browser would pick them.
+// of width: the container queries on the window's root (venus) measure the
+// content, 2 px narrower than the window (screens/layout.module.css). jsdom
+// lays nothing out, so the rules are read as the browser would pick them;
+// a width rule that is not the venus container's (another container, a
+// @media) is not the window's, and counts for nothing here.
 function displayAt(className: string, width: number): string | undefined {
   const content = width - 2;
   let display: string | undefined;
@@ -160,7 +174,7 @@ function displayAt(className: string, width: number): string | undefined {
       if (rule instanceof CSSStyleRule) {
         const named = rule.selectorText.split(",").some((selector) => selector.trim() === `.${className}`);
         if (named && rule.style.display) display = rule.style.display;
-      } else if ("conditionText" in rule && "cssRules" in rule) {
+      } else if ("conditionText" in rule && "cssRules" in rule && /^@container\s+venus\s/.test(rule.cssText)) {
         const widest = /\(max-width:\s*(\d+)px\)/.exec(String(rule.conditionText));
         if (widest && content <= Number(widest[1])) visit(rule.cssRules as CSSRuleList);
       }
@@ -183,5 +197,10 @@ describe("the window's least width (M6-6)", () => {
     // 900–1023 keeps the page, compact.
     expect(displayAt(layout.wideOnly, 1023)).toBe("none");
     expect(displayAt(layout.wideOnly, 1024)).toBeUndefined();
+    // Under 1200 the inspector folds into the rail: its icons instead of the tabs.
+    expect(displayAt(layout.rail, 1199)).toBe("grid");
+    expect(displayAt(layout.tabs, 1199)).toBe("none");
+    expect(displayAt(layout.rail, 1200)).toBe("none");
+    expect(displayAt(layout.tabs, 1200)).toBe("flex");
   });
 });

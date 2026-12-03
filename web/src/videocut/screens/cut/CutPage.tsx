@@ -60,7 +60,7 @@ function Film({ work }: { work: Project }) {
   // bar is drawn over its border.
   return (
     <ActionLock.Provider value={editor.locked}>
-      <div className={styles.cut} ref={page}>
+      <div className={styles.cut} ref={page} data-exporting={mode === "exporting"}>
         <header className={styles.topBar}>
           <button type="button" className={styles.back} onClick={nav.toStart}>
             {messages.back}
@@ -78,7 +78,7 @@ function Film({ work }: { work: Project }) {
             <Center mode={mode} />
           </div>
           <div className={styles.rail}>
-            <Rail making={isMaking(mode)} open={inspectorOpen} setOpen={setInspectorOpen} />
+            <Rail mode={mode} open={inspectorOpen} setOpen={setInspectorOpen} />
           </div>
           <aside className={styles.inspector} data-open={inspectorOpen} aria-label={messages.inspector}>
             <Inspector mode={mode} workId={work.id} close={() => setInspectorOpen(false)} />
@@ -126,6 +126,8 @@ const shownTab = (tab: InspectorTab, selected: number | null): InspectorTab =>
 // (select); 助手 keeps the selection. 1200 wide and more, 分镜 is greyed and
 // cannot be clicked until a shot is selected. Narrower, the rail's icons are
 // the tabs, and the head has the tab's name and 收起 instead (CSS picks).
+// While the film exports the inspector is grey and its tabs cannot be
+// clicked (M9-2): what it shows stays, read only.
 function Inspector({ mode, workId, close }: { mode: CutMode; workId: string; close: () => void }) {
   const store = useCutStore();
   const selected = useCut((state) => state.selectedSlot);
@@ -140,7 +142,7 @@ function Inspector({ mode, workId, close }: { mode: CutMode; workId: string; clo
       className={styles.tab}
       aria-selected={shown === name}
       aria-controls={`${id}-panel`}
-      disabled={name === "shot" && selected === null}
+      disabled={mode === "exporting" || (name === "shot" && selected === null)}
       onClick={() => store.set({ inspectorTab: name })}
     >
       {text}
@@ -186,13 +188,15 @@ function Processing() {
 // Rail is the inspector folded under 1200 wide (M6-6): while the film is made,
 // one button opens the settings; once it is made, the two tabs as icons. One
 // opens its tab over the player, and closes it again. 分镜 with no shot
-// selected is greyed, and a click says to select one first.
-function Rail({ making, open, setOpen }: { making: boolean; open: boolean; setOpen: (open: boolean) => void }) {
+// selected is greyed, and a click says to select one first. While the film
+// exports both icons are greyed and cannot be clicked (M9-2).
+function Rail({ mode, open, setOpen }: { mode: CutMode; open: boolean; setOpen: (open: boolean) => void }) {
   const store = useCutStore();
   const toast = useToast();
   const selected = useCut((state) => state.selectedSlot);
   const shown = useCut((state) => shownTab(state.inspectorTab, state.selectedSlot));
-  if (making) {
+  const exporting = mode === "exporting";
+  if (isMaking(mode)) {
     return (
       <button
         type="button"
@@ -221,6 +225,7 @@ function Rail({ making, open, setOpen }: { making: boolean; open: boolean; setOp
         title={messages.assistant}
         aria-label={messages.assistant}
         aria-pressed={open && shown === "assistant"}
+        disabled={exporting}
         onClick={() => turnTo("assistant")}
       >
         <MessageSquare size={18} />
@@ -232,6 +237,7 @@ function Rail({ making, open, setOpen }: { making: boolean; open: boolean; setOp
         aria-label={messages.thisShot}
         aria-pressed={open && shown === "shot"}
         aria-disabled={selected === null}
+        disabled={exporting}
         onClick={() => (selected === null ? toast(messages.pickShotFirst) : turnTo("shot"))}
       >
         <FilmIcon size={18} />
@@ -256,8 +262,12 @@ function Tracks({ mode, workId }: { mode: CutMode; workId: string }) {
   );
 }
 
+// Parts and Shots stand in for M6-3's blocks and M6-2's cards until the
+// features. While the film is made the parts cannot be clicked; while it
+// exports neither can (M9-2: the timeline is grey and read only).
 function Parts({ workId, making }: { workId: string; making: boolean }) {
   const store = useCutStore();
+  const exporting = useCut((state) => state.mode === "exporting");
   const song = useSongStructure(workId, making);
   const timeline = useTimeline(workId, false);
   const parts = (making ? song.data?.parts : timeline.data?.parts) ?? [];
@@ -268,7 +278,7 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
           key={part.index}
           type="button"
           className={styles.part}
-          disabled={making}
+          disabled={making || exporting}
           onClick={() => store.set({ activePart: part.index, playhead: part.start })}
         >
           {part.label}
@@ -278,11 +288,12 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
   );
 }
 
-// Shots stands in for M6-2's cards until the feature: a click selects the
-// shot, which turns the inspector to 分镜, and nothing else.
+// A click on a shot card selects the shot, which turns the inspector to 分镜,
+// and nothing else.
 function Shots({ workId }: { workId: string }) {
   const store = useCutStore();
   const selected = useCut((state) => state.selectedSlot);
+  const exporting = useCut((state) => state.mode === "exporting");
   const shots = useTimeline(workId, false).data?.shots ?? [];
   return (
     <div className={styles.shots}>
@@ -292,6 +303,7 @@ function Shots({ workId }: { workId: string }) {
           type="button"
           className={styles.shot}
           aria-pressed={selected === shot.slot}
+          disabled={exporting}
           onClick={() => store.set(select(shot.slot))}
         >
           {messages.shot(shot.slot)}

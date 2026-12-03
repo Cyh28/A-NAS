@@ -127,6 +127,28 @@ describe("what the shell tells once", () => {
     expect(downloads).toHaveBeenCalledTimes(2);
   });
 
+  it("says no size when the film comes without one, rather than 0 B", async () => {
+    const downloads = countDownloads();
+    const project = madeFilm("k12");
+    localStorage.clear();
+    const exporting: Project = { ...fake.step(project.id), state: "exporting" };
+    const exported: Project = {
+      ...exporting,
+      state: "exported",
+      film: { duration: 6, exportedAt: "2026-12-03T10:00:00Z" },
+    };
+    const shell = ({ children }: { children: ReactNode }) => (
+      <ToastProvider>
+        <BannerProvider>{children}</BannerProvider>
+      </ToastProvider>
+    );
+    const { rerender } = renderHook((work: Project) => useWorkEvents(work), { wrapper: shell, initialProps: exporting });
+    rerender(exported);
+    expect(await screen.findByText(messages.exported())).toBeInTheDocument();
+    expect(screen.getByText(messages.exported())).toHaveTextContent(/1080p$/);
+    expect(downloads).toHaveBeenCalledTimes(1);
+  });
+
   it("starts nothing for a film exported while the page was not open: 下载 in the top bar has it", async () => {
     const downloads = countDownloads();
     const project = madeFilm("k8");

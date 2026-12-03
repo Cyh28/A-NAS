@@ -59,7 +59,8 @@ export function useWorkEvents(work: Project | undefined) {
     const film = work.film;
     if (work.state === "exported" && film?.exportedAt && tell(`exported:${work.id}:${film.exportedAt}`) && last) {
       download(work);
-      toast(messages.exported(formatBytes(film.size ?? 0)), {
+      // The contract lets a film come without its size: then none is said, not 0 B.
+      toast(messages.exported(film.size === undefined ? undefined : formatBytes(film.size)), {
         label: messages.downloadHere,
         run: () => download(work),
       });

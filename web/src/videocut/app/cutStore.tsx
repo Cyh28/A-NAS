@@ -15,10 +15,14 @@ import { useToast } from "../ui/Toast";
 export type InspectorTab = "assistant" | "shot";
 
 // One line of the conversation with the assistant (M8): what the member sent
-// (about a shot when slot is given), and what came back. It is the page's,
-// not the assistant panel's, so turning to 分镜 and back loses nothing, and
-// it goes when the member leaves the page.
-export type ChatEntry = { from: "member"; text: string; slot?: number } | { from: "assistant"; reply: AssistantReply };
+// (about a shot when slot is given), and what came back: a reply, or why
+// none came (failed, the sentence to show). It is the page's, not the
+// assistant panel's, so turning to 分镜 and back loses nothing, and it goes
+// when the member leaves the page.
+export type ChatEntry =
+  | { from: "member"; text: string; slot?: number }
+  | { from: "assistant"; reply: AssistantReply }
+  | { from: "assistant"; failed: string };
 
 export interface CutState {
   selectedSlot: number | null; // the shot track writes, through select; the inspector, the player and the assistant read

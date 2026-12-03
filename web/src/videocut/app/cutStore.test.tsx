@@ -49,4 +49,33 @@ describe("the film page's shared state", () => {
     expect(said).toEqual({ from: "member", text: "找一段海", slot: 2 });
     expect(reply).toMatchObject({ from: "assistant", reply: { text: expect.any(String) } });
   });
+
+  it("leaves why in the conversation when the assistant could not answer", async () => {
+    const workId = fake.made("k2", [
+      { name: "b.mp4", size: 1000, modifiedAt: "2026-11-20T08:00:00Z", read: true, duration: 8 },
+    ]).id;
+    server.use(
+      http.post("/api/v1/videocut/projects/{projectId}/assistant", ({ response }) =>
+        response(503).json({ error: { code: "videocut_unavailable", message: "x" } }),
+      ),
+    );
+    const store = createCutStore({ mode: "ready" });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={new QueryClient()}>
+        <CutProvider store={store}>{children}</CutProvider>
+      </QueryClientProvider>
+    );
+    const panel = renderHook(() => useAssistant(workId), { wrapper });
+    let sent: Promise<unknown> = Promise.resolve();
+    act(() => {
+      sent = panel.result.current.send({ text: "找一段海" });
+    });
+    // The panel is gone before the answer: the failure is still told in the conversation.
+    panel.unmount();
+    await act(() => expect(sent).rejects.toThrow());
+    expect(store.get().chat).toEqual([
+      { from: "member", text: "找一段海" },
+      { from: "assistant", failed: "剪辑中心暂不可用，请稍后重试" },
+    ]);
+  });
 });

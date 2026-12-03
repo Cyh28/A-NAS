@@ -236,6 +236,14 @@
   background: var(--vn-brand);
 }
 
+/* While the film exports the inspector, the rail and the tracks are grey;
+   their buttons are disabled, and the player stays as it is (M9-2). */
+.cut[data-exporting="true"] .inspector,
+.cut[data-exporting="true"] .rail,
+.cut[data-exporting="true"] .tracks {
+  opacity: 0.5;
+}
+
 .tracks {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

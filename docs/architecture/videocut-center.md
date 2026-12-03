@@ -853,7 +853,7 @@ web/src/videocut/
 - **播放头**：播放时每帧都在变。`useCutStore` 按字段订阅，只用选中镜头的组件不因播放头重绘；播放头的连续位置只给三条轨的指针用。
 - **从本机添加素材**（M7-4）：上传和分析不经过 `useEditor` 的锁，只在 `useCutStore` 里记下等待的槽，镜头卡据此显示“上传中 → 分析中”。分析完后，`useEditor` 照普通操作把它放进槽里，算一步撤销；这个槽在等待期间被改过就不放（[规格](../specs/venus.md#镜头操作)）。
 - **候选拖到镜头卡**（M8-2）：拖放的数据格式由骨架定在 `app/drag.ts`（节拍与命中帧的秒数），助手用 `dragCandidate` 写，镜头轨在拖过时用 `carriesCandidate` 判断、放下时用 `droppedCandidate` 读，再调 `useEditor` 的替换。
-- **助手的对话**：存在成片页的共享状态里，不存在 M8 组件里，切到“这一镜”再切回来不丢；离开成片页时清空，进行中的请求取消。
+- **助手的对话**：存在成片页的共享状态里（`useCutStore` 的 `chat`，由 `useAssistant` 写），不存在 M8 组件里，切页签、收起面板都不丢；请求失败时也在对话里记一条失败。离开成片页时随共享状态一起清空；进行中的请求那时还不取消，取消与 30 秒超时由 M8 补全 `useAssistant` 时做。
 - **修订号**：镜头操作和撤销带时间线的修订号，冲突时服务端拒绝、网页重新读取。规则见 [ADR 0041](../adr/0041-edit-venus-films-on-one-timeline-per-project.md)，它取代了 ADR 0039；现有修改稿的代码（`drafts`、`/drafts` 接口）在契约定下后由后端改造或删除。
 
 **资源分级**（[#689](https://github.com/zhongwater123/A-NAS/issues/689)）：

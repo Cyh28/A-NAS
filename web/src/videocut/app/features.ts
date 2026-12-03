@@ -141,7 +141,8 @@ const listed = (file: File): LocalFile => ({
  * A sentence to the assistant (M8), about a shot when slot is given. The
  * sentence and the reply go into the page's conversation (useCutStore's
  * chat), so it outlasts the panel: the reply lands there even if the member
- * turned to 分镜 meanwhile.
+ * turned to 分镜 meanwhile. A request that fails leaves why in the
+ * conversation too, then throws, so the sentence is never left waiting.
  */
 export function useAssistant(workId: string) {
   const store = useCutStore();
@@ -149,9 +150,14 @@ export function useAssistant(workId: string) {
     mutationFn: async ({ text, slot }: { text: string; slot?: number }) => {
       const add = (entry: ChatEntry) => store.set({ chat: [...store.get().chat, entry] });
       add(slot === undefined ? { from: "member", text } : { from: "member", text, slot });
-      const reply = await ask(workId, text, slot);
-      add({ from: "assistant", reply });
-      return reply;
+      try {
+        const reply = await ask(workId, text, slot);
+        add({ from: "assistant", reply });
+        return reply;
+      } catch (error) {
+        add({ from: "assistant", failed: errorText(error, "videocut") });
+        throw error;
+      }
     },
   });
   return { send: mutation.mutateAsync, sending: mutation.isPending };
