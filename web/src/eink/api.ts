@@ -31,5 +31,5 @@ export const overdueAfterMs = 10 * 60 * 1000;
 // lowBattery is the charge at or below which settings ask to charge it.
 export const lowBattery = 10;
 
-// A screen away this long has a lapsed token and must be added again (ADR 0041).
+// A screen away this long has a lapsed token and must be added again (ADR 0042).
 export const idleDays = 90;

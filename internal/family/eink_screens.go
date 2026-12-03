@@ -25,7 +25,7 @@ import (
 const maxScreenName = 6
 
 // ScreenIdleDays is how long a screen may stay away before its token lapses
-// and it has to be added again (ADR 0041): a forgotten token does not read
+// and it has to be added again (ADR 0042): a forgotten token does not read
 // the screen for ever. Counted from its last question, or from pairing if
 // it never asked.
 const ScreenIdleDays = 90
