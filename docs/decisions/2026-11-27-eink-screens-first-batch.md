@@ -5,7 +5,7 @@
 
 ## 问题
 
-水墨屏原型已经在自己的服务端上跑通了待办屏等功能，真屏的固件也能定时醒来拉图、整机关电（[#503](https://github.com/zhongwater123/A-NAS/issues/503)、[#590](https://github.com/zhongwater123/A-NAS/issues/590)）。维护者问这些什么时候能接进 NAS 成为正式功能。接进来要先定几件实现前就绕不开的事：屏凭什么认出自己、令牌放在哪、图在哪画（已改写成 ADR 0041），以及分几批、先做哪批。行为写在[墨水屏规格](../specs/eink-screens.md)；墨水屏在 NAS 里的定位、分层与逐项上线清单在 [#687](https://github.com/zhongwater123/A-NAS/issues/687)。
+水墨屏原型已经在自己的服务端上跑通了待办屏等功能，真屏的固件也能定时醒来拉图、整机关电（[#503](https://github.com/zhongwater123/A-NAS/issues/503)、[#590](https://github.com/zhongwater123/A-NAS/issues/590)）。维护者问这些什么时候能接进 NAS 成为正式功能。接进来要先定几件实现前就绕不开的事：屏凭什么认出自己、令牌放在哪、图在哪画（已改写成 ADR 0042），以及分几批、先做哪批。行为写在[墨水屏规格](../specs/eink-screens.md)；墨水屏在 NAS 里的定位、分层与逐项上线清单在 [#687](https://github.com/zhongwater123/A-NAS/issues/687)。
 
 ## 已定（2026-11-27，用户）
 
@@ -16,7 +16,7 @@
 
 ## 待定
 
-设备令牌放在哪、路由姿态、图在哪画三项碰到身份边界，改写成 [ADR 0041](../adr/0041-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（proposed），在那里定；本篇只留下排期与默认值。
+设备令牌放在哪、路由姿态、图在哪画三项碰到身份边界，改写成 [ADR 0042](../adr/0042-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（proposed），在那里定；本篇只留下排期与默认值。
 
 ### 1. 排期
 
@@ -40,6 +40,6 @@
 ## 关联
 
 - [墨水屏规格](../specs/eink-screens.md)、[家庭待办规格](../specs/family-todos.md)
-- [ADR 0041](../adr/0041-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（设备令牌、device 姿态、出图）
+- [ADR 0042](../adr/0042-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（设备令牌、device 姿态、出图）
 - [ADR 0012](../adr/0012-serve-the-web-desktop-on-the-lan-over-http-through-caddy.md)、[ADR 0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)、[ADR 0040](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md)
 - [#503](https://github.com/zhongwater123/A-NAS/issues/503)、[#590](https://github.com/zhongwater123/A-NAS/issues/590)、[#630](https://github.com/zhongwater123/A-NAS/issues/630)、[#687](https://github.com/zhongwater123/A-NAS/issues/687)

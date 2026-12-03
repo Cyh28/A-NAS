@@ -14,7 +14,7 @@ import (
 // still asking must not make the family's sign-ins wait, nor a mistyped
 // password the screens. The family service keeps the screens and decides
 // whether a token belongs to one; the Product Service reports here how that
-// went (ADR 0041).
+// went (ADR 0042).
 const deviceTokenAttempts = "\x00device token"
 
 // DeviceTokenWait is how long the client (WithClientOrigin) must still wait

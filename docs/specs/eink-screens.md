@@ -12,7 +12,7 @@
 - 管理员在设置里配对一块屏，屏只拿到一个只能读自己画面的设备令牌；
 - 客厅那块屏显示全家的待办（“交电费 还有 3 天”）。
 
-屏不装应用、不登录：它定时醒来问 NAS“要不要刷”，要刷就下载一张 NAS 画好的黑白图，画完整机关电。画什么、什么时候刷，全部由 NAS 一处决定。行为照水墨屏原型已经跑通的规则（[#503](https://github.com/zhongwater123/A-NAS/issues/503)，见下面“原型规则的对应”）；设备令牌、`device` 姿态与出图的决定在 [ADR 0041](../adr/0041-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)，第一批的范围、排期与默认值见[决定记录](../decisions/2026-11-27-eink-screens-first-batch.md)。
+屏不装应用、不登录：它定时醒来问 NAS“要不要刷”，要刷就下载一张 NAS 画好的黑白图，画完整机关电。画什么、什么时候刷，全部由 NAS 一处决定。行为照水墨屏原型已经跑通的规则（[#503](https://github.com/zhongwater123/A-NAS/issues/503)，见下面“原型规则的对应”）；设备令牌、`device` 姿态与出图的决定在 [ADR 0042](../adr/0042-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)，第一批的范围、排期与默认值见[决定记录](../decisions/2026-11-27-eink-screens-first-batch.md)。
 
 ## 非目标
 
@@ -137,7 +137,7 @@
 
 - 定位与上线清单：[#687](https://github.com/zhongwater123/A-NAS/issues/687)
 - 决定：[墨水屏第一批怎么接入 A-NAS](../decisions/2026-11-27-eink-screens-first-batch.md)、[家庭局域网版先做](../decisions/2026-11-09-home-network-first.md)
-- ADR：[0041](../adr/0041-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（设备令牌、device 姿态、出图）、[0012](../adr/0012-serve-the-web-desktop-on-the-lan-over-http-through-caddy.md)（局域网明文 HTTP）、[0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)（家庭服务持有家庭待办）、[0040](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md)（不是会话的令牌、拒绝 `Origin`）
+- ADR：[0042](../adr/0042-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（设备令牌、device 姿态、出图）、[0012](../adr/0012-serve-the-web-desktop-on-the-lan-over-http-through-caddy.md)（局域网明文 HTTP）、[0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)（家庭服务持有家庭待办）、[0040](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md)（不是会话的令牌、拒绝 `Origin`）
 - 规格：[家庭待办](family-todos.md)、[虚拟伙伴](virtual-companion.md)、[设置](settings.md)、[本地控制台屏幕保护程序](local-console-screensaver.md)
 - 术语：[墨水屏、设备令牌](../../CONTEXT.md)
 - 问题：[#503](https://github.com/zhongwater123/A-NAS/issues/503)、[#630](https://github.com/zhongwater123/A-NAS/issues/630)
