@@ -47,6 +47,11 @@ function Film({ work }: { work: Project }) {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const status = statusOf(mode);
   const label = status && messages.status[status];
+  // An export takes the selection away (the prototype's startExport): the
+  // inspector shows 助手 while the film exports.
+  useEffect(() => {
+    if (mode === "exporting") store.set(select(null));
+  }, [store, mode]);
 
   // Ctrl+Z (⌘Z) undoes, the space bar plays and pauses, and Esc takes the
   // selection away, as a press on the shot track's blank does (app/shortcuts.ts).
@@ -129,10 +134,10 @@ const shownTab = (tab: InspectorTab, selected: number | null): InspectorTab =>
 // The inspector (M8-1): the settings, read only, while the film is being
 // made; once it is made, two tabs, 助手 and 分镜. A shot card turns it to 分镜
 // (select); 助手 keeps the selection. 1200 wide and more, 分镜 is greyed and
-// cannot be clicked until a shot is selected. Narrower, the rail's icons are
-// the tabs, and the head has the tab's name and 收起 instead (CSS picks).
-// While the film exports the inspector is grey and its tabs cannot be
-// clicked (M9-2): what it shows stays, read only.
+// cannot be clicked until a shot is selected (aria-disabled greys it).
+// Narrower, the rail's icons are the tabs, and the head has the tab's name
+// and 收起 instead (CSS picks). While the film exports the inspector is grey
+// and its tabs cannot be clicked (M9-2): what it shows stays, read only.
 function Inspector({ mode, workId, close }: { mode: CutMode; workId: string; close: () => void }) {
   const store = useCutStore();
   const selected = useCut((state) => state.selectedSlot);
@@ -147,6 +152,7 @@ function Inspector({ mode, workId, close }: { mode: CutMode; workId: string; clo
       className={styles.tab}
       aria-selected={shown === name}
       aria-controls={`${id}-panel`}
+      aria-disabled={name === "shot" && selected === null}
       disabled={mode === "exporting" || (name === "shot" && selected === null)}
       onClick={() => store.set({ inspectorTab: name })}
     >

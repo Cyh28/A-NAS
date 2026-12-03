@@ -161,9 +161,12 @@ describe("exporting, in the top bar only (M9-2)", () => {
     expect(await screen.findByRole("progressbar", { name: messages.exportProgress })).toBeInTheDocument();
     expect(screen.getByText(messages.status.exporting)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "M9-2" })).toBeNull();
-    // Read only: the inspector, its rail and the timeline cannot be clicked,
-    // and show what they showed; the player stays.
-    for (const candidate of candidatesIn(shotPanel())) expect(candidate).toBeDisabled();
+    // The export takes the selection away (the prototype's startExport): 助手 shows.
+    await waitFor(() => expect(card(2)).toHaveAttribute("aria-pressed", "false"));
+    expect(screen.queryByRole("region", { name: messages.thisShot })).toBeNull();
+    expect(tab(messages.assistant)).toHaveAttribute("aria-selected", "true");
+    // Read only: the inspector, its rail and the timeline cannot be clicked;
+    // the player stays.
     expect(tab(messages.assistant)).toBeDisabled();
     expect(tab(messages.thisShot)).toBeDisabled();
     for (const name of [messages.assistant, messages.thisShot]) {
@@ -174,17 +177,21 @@ describe("exporting, in the top bar only (M9-2)", () => {
     for (const part of within(screen.getByRole("region", { name: "M6-3" })).getAllByRole("button")) {
       expect(part).toBeDisabled();
     }
-    expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
     expect(screen.getByRole("region", { name: messages.player })).toBeInTheDocument();
-    // Grey in one layer: what the panel shows fades, the panel itself stays
-    // whole (open over the player under 1200 wide), and the tabs keep full
-    // strength in the muted colour, so the open one still shows.
-    expect(getComputedStyle(screen.getByRole("tabpanel")).opacity).toBe("0.5");
-    expect(["", "1"]).toContain(getComputedStyle(inspector()).opacity);
-    expect(getComputedStyle(tab(messages.thisShot)).opacity).toBe("1");
-    expect(getComputedStyle(tab(messages.assistant)).opacity).toBe("1");
-    expect(getComputedStyle(candidatesIn(shotPanel())[0]).opacity).toBe("1");
-    expect(tab(messages.thisShot)).toHaveAttribute("aria-selected", "true");
+    // Grey as the prototype draws it: the inspector, the rail and the tracks
+    // whole at 0.6; inside, the tabs look as they do otherwise (助手 full,
+    // 分镜 with no shot its usual 0.4), not brighter than usual.
+    const rail = screen.getByRole("button", { name: messages.assistant, hidden: true }).parentElement as HTMLElement;
+    expect(getComputedStyle(inspector()).opacity).toBe("0.6");
+    expect(getComputedStyle(rail).opacity).toBe("0.6");
+    expect(
+      getComputedStyle(screen.getByRole("region", { name: "M6-3" }).closest(`.${layout.tracks}`) as HTMLElement)
+        .opacity,
+    ).toBe("0.6");
+    expect(["", "1"]).toContain(getComputedStyle(screen.getByRole("tabpanel")).opacity);
+    expect(["", "1"]).toContain(getComputedStyle(tab(messages.assistant)).opacity);
+    expect(getComputedStyle(tab(messages.thisShot)).opacity).toBe("0.4");
+    expect(["", "1"]).toContain(getComputedStyle(card(1)).opacity);
 
     // Done: the line goes, and the page can be changed again.
     act(() => {
@@ -195,7 +202,7 @@ describe("exporting, in the top bar only (M9-2)", () => {
     expect(screen.queryByText(messages.status.exporting)).toBeNull();
     expect(tab(messages.assistant)).toBeEnabled();
     expect(card(1)).toBeEnabled();
-    expect(["", "1"]).toContain(getComputedStyle(screen.getByRole("tabpanel")).opacity);
+    expect(["", "1"]).toContain(getComputedStyle(inspector()).opacity);
   });
 });
 

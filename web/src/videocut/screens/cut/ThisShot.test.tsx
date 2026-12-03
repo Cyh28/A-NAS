@@ -12,8 +12,8 @@ import { videocutHandlers } from "../../mocks/handlers";
 import { VideoCutPanel } from "../../VideoCutPanel";
 
 // The sample chain of M7-1 (#699), on the stand-ins: select a shot, replace
-// it with a candidate, undo it, and find the candidates locked while the
-// film exports.
+// it with a candidate, undo it, and find the shot gone while the film
+// exports.
 let fake: VenusFake;
 let workId: string;
 
@@ -96,7 +96,7 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
     await waitFor(() => expect(stillOf(panel)).toBe(before));
   });
 
-  it("locks the candidates while the film exports, and keeps the player", async () => {
+  it("goes with the selection when the film exports, and keeps the player", async () => {
     const panel = await openShot(2);
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     act(() => {
@@ -104,8 +104,9 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
       fake.export(workId, "e");
     });
     expect(await screen.findByText("导出中")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "分镜" })).getByText("导出中，暂不能修改")).toBeInTheDocument();
-    for (const candidate of candidatesIn(panel)) expect(candidate).toBeDisabled();
+    // An export takes the selection away (#843, the prototype's startExport):
+    // no candidate is left to click while it runs.
+    await waitFor(() => expect(screen.queryByRole("region", { name: "分镜" })).toBeNull());
     expect(screen.getByRole("region", { name: "播放器" })).toBeInTheDocument();
   });
 

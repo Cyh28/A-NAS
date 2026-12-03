@@ -169,8 +169,13 @@
 }
 
 .tab:disabled {
-  opacity: 0.4;
   cursor: default;
+}
+
+/* 分镜 with no shot selected. Disabled alone (while the film exports) is not
+   greyed here: the whole inspector fades then. */
+.tab[aria-disabled="true"] {
+  opacity: 0.4;
 }
 
 .inspectorTitle,
@@ -221,6 +226,10 @@
   opacity: 0.4;
 }
 
+.railIcon:disabled {
+  cursor: default;
+}
+
 /* While the film exports: a 2 px line in the brand orange over the top bar's
    bottom border, so it moves nothing (M9-2). */
 .exportLine {
@@ -239,32 +248,21 @@
 }
 
 /* While the film exports the inspector, the rail and the tracks are grey and
-   their buttons disabled; the player stays as it is (M9-2). One layer of
-   grey only: the inspector's panel keeps its own background, so under 1200
-   wide, open over the player, it does not let the film through; what is in
-   it fades. The tabs and the rail's icons turn the muted colour instead,
-   the open one still marked. */
-.cut[data-exporting="true"] .inspectorPanel,
+   their buttons disabled; the player stays as it is (M9-2). As the
+   prototype draws it: each block whole at 0.6, tabs and icons included,
+   each looking as it does otherwise, only fainter. Under 1200 wide the
+   panel open over the player fades with the rest, as in the prototype. */
+.cut[data-exporting="true"] .inspector,
+.cut[data-exporting="true"] .rail,
 .cut[data-exporting="true"] .tracks {
-  opacity: 0.5;
+  opacity: 0.6;
 }
 
-/* A disabled button greys itself too (.tab, ActionButton): in a faded block
-   it keeps full strength, or the two would multiply. */
+/* A button disabled only by the export (ActionButton greys itself) keeps
+   its usual look inside the faded block, or the two would multiply. */
 .cut[data-exporting="true"] .inspectorPanel button:disabled,
 .cut[data-exporting="true"] .tracks button:disabled {
   opacity: 1;
-}
-
-.cut[data-exporting="true"] .tab:disabled,
-.cut[data-exporting="true"] .railIcon:disabled {
-  opacity: 1;
-  color: var(--vn-muted);
-  cursor: default;
-}
-
-.cut[data-exporting="true"] .tab[aria-selected="true"] {
-  border-bottom-color: var(--vn-muted);
 }
 
 .tracks {
