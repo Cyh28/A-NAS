@@ -247,14 +247,28 @@ describe("A-NAS v1.0.1 desktop", () => {
 
   it("opens VNAS small beside the companion asked to talk, and only brings it up once it is in view", async () => {
     serveDesktop({ assistant: { available: true } });
+    server.use(...filesHandlers({ spaces: [ownSpace] }));
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "和伙伴说话" }));
+    const companion = await screen.findByRole("button", { name: "和伙伴说话" });
+    // jsdom has no layout. Give the window layer its viewport so opening a window would fit its bounds.
+    Object.defineProperties(screen.getByRole("region", { name: "A-NAS 桌面窗口" }), {
+      clientWidth: { value: window.innerWidth },
+      clientHeight: { value: window.innerHeight },
+    });
+    await user.click(companion);
     const vnas = await screen.findByRole("dialog", { name: "VNAS" });
     // To the companion's left, its bottom level with the companion's: 900 − 12 − 520 and 707 − 560.
-    expect(vnas.style).toMatchObject({ left: "368px", top: "147px", width: "520px", height: "560px" });
+    const bounds = { left: "368px", top: "147px", width: "520px", height: "560px" };
+    expect(vnas.style).toMatchObject(bounds);
+    await user.click(screen.getByRole("button", { name: "打开文件管理" }));
+    const files = await screen.findByRole("dialog", { name: "文件管理" });
+    expect(Number(files.style.zIndex)).toBeGreaterThan(Number(vnas.style.zIndex));
+    await user.click(companion);
+    expect(Number(vnas.style.zIndex)).toBeGreaterThan(Number(files.style.zIndex));
+    expect(vnas.style).toMatchObject(bounds);
     await user.click(within(vnas).getByRole("button", { name: "最大化VNAS" }));
-    await user.click(screen.getByRole("button", { name: "和伙伴说话" }));
+    await user.click(companion);
     expect(within(screen.getByRole("dialog", { name: "VNAS" })).getByRole("button", { name: "还原VNAS" })).toBeTruthy();
   });
 

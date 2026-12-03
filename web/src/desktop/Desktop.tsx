@@ -205,7 +205,7 @@ export function Desktop({
     (beside: DOMRect | null) => {
       const vnas = windows.find((window) => window.id === "assistant");
       if (vnas?.open && !vnas.minimized) {
-        open("assistant");
+        dispatch({ type: "focus", id: "assistant" });
         return;
       }
       if (phone) {
