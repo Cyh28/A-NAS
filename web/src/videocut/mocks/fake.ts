@@ -85,6 +85,9 @@ const SLOT_SECONDS = 2;
 const BEAT_SECONDS = 0.5;
 // The whole videos the fake's shots come from, as addAsset tells them.
 const SOURCE_SECONDS = 12;
+// The project's {标签} once its film is made: not 海, the server's fallback,
+// so a page shows it took the project's own.
+export const FAKE_TAG = "沙滩";
 
 function partsOfSong(): VideoCutPart[] {
   const parts: VideoCutPart[] = [];
@@ -253,6 +256,7 @@ export class VenusFake {
       filesRead: files.length,
       progress: { files: 8, uploaded: 8, analysed: 8, skipped: 0, percent: 100, slow: false },
       film: { duration: filmSeconds() },
+      tag: FAKE_TAG,
       coverAssetId: "sample-asset:1",
       coverAt: 0,
       settings: {
@@ -376,6 +380,9 @@ export class VenusFake {
           stored.timeline = this.makeTimeline(stored);
           project.state = "ready";
           project.film = { duration: stored.timeline.duration };
+          // {标签}: the noun the server finds most in the descriptions; the
+          // fake's beats are all of a beach, as its answers say (ask).
+          project.tag = FAKE_TAG;
           project.coverAssetId = stored.timeline.shots[0]?.assetId;
           project.coverAt = stored.timeline.shots[0]?.from ?? 0;
         }
@@ -1055,6 +1062,9 @@ export class VenusFake {
     if (!stored.undo) throw new FakeError(409, "nothing_to_undo");
     const changed = now.changedSlots;
     stored.timeline = { ...stored.undo, revision: now.revision + 1, canUndo: false, changedSlots: changed };
+    // unfilledSlots tells of the swap just made: an undo answers none, even
+    // back to a timeline a swap made.
+    delete stored.timeline.unfilledSlots;
     stored.undo = undefined;
     stored.replaced = stored.undoReplaced;
     stored.undoReplaced = undefined;

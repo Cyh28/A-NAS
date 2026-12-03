@@ -27,7 +27,7 @@ schemas:
     properties:
       step: { type: string, enum: [upload, analysis, generate], description: "The step that failed, which a retry goes back to." }
       reason: { $ref: "#/schemas/VideoCutFailureReason" }
-      retries: { type: integer, minimum: 0, description: "Retries made, with no limit; from 3 on the page also says to contact us." }
+      retries: { type: integer, minimum: 0, description: "Retries made, with no limit. From the third failure in a row on (retries 2), the page also says to contact us." }
   VideoCutExportFailureReason:
     type: string
     enum: [busy, no_space, render_failed]
@@ -38,7 +38,7 @@ schemas:
     required: [reason, retries, at]
     properties:
       reason: { $ref: "#/schemas/VideoCutExportFailureReason" }
-      retries: { type: integer, minimum: 0, description: "Exports failed in a row before this one, with no limit; from 3 on the page also says to contact us." }
+      retries: { type: integer, minimum: 0, description: "Exports failed in a row before this one, with no limit. From the third failure in a row on (retries 2), the page also says to contact us." }
       at: { type: string, format: date-time, description: "When it failed: the page tells it once, for the failure it has not told yet." }
   VideoCutExportProgress:
     type: object

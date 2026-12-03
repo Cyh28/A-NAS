@@ -19806,7 +19806,7 @@ components:
         retries:
           type: integer
           minimum: 0
-          description: Retries made, with no limit; from 3 on the page also says to contact us.
+          description: Retries made, with no limit. From the third failure in a row on (retries 2), the page also says to contact us.
     VideoCutFilm:
       type: object
       additionalProperties: false
@@ -19958,7 +19958,7 @@ components:
         retries:
           type: integer
           minimum: 0
-          description: Exports failed in a row before this one, with no limit; from 3 on the page also says to contact us.
+          description: Exports failed in a row before this one, with no limit. From the third failure in a row on (retries 2), the page also says to contact us.
         at:
           type: string
           format: date-time

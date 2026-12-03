@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import { http, server } from "../../test/server";
-import { CUSTOM_STYLE, catalog, type FakeError, SAMPLE_ID, VenusFake } from "./fake";
+import { CUSTOM_STYLE, catalog, FAKE_TAG, type FakeError, SAMPLE_ID, VenusFake } from "./fake";
 import { operationOf, partlyServed, served, standIns, videocutHandlers } from "./handlers";
 
 const METHODS = new Set(["get", "put", "post", "patch", "delete", "head", "options", "trace"]);
@@ -368,6 +368,27 @@ describe("VenusFake for the film page", () => {
     expect(undone.shots.map((s) => s.beat)).toEqual(before.shots.map((s) => s.beat));
     expect(undone.parts.map((p) => p.label)).toEqual(before.parts.map((p) => p.label));
     expect(undone.unfilledSlots).toBeUndefined();
+  });
+
+  it("answers no unfilledSlots on undoing an edit made after a swap", () => {
+    const { fake, id } = madeOne("s2b");
+    const swapped = fake.edit(id, fake.timeline(id).revision, { kind: "reorder_parts", from: 2, to: 3 });
+    expect(swapped.unfilledSlots).toHaveLength(1);
+    const removed = fake.edit(id, swapped.revision, { kind: "remove", slot: 1 });
+    expect(removed.unfilledSlots).toBeUndefined();
+    // Back to the swap's timeline: the swap is not told again.
+    const undone = fake.undo(id, removed.revision);
+    expect(undone.shots.map((s) => s.beat)).toEqual(swapped.shots.map((s) => s.beat));
+    expect(undone.unfilledSlots).toBeUndefined();
+  });
+
+  it("gives a project its {标签} once the film is made, and the sample its own", () => {
+    const fake = new VenusFake();
+    const { id } = fake.create("s10", [file("s10.mp4")]).project;
+    expect(fake.step(id).tag).toBeUndefined();
+    const { id: made } = fake.made("s11", [file("s11.mp4")]);
+    expect(fake.step(made)).toMatchObject({ state: "ready", tag: FAKE_TAG });
+    expect(fake.step(SAMPLE_ID).tag).toBe(FAKE_TAG);
   });
 
   it("keeps an anchor when a part with more shots goes to fewer slots", () => {

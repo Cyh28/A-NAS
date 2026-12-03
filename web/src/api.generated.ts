@@ -9494,7 +9494,7 @@ export interface components {
              */
             step: "upload" | "analysis" | "generate";
             reason: components["schemas"]["VideoCutFailureReason"];
-            /** @description Retries made, with no limit; from 3 on the page also says to contact us. */
+            /** @description Retries made, with no limit. From the third failure in a row on (retries 2), the page also says to contact us. */
             retries: number;
         };
         VideoCutFilm: {
@@ -9567,7 +9567,7 @@ export interface components {
         VideoCutExportFailureReason: "busy" | "no_space" | "render_failed";
         VideoCutExportFailure: {
             reason: components["schemas"]["VideoCutExportFailureReason"];
-            /** @description Exports failed in a row before this one, with no limit; from 3 on the page also says to contact us. */
+            /** @description Exports failed in a row before this one, with no limit. From the third failure in a row on (retries 2), the page also says to contact us. */
             retries: number;
             /**
              * Format: date-time
