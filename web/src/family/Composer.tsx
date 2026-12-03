@@ -763,7 +763,9 @@ function AudioPicker({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const recorder = useRef<MediaRecorder>(null);
-  const attempt = useRef<symbol | undefined>(undefined);
+  // The recording being made; aborting it releases the microphone, also one
+  // the browser grants after the editor closed.
+  const attempt = useRef<AbortController | undefined>(undefined);
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [problem, setProblem] = useState("");
@@ -785,36 +787,37 @@ function AudioPicker({
     return () => window.clearInterval(timer);
   }, [recording]);
   const discardRecording = useCallback(() => {
+    attempt.current?.abort();
     attempt.current = undefined;
-    const media = recorder.current;
     recorder.current = null;
-    if (media) {
-      media.onstop = null;
-      media.stream.getTracks().forEach((track) => track.stop());
-    }
   }, []);
   useEffect(() => discardRecording, [discardRecording]);
 
   const start = async () => {
     if (attempt.current) return;
-    const current = Symbol();
+    const current = new AbortController();
     attempt.current = current;
-    setProblem("");
+    const { signal } = current;
     let stream: MediaStream | undefined;
+    const release = () => stream?.getTracks().forEach((track) => track.stop());
+    signal.addEventListener("abort", release);
+    // Ends this attempt, unless something else already did.
+    const finish = () => {
+      release();
+      if (signal.aborted) return false;
+      attempt.current = undefined;
+      recorder.current = null;
+      return true;
+    };
+    setProblem("");
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (attempt.current !== current) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
+      if (signal.aborted) return release();
       const chunks: Blob[] = [];
       const media = new MediaRecorder(stream);
       media.ondataavailable = (event) => chunks.push(event.data);
       media.onstop = () => {
-        media.stream.getTracks().forEach((track) => track.stop());
-        if (attempt.current !== current) return;
-        attempt.current = undefined;
-        recorder.current = null;
+        if (!finish()) return;
         const type = (media.mimeType || "audio/webm").split(";")[0];
         const blob = new Blob(chunks, { type });
         onAudio({ blob, name: `录音.${type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm"}` });
@@ -825,11 +828,7 @@ function AudioPicker({
       setSeconds(0);
       setRecording(true);
     } catch {
-      stream?.getTracks().forEach((track) => track.stop());
-      if (attempt.current !== current) return;
-      attempt.current = undefined;
-      recorder.current = null;
-      setProblem("没能打开麦克风，请检查浏览器的麦克风权限。");
+      if (finish()) setProblem("没能打开麦克风，请检查浏览器的麦克风权限。");
     }
   };
 
