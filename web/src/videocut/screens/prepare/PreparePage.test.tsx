@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -59,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   localImport.clear();
   reading.broken.clear();
   reading.held.clear();
@@ -149,6 +150,39 @@ describe("the prepare page's files", () => {
     await userEvent.click(box("a.mov"));
     await waitFor(() => expect(box("a.mov")).not.toBeChecked());
     expect(star("a.mov")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("moves the preview's line only while there is a picture (Chrome 解不出 HEVC 时进度线不走)", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue();
+    await prepare(["a.mov"]);
+    const frame = await waitFor(() => {
+      const img = screen.getByRole("region", { name: "按天概览" }).querySelector("img");
+      expect(img).not.toBeNull();
+      return img as HTMLImageElement;
+    });
+    fireEvent.mouseEnter(frame.parentElement as HTMLElement);
+    const player = await waitFor(
+      () => {
+        const found = frame.parentElement?.querySelector("video");
+        expect(found).not.toBeNull();
+        return found as HTMLVideoElement;
+      },
+      { timeout: 2000 },
+    );
+    const line = player.nextElementSibling as HTMLElement;
+    const play = (videoWidth: number) => {
+      Object.defineProperties(player, {
+        videoWidth: { value: videoWidth, configurable: true },
+        duration: { value: 10, configurable: true },
+        currentTime: { value: 5, configurable: true, writable: true },
+      });
+      fireEvent.timeUpdate(player);
+    };
+    play(0);
+    expect(line.style.width).toBe("0%");
+    play(1920);
+    await waitFor(() => expect(line.style.width).toBe("50%"));
   });
 
   it("selects a whole day, and puts portrait files first on 竖拍", async () => {

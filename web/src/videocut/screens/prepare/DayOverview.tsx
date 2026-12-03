@@ -226,6 +226,8 @@ function Thumb({
 // Preview shows the first frame, a grey block where the browser could not
 // decode one; hovered half a second, it plays the file from the start,
 // muted, looping, with a 2px line of how far it is; leaving stops it.
+// Chrome without an HEVC decoder still plays such a file with no picture
+// (videoWidth 0), so the line moves only once there is something to see.
 function Preview({ entry, frame }: { entry: LocalEntry; frame?: string }) {
   const player = usePreview("hover");
   const video = useRef<HTMLVideoElement>(null);
@@ -257,9 +259,10 @@ function Preview({ entry, frame }: { entry: LocalEntry; frame?: string }) {
           muted
           loop
           playsInline
-          onTimeUpdate={(event) =>
-            setShare(event.currentTarget.duration ? event.currentTarget.currentTime / event.currentTarget.duration : 0)
-          }
+          onTimeUpdate={(event) => {
+            const { videoWidth, duration, currentTime } = event.currentTarget;
+            setShare(videoWidth > 0 && duration ? currentTime / duration : 0);
+          }}
         />
       )}
       {playing && <span className={styles.played} style={{ width: `${share * 100}%` }} />}
