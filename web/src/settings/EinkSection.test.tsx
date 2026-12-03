@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse } from "msw";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setSession } from "../api/client";
 import { session } from "../test/fixtures";
@@ -71,6 +71,50 @@ describe("Settings → 墨水屏", () => {
     expect(screen.getByText(/最近醒来：0715k-wifi-11/)).toBeInTheDocument();
     expect(within(row.parentElement ?? row).getByText("该来没来")).toBeInTheDocument();
     expect(screen.getByText("该充电了")).toBeInTheDocument();
+  });
+
+  it("warns on a page left open once a quiet screen is ten minutes late", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 3, 10, 0));
+      serve([
+        einkScreen("客厅", {
+          seenAt: new Date(2026, 11, 3, 9, 35).toISOString(),
+          nextAt: new Date(2026, 11, 3, 9, 50, 30).toISOString(),
+        }),
+      ]);
+      render(<EinkSection />);
+      expect(await screen.findByText(/来过/)).toBeInTheDocument();
+      expect(screen.queryByText("该来没来")).not.toBeInTheDocument();
+
+      // The list is asked again meanwhile and answers just the same.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(screen.getByText("该来没来")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says when a screen was told to come back, the next morning after a night", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 3, 22, 30));
+      serve([
+        einkScreen("客厅", {
+          pollMinutes: 5,
+          seenAt: new Date(2026, 11, 3, 21, 50).toISOString(),
+          nextAt: new Date(2026, 11, 4, 7, 0).toISOString(),
+        }),
+      ]);
+      render(<EinkSection />);
+      expect(await screen.findByText(/说好明天 07:00 再来/)).toBeInTheDocument();
+      expect(screen.getByText(/白天每 5 分钟来问/)).toBeInTheDocument();
+      expect(screen.queryByText("该来没来")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says when a screen stayed away so long it must be added again", async () => {

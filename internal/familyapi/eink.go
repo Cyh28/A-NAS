@@ -191,8 +191,10 @@ func (h *handler) deviceNext(w http.ResponseWriter, r *http.Request) {
 		ServerTime: now.Format(deviceTime), NextAt: decision.NextAt.Format(deviceTime)}
 	if decision.Action == eink.ActionFull {
 		answer.Bin = PicturePath + "?h=" + content.key
-		shown = key
 	}
+	// What the screen shows is what it said: told to redraw, it has not
+	// drawn anything until it fetched the picture, which may still fail. Its
+	// next question says what it drew.
 	if err := h.store.RecordAsk(r.Context(), screen.ID, shown, now, decision.NextAt, deviceReport(query)); err != nil {
 		h.fail(w, r, err)
 		return
