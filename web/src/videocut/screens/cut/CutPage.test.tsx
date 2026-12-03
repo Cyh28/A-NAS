@@ -83,7 +83,8 @@ describe("the inspector's tabs (M8-1)", () => {
     await userEvent.click(assistantIcon);
     expect(inspector()).toHaveAttribute("data-open", "true");
     expect(assistantIcon).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(screen.getByRole("button", { name: messages.collapse, hidden: true }));
+    // Hidden, its text names nothing: found by the text itself.
+    await userEvent.click(screen.getByText(messages.collapse));
     expect(inspector()).toHaveAttribute("data-open", "false");
 
     await userEvent.click(card(2));
