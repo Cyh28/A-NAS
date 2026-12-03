@@ -85,6 +85,7 @@ func Run(ctx context.Context, config Config) error {
 		UpkeepInterval: UpkeepInterval,
 		CheckStore:     config.CheckStore, RetryInterval: config.RetryInterval, Logger: config.Logger,
 		Authenticate: func(next http.Handler) http.Handler { return Authenticate(config.Directory, config.Logger, next) },
+		EndsAtStop:   workspaceapi.WaitsForTheAgent,
 	})
 }
 

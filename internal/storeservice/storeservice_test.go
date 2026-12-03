@@ -61,8 +61,9 @@ type service struct {
 }
 
 // start runs a service whose API answers /quick at once and /slow once
-// release closes, each saying whether its store was still open; /wait
-// answers once its context ends, as an MCP subscriptions/listen stream does.
+// release closes, each saying whether its store was still open, or that its
+// context ended; /wait answers once its context ends, as an MCP
+// subscriptions/listen stream does, and is the request EndsAtStop names.
 func start(t *testing.T, stuck bool) *service {
 	t.Helper()
 	// Unix socket paths are short; t.TempDir can exceed the limit.
@@ -99,6 +100,10 @@ func start(t *testing.T, stuck bool) *service {
 					if r.URL.Path == "/slow" {
 						s.entered <- struct{}{}
 						<-s.release
+						if r.Context().Err() != nil {
+							_, _ = io.WriteString(w, "cancelled")
+							return
+						}
 					}
 					if opened.closed.Load() {
 						_, _ = io.WriteString(w, "closed")
@@ -128,6 +133,7 @@ func start(t *testing.T, stuck bool) *service {
 			},
 			RetryInterval: 10 * time.Millisecond,
 			Logger:        slog.New(slog.NewTextHandler(&s.logs, nil)),
+			EndsAtStop:    func(r *http.Request) bool { return r.URL.Path == "/wait" },
 		})
 	}()
 	s.stop = sync.OnceValue(func() error {
@@ -243,6 +249,39 @@ func TestTakingAStoreOutOfServiceWaitsForItsRequests(t *testing.T) {
 		t.Fatalf("the request in progress found its store %s", body)
 	}
 	eventually(t, "the store closes after the request", first.closed.Load)
+}
+
+// An ordinary request in progress when stopping begins finishes within the
+// grace with its context whole, as a workspace upload must: its one-time link
+// is spent before it reads the body (#192).
+func TestStoppingLetsOrdinaryRequestsFinish(t *testing.T) {
+	s := start(t, false)
+	s.waitFor(http.StatusOK)
+	answered := make(chan string, 1)
+	go func() {
+		_, body, err := s.requestWithin(0, "/slow", "alice-session")
+		if err != nil {
+			body = err.Error()
+		}
+		answered <- body
+	}()
+	<-s.entered
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.stop() }()
+	eventually(t, "stopping to begin", func() bool {
+		conn, err := net.Dial("unix", s.socket)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err != nil
+	})
+	close(s.release)
+	if got := <-answered; got != "open" {
+		t.Fatalf("the request in progress answered %q, want open", got)
+	}
+	if err := <-stopped; err != nil {
+		t.Fatalf("stopping: %v", err)
+	}
 }
 
 // Stopping ends a request that waits on its context, such as an agent's MCP

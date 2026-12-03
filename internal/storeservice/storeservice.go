@@ -13,7 +13,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -68,10 +67,14 @@ type Config[S io.Closer] struct {
 	// (ADR 0040) and leaves sessions to modules.Authenticate. It must
 	// confirm every caller with the Host Agent itself.
 	Authenticate func(http.Handler) http.Handler
+	// EndsAtStop, when set, names the requests that wait on their context
+	// until the client leaves, such as an agent's MCP subscriptions/listen
+	// stream: their contexts end as stopping begins. Every other request in
+	// progress may finish within the grace.
+	EndsAtStop func(*http.Request) bool
 }
 
-// shutdownGrace is how long stopping waits for open requests, whose
-// contexts end as it begins.
+// shutdownGrace is how long stopping waits for open requests.
 var shutdownGrace = 15 * time.Second
 
 // Run serves the service on SocketPath until ctx ends.
@@ -127,18 +130,29 @@ func Run[S io.Closer](parent context.Context, config Config[S]) error {
 		}
 	}
 	routes.Handle("/", authenticate(served))
-	// Shutdown waits for the requests in progress but does not end them. A
-	// request that waits on its context until the client leaves, such as an
-	// agent's MCP subscriptions/listen stream, would hold stopping for the
-	// whole grace and then be cut off, so every request's context ends once
-	// stopping begins and the socket accepts no more.
-	requests, endRequests := context.WithCancel(context.Background())
-	defer endRequests()
-	server := &http.Server{
-		Handler: routes, BaseContext: func(net.Listener) context.Context { return requests },
-		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 1 << 20,
+	// Shutdown waits for the requests in progress but does not end them, so
+	// they may finish (#192). A request that waits on its context until the
+	// client leaves, which EndsAtStop names, would hold stopping for the
+	// whole grace and then be cut off; its context ends once stopping begins
+	// and the socket accepts no more.
+	stopping, endWaits := context.WithCancel(context.Background())
+	defer endWaits()
+	handler := http.Handler(routes)
+	if config.EndsAtStop != nil {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if config.EndsAtStop(r) {
+				ctx, cancel := context.WithCancel(r.Context())
+				defer cancel()
+				defer context.AfterFunc(stopping, cancel)()
+				r = r.WithContext(ctx)
+			}
+			routes.ServeHTTP(w, r)
+		})
 	}
-	server.RegisterOnShutdown(endRequests)
+	server := &http.Server{
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 1 << 20,
+	}
+	server.RegisterOnShutdown(endWaits)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	supervised := make(chan struct{})
@@ -150,11 +164,12 @@ func Run[S io.Closer](parent context.Context, config Config[S]) error {
 		cancel()
 		// The store closes after its last request. A request that does not
 		// follow its context and was cut off when stopping can hold it for
-		// good, so the process waits for it for one grace more, then leaves
-		// with the store open; the database stays as its last commit left it.
+		// good, so the process waits for it a little more, then leaves with
+		// the store open; the database stays as its last commit left it. With
+		// the grace before it, this stays inside the units' 20 s stop timeout.
 		select {
 		case <-supervised:
-		case <-time.After(shutdownGrace):
+		case <-time.After(min(shutdownGrace, 2*time.Second)):
 			config.Logger.Warn("left with the " + config.Name + " store still in use by a request that was cut off")
 		}
 	}()

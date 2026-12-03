@@ -92,7 +92,7 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 
 请求体：JSON 最多 1 MiB（选中带一张截图）；上传的 HTML 最多 20 MiB；MCP 最多 4 MiB。
 
-Claude Code（MCP 协议 2026-07-28）的每个会话都在 `POST /api/v1/workspace/mcp` 上一直开着一个 `subscriptions/listen` 流，等工具列表变化的通知。服务停止时，`storeservice` 在停止开始时结束所有请求的上下文，这些流随即正常收尾，不让停止等满宽限期（[调查](../investigations/2026-12-01-workspace-stop-held-by-mcp-listen-streams.md)）。
+Claude Code（MCP 协议 2026-07-28）的每个会话都在 `POST /api/v1/workspace/mcp` 上一直开着一个 `subscriptions/listen` 流，等工具列表变化的通知。服务停止时，`storeservice` 在停止开始时只结束这些监听流的上下文，它们随即正常收尾，不让停止等满宽限期；工具调用与上传下载照旧在宽限期里做完（[调查](../investigations/2026-12-01-workspace-stop-held-by-mcp-listen-streams.md)）。
 
 ## agent 姿态
 

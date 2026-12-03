@@ -37,6 +37,14 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/workspacemcp"
 )
 
+// WaitsForTheAgent reports whether r is an agent's stream that stays open
+// until the agent leaves: an MCP subscriptions/listen request, or the event
+// stream a GET opens. Stopping the service ends these at once; a tool call
+// in progress finishes.
+func WaitsForTheAgent(r *http.Request) bool {
+	return r.URL.Path == MCPPath && (r.Method == http.MethodGet || r.Header.Get("Mcp-Method") == "subscriptions/listen")
+}
+
 const (
 	PathPrefix  = "/api/v1/workspace"
 	AdminPrefix = PathPrefix + "/admin"

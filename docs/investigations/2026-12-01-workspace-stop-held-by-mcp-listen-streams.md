@@ -5,7 +5,7 @@
 
 ## 症状与影响
 
-结论：Claude Code 连着共享工作区时，会在 MCP 端点上一直开着一个 `subscriptions/listen` 流。服务停止时 Go 的 `http.Server.Shutdown` 只等它、不结束它，所以每次停止都等满 15 秒，再掐断这些流，进程以 1 退出，systemd 把这次停止记为失败。修复后，请求的上下文在停止开始时结束，监听流在几毫秒内正常收尾，停止不再失败。
+结论：Claude Code 连着共享工作区时，会在 MCP 端点上一直开着一个 `subscriptions/listen` 流。服务停止时 Go 的 `http.Server.Shutdown` 只等它、不结束它，所以每次停止都等满 15 秒，再掐断这些流，进程以 1 退出，systemd 把这次停止记为失败。修复后，这些监听流的上下文在停止开始时结束，几毫秒内正常收尾，其他请求照旧在宽限期里做完，停止不再失败。
 
 2026-12-01 18:45 实验 NAS 从 `885a64f9` 升级到 `5e37be55`。apt 停旧版 `anas-workspace.service`：
 
@@ -41,8 +41,7 @@
 
 ## 修复与回归证据
 
-- 修复：[`storeservice.Run`](../../internal/storeservice/storeservice.go) 的 `http.Server` 以 `BaseContext` 给所有请求一个共同的上下文，登记在 `RegisterOnShutdown` 的钩子在停止开始、监听关闭后取消它。监听流随即以正常结果结束，其他请求的上下文也结束。宽限期过后仍开着的请求只会来自不看上下文的处理：记警告 `requests still open when stopping were cut off`，关闭连接，`Run` 正常返回，与产品服务一致（维护者 2026-12-01 选定）。
-- 代价：停止开始那一刻正在进行的普通请求（毫秒级的读写）也会被取消，可能以错误结束，而以前它们在宽限期里做完。它们紧接着本来也会遇到服务不在，客户端都要重试；存储的写入在事务里，取消即回滚。
+- 修复：[`storeservice.Run`](../../internal/storeservice/storeservice.go) 只结束服务用 `EndsAtStop` 指定的长等待请求：共享工作区指定的是 agent 的监听流（`subscriptions/listen` 与 GET 事件流，[`workspaceapi.WaitsForTheAgent`](../../internal/workspaceapi/workspaceapi.go)）。登记在 `RegisterOnShutdown` 的钩子在停止开始、监听关闭后结束它们的上下文，监听流随即以正常结果结束。其他请求（工具调用、上传与下载）照 #192 在宽限期里做完：一次性传输链接在读请求体之前就用掉，取消它们会让正在传的文件失败（维护者 2026-12-03 选定只结束监听流）。宽限期过后仍开着的请求只会来自不看上下文的处理：记警告 `requests still open when stopping were cut off`，关闭连接，`Run` 正常返回，与产品服务一致（维护者 2026-12-01 选定）。被掐断的处理还占着存储时，`Run` 再等至多 2 秒，之后不关存储就退出（记警告），整个停止留在单元 20 秒的 `TimeoutStopSec` 之内。
 - 测试：
 
 | 测试 | 修复前 | 修复后 |
@@ -50,6 +49,7 @@
 | [`TestStoppingEndsRequestsThatWaitOnTheirContext`](../../internal/storeservice/storeservice_test.go)：一个只等上下文的请求开着时停止 | 15.01 秒，`context deadline exceeded` | 0.01 秒，请求完整答完，`Run` 返回 nil |
 | [`TestStoppingEndsAnAgentsListenStream`](../../internal/workspaceservice/chain_test.go)：SDK 客户端经产品服务开着 `subscriptions/listen` 时停止 | 15.02 秒，`context deadline exceeded`，代理 `unexpected EOF` | 0.02 秒，流以 `io.EOF` 结束 |
 | [`TestStoppingCutsOffARequestThatOutlastsTheGrace`](../../internal/storeservice/storeservice_test.go)：不看上下文的请求超过宽限期 | 不涉及（新行为） | 请求被掐断，记警告，`Run` 返回 nil |
+| [`TestStoppingLetsOrdinaryRequestsFinish`](../../internal/storeservice/storeservice_test.go)：普通请求进行中时停止 | 不涉及（#192 的行为） | 请求带着完整的上下文做完，`Run` 返回 nil；若停止结束所有请求，这一项失败 |
 
 ## 后续工作
 
