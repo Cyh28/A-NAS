@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 
+import { rowGestures } from "../ui/rowGestures";
 import type { Track } from "./api";
 import { Cover, carriesTracks, dragType, Equalizer, readDrag, useMusic } from "./context";
 import { artistKey, artistLine, artistsOf, formatDuration, lossless, qualityOf, unknownAlbum } from "./library";
@@ -167,7 +168,8 @@ export function TrackList({
       : {};
 
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && selected.size) {
+    // Enter on a song's own button (收藏, the artist, play) is that button's.
+    if (event.key === "Enter" && selected.size && event.target === event.currentTarget) {
       event.preventDefault();
       onPlay(Math.min(...selected));
     }
@@ -283,9 +285,11 @@ function TrackRow({
       aria-selected={selected}
       aria-rowindex={position + 1}
       style={{ transform: `translateY(${top}px)` }}
-      draggable
-      onClick={(event) => onSelect(position, event)}
-      onDoubleClick={() => onPlay(position)}
+      {...rowGestures({
+        open: () => onPlay(position),
+        select: (event: MouseEvent) => onSelect(position, event),
+        draggable: true,
+      })}
       onContextMenu={(event) => onMenu(event, position)}
       onDragStart={(event) => onDragStart(event, position)}
       {...dropProps}

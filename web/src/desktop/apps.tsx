@@ -153,6 +153,9 @@ interface AppDefinition {
   lightTitle?: boolean;
   // Where the window first opens and how large.
   bounds: { x: number; y: number; width: number; height: number };
+  // The window fills the screen in the browser's full screen in place of being
+  // maximized, the full screen its content also offers (照片打分, windowFullscreen.ts).
+  fullscreen?: boolean;
   // The app's desktop icon and launcher entry. Apps without one open from
   // elsewhere, such as 分享 from the system rail.
   launcher?: {
@@ -208,7 +211,14 @@ const definitions = {
     tone: "trash",
     bounds: { x: 260, y: 76, width: 920, height: 620 },
     launcher: { id: "trash", keywords: "删除 恢复" },
-    render: ({ open }) => <TrashPanel onShowInFiles={(location) => open("files", location)} />,
+    render: ({ open, session, workspace }) => (
+      <TrashPanel
+        workspace={Boolean(workspace)}
+        userId={session.user.id}
+        onShowInFiles={(location) => open("files", location)}
+        onOpenWorkspace={() => open("workspace")}
+      />
+    ),
   },
   settings: {
     title: "设置",
@@ -372,7 +382,7 @@ const definitions = {
     title: "共享工作区",
     icon: FileCode2,
     tone: "workspace",
-    bounds: { x: 200, y: 60, width: 900, height: 620 },
+    bounds: { x: 200, y: 56, width: 960, height: 680 },
     launcher: {
       id: "workspace",
       keywords: "共享 工作区 页面 HTML PRD 文档 原型 agent Claude Code Codex workspace",
@@ -385,6 +395,7 @@ const definitions = {
     icon: PhotoScoringIcon,
     tone: "scoring",
     bounds: { x: 180, y: 40, width: 1180, height: 760 },
+    fullscreen: true,
     launcher: {
       id: "scoring",
       keywords: "打分 评分 美学 照片 风景 标注 score rating",

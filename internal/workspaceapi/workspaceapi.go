@@ -10,7 +10,9 @@ package workspaceapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
@@ -129,6 +131,9 @@ func New(store *workspace.Store, options Options) http.Handler {
 		"GET /pages/{pageID}":           h.page,
 		"PATCH /pages/{pageID}":         h.renamePage,
 		"DELETE /pages/{pageID}":        h.deletePage,
+		"GET /trash":                    h.trash,
+		"POST /trash/{pageID}/restore":  h.restorePage,
+		"DELETE /trash/{pageID}":        h.purgePage,
 		"POST /pages/{pageID}/versions": h.saveVersion,
 		"GET /pages/{pageID}/versions/{version}/view": h.view,
 		"GET /pages/{pageID}/versions/{version}/file": h.file,
@@ -350,6 +355,32 @@ func (h *handler) renamePage(w http.ResponseWriter, r *http.Request, caller work
 
 func (h *handler) deletePage(w http.ResponseWriter, r *http.Request, caller workspace.Caller) {
 	if err := h.store.DeletePage(r.Context(), caller.Actor, r.PathValue("pageID")); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) trash(w http.ResponseWriter, r *http.Request, _ workspace.Caller) {
+	pages, err := h.store.Trash(r.Context())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, map[string]any{"items": pages})
+}
+
+func (h *handler) restorePage(w http.ResponseWriter, r *http.Request, caller workspace.Caller) {
+	page, err := h.store.RestorePage(r.Context(), caller.Actor, r.PathValue("pageID"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, presentSummary{page, presenceOf(h.store.Presence(), page.ID)})
+}
+
+func (h *handler) purgePage(w http.ResponseWriter, r *http.Request, caller workspace.Caller) {
+	if err := h.store.PurgePage(r.Context(), caller.Actor, r.PathValue("pageID")); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -630,7 +661,7 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, err)
 			return
 		}
-		httpjson.Write(w, http.StatusCreated, map[string]any{"page": page.ID, "title": page.Title, "version": page.Latest.Version})
+		httpjson.Write(w, http.StatusCreated, transferSaved(page.ID, page.Title, page.Latest, content))
 		return
 	}
 	version, err := h.store.SaveVersion(r.Context(), transfer.Actor, transfer.PageID, transfer.Version, content, transfer.Via, transfer.Note)
@@ -638,7 +669,19 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	httpjson.Write(w, http.StatusCreated, map[string]any{"page": transfer.PageID, "version": version.Version})
+	httpjson.Write(w, http.StatusCreated, transferSaved(transfer.PageID, "", version, content))
+}
+
+// transferSaved is the agent's receipt for an upload: what was saved, and
+// the size and sha256 of the bytes stored, for the agent to check against
+// the file it sent and tell the member.
+func transferSaved(page, title string, version workspace.VersionInfo, content []byte) map[string]any {
+	sum := sha256.Sum256(content)
+	saved := map[string]any{"page": page, "version": version.Version, "savedAt": version.SavedAt, "size": len(content), "sha256": hex.EncodeToString(sum[:])}
+	if title != "" {
+		saved["title"] = title
+	}
+	return saved
 }
 
 func (h *handler) listMembers(w http.ResponseWriter, r *http.Request, _ workspace.Caller) {

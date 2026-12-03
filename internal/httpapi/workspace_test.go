@@ -3,8 +3,11 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"io"
@@ -240,6 +243,32 @@ func TestTheWorkspaceKeepsToTheContract(t *testing.T) {
 	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/pages/"+page.ID, ""); got.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d %s", got.Code, got.Body.String())
 	}
+	// A deleted page waits in the trash, which everyone sees; its uploader
+	// brings it back or removes it for good.
+	if got := f.member.call(t, http.MethodGet, "/api/v1/workspace/pages/"+page.ID, ""); got.Code != http.StatusNotFound {
+		t.Fatalf("a page in the trash = %d", got.Code)
+	}
+	if got := f.bob.call(t, http.MethodGet, "/api/v1/workspace/trash", ""); got.Code != http.StatusOK ||
+		!strings.Contains(got.Body.String(), `"id":"`+page.ID+`"`) || !strings.Contains(got.Body.String(), `"versions":2`) {
+		t.Fatalf("trash = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.bob.call(t, http.MethodPost, "/api/v1/workspace/trash/"+page.ID+"/restore", ""); got.Code != http.StatusForbidden {
+		t.Fatalf("another member restores the page: %d", got.Code)
+	}
+	if got := f.member.call(t, http.MethodPost, "/api/v1/workspace/trash/"+page.ID+"/restore", ""); got.Code != http.StatusOK ||
+		!strings.Contains(got.Body.String(), `"version":2`) {
+		t.Fatalf("restore = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/trash/"+page.ID, ""); got.Code != http.StatusNotFound {
+		t.Fatalf("purging a page in the list = %d", got.Code)
+	}
+	f.member.call(t, http.MethodDelete, "/api/v1/workspace/pages/"+page.ID, "")
+	if got := f.member.call(t, http.MethodDelete, "/api/v1/workspace/trash/"+page.ID, ""); got.Code != http.StatusNoContent {
+		t.Fatalf("purge = %d %s", got.Code, got.Body.String())
+	}
+	if got := f.member.call(t, http.MethodPost, "/api/v1/workspace/trash/"+page.ID+"/restore", ""); got.Code != http.StatusNotFound {
+		t.Fatalf("restoring a purged page = %d", got.Code)
+	}
 	if got := f.owner.call(t, http.MethodDelete, "/api/v1/workspace/admin/members/"+f.alice.ID, ""); got.Code != http.StatusNoContent {
 		t.Fatalf("remove a member = %d", got.Code)
 	}
@@ -348,6 +377,7 @@ func TestAnAgentMovesWholePagesThroughOneTimeLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
+	var said string
 	link := func(tool string, arguments map[string]any) string {
 		t.Helper()
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: arguments})
@@ -355,6 +385,7 @@ func TestAnAgentMovesWholePagesThroughOneTimeLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := result.Content[0].(*mcp.TextContent).Text
+		said = text
 		match := curlLink.FindStringSubmatch(text)
 		if match == nil || !strings.HasPrefix(match[1], server.URL) {
 			t.Fatalf("%s gave no link at the agent's address: %s", tool, text)
@@ -391,8 +422,20 @@ func TestAnAgentMovesWholePagesThroughOneTimeLinks(t *testing.T) {
 		answer, _ := io.ReadAll(response.Body)
 		return response.StatusCode, string(answer)
 	}
-	if status, answer := put(upload, []byte("<title>新版式</title>")); status != http.StatusCreated || !strings.Contains(answer, `"version":2`) {
-		t.Fatalf("upload = %d %s", status, answer)
+	// The agent is told where the new version will open and to check what
+	// was stored against its file. A whole page records nothing of what
+	// changed, so the answer promises no marks.
+	if want := server.URL + workspace.PageTabPath + page.ID + "?version=2"; !strings.Contains(said, want) || !strings.Contains(said, "sha256") ||
+		strings.Contains(said, "change marked") {
+		t.Fatalf("the upload's answer lacks %s or the check, or promises marks: %s", want, said)
+	}
+	rewrite := []byte("<title>新版式</title>")
+	sum := sha256.Sum256(rewrite)
+	status, answer := put(upload, rewrite)
+	for _, want := range []string{`"version":2`, `"sha256":"` + hex.EncodeToString(sum[:]) + `"`, fmt.Sprintf(`"size":%d`, len(rewrite)), `"savedAt":"`} {
+		if status != http.StatusCreated || !strings.Contains(answer, want) {
+			t.Fatalf("upload = %d %s, lacking %s", status, answer, want)
+		}
 	}
 	stale := link("workspace_upload", map[string]any{"page": page.ID, "base_version": 1, "note": "又一版"})
 	if status, answer := put(stale, []byte("<title>又一版</title>")); status != http.StatusConflict || !strings.Contains(answer, "page_changed") {

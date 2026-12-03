@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/meta"
 	"github.com/zhongwater123/A-NAS/internal/accounts"
+	"github.com/zhongwater123/A-NAS/internal/codectest"
 	"github.com/zhongwater123/A-NAS/internal/ffmpegworker"
 	"github.com/zhongwater123/A-NAS/internal/files"
 	"github.com/zhongwater123/A-NAS/internal/imagetest"
@@ -546,6 +548,28 @@ func TestPlaylistsBelongToTheirMember(t *testing.T) {
 	if playlist, err = f.library.AddToPlaylist(f.ctx, f.admin, playlist.ID, []string{a, b, a}); err != nil || len(playlist.TrackIDs) != 3 {
 		t.Fatalf("add = %+v, %v", playlist, err)
 	}
+	empty, err := f.library.CreatePlaylist(f.ctx, f.admin, "Empty", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists, err := f.library.Playlists(f.ctx, f.admin)
+	if err != nil || len(lists) != 2 {
+		t.Fatalf("list = %+v, %v", lists, err)
+	}
+	for _, list := range lists {
+		switch list.ID {
+		case empty.ID:
+			if list.TrackIDs == nil || len(list.TrackIDs) != 0 {
+				t.Fatalf("empty playlist tracks = %#v", list.TrackIDs)
+			}
+		case playlist.ID:
+			if !slices.Equal(list.TrackIDs, []string{a, b, a}) {
+				t.Fatalf("tracks out of order: %v", list.TrackIDs)
+			}
+		default:
+			t.Fatalf("unexpected playlist: %s", list.ID)
+		}
+	}
 	name, order := "Evening", []string{b, a}
 	if playlist, err = f.library.UpdatePlaylist(f.ctx, f.admin, playlist.ID, music.PlaylistChange{Name: &name, TrackIDs: &order}); err != nil || playlist.Name != "Evening" || playlist.TrackIDs[0] != b {
 		t.Fatalf("update = %+v, %v", playlist, err)
@@ -727,7 +751,7 @@ func TestLengthsAndCoversWaitForAWorkerThatIsAway(t *testing.T) {
 func TestRealFFmpegDecodesThroughTheWorker(t *testing.T) {
 	tools, ok := ffmpegworker.LocalTools()
 	if !ok {
-		t.Skip("FFmpeg is not installed")
+		codectest.Missing(t, "FFmpeg is not installed")
 	}
 	f := newFixtureWith(t, ffmpegworker.Local{Tools: tools})
 	for _, sample := range []struct{ name, codec, title string }{{"wavpack.wv", "wavpack", "WavPack 歌曲"}, {"aiff.aiff", "pcm_s24be", "AIFF 歌曲"}} {
@@ -743,7 +767,7 @@ func TestRealFFmpegDecodesThroughTheWorker(t *testing.T) {
 			generate.Args = append(generate.Args[:len(generate.Args)-1], "-write_id3v2", "1", path)
 		}
 		if output, err := generate.CombinedOutput(); err != nil {
-			t.Skipf("FFmpeg cannot generate %s: %v %s", sample.name, err, output)
+			codectest.Missing(t, "FFmpeg cannot generate %s: %v %s", sample.name, err, output)
 		}
 	}
 	f.scan(t, f.admin)

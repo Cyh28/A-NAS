@@ -19,8 +19,10 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
+	"github.com/zhongwater123/A-NAS/internal/capacity"
 	"github.com/zhongwater123/A-NAS/internal/filesystem"
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb"
 )
@@ -43,6 +45,9 @@ var (
 	ErrInUse = errors.New("batch already has ratings")
 	// ErrNameTaken refuses a custom 打分项 named like another.
 	ErrNameTaken = errors.New("a scoring dimension has this name")
+	// ErrInsufficientSpace refuses a write that would take the data volume
+	// below the reserve every writer keeps (internal/capacity).
+	ErrInsufficientSpace = errors.New("data volume reserve would be exhausted")
 )
 
 func invalid(format string, args ...any) error {
@@ -73,10 +78,6 @@ const (
 	MaxScore = 500
 	// Recent is how many of a rater's latest scores the ruler shows.
 	Recent = 12
-	// DefaultMinLongEdge is the shortest longer side, in pixels, of a photo
-	// to score; smaller ones are skipped on import. Anchors are exempt: they
-	// are shown, never scored.
-	DefaultMinLongEdge = 2400
 	// maxOriginalBytes skips files no camera writes; the decode budget
 	// bounds the pixels separately.
 	maxOriginalBytes = 1 << 30
@@ -84,6 +85,12 @@ const (
 	// score, as in "3.5-湖边日落.jpg".
 	AnchorFolder = "_锚点"
 	backupsKept  = 14
+	// What a write is expected to add to the data volume, checked against
+	// its reserve before it starts: a transaction's rows and journal, one
+	// rendered preview, and one full-size render.
+	rowBytes     = 64 << 10
+	previewBytes = 4 << 20
+	fullBytes    = 64 << 20
 )
 
 // Photos reads the Shared folder the module unit binds in read-only.
@@ -102,21 +109,23 @@ type Options struct {
 	Now       func() time.Time
 	// Random returns a uniform float in [0, 1).
 	Random func() float64
-	// MinLongEdge replaces DefaultMinLongEdge when it is not 0.
-	MinLongEdge int
+	// Admits checks the data-volume reserve; nil uses capacity.Admits.
+	Admits func(path string, incoming int64) (bool, error)
 }
 
 // Store is the module's state in dir.
 type Store struct {
-	db          *sql.DB
-	dir         string
-	photosDir   string
-	photos      Photos
-	logger      *slog.Logger
-	now         func() time.Time
-	random      func() float64
-	minLongEdge int
-	wake        chan struct{}
+	db        *sql.DB
+	dir       string
+	photosDir string
+	photos    Photos
+	logger    *slog.Logger
+	now       func() time.Time
+	random    func() float64
+	admits    func(string, int64) (bool, error)
+	wake      chan struct{}
+	// importPaused is set while imports wait for space on the data volume.
+	importPaused atomic.Bool
 }
 
 // Open opens or creates the store in dir, which must exist.
@@ -135,10 +144,11 @@ func Open(dir string, options Options) (*Store, error) {
 	}
 	store := &Store{
 		db: db, dir: dir, photosDir: filepath.Clean(options.PhotosDir), photos: options.Photos,
-		logger: options.Logger, now: options.Now, random: options.Random, minLongEdge: options.MinLongEdge, wake: make(chan struct{}, 1),
+		logger: options.Logger, now: options.Now, random: options.Random, admits: options.Admits,
+		wake: make(chan struct{}, 1),
 	}
-	if store.minLongEdge == 0 {
-		store.minLongEdge = DefaultMinLongEdge
+	if store.admits == nil {
+		store.admits = capacity.Admits
 	}
 	if store.logger == nil {
 		store.logger = slog.Default()
@@ -161,6 +171,21 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) timestamp() string { return sqlitedb.FormatTime(s.now()) }
 
+// room refuses a write of about incoming bytes to the store when it would
+// leave the data volume under its reserve, the line that files, photos and
+// the family center keep as well, so that the module never fills the volume
+// that everything else shares.
+func (s *Store) room(incoming int64) error {
+	admitted, err := s.admits(s.dir, incoming)
+	if err != nil {
+		return err
+	}
+	if !admitted {
+		return ErrInsufficientSpace
+	}
+	return nil
+}
+
 // schema takes the database from each version to the next; its version is
 // how many steps have run (sqlitedb.Schema). The first four were released
 // without a Down; every later step has one.
@@ -169,6 +194,7 @@ var schema = sqlitedb.Schema{
 	Steps: []sqlitedb.Step{
 		{Up: schemaV1}, {Up: schemaV2}, {Up: schemaV3}, {Up: schemaV4},
 		{Up: schemaV5, Down: schemaV5Down},
+		{Up: schemaV6, Down: schemaV6Down},
 	},
 	WithoutDown: 4,
 }
@@ -375,6 +401,25 @@ INSERT INTO batches_v4 (id, name, source, required, rubric, state, scanned, crea
 		CASE scale WHEN 'five' THEN 'whole' ELSE scale END, hide_decimals FROM batches;
 DROP TABLE batches;
 ALTER TABLE batches_v4 RENAME TO batches;
+`
+
+// schemaV6 goes with the handbook's 打分项 of 2026-11-26: it adds 主体 and
+// names light_color 光影 and narrative 叙事性 (BuiltIn). A custom 打分项 an
+// administrator gave one of those names keeps its ID and gets 自定义 added to
+// its name, or its ID when that name is taken too, as in version 5.
+const schemaV6 = `
+UPDATE custom_dimensions SET name = CASE
+	WHEN EXISTS (SELECT 1 FROM custom_dimensions AS other WHERE other.name = custom_dimensions.name || '（自定义）')
+		THEN custom_dimensions.name || '（' || custom_dimensions.id || '）'
+	ELSE custom_dimensions.name || '（自定义）'
+END
+WHERE name IN ('主体', '光影', '叙事性');
+`
+
+// schemaV6Down leaves the renamed custom 打分项 their new names, which
+// version 5 accepts as well; it changes nothing.
+const schemaV6Down = `
+UPDATE custom_dimensions SET name = name WHERE 0;
 `
 
 // migrate brings the database to the schema's version, copying it first when

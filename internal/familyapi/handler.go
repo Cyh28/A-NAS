@@ -53,6 +53,9 @@ func New(store *family.Store, logger *slog.Logger, media ffmpegworker.Worker) ht
 	routes := map[string]route{
 		"GET ":                                            h.overview,
 		"GET /catalog":                                    h.catalog,
+		"DELETE /recovery-code":                           h.revokeRecoveryCode,
+		"POST /recovery-code":                             h.issueRecoveryCode,
+		"POST /recover":                                   h.recover,
 		"POST /join":                                      h.join,
 		"DELETE /join":                                    h.cancelJoin,
 		"POST /leave":                                     h.leave,
@@ -138,7 +141,7 @@ func (h *handler) withActor(next route) http.HandlerFunc {
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var bodyLimit *http.MaxBytesError
 	switch {
-	case errors.As(err, &bodyLimit), errors.Is(err, family.ErrTooLarge), errors.Is(err, avatar.ErrTooLarge):
+	case errors.As(err, &bodyLimit), errors.Is(err, httpjson.ErrTooLarge), errors.Is(err, family.ErrTooLarge), errors.Is(err, avatar.ErrTooLarge):
 		httpjson.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the upload is too large")
 	case errors.Is(err, family.ErrNoSpace):
 		httpjson.WriteError(w, http.StatusInsufficientStorage, "insufficient_storage", "not enough space")
@@ -148,7 +151,7 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusForbidden, "forbidden", "this is not yours to change")
 	case errors.Is(err, family.ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
-	case errors.Is(err, family.ErrInvalid):
+	case errors.Is(err, family.ErrInvalid), errors.Is(err, httpjson.ErrInvalid):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", "the request is not valid")
 	case errors.Is(err, avatar.ErrUnsupported):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "unsupported_image", "the picture is not a JPEG, PNG, GIF or WebP image")
@@ -156,8 +159,12 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusConflict, "changed", "someone saved a change first")
 	case errors.Is(err, family.ErrConflict):
 		httpjson.WriteError(w, http.StatusConflict, "conflict", "the request conflicts with the current state")
+	case errors.Is(err, family.ErrRecoveryCodeRequired):
+		httpjson.WriteError(w, http.StatusConflict, "recovery_code_required", "save a family recovery code before leaving")
 	case errors.Is(err, family.ErrLastGuardian):
 		httpjson.WriteError(w, http.StatusConflict, "last_guardian", "the family needs at least one guardian")
+	case errors.Is(err, family.ErrRequestChanged):
+		httpjson.WriteError(w, http.StatusConflict, "request_changed", "the join request has changed")
 	case errors.Is(err, family.ErrInChannel):
 		httpjson.WriteError(w, http.StatusConflict, "already_in_channel", "the photos are in the channel already")
 	case errors.Is(err, family.ErrPhotosUnavailable):
@@ -222,8 +229,35 @@ func (h *handler) setRole(w http.ResponseWriter, r *http.Request, actor family.A
 	h.reply(w, r, http.StatusOK, member, err)
 }
 
+func (h *handler) issueRecoveryCode(w http.ResponseWriter, r *http.Request, actor family.Actor) {
+	w.Header().Set("Cache-Control", "no-store")
+	code, err := h.store.IssueRecoveryCode(r.Context(), actor)
+	h.reply(w, r, http.StatusOK, map[string]string{"code": code}, err)
+}
+
+func (h *handler) revokeRecoveryCode(w http.ResponseWriter, r *http.Request, actor family.Actor) {
+	h.reply(w, r, http.StatusNoContent, nil, h.store.RevokeRecoveryCode(r.Context(), actor))
+}
+
+func (h *handler) recover(w http.ResponseWriter, r *http.Request, actor family.Actor) {
+	var request struct {
+		Code string `json:"code"`
+		Role string `json:"role"`
+	}
+	if !httpjson.Read(w, r, maxJSONBytes, &request) {
+		return
+	}
+	h.reply(w, r, http.StatusNoContent, nil, h.store.Recover(r.Context(), actor, request.Code, request.Role))
+}
+
 func (h *handler) approve(w http.ResponseWriter, r *http.Request, actor family.Actor) {
-	member, err := h.store.Approve(r.Context(), actor, r.PathValue("accountID"))
+	var request struct {
+		Revision string `json:"revision"`
+	}
+	if !httpjson.Read(w, r, maxJSONBytes, &request) {
+		return
+	}
+	member, err := h.store.Approve(r.Context(), actor, r.PathValue("accountID"), request.Revision)
 	h.reply(w, r, http.StatusOK, member, err)
 }
 
@@ -334,9 +368,9 @@ func readUpload(w http.ResponseWriter, r *http.Request, field string, limit int6
 	if err != nil || mediaType != "multipart/form-data" {
 		return nil, family.ErrInvalid
 	}
-	reader, err := r.MultipartReader()
+	reader, err := httpjson.MultipartReader(r)
 	if err != nil {
-		return nil, family.ErrInvalid
+		return nil, err
 	}
 	for {
 		part, err := reader.NextPart()
@@ -384,9 +418,9 @@ func (h *handler) addRecording(w http.ResponseWriter, r *http.Request, actor fam
 		httpjson.WriteError(w, http.StatusUnsupportedMediaType, "invalid_request", "send the recording as multipart/form-data")
 		return
 	}
-	reader, err := r.MultipartReader()
+	reader, err := httpjson.MultipartReader(r)
 	if err != nil {
-		h.fail(w, r, family.ErrInvalid)
+		h.fail(w, r, err)
 		return
 	}
 	var input family.RecordingInput

@@ -110,12 +110,13 @@ Web（File Broker 的用户 Worker）/ SMB3（smbd 以登录者身份）→ 内�
 - JSON 只经 [`internal/httpjson`](../../internal/httpjson/httpjson.go) 读写：
   - 错误统一为 `{"error":{"code","message"}}`；
   - 请求体必须声明为 `application/json`，不超过限额（默认 1 MiB，超出回 413 `request_too_large`），不含未知字段，并且只有一个 JSON 值；
+  - 读请求体失败都算请求方的错（`httpjson.BodyError`）：超过限额是 `ErrTooLarge`，回 413；其余是 `ErrInvalid`，回契约声明的 4xx，不回 500。上传的 multipart 请求体经 `httpjson.MultipartReader` 读，读每个分段时出的错同样这样分类；文件上传（`internal/filesapi`）还直接读；
   - 响应编码失败时记日志并回 500，不 panic。
 - 契约由 `internal/httpapi` 的测试保证：
   - 遍历接口契约（`make api` 打包的 `api/openapi.bundle.yaml`）的每个操作，检查展开后的路由表中有它、没有 Cookie 时回 401、非 GET 请求没有 CSRF 时回 403；
   - 展开后的每条路由，包括挂载接口的每个操作，都要在规格中，并且 `public` 与规格中的 `security: []` 一致；
   - 产品测试的每次请求都经同一个包装器按规格校验，规格未声明的状态码同样失败（kin-openapi 的 `IncludeResponseStatus`）；规格中没有的请求也失败，回答 `404 not_found` 或 `405 method_not_allowed` 的除外；
-  - 包装器记下每个操作被校验过的状态码，跑完全部测试后列出没有任何 2xx 被校验过的操作（在 `internal/httpapi` 中运行 `go test` 可见），目前只报告、不失败。
+  - 契约声明了 2xx 的每个操作都要有一个经检查的成功响应，来自上面的产品测试，或来自按契约自动发的请求：Schemathesis 经测试里的代理问 Fake 模式的 `anas-api`，代理用同一个 `openapitest.Response` 判定。还欠着的操作与自动请求得到的不符合契约的响应各记在一份只减不增的清单里，`make test` 的结果与清单不一致就失败，`make contract-lists` 拒绝新加的行（[服务端的契约测试](../development/api-contract.md#服务端的契约测试)）。
 
 ## 当前代码入口
 
@@ -140,7 +141,7 @@ Web（File Broker 的用户 Worker）/ SMB3（smbd 以登录者身份）→ 内�
 | `internal/hoststate` / `internal/taskmanager` | 只读宿主机状态、CPU/内存/网络指标与设备、服务、进程采样；Fake 与 Debian Linux Adapter | 状态和状态栏指标见[状态栏规格](../specs/host-metrics-status-bar.md)；[任务管理器](../specs/task-manager.md)经同一 Host Agent IPC 向所有已登录账号提供只读观测，不返回命令参数或环境变量；任务图标由 Host Agent 指名、产品服务中的 `internal/taskmanager/taskicon` 解码 |
 | `internal/accounts` / `internal/files` / `internal/storage` | 账号、会话与空间可见性（含[昵称与头像](../specs/account-profile.md)，头像由 `internal/avatar` 压缩为 256 px JPEG 后存入账号数据库），文件闭环和持久化执行计划；文件授权由 ACL 执行 | 已实现，单元测试与系统测试覆盖 |
 | `internal/accountid` / `internal/sessiondir` / `internal/filesystem` / `internal/datavolume` / `internal/ptyshell` / `internal/websearchswitch` | 产品服务与 root Host Agent 共用的契约：Linux 身份、角色与会话令牌，root 只读的会话目录，文件系统端口与 `RootFileSystem`，数据卷的布局、操作与执行端口，PTY Shell，网页搜索开关的状态；`accounts`、`files`、`storage`、`terminal` 保留同名别名，Host Agent 不链接这些服务。`.golangci.yml` 的 depguard 列出两个代理依赖闭包中的包与它们允许的导入，并禁止产品代码导入 root 侧的包（[#221](https://github.com/zhongwater123/A-NAS/issues/221)） | 已实现 |
-| `internal/unixmsg` / `internal/sqlitedb` / `internal/mediatype` / `internal/atomicfile` | 共用的基础代码：Unix 套接字上的帧（4 字节长度、JSON 与随控制消息传递的描述符：`Read`/`Write` 至多一个，`ReadFiles`/`WriteFiles` 按接收方给的上限带多个；文件代理、FFmpeg Worker、分享桥与 AI Worker 共用）；SQLite 的打开方式与存储时间格式；哪些文件是视频（[#222](https://github.com/zhongwater123/A-NAS/issues/222)）；替换记录文件：renameio 在同目录写临时文件、同步后改名，再同步目录，断电后只会留下旧文件或完整的新文件（[#272](https://github.com/zhongwater123/A-NAS/issues/272)） | 已实现，`unixmsg` 有 fuzz 测试 |
+| `internal/unixmsg` / `internal/sqlitedb` / `internal/mediatype` / `internal/atomicfile` | 共用的基础代码：Unix 套接字上的帧（4 字节长度、JSON 与随控制消息传递的描述符：`Read`/`Write` 至多一个，`ReadFiles`/`WriteFiles` 按接收方给的上限带多个；文件代理、FFmpeg Worker、分享桥与 AI Worker 共用）；SQLite 的打开方式、存储时间格式与经只读连接的一致副本（每日备份）；哪些文件是视频（[#222](https://github.com/zhongwater123/A-NAS/issues/222)）；整体替换文件：renameio 在同目录写以点开头的临时文件、同步后改名，断电后不会留下空的或残缺的文件；记录再同步目录，可以重新生成的缓存不同步（`WriteCache`）（[#272](https://github.com/zhongwater123/A-NAS/issues/272)） | 已实现，`unixmsg` 有 fuzz 测试 |
 | `internal/capacity` | 数据卷的保留容量：写入后仍须留出卷的 5% 且不少于 10 GiB，文件与相册在同一点用尽空间（不变量 12） | `files.Service` 与相册使用 |
 | `internal/filebroker` / `internal/filebroker/wire` / `internal/filebroker/rootbroker` | 产品服务的客户端、双方共用的协议，以及 Host Agent 内的文件代理（`rootbroker`）：自行校验会话，以用户本人身份执行 Web 文件操作并启动终端 Shell（[ADR 0008](../adr/0008-use-unified-linux-identities-and-filesystem-acls.md)）；也是 AI 助手的会话闸门，只把本人的实例连接交给有效会话，并执行助手的更改（`internal/assistantchanges`，Landlock 限制的工作进程；[ADR 0024](../adr/0024-run-a-sandboxed-hermes-agent-per-member.md) 决定 4 与 10，默认关闭） | 已实现，root 集成测试与[系统测试](../development/testing.md#系统测试)覆盖；要求 Host Agent 保留 `CAP_SETUID`，见[存储与文件架构](storage-and-files.md#文件代理) |
 | `internal/systemdscope` | 把文件代理派生的工作进程与终端 Shell 放进各自的 systemd 临时 scope，绑定 Host Agent 的单元（[#166](https://github.com/zhongwater123/A-NAS/issues/166)） | 已实现，系统测试覆盖 |

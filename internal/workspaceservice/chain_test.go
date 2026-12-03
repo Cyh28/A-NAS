@@ -23,6 +23,7 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/hoststate/fake"
 	"github.com/zhongwater123/A-NAS/internal/httpapi"
 	"github.com/zhongwater123/A-NAS/internal/sessiondir"
+	"github.com/zhongwater123/A-NAS/internal/workspace"
 	"github.com/zhongwater123/A-NAS/internal/workspaceservice"
 )
 
@@ -189,6 +190,13 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The setup prompt has a Codex send one request to see it is connected
+	// (web/src/workspace/agentPrompt.ts); the connect dialog then sees the
+	// token used.
+	checkConnection(t, product.URL, token)
+	if tokens, err := users.AgentTokens(ctx, alice); err != nil || len(tokens) != 1 || tokens[0].LastUsedAt == nil {
+		t.Fatalf("the connection check left the token unused: %+v %v", tokens, err)
+	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "claude-code-test", Version: "1"}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: product.URL + "/api/v1/workspace/mcp", HTTPClient: &http.Client{Transport: bearer{token}}, DisableStandaloneSSE: true,
@@ -217,8 +225,18 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 		"page": page.ID, "base_version": 1, "note": "把按钮改小",
 		"edits": []map[string]string{{"old_text": rule, "new_text": strings.Replace(rule, "padding: 14px 28px; font-size: 16px", "padding: 8px 18px; font-size: 14px", 1)}},
 	}})
-	if err != nil || !strings.HasPrefix(text(edited), "Saved v2.") {
+	if err != nil || !strings.HasPrefix(text(edited), "Saved v2 at ") {
 		t.Fatalf("the edit: %v %s", err, text(edited))
+	}
+	// The answer is a receipt the agent hands the member: who saved what,
+	// that the version before is kept, and a link that opens this version at
+	// the address the agent reached the NAS at.
+	receipt := text(edited)
+	link := product.URL + workspace.PageTabPath + page.ID + "?version=2"
+	for _, want := range []string{" by alice via 办公电脑.", "v1 and every version before it are kept", "with its change marked: " + link} {
+		if !strings.Contains(receipt, want) {
+			t.Fatalf("the edit's receipt lacks %q: %s", want, receipt)
+		}
 	}
 
 	status, body = member.call(t, http.MethodGet, "/api/v1/workspace/pages/"+page.ID, "", nil)
@@ -262,6 +280,44 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusForbidden {
 		t.Fatalf("a removed member's agent: %d", response.StatusCode)
+	}
+}
+
+// checkConnection sends the request in the setup prompt's connection check,
+// read from the sample the web's test reads too
+// (internal/workspacemcp/testdata/connection-check.json).
+func checkConnection(t *testing.T, base, token string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "workspacemcp", "testdata", "connection-check.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check struct {
+		Body      string            `json:"body"`
+		Headers   map[string]string `json:"headers"`
+		AnswerHas string            `json:"answerHas"`
+	}
+	if err := json.Unmarshal(raw, &check); err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, base+"/api/v1/workspace/mcp", strings.NewReader(check.Body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range check.Headers {
+		request.Header.Set(name, value)
+	}
+	response, err := (&http.Client{Transport: bearer{token}}).Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(answer), check.AnswerHas) {
+		t.Fatalf("the connection check: %d %s", response.StatusCode, answer)
 	}
 }
 

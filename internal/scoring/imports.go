@@ -47,7 +47,9 @@ func (s *Store) RunImports(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		worked, err := s.ImportStep(ctx)
-		if err != nil && ctx.Err() == nil {
+		// A pause at the reserve is logged once by ImportStep and shown
+		// on the batch; the import goes on once space is freed.
+		if err != nil && !errors.Is(err, ErrInsufficientSpace) && ctx.Err() == nil {
 			s.logger.ErrorContext(ctx, "photo scoring import failed", "error", err)
 		}
 		if worked && err == nil {
@@ -63,17 +65,28 @@ func (s *Store) RunImports(ctx context.Context) {
 }
 
 // ImportStep does one unit of import work: scanning one batch's folder or
-// importing one file. It reports whether there was any.
+// importing one file. It reports whether there was any. While the data
+// volume is at its reserve it does nothing and returns ErrInsufficientSpace.
 func (s *Store) ImportStep(ctx context.Context) (bool, error) {
 	var batchID, source string
 	var scanned bool
 	err := s.db.QueryRowContext(ctx, `SELECT id, source, scanned FROM batches WHERE state = 'importing'
 		ORDER BY created_at, id LIMIT 1`).Scan(&batchID, &source, &scanned)
 	if errors.Is(err, sql.ErrNoRows) {
+		s.importPaused.Store(false)
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if err := s.room(previewBytes); err != nil {
+		if errors.Is(err, ErrInsufficientSpace) && !s.importPaused.Swap(true) {
+			s.logger.WarnContext(ctx, "photo scoring import paused: the data volume is at its reserve")
+		}
+		return false, err
+	}
+	if s.importPaused.Swap(false) {
+		s.logger.InfoContext(ctx, "photo scoring import resumed")
 	}
 	if !scanned {
 		return true, s.scan(ctx, batchID, source)
@@ -133,12 +146,7 @@ func (s *Store) scan(ctx context.Context, batchID, source string) error {
 // already did, and adds it to the batch. A file it cannot use is skipped
 // with the reason, never retried.
 func (s *Store) importFile(ctx context.Context, batchID, source, file string, anchor sql.NullInt64) error {
-	// Anchors are shown, never scored, so any size will do.
-	minLongEdge := s.minLongEdge
-	if anchor.Valid {
-		minLongEdge = 0
-	}
-	content, reason, err := s.render(ctx, filepath.Join(s.photosDir, source, filepath.FromSlash(file)), minLongEdge)
+	content, reason, err := s.render(ctx, filepath.Join(s.photosDir, source, filepath.FromSlash(file)))
 	if err != nil {
 		return err
 	}
@@ -183,10 +191,9 @@ type content struct {
 }
 
 // render reads one original read-only. A file that is not a JPEG, PNG or
-// WebP picture, whose longer side is under minLongEdge, too large, or that
-// the decoder rejects or panics on yields a reason to skip it; err is left
-// for failures worth retrying.
-func (s *Store) render(ctx context.Context, name string, minLongEdge int) (found content, reason string, err error) {
+// WebP picture, too large, or that the decoder rejects or panics on yields a
+// reason to skip it; err is left for failures worth retrying.
+func (s *Store) render(ctx context.Context, name string) (found content, reason string, err error) {
 	// Errors reading the original concern that file alone (it went away,
 	// is unreadable or not a regular file): skip it rather than retry it
 	// forever.
@@ -212,20 +219,6 @@ func (s *Store) render(ctx context.Context, name string, minLongEdge int) (found
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return content{}, "unreadable", nil
-	}
-	// The header alone tells the size, before the whole file is read; the
-	// EXIF orientation only swaps the sides.
-	if minLongEdge > 0 {
-		config, err := decodeConfig(file)
-		switch {
-		case err != nil:
-			return content{}, "undecodable", nil
-		case max(config.Width, config.Height) < minLongEdge:
-			return content{}, "too_small", nil
-		}
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return content{}, "unreadable", nil
-		}
 	}
 	hash := sha256.New()
 	size, err := io.Copy(hash, io.LimitReader(file, maxOriginalBytes+1))
@@ -265,19 +258,6 @@ func (s *Store) render(ctx context.Context, name string, minLongEdge int) (found
 		return content{}, "", err
 	}
 	return found, "", nil
-}
-
-// decodeConfig reads a picture's size from its header; a decoder panic is
-// logged without the file's name and reported as an error.
-func decodeConfig(r io.Reader) (config image.Config, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			decodepanic.Log("photo scoring size", recovered)
-			err = errors.New("the decoder panicked")
-		}
-	}()
-	config, _, err = image.DecodeConfig(r)
-	return config, err
 }
 
 // renderPreview decodes under the shared budget and encodes the upright

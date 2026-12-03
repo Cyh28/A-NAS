@@ -1,5 +1,6 @@
 import { Lrc } from "lrc-kit";
 
+import { compareNames } from "../lib/fileNames";
 import { relativeTime as formatRelativeTime } from "../lib/time";
 import type { MusicSource, Track } from "./api";
 
@@ -7,9 +8,9 @@ export const unknownAlbum = "未知专辑";
 export const unknownArtist = "未知歌手";
 export const variousArtists = "群星";
 
-// Chinese collation orders Hanzi by pinyin, so 陈奕迅 sorts beside Chen.
-export const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
-export const compareText = (left = "", right = "") => collator.compare(left, right);
+// Chinese collation orders Hanzi by pinyin, so 陈奕迅 sorts beside Chen; a
+// missing title or name sorts as empty.
+export const compareText = (left = "", right = "") => compareNames(left, right);
 
 export interface Album {
   id: string;
@@ -117,11 +118,17 @@ export function buildIndex(tracks: Track[]): LibraryIndex {
       artist.tracks.push(track);
     }
   }
+  // Visit each album's credits once, including guests on individual tracks.
+  for (const album of albums) {
+    if (album.id === "album:unknown") continue;
+    const credited = new Set<string>();
+    for (const track of album.tracks) {
+      for (const name of artistsOf(track)) credited.add(artistKey(name));
+    }
+    for (const key of credited) artistsByKey.get(key)!.albums.push(album);
+  }
   for (const artist of artistsByKey.values()) {
-    const ids = new Set(artist.tracks.map((track) => track.albumId));
-    artist.albums = albums
-      .filter((album) => ids.has(album.id) && album.id !== "album:unknown")
-      .sort((left, right) => (right.year ?? 0) - (left.year ?? 0) || compareText(left.title, right.title));
+    artist.albums.sort((left, right) => (right.year ?? 0) - (left.year ?? 0) || compareText(left.title, right.title));
     artist.coverId =
       artist.albums.find((album) => album.coverId)?.coverId ?? artist.tracks.find((track) => track.coverId)?.coverId;
     artist.tracks.sort((left, right) => compareText(left.title, right.title));

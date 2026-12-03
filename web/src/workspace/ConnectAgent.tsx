@@ -1,36 +1,32 @@
-import { Check, Copy, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Braces, Check, Copy, SquareTerminal, TriangleAlert } from "lucide-react";
 import { type FormEvent, type RefObject, useState } from "react";
 
 import { errorText } from "../api/errorMessages";
 import { copyText } from "../lib/clipboard";
 import { namesDeviceByAddress } from "../lib/deviceHost";
+import { relativeTime } from "../lib/time";
 import { Modal } from "../ui/modal";
+import { defaultAgentName, promptFor, sayings } from "./agentPrompt";
 import { useAgentTokens } from "./agentTokens";
 import { type AgentKind, type AgentToken, createAgentToken } from "./api";
 import { kindLabel } from "./words";
 import styles from "./workspace.module.css";
 
-// The MCP server's name in the member's agent.
-const serverName = "a-nas";
-// Codex reads the token from this environment variable.
-const codexVariable = "ANAS_WORKSPACE_TOKEN";
+type Created = { id: string; kind: AgentKind; prompt: string };
 
-// commandFor is what the member runs on their computer to connect the agent.
-export function commandFor(kind: AgentKind, endpoint: string, token: string): string {
-  if (kind === "codex") {
-    return (
-      `[Environment]::SetEnvironmentVariable("${codexVariable}", "${token}", "User")\n` +
-      `codex mcp add ${serverName} --url ${endpoint} --bearer-token-env-var ${codexVariable}`
-    );
-  }
-  return `claude mcp add --transport http --scope user ${serverName} ${endpoint} --header "Authorization: Bearer ${token}"`;
-}
+const kinds = [
+  { value: "claude-code", icon: SquareTerminal },
+  { value: "codex", icon: Braces },
+] as const;
 
-type Created = { id: string; kind: AgentKind; command: string };
-
-// ConnectAgent gives a member the command that connects their Claude Code or
-// Codex to the workspace, with a token made for that agent and shown only
-// here, then waits for the agent's first call.
+// ConnectAgent gives a member the prompt that has their Claude Code or Codex
+// connect itself to the workspace, with a token made for that agent and shown
+// only here, then waits for the agent's first call. Agents reach the device
+// only at an address (namesDeviceByAddress), so a desktop opened by name
+// makes no token. A member whose agent has used the workspace learns first
+// when it last did and that any new conversation of it can: some came here
+// to connect again, unsure that one would. A token says only that it was
+// used, not that the agent still has it configured, hence the way out.
 export function ConnectAgent({
   account,
   container,
@@ -40,11 +36,13 @@ export function ConnectAgent({
   container: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useState(defaultAgentName);
+  const byAddress = namesDeviceByAddress(location.hostname);
   const [kind, setKind] = useState<AgentKind>("claude-code");
   const [created, setCreated] = useState<Created>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const used = (useAgentTokens(account).data ?? []).filter((token) => token.lastUsedAt);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
@@ -57,7 +55,7 @@ export function ConnectAgent({
     try {
       const result = await createAgentToken(trimmed, kind);
       const endpoint = `${location.protocol}//${location.host}/api/v1/workspace/mcp`;
-      setCreated({ id: result.agentToken.id, kind, command: commandFor(kind, endpoint, result.token) });
+      setCreated({ id: result.agentToken.id, kind, prompt: promptFor(kind, endpoint, result.token) });
     } catch (caught) {
       setError(errorText(caught, "workspace"));
     } finally {
@@ -67,9 +65,32 @@ export function ConnectAgent({
   return (
     <Modal title="连接 agent" container={container} wide busy={busy} onClose={onClose}>
       {created ? (
-        <Command account={account} created={created} onClose={onClose} />
+        <Prompt account={account} created={created} onClose={onClose} />
       ) : (
         <form className={styles.wsForm} aria-label="连接 agent" onSubmit={(event) => void submit(event)}>
+          {used.length > 0 && (
+            <Sayings
+              lead={`${used.map((token) => `“${token.name}”上的 ${kindLabel[token.kind]} ${relativeTime(token.lastUsedAt ?? "")}用过共享工作区`).join("，")}。${used.length > 1 ? "它们" : "它"}的每个新对话都能用，不用回到连接时的那个对话；新对话里没有共享工作区时，再连接一次。可以这样说：`}
+            />
+          )}
+          <fieldset className={styles.wsField}>
+            <legend>agent</legend>
+            <div className={styles.wsKinds}>
+              {kinds.map(({ value, icon: Icon }) => (
+                <label key={value} className={styles.wsKind}>
+                  <input
+                    type="radio"
+                    name="kind"
+                    value={value}
+                    checked={kind === value}
+                    onChange={() => setKind(value)}
+                  />
+                  <Icon aria-hidden="true" />
+                  {kindLabel[value]}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <label className={styles.wsField}>
             <span>名字</span>
             <input
@@ -81,23 +102,12 @@ export function ConnectAgent({
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <fieldset className={styles.wsField}>
-            <legend>agent</legend>
-            <div className={styles.wsSegments}>
-              {(["claude-code", "codex"] as const).map((value) => (
-                <label key={value} className={styles.wsSegment}>
-                  <input
-                    type="radio"
-                    name="kind"
-                    value={value}
-                    checked={kind === value}
-                    onChange={() => setKind(value)}
-                  />
-                  {kindLabel[value]}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          {!byAddress && (
+            <p className={styles.wsWarning}>
+              <TriangleAlert size={14} aria-hidden="true" />
+              agent 只能按 IP 地址连接 NAS：用 NAS 的 IP 地址打开桌面，再生成提示词。
+            </p>
+          )}
           {error && (
             <p className={styles.wsError} role="alert">
               {error}
@@ -107,8 +117,8 @@ export function ConnectAgent({
             <button type="button" className={styles.wsButton} onClick={onClose}>
               取消
             </button>
-            <button type="submit" className={`${styles.wsButton} ${styles.primary}`} disabled={busy}>
-              {busy ? "正在生成…" : "生成命令"}
+            <button type="submit" className={`${styles.wsButton} ${styles.primary}`} disabled={busy || !byAddress}>
+              {busy ? "正在生成…" : "生成提示词"}
             </button>
           </footer>
         </form>
@@ -117,56 +127,68 @@ export function ConnectAgent({
   );
 }
 
-function Command({ account, created, onClose }: { account: string; created: Created; onClose: () => void }) {
+function Prompt({ account, created, onClose }: { account: string; created: Created; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   // The agent's first call marks the token used.
   const used = (tokens?: AgentToken[]) => tokens?.some((token) => token.id === created.id && token.lastUsedAt) ?? false;
   const connected = used(useAgentTokens(account, (tokens) => (used(tokens) ? false : 2_000)).data);
-  const where = created.kind === "codex" ? "PowerShell" : "终端";
   return (
     <div className={styles.wsForm}>
-      <p className={styles.wsStep}>
-        在你电脑的{where}里运行这{created.kind === "codex" ? "两行" : "一行"}命令
-        {created.kind === "codex" && "，再在新开的终端里启动 Codex"}：
-      </p>
-      <div className={styles.wsCommand}>
-        <pre>{created.command}</pre>
+      {/* The button sits beside the words, not over the prompt, which keeps every line readable. */}
+      <div className={styles.wsPromptHead}>
+        <p className={styles.wsStep}>把这段话发给你电脑上的 {kindLabel[created.kind]}：</p>
         <button
           type="button"
           className={styles.wsButton}
           onClick={() => {
-            setCopied(copyText(created.command));
+            setCopied(copyText(created.prompt));
           }}
         >
           {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
           {copied ? "已复制" : "复制"}
         </button>
       </div>
-      <p className={styles.wsFaint}>命令里的令牌只显示这一次，只能用于共享工作区。</p>
-      {!namesDeviceByAddress(location.hostname) && (
-        <p className={`${styles.wsNotice} ${styles.warn}`}>
-          <TriangleAlert size={14} aria-hidden="true" />
-          agent 只能按 IP 地址连接：把命令里的 {location.hostname} 换成 NAS 的 IP 地址。
-        </p>
+      <div className={styles.wsPrompt}>
+        <pre aria-label="提示词">{created.prompt}</pre>
+      </div>
+      <p className={styles.wsFaint}>里面的令牌只显示这一次，只能用于共享工作区。</p>
+      {connected && (
+        <Sayings
+          lead={`在 ${kindLabel[created.kind]} 里开一个新对话就能用，以后每个新对话都能用，不用回到这个对话。可以这样说：`}
+        />
       )}
-      <p className={`${styles.wsWaiting} ${connected ? styles.done : ""}`} role="status">
-        {connected ? (
-          <>
-            <Check size={15} aria-hidden="true" />
-            已连接
-          </>
-        ) : (
-          <>
-            <LoaderCircle size={15} className="spinning" aria-hidden="true" />
-            等待 agent 第一次调用
-          </>
-        )}
-      </p>
       <footer className={styles.wsDialogFoot}>
+        <p className={`${styles.wsWaiting} ${connected ? styles.done : ""}`} role="status">
+          {connected ? (
+            <>
+              <Check size={16} aria-hidden="true" />
+              已连接
+            </>
+          ) : (
+            <>
+              <i aria-hidden="true" />
+              等待 agent 第一次调用
+            </>
+          )}
+        </p>
         <button type="button" className={`${styles.wsButton} ${styles.primary}`} onClick={onClose}>
           完成
         </button>
       </footer>
+    </div>
+  );
+}
+
+// Sayings is what to say to a connected agent, in any of its conversations.
+function Sayings({ lead }: { lead: string }) {
+  return (
+    <div className={styles.wsSayings}>
+      <p>{lead}</p>
+      <ul>
+        {sayings.map((saying) => (
+          <li key={saying}>{saying}</li>
+        ))}
+      </ul>
     </div>
   );
 }
