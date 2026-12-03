@@ -25,13 +25,14 @@
    ls -l /srv/a-nas/data/workspace/backups/
    ls -d /srv/a-nas/data/workspace/restore-*
    ```
-   最后一行列出以前留下的目录。断电或强制结束会留下候选库，其中没有 `original` 的从没换上过，先以工作区账号删掉，它们和数据库一样大：`runuser -u a-nas-workspace -- rm -r -- <那个目录>`。日期是 UTC，恢复点是那天服务写备份的时刻，北京时间 08:00 前保存的内容算在前一天的备份之后。当天的备份还没出现时，等它写完再准备，两份大文件不同时写。然后放入并核对脚本，以工作区账号准备候选库（把日期换成所选的那天）：
+   最后一行列出以前留下的目录。断电或强制结束会留下候选库，其中没有 `original` 的从没换上过，先以工作区账号删掉，它们和数据库一样大：`runuser -u a-nas-workspace -- rm -r -- <那个目录>`。日期是 UTC，恢复点是那天服务写备份的时刻，北京时间 08:00 前保存的内容算在前一天的备份之后。当天的备份还没出现时，等它写完再准备，两份大文件不同时写。然后放入并核对脚本，以工作区账号准备候选库（把日期换成所选的那天）。之后各步都在同一个 shell 中执行：`pipefail` 让带日志的命令以脚本自己的退出状态结束，而不是 `tee` 的。
    ```sh
+   set -o pipefail; install -m 0644 /dev/null /tmp/a-nas-restore-workspace.log
    install -m 0700 ~anas-dev/'restore-workspace-<提交>.sh' /root/restore-workspace.sh
    printf '%s  /root/restore-workspace.sh\n' '<开发者给出的 SHA-256>' | sha256sum --check - &&
-     runuser -u a-nas-workspace -- bash -s -- prepare 2026-11-26 < /root/restore-workspace.sh 2>&1 | tee /tmp/a-nas-restore-workspace.log; chmod 644 /tmp/a-nas-restore-workspace.log
+     runuser -u a-nas-workspace -- bash -s -- prepare 2026-11-26 < /root/restore-workspace.sh 2>&1 | tee -a /tmp/a-nas-restore-workspace.log
    ```
-   - 预期：`sha256sum` 输出 `OK`，哈希不符时脚本不运行；脚本解压备份、检查数据库完整性与页面表，最后一行输出 `/srv/a-nas/data/workspace/restore-…`，下面写作 `<目录>`。
+   - 预期：`sha256sum` 输出 `OK`，哈希不符时脚本不运行；脚本解压备份，检查数据库完整性、页面表，以及服务能否打开它的结构版本（太旧或更新却没留下退回步骤的都拒绝），最后一行输出 `/srv/a-nas/data/workspace/restore-…`，下面写作 `<目录>`。
    - 完成标准：记下 `<目录>`。失败时脚本不留下任何文件，服务照常：按它的输出换一天的备份或腾出空间，不做下一步。
 
 2. 停服务。
@@ -47,7 +48,7 @@
    runuser -u a-nas-workspace -- bash -s -- switch <目录> < /root/restore-workspace.sh 2>&1 | tee -a /tmp/a-nas-restore-workspace.log
    ```
    - 预期：`switched; the replaced files are in <目录>/original`。脚本把现在的 `workspace.db` 及其 `-wal`、`-shm` 移进 `<目录>/original`（现在的 `-wal` 与 `-shm` 不能留在原处：SQLite 会把它们写进恢复的数据库），再把候选库改名到原处，都在同一数据卷上。
-   - 完成标准：输出如上。服务没停时脚本拒绝，什么都不动；移动中途失败时它把移过的文件放回原处并报错，这时按第 4 步启动服务，共享工作区回到恢复前。
+   - 完成标准：输出如上。服务没停时脚本拒绝，什么都不动；移动中途失败时它把移过的文件放回原处并报错，这时按第 4 步启动服务，共享工作区回到恢复前，同一个 `<目录>` 可以再换一次。终端断开不会让脚本停在半路；只有断电这类连脚本一起停掉的情况会，这时不要启动服务，把 `ls -la /srv/a-nas/data/workspace <目录> <目录>/original` 的输出交给开发者核对。
 
 4. 启动服务。
    ```sh
