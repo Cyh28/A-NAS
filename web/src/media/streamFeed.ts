@@ -38,26 +38,24 @@ function settled(buffer: SourceBuffer, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   if (!buffer.updating) return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
-    const cleanup = () => {
-      buffer.removeEventListener("updateend", done);
-      buffer.removeEventListener("error", failed);
-      signal.removeEventListener("abort", aborted);
+    // Whichever comes first settles the wait and removes all three listeners.
+    const listening = new AbortController();
+    const first = (settle: () => void) => () => {
+      listening.abort();
+      settle();
     };
-    const done = () => {
-      cleanup();
-      resolve();
-    };
-    const failed = () => {
-      cleanup();
-      reject(new Error("source buffer error"));
-    };
-    const aborted = () => {
-      cleanup();
-      reject(signal.reason);
-    };
-    buffer.addEventListener("updateend", done);
-    buffer.addEventListener("error", failed);
-    signal.addEventListener("abort", aborted);
+    const options = { signal: listening.signal };
+    buffer.addEventListener("updateend", first(resolve), options);
+    buffer.addEventListener(
+      "error",
+      first(() => reject(new Error("source buffer error"))),
+      options,
+    );
+    signal.addEventListener(
+      "abort",
+      first(() => reject(signal.reason)),
+      options,
+    );
   });
 }
 
