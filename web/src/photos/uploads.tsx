@@ -13,6 +13,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 
 import { APIError } from "../api/client";
 import { errorCodeText } from "../api/errorMessages";
+import type { PhotoUploadStatus } from "../api.generated";
 import { isIOS, touchScreen } from "../lib/touch";
 import { failureText } from "../transfers/model";
 import { type LocalUpload, transferStore, useTransfers } from "../transfers/store";
@@ -47,6 +48,9 @@ export interface UploadItem extends PendingPhoto {
   // uploadKey is the file's upload in the transfer center's queue: a file on
   // its own is sent resumably there, a Live Photo pair in one request here.
   uploadKey?: string;
+  // unplaced marks a pair the library took as assetId whose adding to the
+  // album failed: a retry only adds it.
+  unplaced?: boolean;
 }
 // How many files the queue has sent since it was last idle, and of how many;
 // video says a video is among them, finished or not.
@@ -71,6 +75,14 @@ const accepted = new Set(["image/jpeg", "image/png", "image/heic", "image/heif"]
 // (photo-library and photo-video specs).
 const maxBytes = 256 * 1024 ** 2;
 const maxVideoBytes = 4 * 1024 ** 3;
+// FollowUp is how asking the library about a sent file ended: refused when
+// sending it again might help; retried when only what followed the upload
+// failed, resolving once a retry asks for it again with known.
+interface FollowUp {
+  refused?: boolean;
+  retried?: Promise<void>;
+  known?: PhotoUploadStatus;
+}
 // Live Photo pairs sent at once; files on their own follow the queue's limit.
 const parallel = 2;
 // Progress redraws the photo window; a few times a second reads as smooth.
@@ -166,13 +178,18 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
 
   // imported asks the library what a sent file became and adds it to its
   // album. Closing the page before then is warned about, as an upload is.
-  // It resolves true when the library refused the file: the transfer center
-  // then shows it failed, and may send it again.
+  // It resolves "refused" when the library refused the file: the transfer
+  // center then shows it failed, and may send it again. When only asking or
+  // adding to the album failed, the file reached the library: it fails in the
+  // photo window and the transfer center alike, and a retry from either
+  // resolves retried, after which the follower asks again with what the
+  // library already answered (known), so the file is never sent twice.
   const imported = useCallback(
-    (item: UploadItem, uploadKey: string, transferId: string) =>
-      transferStore.followUp(async (signal) => {
+    (item: UploadItem, uploadKey: string, transferId: string, known?: PhotoUploadStatus) =>
+      transferStore.followUp(async (signal): Promise<FollowUp> => {
+        let status = known;
         try {
-          const status = await waitForPhotoUpload(transferId, signal);
+          status ??= await waitForPhotoUpload(transferId, signal);
           if (status.state === "failed") {
             const code = status.error?.code ?? "internal_error";
             const error =
@@ -183,25 +200,30 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
             update(item.key, { state: "failed", error, lasting });
             transferStore.refuse(uploadKey, { code, message: status.error?.message ?? "" }, error, lasting);
             finish(false);
-            return true;
+            return { refused: true };
           }
-          if (status.assetId) {
-            if (item.target.albumId) await addToAlbum(item.target.albumId, status.assetId);
-            update(item.key, {
-              state: "done",
-              progress: 1,
-              liveStill: status.asset?.liveVideoMissing,
-              assetId: status.assetId,
-            });
-          } else update(item.key, { state: "done", progress: 1, completed: status.completed?.length ?? 0 });
+          if (status.assetId && item.target.albumId) await addToAlbum(item.target.albumId, status.assetId);
+          update(
+            item.key,
+            status.assetId
+              ? { state: "done", progress: 1, liveStill: status.asset?.liveVideoMissing, assetId: status.assetId }
+              : { state: "done", progress: 1, completed: status.completed?.length ?? 0 },
+          );
           finish(true);
+          return {};
         } catch (caught) {
           finish(false);
           // The member signed out: what the library made of it is theirs.
-          if (signal.aborted) return false;
-          update(item.key, { state: "failed", error: messageOf(caught) });
+          if (signal.aborted) return {};
+          const error = messageOf(caught);
+          update(item.key, { state: "failed", error, assetId: status?.assetId });
+          const failure =
+            caught instanceof APIError
+              ? { code: caught.code, message: caught.message }
+              : { code: "network", message: error };
+          const retried = new Promise<void>((retry) => transferStore.refuse(uploadKey, failure, error, false, retry));
+          return { retried, known: status };
         }
-        return false;
       }),
     [update, finish],
   );
@@ -216,7 +238,15 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
         for (;;) {
           const upload = await transferStore.settled(uploadKey);
           if (upload?.phase === "completed" && upload.transferId) {
-            if (!(await imported(item, uploadKey, upload.transferId))) return;
+            const transferId = upload.transferId;
+            let outcome = await imported(item, uploadKey, transferId);
+            while (outcome.retried) {
+              await outcome.retried;
+              rejoin(item.key);
+              update(item.key, { state: "uploading", error: undefined });
+              outcome = await imported(item, uploadKey, transferId, outcome.known);
+            }
+            if (!outcome.refused) return;
           } else {
             const error =
               upload?.phase === "canceled" ? "已取消" : upload?.error ? sendFailure(upload.error.code) : "上传失败";
@@ -369,6 +399,7 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
       const handle = tracked.current.get(item.key);
       handle?.start();
       void (async () => {
+        let made = item.unplaced && item.assetId ? { id: item.assetId, liveVideoMissing: item.liveStill } : undefined;
         try {
           let shown = 0;
           const onProgress = (progress: number) => {
@@ -378,18 +409,35 @@ export function useUploads(onSettled: (summary: UploadSummary) => void) {
             update(item.key, { progress });
             handle?.progress(progress);
           };
-          const result = await uploadPhoto(item.target.libraryId, item.file, onProgress, undefined, item.motion);
-          if ("completed" in result) {
-            update(item.key, { state: "done", progress: 1, completed: result.completed.length });
-          } else {
-            if (item.target.albumId) await addToAlbum(item.target.albumId, result.id);
-            update(item.key, { state: "done", progress: 1, liveStill: result.liveVideoMissing, assetId: result.id });
+          if (!made) {
+            const result = await uploadPhoto(item.target.libraryId, item.file, onProgress, undefined, item.motion);
+            if ("completed" in result) {
+              update(item.key, { state: "done", progress: 1, completed: result.completed.length });
+              handle?.done();
+              finish(true);
+              return;
+            }
+            made = { id: result.id, liveVideoMissing: result.liveVideoMissing };
           }
+          if (item.target.albumId) await addToAlbum(item.target.albumId, made.id);
+          update(item.key, {
+            state: "done",
+            progress: 1,
+            liveStill: made.liveVideoMissing,
+            assetId: made.id,
+            unplaced: undefined,
+          });
           handle?.done();
           finish(true);
         } catch (caught) {
           started.current.delete(item.key);
-          update(item.key, { state: "failed", error: messageOf(caught) });
+          // A pair the library took is not sent again: a retry only adds it
+          // to the album.
+          update(item.key, {
+            state: "failed",
+            error: messageOf(caught),
+            ...(made && { assetId: made.id, liveStill: made.liveVideoMissing, unplaced: true }),
+          });
           handle?.fail(messageOf(caught));
           finish(false);
         }

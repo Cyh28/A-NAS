@@ -289,6 +289,39 @@ describe("the upload queue", () => {
     expect(tus.uploads).toHaveLength(3);
   });
 
+  it("retries only what followed a file its destination took, never sending it again", () => {
+    const photos: UploadTarget = {
+      spaceId: "",
+      spaceKind: "private",
+      folders: [],
+      parentId: "",
+      label: "相册 · 我的图库",
+      destination: { endpoint: "/api/v1/photos/uploads", metadata: { libraryId: "library:mine", directoryId: "" } },
+    };
+    store.enqueue([{ file: file("a.jpg") }], photos);
+    const [a] = store.getSnapshot().uploads;
+    tus.uploads[0].created("up-a");
+    tus.uploads[0].options.onSuccess();
+    // The library took it; adding it to its album failed.
+    const redo = vi.fn();
+    store.refuse(a.key, { code: "photos_unavailable", message: "" }, "相册服务暂时不可用", false, redo);
+    expect(store.getSnapshot().uploads[0]).toMatchObject({
+      phase: "failed",
+      transferId: undefined,
+      transferred: a.size,
+      refused: { text: "相册服务暂时不可用", lasting: false },
+    });
+    store.retry(a.key);
+    expect(redo).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().uploads[0]).toMatchObject({ phase: "completed", refused: undefined });
+    expect(tus.uploads).toHaveLength(1);
+    // Failing again asks for another redo; a cancel forgets it.
+    store.refuse(a.key, { code: "photos_unavailable", message: "" }, "相册服务暂时不可用", false, redo);
+    store.cancel(a.key);
+    store.retry(a.key);
+    expect(redo).toHaveBeenCalledTimes(1);
+  });
+
   it("tells destinations apart by metadata and fails only the file that does not fit", () => {
     const library = (libraryId: string): UploadTarget => ({
       spaceId: "",

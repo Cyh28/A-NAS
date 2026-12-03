@@ -250,6 +250,9 @@ export class TransferStore {
   private followUps = 0;
   // following aborts the follow-ups of the member who signs out (reset).
   private following = new AbortController();
+  // redos hold what a retry does instead of sending again, for a file its
+  // destination took whose follow-up failed (refuse).
+  private redos = new Map<string, () => void>();
   private pollTimer?: ReturnType<typeof setTimeout>;
   private emitTimer?: ReturnType<typeof setTimeout>;
   private holdTimers = new Map<Hold, ReturnType<typeof setInterval>>();
@@ -289,6 +292,7 @@ export class TransferStore {
     this.following.abort();
     this.following = new AbortController();
     this.followUps = 0;
+    this.redos.clear();
     this.running.clear();
     this.moved = { upload: 0, download: 0, batches: new Map() };
     this.meters = { upload: new RateMeter(), download: new RateMeter(), batches: new Map(), items: new Map() };
@@ -382,6 +386,13 @@ export class TransferStore {
     const upload = this.find(key);
     if (!upload || !["paused", "failed", "waiting"].includes(upload.phase)) return;
     if (upload.refused?.lasting) return;
+    const redo = upload.phase === "failed" ? this.redos.get(key) : undefined;
+    if (redo) {
+      this.redos.delete(key);
+      this.update(key, { phase: "completed", error: undefined, refused: undefined, finishedAt: Date.now() });
+      redo();
+      return;
+    }
     this.update(key, { phase: "queued", error: undefined, hold: undefined, refused: undefined });
     this.schedule();
   }
@@ -389,15 +400,20 @@ export class TransferStore {
   // refuse fails a sent file its destination would not take, as the photo
   // library refusing a video it cannot read. Sending it again starts over,
   // since the destination keeps nothing of it; a lasting refusal offers none.
-  refuse(key: string, error: TransferFailure, text: string, lasting: boolean) {
+  // With redo, the destination did take the file and only what followed
+  // failed, as adding a photo to its album: the file stays sent, and a retry
+  // runs redo instead of sending it again.
+  refuse(key: string, error: TransferFailure, text: string, lasting: boolean, redo?: () => void) {
     const upload = this.find(key);
     if (upload?.phase !== "completed" || !upload.target.destination) return;
+    if (redo) this.redos.set(key, redo);
+    else this.redos.delete(key);
     this.update(key, {
       phase: "failed",
       error,
       refused: { text, lasting },
       transferId: undefined,
-      transferred: 0,
+      ...(!redo && { transferred: 0 }),
       finishedAt: Date.now(),
     });
   }
@@ -421,6 +437,7 @@ export class TransferStore {
   cancel(key: string) {
     const upload = this.find(key);
     if (!upload || !unfinishedPhases.concat("failed").includes(upload.phase)) return;
+    this.redos.delete(key);
     this.stop(key);
     this.update(key, { phase: "canceled", speed: 0, hold: undefined, finishedAt: Date.now() });
     const destination = upload.target.destination;
