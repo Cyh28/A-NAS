@@ -38,10 +38,20 @@ async function answer(run: () => Response | Promise<Response>): Promise<Response
   }
 }
 
+// partlyServed are operations VideoCut serves in part: the contract keeps
+// 501 for the part it does not serve yet, and the Fake preview leaves them
+// to the server all the same, so that one flow does not go half to the
+// server and half to the stand-ins. Drop one from here with its 501.
+export const partlyServed = new Set([
+  // With fileId (#780); without, the film page's 添加素材 (M7-4) is 501.
+  "POST /api/v1/videocut/projects/{projectId}/assets",
+]);
+
 // served are the operations VideoCut serves, as "METHOD path": the Fake
 // preview leaves them to the server. The contract declares 501 for every
-// other (handlers.test.ts).
+// other, and for the part of partlyServed not served yet (handlers.test.ts).
 export const served = new Set([
+  ...partlyServed,
   "GET /api/v1/videocut/catalog",
   "GET /api/v1/videocut/songs/{songId}/audio",
   "GET /api/v1/videocut/projects",

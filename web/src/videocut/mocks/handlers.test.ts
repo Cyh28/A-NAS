@@ -4,7 +4,7 @@ import { parse } from "yaml";
 
 import { http, server } from "../../test/server";
 import { CUSTOM_STYLE, catalog, type FakeError, SAMPLE_ID, VenusFake } from "./fake";
-import { operationOf, served, standIns, videocutHandlers } from "./handlers";
+import { operationOf, partlyServed, served, standIns, videocutHandlers } from "./handlers";
 
 const METHODS = new Set(["get", "put", "post", "patch", "delete", "head", "options", "trace"]);
 
@@ -39,7 +39,12 @@ describe("Venus's stand-ins", () => {
     const declared = operations()
       .filter(({ notServed }) => !notServed)
       .map(({ operation }) => operation);
-    expect([...served].sort()).toEqual(declared.sort());
+    expect([...served].sort()).toEqual([...new Set([...declared, ...partlyServed])].sort());
+    // One served in part still declares 501 for the rest; once it is all
+    // served, it leaves partlyServed.
+    const half = operations().filter(({ operation }) => partlyServed.has(operation));
+    expect(half.map(({ operation }) => operation).sort()).toEqual([...partlyServed].sort());
+    expect(half.every(({ notServed }) => notServed)).toBe(true);
     const asked = standIns(new VenusFake(), http).map(operationOf);
     expect(asked.some((operation) => served.has(operation))).toBe(false);
     expect(asked).toContain("GET /api/v1/videocut/projects/{projectId}/timeline");
