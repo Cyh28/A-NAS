@@ -3,7 +3,6 @@ import { useGenerate, useNoneHere } from "../../app/features";
 import { useNav } from "../../app/nav";
 import { ActionButton } from "../../ui/ActionButton";
 import { messages } from "../../ui/messages";
-import { Slot } from "../../ui/Slot";
 import styles from "../layout.module.css";
 import { AddFiles } from "./AddFiles";
 import { DayOverview } from "./DayOverview";
@@ -45,13 +44,13 @@ export function PreparePage({ work }: { work: Project }) {
             <AspectPicker work={work} />
             <FilmLength work={work} />
             <StylePicker work={work} />
-            <Slot id="M4-5">
+            <div className={own.generate}>
               <ActionButton onClick={() => void generate.start()} disabled={generate.starting || !ready}>
                 {messages.startGenerating}
               </ActionButton>
               {/* Generating waits for every file to be read, and wants one selected. */}
               {allRead && chosen === 0 && <p className={own.hint}>{messages.selectAtLeastOne}</p>}
-            </Slot>
+            </div>
           </div>
         </div>
       </div>

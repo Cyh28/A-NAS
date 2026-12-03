@@ -77,9 +77,8 @@ describe("Venus's shell", () => {
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
 
-    // Pending: the prepare page, with its slots.
-    expect(await screen.findByRole("region", { name: "M4-5" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "按天概览" })).toBeInTheDocument();
+    // Pending: the prepare page.
+    expect(await screen.findByRole("region", { name: "按天概览" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "开始生成" }));
 
     // Being made: the film page's 生成中, the parts drawn from the song and no shots yet.
