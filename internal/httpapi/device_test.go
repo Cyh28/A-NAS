@@ -115,7 +115,7 @@ func askAsScreen(handler http.Handler, address, token string) *httptest.Response
 }
 
 // A screen hangs in the home: a device route reached through the internet
-// entry is refused before the token is looked at (ADR 0041).
+// entry is refused before the token is looked at (ADR 0042).
 func TestDeviceRoutesRefuseTheInternetEntry(t *testing.T) {
 	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 	served := false

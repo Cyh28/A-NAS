@@ -146,8 +146,8 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg file
           fi
 
-      # E-ink screens draw with Noto Sans CJK, which the a-nas package depends
-      # on; internal/eink's tests fail without it.
+      # E-ink screens draw with Noto Sans CJK, which the a-nas-host package
+      # depends on; internal/eink's tests fail without it.
       - name: Install the e-ink screens' font
         if: ${{ needs.scope.outputs.docs-only != 'true' }}
         run: |

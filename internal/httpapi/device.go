@@ -29,7 +29,7 @@ func (h *productHandler) guardDevice(route apiroute.Route) http.HandlerFunc {
 			httpjson.WriteError(w, http.StatusForbidden, "forbidden", "e-ink screens are not called from a browser")
 			return
 		}
-		// Screens hang in the home; the internet entry never serves them (ADR 0041).
+		// Screens hang in the home; the internet entry never serves them (ADR 0042).
 		if _, internet := webentry.Internet(r); internet {
 			httpjson.WriteError(w, http.StatusForbidden, "forbidden", "e-ink screens are served on the home network only")
 			return

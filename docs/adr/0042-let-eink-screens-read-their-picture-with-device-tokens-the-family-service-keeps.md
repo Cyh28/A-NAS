@@ -1,4 +1,4 @@
-# 0041：墨水屏凭家庭服务签发的设备令牌，经产品服务的 device 姿态只读自己的画面
+# 0042：墨水屏凭家庭服务签发的设备令牌，经产品服务的 device 姿态只读自己的画面
 
 状态：proposed（2026-11-30 起草；行为见[墨水屏规格](../specs/eink-screens.md)，第一批的其余待定项见[决定记录](../decisions/2026-11-27-eink-screens-first-batch.md)）
 
