@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { readCursors, sharesHandlers } from "../test/handlers/shares";
@@ -28,6 +30,14 @@ async function tick(ms = 0) {
   }
 }
 
+// queries gives a hook the query client SharesProvider gives the window.
+function queries() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+}
+
 const message = (id: number, recipient = "bob") => ({
   id,
   sender: { id: recipient, username: recipient },
@@ -54,6 +64,7 @@ it("resumes a conversation from its last message across polls, refreshes and vis
   );
   const { result, rerender } = renderHook(({ recipient, visible }) => useThread("s1", recipient, visible), {
     initialProps: { recipient: "bob", visible: true },
+    wrapper: queries(),
   });
   await tick();
   expect(result.current.messages.map((item) => item.id)).toEqual([1, 2]);
@@ -136,7 +147,7 @@ it("retries a failed page without dropping history or skipping messages", async 
       });
     }),
   );
-  const { result } = renderHook(() => useThread("s1", "bob"));
+  const { result } = renderHook(() => useThread("s1", "bob"), { wrapper: queries() });
   await tick();
   expect(cursors).toEqual([0, 100]);
   expect(result.current.loaded).toBe(false);

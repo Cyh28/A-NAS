@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Share2, X } from "lucide-react";
 import {
   createContext,
@@ -20,6 +21,7 @@ import { getShare, listMessages, listShareNotifications, listShares, type Share,
 import { Avatar, nameOf } from "./avatars";
 import { errorText, isUnread, shareTitle } from "./format";
 import palette from "./palette.module.css";
+import { sharesListKey } from "./queries";
 import styles from "./toasts.module.css";
 
 // The send dialog loads its code and the window's styles when first opened,
@@ -39,7 +41,6 @@ interface SharesContext {
   active: boolean;
   windowVisible: boolean;
   focus?: Focus;
-  revision: number;
   unread: Unread;
   open: (id: string, recipientId?: string) => void;
   compose: (entries: FileEntry[]) => void;
@@ -110,9 +111,21 @@ function Provider({
     return () => document.removeEventListener("visibilitychange", change);
   }, []);
   const pollWindow = windowVisible && documentVisible;
+  // The window's queries (TanStack Query, #271). The provider is keyed by the
+  // account, so the next account starts with none of them. Queries poll only
+  // while the window shows, so the page coming back into view needs no refetch
+  // of its own.
+  const [queries] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }),
+  );
   const [focus, setFocus] = useState<Focus>();
   const [draft, setDraft] = useState<FileEntry[]>();
   const [revision, setRevision] = useState(0);
+  // A notice or a local change reloads the list, and the unread counts below.
+  const changed = useCallback(() => {
+    setRevision((value) => value + 1);
+    void queries.invalidateQueries({ queryKey: sharesListKey });
+  }, [queries]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [pollError, setPollError] = useState("");
   // Why the send dialog closed on its own: its code did not download, which
@@ -174,7 +187,7 @@ function Provider({
           }
           cursor = fresh[fresh.length - 1].id;
           setDelivered(cursor);
-          setRevision((value) => value + 1);
+          changed();
           more = items.length === 100;
         }
         caughtUp = true;
@@ -191,7 +204,7 @@ function Provider({
       stopped = true;
       clearInterval(timer);
     };
-  }, [key]);
+  }, [key, changed]);
   // The rail and the list's tabs count unread shares; any notice or local
   // read changes the revision, and a slow timer covers another device.
   useEffect(() => {
@@ -223,7 +236,6 @@ function Provider({
     setFocus({ id, recipientId });
     onOpen();
   };
-  const refresh = useCallback(() => setRevision((value) => value + 1), []);
   const thread = useCallback((value?: Focus) => {
     currentThread.current = value;
   }, []);
@@ -235,15 +247,14 @@ function Provider({
         active: active && !draft,
         windowVisible: pollWindow,
         focus,
-        revision,
         unread,
         open,
         compose: setDraft,
-        refresh,
+        refresh: changed,
         thread,
       }}
     >
-      {children}
+      <QueryClientProvider client={queries}>{children}</QueryClientProvider>
       {draft && (
         <ErrorBoundary
           fallback={null}
@@ -263,7 +274,7 @@ function Provider({
               onClose={() => setDraft(undefined)}
               onCreated={(id) => {
                 setDraft(undefined);
-                refresh();
+                changed();
                 open(id);
               }}
             />
