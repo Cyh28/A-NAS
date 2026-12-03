@@ -9,6 +9,6 @@ export interface HostMetricsView {
 // Reads utilisation while the page is visible; the last successful reading is
 // kept and marked stale when a reading fails.
 export function useHostMetrics(): HostMetricsView {
-  const { data, error } = useSnapshot(readHostMetrics, 1);
+  const { data, error } = useSnapshot(readHostMetrics);
   return { metrics: data, disconnected: Boolean(error) };
 }

@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { useSnapshot } from "./useSnapshot";
+import { useHistory, useSnapshot } from "./useSnapshot";
 
 afterEach(() => hide(false));
 // hide shows or hides the page as a browser does; TanStack Query hears it on
@@ -20,66 +20,51 @@ const advance = (ms: number) =>
     for (let step = 0; step < 5; step++) await vi.advanceTimersByTimeAsync(1);
   });
 
-it("waits for a slow reading, starts the next two seconds after it and keeps 60 distinct readings", async () => {
+it("waits for a slow reading, starts the next two seconds after it and cancels one in flight when it goes", async () => {
   vi.useFakeTimers();
-  let finish: (value: { observedAt: string }) => void = () => {};
+  let finish: (value: string) => void = () => {};
   const read = vi.fn(
     (_signal: AbortSignal) =>
-      new Promise<{ observedAt: string }>((resolve) => {
+      new Promise<string>((resolve) => {
         finish = resolve;
       }),
   );
   const hook = renderHook(() => useSnapshot(read));
   await advance(6000);
   expect(read).toHaveBeenCalledTimes(1);
-  await act(async () => finish({ observedAt: "first" }));
+  await act(async () => finish("first"));
   await advance(0);
-  expect(hook.result.current.data?.observedAt).toBe("first");
+  expect(hook.result.current.data).toBe("first");
   // The answer came 5 ms ago; the next reading starts two seconds after it.
   await advance(1980);
   expect(read).toHaveBeenCalledTimes(1);
   await advance(20);
   expect(read).toHaveBeenCalledTimes(2);
-  for (let index = 0; index < 65; index++) {
-    await act(async () => finish({ observedAt: String(index) }));
-    await advance(2000);
-  }
-  expect(hook.result.current.history).toHaveLength(60);
-  expect(hook.result.current.history[0].observedAt).toBe("5");
-  // The same reading twice adds nothing.
-  await act(async () => finish({ observedAt: "64" }));
-  await advance(0);
-  expect(hook.result.current.history).toHaveLength(60);
-  expect(hook.result.current.history.at(-1)?.observedAt).toBe("64");
-  await advance(2000);
   hook.unmount();
   expect(read.mock.lastCall?.[0].aborted).toBe(true);
 });
 
-it("keeps the last data through a failed reading and recovers without adding a point", async () => {
+it("keeps the last data through a failed reading and recovers", async () => {
   vi.useFakeTimers();
   const read = vi
     .fn()
-    .mockResolvedValueOnce({ observedAt: "first" })
+    .mockResolvedValueOnce("first")
     .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValue({ observedAt: "next" });
+    .mockResolvedValue("next");
   const hook = renderHook(() => useSnapshot(read));
   await advance(0);
   await advance(2000);
-  expect(hook.result.current.data?.observedAt).toBe("first");
+  expect(hook.result.current.data).toBe("first");
   expect(hook.result.current.error).toBeTruthy();
-  expect(hook.result.current.history).toHaveLength(1);
   await advance(2000);
-  expect(hook.result.current.data?.observedAt).toBe("next");
+  expect(hook.result.current.data).toBe("next");
   expect(hook.result.current.error).toBe("");
-  expect(hook.result.current.history).toHaveLength(2);
 });
 
-it("reads nothing while the page is hidden and reads again as soon as it shows", async () => {
+it("reads nothing while the page is hidden or the window minimized, and reads again when either shows", async () => {
   vi.useFakeTimers();
-  let observation = 0;
-  const read = vi.fn(async () => ({ observedAt: String(observation++) }));
-  renderHook(() => useSnapshot(read));
+  const read = vi.fn(async () => "reading");
+  const hook = renderHook(({ shown }) => useSnapshot(read, shown), { initialProps: { shown: true } });
   await advance(0);
   expect(read).toHaveBeenCalledTimes(1);
   await act(async () => hide(true));
@@ -88,15 +73,23 @@ it("reads nothing while the page is hidden and reads again as soon as it shows",
   await act(async () => hide(false));
   await advance(0);
   expect(read).toHaveBeenCalledTimes(2);
+  hook.rerender({ shown: false });
+  await advance(10_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  hook.rerender({ shown: true });
+  await advance(0);
+  expect(read).toHaveBeenCalledTimes(3);
 });
 
-it("retains only the requested history limit for large task snapshots", async () => {
-  vi.useFakeTimers();
-  let observation = 0;
-  const read = async () => ({ observedAt: String(observation++) });
-  const hook = renderHook(() => useSnapshot(read, 1));
-  await advance(0);
-  await advance(6000);
-  expect(hook.result.current.history).toHaveLength(1);
-  expect(hook.result.current.history[0].observedAt).toBe("3");
+it("keeps the last 60 distinct snapshots", () => {
+  const hook = renderHook(({ observedAt }) => useHistory(observedAt ? { observedAt } : undefined), {
+    initialProps: { observedAt: "" },
+  });
+  expect(hook.result.current).toEqual([]);
+  for (let index = 0; index < 65; index++) hook.rerender({ observedAt: String(index) });
+  // The same snapshot again adds nothing.
+  hook.rerender({ observedAt: "64" });
+  expect(hook.result.current).toHaveLength(60);
+  expect(hook.result.current[0].observedAt).toBe("5");
+  expect(hook.result.current.at(-1)?.observedAt).toBe("64");
 });
