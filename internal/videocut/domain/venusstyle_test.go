@@ -1,6 +1,8 @@
 package domain_test
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -25,5 +27,41 @@ func TestTheStyleIsWordsForThePlanningModel(t *testing.T) {
 	}
 	if said := domain.VenusStylePrompt(domain.VenusSettings{Style: domain.VenusStyleCustom, StyleText: " "}); said != "" {
 		t.Errorf("an empty custom box is 智能推荐, said %q", said)
+	}
+}
+
+// The style's planning fields, as the compute Worker's tests read them too
+// (ai/tests/test_videocut_worker.py): the same sample on both sides of the
+// plan_brief request (docs/development/testing.md, 跨进程契约).
+func TestTheStyleIsTheAskOfThePlanningJob(t *testing.T) {
+	raw, err := os.ReadFile("testdata/venus-style-planning.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples []struct {
+		Settings domain.VenusSettings `json:"settings"`
+		Planning struct {
+			Ask           string `json:"ask"`
+			Chronological bool   `json:"chronological"`
+		} `json:"planning"`
+	}
+	if err := json.Unmarshal(raw, &samples); err != nil {
+		t.Fatal(err)
+	}
+	covered := map[string]bool{}
+	for _, sample := range samples {
+		covered[sample.Settings.Style] = true
+		got := domain.VenusPlanning(sample.Settings)
+		if got.Ask != sample.Planning.Ask || got.Chronological != sample.Planning.Chronological {
+			t.Errorf("%+v plans as %q, %v; the sample says %+v", sample.Settings, got.Ask, got.Chronological, sample.Planning)
+		}
+	}
+	for _, style := range domain.VenusStyles {
+		if !covered[style.ID] {
+			t.Errorf("the sample has no %s", style.ID)
+		}
+	}
+	if !covered[domain.VenusStyleCustom] {
+		t.Error("the sample has no custom")
 	}
 }

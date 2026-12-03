@@ -99,7 +99,8 @@
   - 目录给四个预设（智能推荐、人物优先、风景优先、时间顺序）；
   - 设置加一个自定义文字字段，最多 100 字，因为它整段写进规划提示词；
   - 选“自定义”时风格 id 为 `custom`。
-  - 风格怎么写进提示词见规格的[剪辑风格](../specs/venus-start-prepare.md#规则)，那句话由 [`domain.VenusStylePrompt`](../../internal/videocut/domain/venusstyle.go) 生成。Venus 的规划做出来时，把它放进给规划模型的要求里。
+  - 风格怎么写进提示词见规格的[剪辑风格](../specs/venus-start-prepare.md#规则)，那句话由 [`domain.VenusStylePrompt`](../../internal/videocut/domain/venusstyle.go) 生成。
+  - 规划沿用剪辑中心的任务：[`domain.VenusPlanning`](../../internal/videocut/domain/venusstyle.go) 把风格换成任务设置的 `ask`（那句话，接在默认指令后面）与 `chronological`（只有时间顺序为真）。Venus 建规划任务时取这两项，歌和其余设置由任务自己定；建任务的代码还没有写。两项经 `plan_brief` 请求到 Python 一侧，Go 与 Python 的测试读同一份[样例](../../internal/videocut/domain/testdata/venus-style-planning.json)。
 - **比例**：设置加“自动还是手动”。自动时由服务端按勾选的段的横竖多数算，横竖各半取横屏；成员选过之后变手动，不再重算。
 
 ### 4. 开始生成后用 tus 把原片传进相册
