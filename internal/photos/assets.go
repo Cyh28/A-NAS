@@ -33,6 +33,9 @@ type ImportRequest struct {
 	// recorded runs in the transaction that creates the asset, so that what
 	// it records commits with the asset or not at all (SaveFilm).
 	recorded func(ctx context.Context, tx *sql.Tx, assetID string) error
+	// paired runs in the transaction in which a Live Photo's MOV uploaded on
+	// its own completes stills, with their IDs (Upload).
+	paired func(ctx context.Context, tx *sql.Tx, stillIDs []string) error
 }
 
 // Import persists one original, a photo or a video, and creates its photo
@@ -80,7 +83,7 @@ func (s *Service) Upload(ctx context.Context, p Principal, request ImportRequest
 // uploadStaged imports a staged original uploaded on its own.
 func (s *Service) uploadStaged(ctx context.Context, p Principal, lib library, name string, request ImportRequest, staged stagedObject) (UploadResult, error) {
 	if video := staged.video; video != nil && video.liveID != "" && video.clip && strings.EqualFold(filepath.Ext(name), ".mov") {
-		completed, err := s.completeLivePhotos(ctx, p, lib, name, staged, video.liveID, video.duration)
+		completed, err := s.completeLivePhotos(ctx, p, lib, name, staged, video.liveID, video.duration, request.paired)
 		if !errors.Is(err, ErrNoLiveStill) {
 			return UploadResult{Completed: completed}, err
 		}

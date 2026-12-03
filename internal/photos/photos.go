@@ -329,10 +329,11 @@ type Service struct {
 	// staging holds the names of staging files that imports are still writing.
 	stagingMu sync.Mutex
 	staging   map[string]struct{}
-	// uploadWork counts the imports of resumable uploads still running;
-	// importing holds a slot for each one running now.
+	// uploadWork counts the imports of resumable uploads still running.
 	uploadWork sync.WaitGroup
-	importing  chan struct{}
+	// imports lines up the resumable uploads whose bytes all arrived for an
+	// import slot (startImports).
+	imports importQueue
 }
 
 const (
@@ -372,7 +373,7 @@ func Open(root string, options Options) (*Service, error) {
 		now:     options.Now, random: options.Random,
 		trashRetention: options.TrashRetention, maxImportBytes: options.MaxImportBytes, maxVideoBytes: options.MaxVideoBytes,
 		admits: capacity.Admits, location: options.Location, embedder: options.AI,
-		staging: make(map[string]struct{}), mediaWake: make(chan struct{}, 1), importing: make(chan struct{}, importSlots),
+		staging: make(map[string]struct{}), mediaWake: make(chan struct{}, 1),
 		searches: imageSearches{encoding: make(chan struct{}, 1)},
 		check:    make(chan vectorCheckQuery, 1), vectorRecheck: make(chan struct{}, 1),
 		vectors: options.Vectors, onVectorFallback: options.OnVectorFallback,
@@ -441,6 +442,7 @@ func Open(root string, options Options) (*Service, error) {
 
 func (s *Service) Close() error {
 	s.closeWorkers()
+	s.stopImports()
 	s.uploadWork.Wait()
 	return errors.Join(s.db.Close(), s.root.Close())
 }

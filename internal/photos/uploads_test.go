@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -498,5 +499,136 @@ func TestAnUploadWhoseDirectoryWentFailsAndDropsItsBytes(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Join(root, "uploads")); len(entries) != 0 {
 		t.Fatalf("the failed upload left %d files", len(entries))
+	}
+}
+
+// Uploads whose bytes all arrived faster than they import wait in line for
+// an import slot. The line holds no goroutine and counts toward the member's
+// limit on unfinished uploads, so it is bounded; once slots free, it imports.
+func TestUploadsWaitingToImportAreBoundedAndImportOnceSlotsFree(t *testing.T) {
+	ctx := context.Background()
+	service, _, _ := newService(t)
+	private, _ := libraries(t, service, alice)
+	release := service.HoldImports()
+	goroutines := runtime.NumGoroutine()
+	var ids []string
+	for i := range 64 {
+		content := pngBytes(t, uint8(i))
+		id, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "a.png", Size: int64(len(content))})
+		if err != nil {
+			t.Fatalf("upload %d: %v", i, err)
+		}
+		if _, err := service.WriteUpload(ctx, alice, id, 0, bytes.NewReader(content)); err != nil {
+			t.Fatal(err)
+		}
+		if err := service.FinishUpload(ctx, alice, id); err != nil {
+			t.Fatalf("FinishUpload(%d) error = %v", i, err)
+		}
+		ids = append(ids, id)
+	}
+	// Asked about, one waiting reads as importing and joins the line once.
+	if status, err := service.UploadStatus(ctx, alice, ids[0]); err != nil || status.State != photos.UploadImporting {
+		t.Fatalf("waiting upload: %+v, %v", status, err)
+	}
+	if waiting, running := service.ImportsInLine(); waiting != 64 || running != 2 {
+		t.Fatalf("in line %d, running %d; want 64 waiting behind the 2 held slots", waiting, running)
+	}
+	if grown := runtime.NumGoroutine() - goroutines; grown > 8 {
+		t.Fatalf("waiting uploads hold %d more goroutines", grown)
+	}
+	if _, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "a.png", Size: 10}); !errors.Is(err, photos.ErrTooManyUploads) {
+		t.Fatalf("an upload past a full line: %v, want ErrTooManyUploads", err)
+	}
+
+	// At most two import at a time once the slots are free, until the line is empty.
+	var mostRunning int
+	defer photos.SetAfterUploadImport(func(string) {
+		_, running := service.ImportsInLine()
+		mostRunning = max(mostRunning, running)
+	})()
+	release()
+	service.WaitUploads()
+	if mostRunning == 0 || mostRunning > 2 {
+		t.Fatalf("imports running at once: %d", mostRunning)
+	}
+	for _, id := range ids {
+		if status, err := service.UploadStatus(ctx, alice, id); err != nil || status.State != photos.UploadDone || status.AssetID == "" {
+			t.Fatalf("%s: %+v, %v", id, status, err)
+		}
+	}
+	if waiting, running := service.ImportsInLine(); waiting != 0 || running != 0 {
+		t.Fatalf("after the line emptied: %d waiting, %d running", waiting, running)
+	}
+	if _, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "a.png", Size: 10}); err != nil {
+		t.Fatalf("an upload once the line emptied: %v", err)
+	}
+}
+
+// A waiting upload canceled before its turn imports nothing.
+func TestAnUploadCanceledWhileWaitingToImportIsSkipped(t *testing.T) {
+	ctx := context.Background()
+	service, _, root := newService(t)
+	private, _ := libraries(t, service, alice)
+	release := service.HoldImports()
+	content := pngBytes(t, 0x61)
+	id, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "a.png", Size: int64(len(content))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.WriteUpload(ctx, alice, id, 0, bytes.NewReader(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.FinishUpload(ctx, alice, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.CancelUpload(ctx, alice, id); err != nil {
+		t.Fatalf("CancelUpload() while waiting = %v", err)
+	}
+	release()
+	service.WaitUploads()
+	if _, err := service.UploadStatus(ctx, alice, id); !errors.Is(err, photos.ErrNotFound) {
+		t.Fatalf("canceled upload: %v", err)
+	}
+	if page, err := service.Timeline(ctx, alice, private.ID, "", 100); err != nil || len(page.Assets) != 0 {
+		t.Fatalf("timeline = %+v, %v", page, err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(root, "uploads")); len(entries) != 0 {
+		t.Fatalf("the canceled upload left %d files", len(entries))
+	}
+}
+
+// A Live Photo's MOV sent on its own records its upload done with the
+// stills it completed in the transaction that pairs them: a stop right after
+// the pairing leaves an upload that still answers with them.
+func TestALivePhotoMOVUploadIsRecordedWithItsPairing(t *testing.T) {
+	ctx := context.Background()
+	probe := motionProbe()
+	probe.Format.Tags = map[string]string{"com.apple.quicktime.content.identifier": liveID}
+	service, decoder, root := videoService(t, probe)
+	private, _ := libraries(t, service, alice)
+	still := importStill(t, service, alice, private.ID, "IMG_7.jpg", appleJPEG(t, liveID))
+
+	var atStop photos.UploadStatus
+	var stopErr error
+	defer photos.SetAfterUploadImport(func(id string) { atStop, stopErr = service.UploadStatus(ctx, alice, id) })()
+	status := sendUpload(t, service, alice, photos.UploadRequest{LibraryID: private.ID, Name: "IMG_7.MOV"}, movieBytes(), 1<<20)
+	if stopErr != nil || atStop.State != photos.UploadDone || atStop.AssetID != "" || !sameIDs(atStop.Completed, still.ID) {
+		t.Fatalf("right after the pairing: %+v, %v", atStop, stopErr)
+	}
+
+	_ = service.Close()
+	service, err := photos.Open(root, photos.Options{Media: decoder, DisableCapacityReserve: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	reopened, err := service.UploadStatus(ctx, alice, status.ID)
+	if err != nil || reopened.State != photos.UploadDone || !sameIDs(reopened.Completed, still.ID) || reopened.Completed[0].Motion == nil {
+		t.Fatalf("after reopening: %+v, %v", reopened, err)
+	}
+	// The MOV became no video of its own.
+	page, err := service.Timeline(ctx, alice, private.ID, "", 100)
+	if err != nil || len(page.Assets) != 1 || page.Assets[0].ID != still.ID {
+		t.Fatalf("timeline = %+v, %v", page, err)
 	}
 }
