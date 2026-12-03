@@ -889,6 +889,11 @@ describe("A-NAS v1.0.1 desktop", () => {
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual(["打开设置"]);
+    fireEvent.keyDown(search, { key: "ArrowDown", isComposing: true });
+    expect(document.activeElement).toBe(search);
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(search, { key: "Escape", keyCode: 229 });
+    expect(screen.getByRole("dialog", { name: "全部应用" })).toBe(launcher);
     await user.keyboard("{Enter}");
     expect(screen.queryByRole("dialog", { name: "全部应用" })).toBeNull();
     expect(screen.getByRole("dialog", { name: "设置" })).toBeTruthy();
