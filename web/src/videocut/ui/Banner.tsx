@@ -1,6 +1,8 @@
 // Banner is the one channel above the content (PRD A.2): it overlays the
-// page and never pushes the layout. Exporting (M9-2), a blocked download, a
-// lost network, an interrupted upload and queueing all use it, in any state.
+// page and never pushes the layout. A lost network and an interrupted upload
+// use it, in any state. Exporting shows in the film page's top bar, queueing
+// in M5-1's estimate line, and a download to start by hand is 下载 beside
+// 导出 (docs/specs/venus-cut.md).
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 
 import styles from "./venus.module.css";

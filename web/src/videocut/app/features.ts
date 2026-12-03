@@ -24,7 +24,7 @@ import {
   updateSettings,
 } from "../api/client";
 import { useToast } from "../ui/Toast";
-import { useLocked } from "./cutStore";
+import { type ChatEntry, useCutStore, useLocked } from "./cutStore";
 import { keys, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */
@@ -137,10 +137,22 @@ const listed = (file: File): LocalFile => ({
   read: false,
 });
 
-/** A sentence to the assistant (M8), about a shot when slot is given. */
+/**
+ * A sentence to the assistant (M8), about a shot when slot is given. The
+ * sentence and the reply go into the page's conversation (useCutStore's
+ * chat), so it outlasts the panel: the reply lands there even if the member
+ * turned to 分镜 meanwhile.
+ */
 export function useAssistant(workId: string) {
+  const store = useCutStore();
   const mutation = useMutation({
-    mutationFn: ({ text, slot }: { text: string; slot?: number }) => ask(workId, text, slot),
+    mutationFn: async ({ text, slot }: { text: string; slot?: number }) => {
+      const add = (entry: ChatEntry) => store.set({ chat: [...store.get().chat, entry] });
+      add(slot === undefined ? { from: "member", text } : { from: "member", text, slot });
+      const reply = await ask(workId, text, slot);
+      add({ from: "assistant", reply });
+      return reply;
+    },
   });
   return { send: mutation.mutateAsync, sending: mutation.isPending };
 }

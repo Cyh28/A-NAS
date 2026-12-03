@@ -11,6 +11,7 @@
 }
 
 .topBar {
+  position: relative;
   display: flex;
   gap: var(--space-3);
   align-items: center;
@@ -122,8 +123,117 @@
   background: var(--vn-surface);
 }
 
+/* The inspector's head (M8-1): the two tabs and 处理中; under 1200 wide the
+   tab's name and 收起 instead. The panel under it scrolls inside. */
+.inspectorBody {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.inspectorHead {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: 28px;
+}
+
+.inspectorPanel {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  gap: var(--space-3);
+}
+
+.tab {
+  padding: var(--space-1) 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab[aria-selected="true"] {
+  border-bottom-color: var(--vn-brand);
+  color: var(--vn-text);
+}
+
+.tab:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.inspectorTitle,
+.collapse {
+  display: none;
+}
+
+.inspectorTitle {
+  flex: 1;
+  font-weight: 600;
+}
+
+.collapse {
+  border: 0;
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.processing {
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
 .rail {
   display: none;
+}
+
+.railIcon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--vn-muted);
+  cursor: pointer;
+}
+
+.railIcon[aria-pressed="true"] {
+  background: var(--vn-raised);
+  color: var(--vn-brand);
+}
+
+.railIcon[aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+/* While the film exports: a 2 px line in the brand orange over the top bar's
+   bottom border, so it moves nothing (M9-2). */
+.exportLine {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+}
+
+.exportLine > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--vn-brand);
 }
 
 .tracks {
@@ -172,14 +282,6 @@
   border-color: var(--vn-brand);
 }
 
-.overlay {
-  position: absolute;
-  top: var(--space-3);
-  left: 50%;
-  z-index: 10;
-  transform: translateX(-50%);
-}
-
 .tooSmall {
   display: none;
   place-items: center;
@@ -216,15 +318,34 @@
   .inspector:not([data-open="true"]) {
     display: none;
   }
+  .tabs {
+    display: none;
+  }
+  .inspectorTitle,
+  .collapse {
+    display: block;
+  }
 }
 
-/* 900–1023: the parts join the tracks' tool row. */
+/* 900–1023: the parts join the tracks' tool row; the top bar is compact and
+   the shot cards narrower, the shot track scrolling inside itself. What
+   M6-6 leaves out at this width carries .wideOnly: the film's total length,
+   the aspect label and full screen (M6-1's transport row). */
 @container venus (max-width: 1021px) {
   .parts {
     font-size: var(--vn-text-11);
   }
   .prepareBody {
     grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .topBar {
+    gap: var(--space-2);
+  }
+  .shot {
+    flex-basis: 56px;
+  }
+  .wideOnly {
+    display: none;
   }
 }
 
@@ -235,18 +356,8 @@
   }
 }
 
-/* Under 900 the top bar is compact; the shot track scrolls inside itself. */
+/* Under 900, the least Venus takes, the window says only to make it larger. */
 @container venus (max-width: 897px) {
-  .topBar {
-    gap: var(--space-2);
-  }
-  .shot {
-    flex-basis: 56px;
-  }
-}
-
-/* Under 720 the window says only to make it larger. */
-@container venus (max-width: 717px) {
   .content {
     display: none;
   }

@@ -18,9 +18,15 @@ export const cut = {
   noCandidates: "这一镜没有可替换的片段",
   candidatesFailed: "没能读取候选片段",
   beats: (n: number) => `${n} 拍`,
-  exported: "导出完成，正在下载",
-  downloadFallback: "没有开始下载？点此下载",
-  downloadReady: "成片已导出，点此下载",
+  // The inspector's tabs (M8-1); 分镜 is thisShot. Under 1200 wide its head
+  // has the tab's name and 收起; 处理中 shows there after a second (M7).
+  assistant: "助手",
+  collapse: "收起",
+  processing: "处理中",
+  exportProgress: "导出进度",
+  // A toast that always offers the download: a browser may block it without a word (M9-1).
+  exported: (size: string) => `已导出，正在下载到浏览器默认位置 · 1080p · ${size}`,
+  downloadHere: "点此下载",
   exportFailed: "导出失败",
   done: {
     replace: (slot: number) => `已替换镜头 ${slot}`,

@@ -1,0 +1,184 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http as anyRequest } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { http, server } from "../../../test/server";
+import { VenusFake } from "../../mocks/fake";
+import { videocutHandlers } from "../../mocks/handlers";
+import { messages } from "../../ui/messages";
+import { VideoCutPanel } from "../../VideoCutPanel";
+import layout from "../layout.module.css";
+
+// The film page's skeleton (#843): the inspector's two tabs, 处理中, the
+// export shown in the top bar only, and the window's least width. Names come
+// from ui/messages, so renaming a tab changes no test.
+let fake: VenusFake;
+let workId: string;
+
+beforeEach(() => {
+  fake = new VenusFake();
+  server.use(...videocutHandlers(fake, http));
+  workId = fake.made("k", [
+    { name: "a.mp4", size: 1000, modifiedAt: "2026-11-20T08:00:00Z", read: true, duration: 8 },
+  ]).id;
+  // An export seen to finish downloads by itself; jsdom cannot follow the link.
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+async function openFilm() {
+  render(<VideoCutPanel poll={30} />);
+  await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
+  await screen.findByRole("button", { name: messages.shot(1) });
+}
+
+const tab = (name: string) => screen.getByRole("tab", { name });
+const card = (slot: number) => screen.getByRole("button", { name: messages.shot(slot) });
+const shotPanel = () => screen.getByRole("region", { name: messages.thisShot });
+const inspector = () => screen.getByRole("complementary", { name: messages.inspector });
+const candidatesIn = (panel: HTMLElement) => within(panel).getAllByRole("button", { name: /^候选 \d$/ });
+
+describe("the inspector's tabs (M8-1)", () => {
+  it("turns to 分镜 on a shot card, and back to 助手 keeping the selection", async () => {
+    await openFilm();
+    // Nothing selected: 助手, and 分镜 greyed.
+    expect(tab(messages.assistant)).toHaveAttribute("aria-selected", "true");
+    expect(tab(messages.thisShot)).toBeDisabled();
+    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+
+    await userEvent.click(card(3));
+    expect(tab(messages.thisShot)).toHaveAttribute("aria-selected", "true");
+    expect(within(shotPanel()).getByText(messages.shot(3))).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "M8" })).toBeNull();
+
+    // 助手: the selection stays, the card still marked.
+    await userEvent.click(tab(messages.assistant));
+    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: messages.thisShot })).toBeNull();
+    expect(card(3)).toHaveAttribute("aria-pressed", "true");
+    expect(tab(messages.thisShot)).toBeEnabled();
+
+    await userEvent.click(tab(messages.thisShot));
+    expect(within(shotPanel()).getByText(messages.shot(3))).toBeInTheDocument();
+
+    // Another card from 助手 turns to 分镜 again.
+    await userEvent.click(tab(messages.assistant));
+    await userEvent.click(card(5));
+    expect(within(shotPanel()).getByText(messages.shot(5))).toBeInTheDocument();
+  });
+
+  it("folds into the rail's icons under 1200 wide: 分镜 greyed but says why", async () => {
+    await openFilm();
+    const assistantIcon = screen.getByRole("button", { name: messages.assistant });
+    const shotIcon = screen.getByRole("button", { name: messages.thisShot });
+    expect(shotIcon).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(shotIcon);
+    expect(await screen.findByText(messages.pickShotFirst)).toBeInTheDocument();
+    expect(inspector()).toHaveAttribute("data-open", "false");
+
+    await userEvent.click(assistantIcon);
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    expect(assistantIcon).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: messages.collapse }));
+    expect(inspector()).toHaveAttribute("data-open", "false");
+
+    await userEvent.click(card(2));
+    expect(shotIcon).toHaveAttribute("aria-disabled", "false");
+    await userEvent.click(shotIcon);
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    expect(shotIcon).toHaveAttribute("aria-pressed", "true");
+    expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
+    // The open tab's icon closes it.
+    await userEvent.click(shotIcon);
+    expect(inspector()).toHaveAttribute("data-open", "false");
+  });
+
+  it("says 处理中 in its head once an edit has taken a second", async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Holds the edit, then lets the stand-in answer it.
+    server.use(
+      anyRequest.post(`${window.location.origin}/api/v1/videocut/projects/:projectId/timeline/edits`, async () => {
+        await held;
+      }),
+    );
+    await openFilm();
+    await userEvent.click(card(3));
+    await waitFor(() => expect(candidatesIn(shotPanel())).toHaveLength(6));
+    await userEvent.click(candidatesIn(shotPanel())[0]);
+    expect(screen.queryByText(messages.processing)).toBeNull();
+    expect(await screen.findByText(messages.processing)).toBeInTheDocument();
+    release();
+    expect(await screen.findByText(messages.done.replace(3))).toBeInTheDocument();
+    expect(screen.queryByText(messages.processing)).toBeNull();
+  });
+});
+
+describe("exporting, in the top bar only (M9-2)", () => {
+  it("draws the line under the top bar, with no banner, and keeps the page read only", async () => {
+    await openFilm();
+    await userEvent.click(card(2));
+    await waitFor(() => expect(candidatesIn(shotPanel())).toHaveLength(6));
+    act(() => {
+      fake.options.advanceOnRead = false;
+      fake.export(workId, "e");
+    });
+    expect(await screen.findByRole("progressbar", { name: messages.exportProgress })).toBeInTheDocument();
+    expect(screen.getByText(messages.status.exporting)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "M9-2" })).toBeNull();
+    // Read only, the player still there, and the tabs still turn.
+    for (const candidate of candidatesIn(shotPanel())) expect(candidate).toBeDisabled();
+    expect(screen.getByRole("region", { name: "M6-1" })).toBeInTheDocument();
+    await userEvent.click(tab(messages.assistant));
+    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+
+    // Done: the line goes.
+    act(() => {
+      fake.step(workId);
+    });
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
+    expect(screen.queryByText(messages.status.exporting)).toBeNull();
+  });
+});
+
+// displayAt is the display the page's stylesheets give a class in a window
+// of width: the container queries measure the content, 2 px narrower than the
+// window (screens/layout.module.css). jsdom lays nothing out, so the rules
+// are read as the browser would pick them.
+function displayAt(className: string, width: number): string | undefined {
+  const content = width - 2;
+  let display: string | undefined;
+  const visit = (rules: CSSRuleList) => {
+    for (const rule of Array.from(rules)) {
+      if (rule instanceof CSSStyleRule) {
+        const named = rule.selectorText.split(",").some((selector) => selector.trim() === `.${className}`);
+        if (named && rule.style.display) display = rule.style.display;
+      } else if ("conditionText" in rule && "cssRules" in rule) {
+        const widest = /\(max-width:\s*(\d+)px\)/.exec(String(rule.conditionText));
+        if (widest && content <= Number(widest[1])) visit(rule.cssRules as CSSRuleList);
+      }
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) visit(sheet.cssRules);
+  return display;
+}
+
+describe("the window's least width (M6-6)", () => {
+  it("shows only 请放大窗口 at 899 wide, on every page, and the page from 900", async () => {
+    render(<VideoCutPanel poll={30} />);
+    // The start page; the film and prepare pages are under the same root.
+    await screen.findByRole("button", { name: fake.project(workId).name });
+    expect(screen.getByText(messages.windowTooSmall)).toHaveClass(layout.tooSmall);
+    expect(displayAt(layout.content, 899)).toBe("none");
+    expect(displayAt(layout.tooSmall, 899)).toBe("grid");
+    expect(displayAt(layout.content, 900)).toBeUndefined();
+    expect(displayAt(layout.tooSmall, 900)).toBe("none");
+    // 900–1023 keeps the page, compact.
+    expect(displayAt(layout.wideOnly, 1023)).toBe("none");
+    expect(displayAt(layout.wideOnly, 1024)).toBeUndefined();
+  });
+});

@@ -2,17 +2,20 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatBytes } from "../lib/bytes";
 import { http, server } from "../test/server";
 import { getTimeline, type Project } from "./api/client";
 import { CutProvider, type CutStore, createCutStore } from "./app/cutStore";
 import { useEditor } from "./app/editor";
-import { useExportFailure } from "./app/events";
+import { useExportFailure, useWorkEvents } from "./app/events";
 import { useExport } from "./app/features";
 import { keys } from "./app/works";
 import { VenusFake } from "./mocks/fake";
 import { videocutHandlers } from "./mocks/handlers";
+import { BannerProvider } from "./ui/Banner";
+import { messages } from "./ui/messages";
 import { ToastProvider } from "./ui/Toast";
 import { VideoCutPanel } from "./VideoCutPanel";
 
@@ -23,6 +26,8 @@ beforeEach(() => {
   fake = new VenusFake();
   server.use(...videocutHandlers(fake, http));
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 // madeFilm is a project whose film has been made.
 function madeFilm(key: string) {
@@ -92,19 +97,71 @@ describe("Venus's shell", () => {
 });
 
 describe("what the shell tells once", () => {
-  it("offers the download of a film exported while the page was not open, once", async () => {
+  // download counts the film's downloads started (jsdom cannot follow the link).
+  function countDownloads() {
+    return vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  }
+
+  it("downloads a film it saw exported, once, with a toast that offers the download again", async () => {
+    const downloads = countDownloads();
     const project = madeFilm("k3");
-    fake.export(project.id, "e");
-    fake.step(project.id);
     localStorage.clear();
-    const first = render(<VideoCutPanel poll={30} />);
-    await userEvent.click(await screen.findByRole("button", { name: project.name }));
-    expect(await screen.findByText("成片已导出，点此下载")).toBeInTheDocument();
-    first.unmount();
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
     await screen.findByRole("region", { name: "M6-1" });
-    expect(screen.queryByText("成片已导出，点此下载")).toBeNull();
+    act(() => {
+      fake.options.advanceOnRead = false;
+      fake.export(project.id, "e");
+    });
+    expect(await screen.findByText(messages.status.exporting)).toBeInTheDocument();
+    act(() => {
+      fake.step(project.id);
+    });
+    expect(await screen.findByText(messages.exported(formatBytes(48_000_000)))).toBeInTheDocument();
+    expect(downloads).toHaveBeenCalledTimes(1);
+    // A plain click: the toast's swipe handling asks for pointer capture.
+    fireEvent.click(screen.getByRole("button", { name: messages.downloadHere }));
+    expect(downloads).toHaveBeenCalledTimes(2);
+    // Read again, the export is not told again.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(downloads).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts nothing for a film exported while the page was not open: 下载 in the top bar has it", async () => {
+    const downloads = countDownloads();
+    const project = madeFilm("k8");
+    fake.export(project.id, "e");
+    fake.step(project.id);
+    localStorage.clear();
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: project.name }));
+    await screen.findByRole("region", { name: "M6-1" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(downloads).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: messages.downloadHere })).toBeNull();
+  });
+
+  it("puts no banner up while the project is queued: M5-1's estimate line says it", async () => {
+    fake.options.advanceOnRead = false;
+    const first = fake.create("k10", [file("q1.mp4")]).project;
+    fake.generate(first.id, "g1");
+    fake.step(first.id);
+    const queued = fake.create("k11", [file("q2.mp4")]).project;
+    fake.generate(queued.id, "g2");
+    expect(fake.step(queued.id).state).toBe("queued");
+    const shell = ({ children }: { children: ReactNode }) => (
+      <ToastProvider>
+        <BannerProvider>{children}</BannerProvider>
+      </ToastProvider>
+    );
+    const { rerender } = renderHook((work: Project) => useWorkEvents(work), {
+      wrapper: shell,
+      initialProps: fake.project(queued.id),
+    });
+    rerender({ ...fake.project(queued.id) });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByText(messages.queued)).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("takes a project's banner away when the member leaves it", async () => {
@@ -209,6 +266,33 @@ describe("useEditor", () => {
 });
 
 describe("useExportFailure", () => {
+  it("offers 重试 on every failure, the fourth too, and says to contact us from the third", async () => {
+    const project = madeFilm("k7");
+    const failedAt = (retries: number, at: string): Project => ({
+      ...fake.step(project.id),
+      exportFailure: { reason: "busy", retries, at },
+    });
+    localStorage.clear();
+    const wrapper = wrapperFor(new QueryClient(), createCutStore({ mode: "ready" }));
+    const told = `${messages.exportFailed}：${messages.failure.busy}`;
+    const { rerender } = renderHook((work: Project) => useExportFailure(work), {
+      wrapper,
+      initialProps: failedAt(0, "2026-12-01T10:00:00Z"),
+    });
+    // The first failure: 重试, no more.
+    expect(await screen.findByText(told)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: messages.retry })).toBeInTheDocument();
+
+    // The third: 重试, and to contact us.
+    rerender(failedAt(2, "2026-12-01T10:05:00Z"));
+    expect(await screen.findByText(`${told} · ${messages.tooManyRetries}`)).toBeInTheDocument();
+
+    // The fourth: still 重试.
+    rerender(failedAt(3, "2026-12-01T10:10:00Z"));
+    await waitFor(() => expect(screen.getAllByText(`${told} · ${messages.tooManyRetries}`)).toHaveLength(2));
+    expect(screen.getAllByRole("button", { name: messages.retry })).toHaveLength(3);
+  });
+
   it("retries a failed export only when no edit is being made, and locks the edits while it starts", async () => {
     const project = madeFilm("k6");
     const failed: Project = {

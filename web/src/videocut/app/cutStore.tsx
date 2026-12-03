@@ -6,18 +6,30 @@
 import { createContext, type ReactNode, useCallback, useContext, useState, useSyncExternalStore } from "react";
 
 import { errorText } from "../../api/errorMessages";
+import type { AssistantReply } from "../api/client";
 import type { CutMode } from "../lib/pages";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 
+// The inspector's two tabs once the film is made (M8-1): 助手 and 分镜.
+export type InspectorTab = "assistant" | "shot";
+
+// One line of the conversation with the assistant (M8): what the member sent
+// (about a shot when slot is given), and what came back. It is the page's,
+// not the assistant panel's, so turning to 分镜 and back loses nothing, and
+// it goes when the member leaves the page.
+export type ChatEntry = { from: "member"; text: string; slot?: number } | { from: "assistant"; reply: AssistantReply };
+
 export interface CutState {
-  selectedSlot: number | null; // the shot track and the assistant's candidates write; the inspector and player read
+  selectedSlot: number | null; // the shot track writes, through select; the inspector, the player and the assistant read
+  inspectorTab: InspectorTab; // the tabs write it, and select; 分镜 shows only while a shot is selected
   activePart: number; // the parts' overview writes; the shot track reads
   playhead: number; // seconds into the film; the player writes, the tracks read
   busy: boolean; // a change to the work (an edit, starting an export) is being made: one at a time
   mode: CutMode; // from the project's state; the shell writes it
   sample: boolean; // the sample every member has: it plays, and nothing changes it
   waitingSlots: number[]; // slots waiting for a video from this computer (M7-4)
+  chat: ChatEntry[]; // the conversation with the assistant, oldest first (useAssistant writes it)
 }
 
 export interface CutStore {
@@ -29,12 +41,14 @@ export interface CutStore {
 export function createCutStore(initial: Partial<CutState> = {}): CutStore {
   let state: CutState = {
     selectedSlot: null,
+    inspectorTab: "assistant",
     activePart: 1,
     playhead: 0,
     busy: false,
     mode: "generating",
     sample: false,
     waitingSlots: [],
+    chat: [],
     ...initial,
   };
   const listeners = new Set<() => void>();
@@ -52,6 +66,13 @@ export function createCutStore(initial: Partial<CutState> = {}): CutStore {
     },
   };
 }
+
+// select is the change a click on a shot card makes (M6-2): selecting a shot
+// turns the inspector to 分镜, and taking the selection away (the same card
+// again, the track's blank, Esc, the assistant's ×) leaves it on 助手. A tab
+// alone writes only inspectorTab, so the selection stays while 助手 shows.
+export const select = (slot: number | null): Partial<CutState> =>
+  slot === null ? { selectedSlot: null, inspectorTab: "assistant" } : { selectedSlot: slot, inspectorTab: "shot" };
 
 // refusal is what the member is told when a change to the work is held back
 // (while one is being made, whenever the film is not there to edit, and

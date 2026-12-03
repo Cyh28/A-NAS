@@ -3,10 +3,13 @@
 // finished export and the files analysis left out are told once on this
 // device, whether the page saw the work go on or opens the project later:
 // "told" is remembered by the event itself (exportedAt, the files skipped).
-// Interrupted uploads and queueing show in the banner while they last, and
-// the project's banners go when the member leaves it.
+// An interrupted upload shows in the banner while it lasts, and goes when the
+// member leaves the project. Queueing is not the banner's: M5-1's estimate
+// line says it. Nor is a download to start by hand: the film page's top bar
+// has 下载 beside 导出 (M9-1).
 import { useEffect, useRef } from "react";
 
+import { formatBytes } from "../../lib/bytes";
 import { filmURL, type Project } from "../api/client";
 import { hasFilm } from "../lib/pages";
 import { useBanner } from "../ui/Banner";
@@ -16,11 +19,11 @@ import { useExport } from "./features";
 import { toldList } from "./told";
 
 const making = new Set<Project["state"]>(["uploading", "queued", "generating"]);
-const BANNERS = ["upload", "queue", "download"];
 const { tell } = toldList("videocut-told");
 
 // download starts the exported film's download. A browser may block it
-// without saying so, so the banner keeps a link to start it by hand.
+// without saying so, and the page cannot know, so whatever tells of the
+// export offers it again (docs/specs/venus-cut.md#导出与反馈m9).
 function download(work: Project) {
   const link = document.createElement("a");
   link.href = filmURL(work.id);
@@ -34,13 +37,8 @@ export function useWorkEvents(work: Project | undefined) {
   const before = useRef<Project | undefined>(undefined);
   const workId = work?.id;
 
-  // The project's banners are its own: they go when the member leaves it.
-  useEffect(
-    () => () => {
-      for (const key of BANNERS) banner.hide(key);
-    },
-    [banner, workId],
-  );
+  // The project's banner is its own: it goes when the member leaves it.
+  useEffect(() => () => banner.hide("upload"), [banner, workId]);
 
   useEffect(() => {
     if (!work) return;
@@ -49,43 +47,40 @@ export function useWorkEvents(work: Project | undefined) {
 
     if (work.state === "upload_interrupted") banner.show({ key: "upload", text: messages.uploadInterrupted });
     else banner.hide("upload");
-    if (work.state === "queued") banner.show({ key: "queue", text: messages.queued });
-    else banner.hide("queue");
 
     if (last && making.has(last.state) && work.state === "ready") toast(messages.generated);
     if (work.progress.skipped > 0 && hasFilm(work.state)) {
       if (tell(`skipped:${work.id}:${work.progress.skipped}`)) toast(messages.skipped(work.progress.skipped));
     }
 
-    const exportedAt = work.film?.exportedAt;
-    if (work.state === "exported" && exportedAt && tell(`exported:${work.id}:${exportedAt}`)) {
-      const save = { label: messages.download, run: () => download(work) };
-      // Seen to finish on this page: it downloads by itself. Finished while
-      // the page was not open: the member starts it (docs/specs/venus.md#边界与失败).
-      if (last) {
-        download(work);
-        toast(messages.exported);
-        banner.show({ key: "download", text: messages.downloadFallback, action: save });
-      } else banner.show({ key: "download", text: messages.downloadReady, action: save });
+    // Seen to finish on this page: it downloads by itself, and the toast
+    // offers it again. Finished while the page was not open: nothing starts
+    // by itself; 下载 in the top bar has it (docs/specs/venus-cut.md#导出与反馈m9).
+    const film = work.film;
+    if (work.state === "exported" && film?.exportedAt && tell(`exported:${work.id}:${film.exportedAt}`) && last) {
+      download(work);
+      toast(messages.exported(formatBytes(film.size ?? 0)), { label: messages.downloadHere, run: () => download(work) });
     }
   }, [work, toast, banner]);
 }
 
+// CONTACT_FROM is from which failure in a row a failed export also says to
+// contact us: the third (retries counts the retries before this failure).
+const CONTACT_FROM = 3;
+
 // useExportFailure tells a failed export once, on this device ("told" by
-// exportFailure.at), with 重试 while retries are left. The film page mounts
-// it, under its store: a failed export has a film, so it always shows there,
-// and 重试 goes through useExport, under the page's lock like every edit.
+// exportFailure.at), always with 重试: retrying has no limit (M9-4). From
+// the third failure in a row it also says to contact us. The film page
+// mounts it, under its store: a failed export has a film, so it always shows
+// there, and 重试 goes through useExport, under the page's lock like every edit.
 export function useExportFailure(work: Project) {
   const toast = useToast();
   const { start } = useExport(work.id);
   const failed = work.exportFailure;
   useEffect(() => {
     if (!failed || !tell(`exportFailed:${work.id}:${failed.at}`)) return;
-    if (failed.retries >= 3) toast(`${messages.exportFailed}：${messages.tooManyRetries}`);
-    else
-      toast(`${messages.exportFailed}：${messages.failure[failed.reason]}`, {
-        label: messages.retry,
-        run: () => void start(),
-      });
+    const reason = `${messages.exportFailed}：${messages.failure[failed.reason]}`;
+    const text = failed.retries + 1 >= CONTACT_FROM ? `${reason} · ${messages.tooManyRetries}` : reason;
+    toast(text, { label: messages.retry, run: () => void start() });
   }, [work.id, failed, toast, start]);
 }
