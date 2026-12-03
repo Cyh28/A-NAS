@@ -123,9 +123,10 @@ type FramesResult struct {
 // more than FilmRate×Slow frames a second loses the rest to fps. A picture of
 // another shape than the film's is fitted inside it on black bars; Blurred
 // sets it on a blurred copy of itself instead, and Cropped scales it to cover
-// the film and cuts it about the centre. FadeFrames fade the last frames to black. Offset is the frame at
-// which the segment starts in the film: the timestamps carry it, so
-// segments written one after another play continuously.
+// the film and cuts it about the centre. FadeFrames fade the last frames to
+// black. Offset is the frame at which the segment starts in the film: the
+// timestamps carry it, so segments written one after another play
+// continuously.
 type SegmentRequest struct {
 	Start      float64 `json:"start"`
 	Frames     int     `json:"frames"`
