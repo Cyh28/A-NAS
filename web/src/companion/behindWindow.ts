@@ -15,8 +15,8 @@ export function behindWindow(): boolean {
 
 /**
  * Calls changed each time behindWindow() turns: a window shown or gone on a phone, or the page resized into
- * or out of the phone layout with a window shown. The window on top changing is not enough to watch for: a
- * resize changes data-phone while the same window stays on top, and the desktop says nothing then.
+ * or out of the phone layout with a window shown. It watches the marks themselves: a resize changes
+ * data-phone while the same window stays shown.
  */
 export function watchBehindWindow(changed: (behind: boolean) => void): () => void {
   let behind = behindWindow();

@@ -12,7 +12,7 @@
 - 管理员在设置里配对一块屏，屏只拿到一个只能读自己画面的设备令牌；
 - 客厅那块屏显示全家的待办（“交电费 还有 3 天”）。
 
-屏不装应用、不登录：它定时醒来问 NAS“要不要刷”，要刷就下载一张 NAS 画好的黑白图，画完整机关电。画什么、什么时候刷，全部由 NAS 一处决定。行为照水墨屏原型已经跑通的规则（[#503](https://github.com/zhongwater123/A-NAS/issues/503)，见下面“原型规则的对应”）；第一批的范围、排期与待定的做法见[决定记录](../decisions/2026-11-27-eink-screens-first-batch.md)。
+屏不装应用、不登录：它定时醒来问 NAS“要不要刷”，要刷就下载一张 NAS 画好的黑白图，画完整机关电。画什么、什么时候刷，全部由 NAS 一处决定。行为照水墨屏原型已经跑通的规则（[#503](https://github.com/zhongwater123/A-NAS/issues/503)，见下面“原型规则的对应”）；设备令牌、`device` 姿态与出图的决定在 [ADR 0042](../adr/0042-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)，第一批的范围、排期与默认值见[决定记录](../decisions/2026-11-27-eink-screens-first-batch.md)。
 
 ## 非目标
 
@@ -55,10 +55,10 @@
 
 ### 配对一块屏
 
-- 只有管理员能在「设置 → 墨水屏」添加、改名、移除屏。添加时起一个名字（1–6 个字，如“客厅”），NAS 生成令牌，令牌只在这一次显示，由管理员写进屏的配置；NAS 只存令牌的 SHA-256。
-- 移除就是吊销：这块屏下次来问得到 `401`，屏按连不上处理，满 1 小时贴上底条。
+- 只有管理员能在「设置 → 墨水屏」添加、改名、设白天间隔、移除屏。添加时起一个名字（1–6 个字，如“客厅”），NAS 生成令牌，令牌只在这一次显示，由管理员写进屏的配置；NAS 只存令牌的 SHA-256。
+- 移除就是吊销：这块屏下次来问得到 `401`，屏按连不上处理，满 1 小时贴上底条。90 天没来问过的屏，令牌也失效，设置页写“超过 90 天没来，请移除后重新添加”（名字在移除前一直占着）。
 - 设置页每块屏显示：电量与是否在充电、固件版本、上次来问的时间、说好的下次、“该来没来”（过了下次时间 10 分钟还没来）、最近几次醒来，电量不超过 10% 时提示充电。
-- 屏白天隔 15 分钟来问一次（电池屏）。
+- 屏白天隔多久来问一次，每块屏可选：15 分钟（默认，电池屏）、5 分钟、1 分钟（一直插着电的屏）。夜里一律等到 7:00。
 
 ### 看板：待办
 
@@ -107,7 +107,7 @@
 
 ## 边界与失败
 
-- **令牌**：令牌错、已移除的屏得到 `401`；令牌对、路径不是这三条的得到 `404`；带 `Origin` 头的得到 `403`。按客户端限流失败的尝试。
+- **令牌**：从互联网入口来的设备请求得到 `403`（屏只在家里的局域网里）；令牌错、已移除或 90 天没来过的屏得到 `401`；令牌对、路径不是这三条的得到 `404`；带 `Origin` 头的得到 `403`。被拒的令牌按账号服务的登录失败规则计数，但单独一套，不和登录、智能体令牌共用：同一个客户端连续被拒 5 次后要等，从 30 秒起翻倍、最长 15 分钟，等待期间一律得到 `429 too_many_attempts`（带 `Retry-After`）；令牌对上一次就清零。所以和家人的设备在同一个地址后面时（二级路由器的 NAT、IPv6 的同一个 /64），移除后没拔电、还在来问的屏不会让这个地址的登录要等，输错密码也不会让屏等。令牌对的屏碰不到这条线；但移除后重新添加的屏，如果旧令牌还在原地址上被拒，新令牌在那段等待结束前也会得到 `429`，最长 15 分钟。
 - **数据卷离线**：设备接口返回 `503`，屏按连不上处理（隔 5、15、30、60 分钟重试，满 1 小时贴底条）；不在系统盘暂存。
 - **拉图时内容又变了**：`screen.bin` 总是返回此刻的画面和它的编号，屏按响应头里的编号记下自己显示的是哪张，下次来问时对得上。
 - **卡在哪看得见**：管理员在设置页就能看到每块屏上次来问是什么时候、是否“该来没来”、最近几次醒来各停在哪一步（`hist`，例如 `0715k-wifi-11` 是 7:15 短按醒来、Wi-Fi 失败、醒了 11 秒）、最近一次失败的原因（`fail`），不用 root。
@@ -126,19 +126,21 @@
 ## 验收证据
 
 - Go 测试：
-  - 刷新规则的表驱动测试，照原型的场景：开机、`dirty`、短按、夜里攒到早上、内容没变、内容变了、`next_at` 夜里给到 7:00:00；
+  - 刷新规则的表驱动测试，照原型的场景：开机、`dirty`、短按、夜里攒到早上、内容没变、内容变了、`next_at` 夜里给到本地钟点的 7:00:00，夏令时切换的那天也是；
   - 看板：上屏的范围（共享、待处理、有截止日、按类别提前几天、推迟中不上）、排序与“另有 N 件”、医疗类只写类别、没事时的文案、同样的字得到同样的编号；
   - 设备令牌：只存哈希、只显示一次、移除即 `401`、只能调三条接口、带 `Origin` 拒绝。
 - 画面基准：几组固定输入画出的 1 位图编号固定，改版式时一起更新。
-- 跨进程接缝：屏的固件与设备接口两边读同一份样例（请求的查询串与回答的 JSON、`screen.bin` 的字节格式），见[跨进程契约](../development/testing.md#跨进程契约)。
+- 跨进程接缝：屏的固件与设备接口两边读同一份[样例](../../internal/eink/testdata/device/README.md)（固件 0.2.5 的查询串、两种回答的 JSON、整屏与底条的字节格式），见[跨进程契约](../development/testing.md#跨进程契约)。NAS 这边由出图、设备接口与接口契约的测试读；固件在仓库外，原型的 `firmware/tests/native/contract_test.c` 读同一份。
 - 实机：在实验 NAS 上配对一块真屏，按验收手册走一遍：待办上屏、夜里不刷、短按刷新、移除后贴底条。
 
 ## 关联
 
 - 定位与上线清单：[#687](https://github.com/zhongwater123/A-NAS/issues/687)
 - 决定：[墨水屏第一批怎么接入 A-NAS](../decisions/2026-11-27-eink-screens-first-batch.md)、[家庭局域网版先做](../decisions/2026-11-09-home-network-first.md)
-- ADR：[0012](../adr/0012-serve-the-web-desktop-on-the-lan-over-http-through-caddy.md)（局域网明文 HTTP）、[0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)（家庭服务持有家庭待办）、[0040](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md)（不是会话的令牌、拒绝 `Origin`）
+- ADR：[0042](../adr/0042-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（设备令牌、device 姿态、出图）、[0012](../adr/0012-serve-the-web-desktop-on-the-lan-over-http-through-caddy.md)（局域网明文 HTTP）、[0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)（家庭服务持有家庭待办）、[0040](../adr/0040-let-members-agents-edit-shared-pages-through-agent-tokens.md)（不是会话的令牌、拒绝 `Origin`）
 - 规格：[家庭待办](family-todos.md)、[虚拟伙伴](virtual-companion.md)、[设置](settings.md)、[本地控制台屏幕保护程序](local-console-screensaver.md)
 - 术语：[墨水屏、设备令牌](../../CONTEXT.md)
 - 问题：[#503](https://github.com/zhongwater123/A-NAS/issues/503)、[#630](https://github.com/zhongwater123/A-NAS/issues/630)
-- 代码、测试：实现的 PR 补上
+- 接口契约：[路径](../../api/paths/eink.yaml)、[组件](../../api/components/eink.yaml)
+- 代码：[看板](../../internal/family/eink_board.go)、[屏与设备令牌](../../internal/family/eink_screens.go)、[刷新规则](../../internal/eink/refresh.go)、[出图](../../internal/eink/draw.go)、[设备与管理接口](../../internal/familyapi/eink.go)、[device 姿态](../../internal/httpapi/device.go)、[设置页](../../web/src/settings/EinkSection.tsx)
+- 测试：[看板](../../internal/family/eink_board_test.go)、[屏的存储](../../internal/family/eink_screens_test.go)、[刷新规则](../../internal/eink/refresh_test.go)、[出图](../../internal/eink/draw_test.go)、[接口契约](../../internal/httpapi/eink_test.go)、[与固件共用的样例](../../internal/eink/testdata/device/README.md)、[设置页](../../web/src/settings/EinkSection.test.tsx)
