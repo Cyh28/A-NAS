@@ -37,7 +37,7 @@ git config core.eol lf
 - 容器运行时已按 [ADR 0009](../../adr/0009-use-docker-engine-through-a-dedicated-container-agent.md) 选定 Docker Engine；`anas-dev` 仍不加入 `docker` 组。本地联调可在具备 Docker 权限的账号下以 `ANAS_CONTAINER_AGENT_SOCKET=/tmp/...` 运行 `build/anas-container-agent`，再以 `ANAS_CONTAINERS_MODE=agent` 启动产品服务；只对专用测试容器执行启停。
 - Git 用户名和邮箱需要由开发者在 `anas-dev` 下自行设置，仓库不记录个人身份。
 - Go 安装在 `/opt/go/1.27.1`，`anas-dev` 使用自己的模块、构建和工具缓存。产品要求的版本由 `.go-version` 与 `go.mod` 的 `toolchain` 行固定；本机 Go 较旧时，`go` 命令按默认的 `GOTOOLCHAIN=auto` 从 `proxy.golang.org` 下载该版本。
-- 前端依赖由 `web/package-lock.json` 固定；不要同时从 Windows 与 WSL 对同一个 `web/node_modules` 执行安装。
+- 前端依赖由 `web/package-lock.json` 固定；不要同时从 Windows 与 WSL 对同一个 `web/node_modules` 执行安装。WSL 的 PATH 默认带上 Windows 的目录，排在前面的 `node` 或 `npm` 若来自 `/mnt/c`，装出的原生包 Linux 用不了；`make` 安装前端依赖前与 [`scripts/check-dev-env.sh`](../../../scripts/check-dev-env.sh) 都会拒绝（[`check-node-runtime.sh`](../../../scripts/check-node-runtime.sh)）。让 Linux 的 Node 排在最前（`. ~/.anas-env`），已经装坏的 `node_modules` 删掉后重装。
 
 ### 日常使用
 
