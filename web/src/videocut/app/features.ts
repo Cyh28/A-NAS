@@ -28,13 +28,13 @@ import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { photoAlbum } from "./album";
 import { useLocked } from "./cutStore";
-import { type LocalImport, localImport, MAX_FILES, missingFiles, useEntryOf } from "./localImport";
+import { type LocalImport, localImport, MAX_FILES, missingFiles, noneHere, useEntryOf } from "./localImport";
 import { useNav } from "./nav";
 import { venusUpload } from "./venusUpload";
 
 venusUpload.setAlbum(photoAlbum);
 
-import { keys, useSetWork } from "./works";
+import { keys, type SelectionChange, selected, selectionKey, useSetWork } from "./works";
 
 /** The songs, aspects and styles a film can take (M4). */
 export const useCatalog = () =>
@@ -97,41 +97,41 @@ function songSettled(client: QueryClient, workId: string) {
   });
 }
 
-type SelectionChange = { fileId: string; selected?: boolean; starred?: boolean };
-
-// selected is a project with 勾选 and 星标 changed as the server will change them.
-const selected = (work: Project, changes: SelectionChange[]): Project => ({
-  ...work,
-  files: work.files.map((file) => {
-    const change = changes.find((c) => c.fileId === file.id);
-    return change ? { ...file, ...change } : file;
-  }),
-});
-
 /**
  * 勾选 and 星标 (M3-3), saved as they change. The page shows a change at
- * once, so a second click reads the first; only the answer to the last
- * change in flight goes into the cache, and a refusal reads the project
- * again for what the server has.
+ * once, and keeps showing it while it is saved (works.ts adds the changes
+ * not answered yet to whatever the server answers), so a second click
+ * reads the first. The changes go one after another, as they were made;
+ * only the answer to the last goes into the cache, and a refusal reads the
+ * project again for what the server has.
  */
 export function useSelection(workId: string) {
   const toast = useToast();
   const client = useQueryClient();
   const setWork = useSetWork();
-  const mutationKey = ["videocut", "selection", workId];
+  const mutationKey = selectionKey(workId);
+  const work = { queryKey: keys.work(workId), exact: true };
   const mutation = useMutation({
     mutationKey,
+    scope: { id: mutationKey.join("/") },
     mutationFn: (files: SelectionChange[]) => updateSelection(workId, files),
     onMutate: async (files) => {
       // A read in flight would put back what was there before the change.
-      await client.cancelQueries({ queryKey: keys.work(workId), exact: true });
-      client.setQueryData<Project>(keys.work(workId), (work) => work && selected(work, files));
+      await client.cancelQueries(work);
+      client.setQueryData<Project>(keys.work(workId), (now) => now && selected(now, files));
     },
     // The change answered is still counted while its answer is handled.
-    onSuccess: (work) => {
-      if (client.isMutating({ mutationKey }) <= 1) setWork(work);
+    onSuccess: async (answer) => {
+      if (client.isMutating({ mutationKey }) > 1) return;
+      // A read sent before the server took the change would put it back.
+      await client.cancelQueries(work);
+      setWork(answer);
     },
-    onError: () => client.invalidateQueries({ queryKey: keys.work(workId), exact: true }),
+    // Not waited for: the refused change counts as pending until this
+    // returns, and the read would put it back (works.ts).
+    onError: () => {
+      void client.invalidateQueries(work);
+    },
   });
   return {
     select: (fileId: string, selected: boolean) => mutation.mutateAsync([{ fileId, selected }]),
@@ -302,6 +302,15 @@ function useAfterSkip() {
 }
 
 /**
+ * Whether this tab has none of the files a project would upload (noneHere
+ * in localImport.ts), for a page that needs only that: it is drawn again
+ * when the answer changes, not as each file is read.
+ */
+export function useNoneHere(work: Project, store: LocalImport = localImport) {
+  return useSyncExternalStore(store.subscribe, () => noneHere(work, store.getSnapshot().entries));
+}
+
+/**
  * A project's files as this tab has them (M3): each file's local entry
  * (its first frame, its reading), the files not found here after a reload,
  * and 添加素材, 重试, 跳过 and 重新选择文件.
@@ -320,9 +329,9 @@ export function useProjectFiles(work: Project) {
   const own = entries.filter((entry) => entry.projectId === work.id);
   return {
     entries: own,
-    // This tab has none of the project's files, as after a reload: they are
-    // wanted again for the upload (重新选择文件继续).
-    noneHere: own.length === 0 && work.fileCount > 0,
+    // This tab has none of the files to upload, as after a reload: they are
+    // wanted again (重新选择文件继续).
+    noneHere: noneHere(work, entries),
     minutesLeft: minutesLeft[work.id],
     entryOf,
     missing: missingFiles(work, entries),

@@ -311,6 +311,9 @@ export function createLocalImport({
      * told again once read. room is how many more the project takes.
      */
     async addToProject(projectId: string, files: File[], room: number): Promise<Added> {
+      // The estimate before: files the server did not take leave it as it was.
+      const before = reading.get(projectId);
+      const kept = before && { ...before };
       const { added, taken } = take(files, projectId, Math.max(0, room));
       if (taken.length > 0) {
         try {
@@ -321,7 +324,10 @@ export function createLocalImport({
             ),
           );
         } catch (error) {
-          entries = entries.filter((e) => !taken.includes(e));
+          // By id: one being read already is another object by now.
+          const refused = new Set(taken.map((e) => e.id));
+          entries = entries.filter((e) => !refused.has(e.id));
+          if (kept) reading.set(projectId, kept);
           changed();
           throw error;
         }
@@ -390,14 +396,18 @@ export function createLocalImport({
     /**
      * 重新选择文件 after a reload: the files the project's list has are taken
      * back by name, size and modification time; the others are not its own
-     * and are left. Those the server has not read yet are read again.
+     * and are left (left says how many). Those the server has not read yet
+     * are read again.
      */
     rechoose(project: Project, files: File[]): { matched: number; left: number } {
       const listed = new Map(project.files.map((f) => [projectFileKey(f), f]));
       const matched: { id: number; serverRead: boolean }[] = [];
+      let left = 0;
       for (const file of files) {
         const key = fileKey(file);
         const known = listed.get(key);
+        if (!known) left += 1;
+        // One this tab has already is the project's too: neither taken nor left.
         if (!known || find(key, project.id)) continue;
         const entry: Entry = {
           id: ++ids,
@@ -415,7 +425,7 @@ export function createLocalImport({
       }
       changed();
       for (const { id, serverRead } of matched) void read(id, serverRead);
-      return { matched: matched.length, left: files.length - matched.length };
+      return { matched: matched.length, left };
     },
 
     /** Forgets every file, as a reload does. */
@@ -449,6 +459,17 @@ export const localImport = createLocalImport();
 export function missingFiles(project: Project, entries: readonly LocalEntry[]) {
   const here = new Set(entries.filter((e) => e.projectId === project.id).map((e) => e.key));
   return project.files.filter((file) => !file.read && !here.has(projectFileKey(file)));
+}
+
+/**
+ * Whether this tab has none of the files a project would upload (selected
+ * and read, as venusUpload takes them), as after a reload: 开始生成 waits
+ * for them to be chosen again (重新选择文件继续, 2026-12-02 用户决定).
+ */
+export function noneHere(project: Project, entries: readonly LocalEntry[]) {
+  const here = new Set(entries.filter((e) => e.projectId === project.id).map((e) => e.key));
+  const wanted = project.files.filter((file) => file.selected && !file.readFailed);
+  return wanted.length > 0 && !wanted.some((file) => here.has(projectFileKey(file)));
 }
 
 /** The file chosen in this tab for a project's file, if it was. */

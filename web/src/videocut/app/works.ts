@@ -1,7 +1,7 @@
 // Projects through TanStack Query (#271): the list and one project, read
 // every few seconds while the window shows (shown.ts) and stopped while it
 // is minimized. A project's state decides its page (lib/pages.ts).
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext } from "react";
 
 import { APIError } from "../../api/client";
@@ -24,6 +24,34 @@ export const keys = {
   imported: (id: string) => ["videocut", "work", id, "imported"] as const,
   catalog: ["videocut", "catalog"] as const,
 };
+
+export type SelectionChange = { fileId: string; selected?: boolean; starred?: boolean };
+
+// The 勾选 and 星标 changes of a project not answered yet (useSelection).
+export const selectionKey = (workId: string) => ["videocut", "selection", workId] as const;
+
+// selected is a project with 勾选 and 星标 changed as the server will
+// change them: in order, so a later change of a file wins.
+export function selected(work: Project, changes: readonly SelectionChange[]): Project {
+  if (changes.length === 0) return work;
+  const byFile = new Map<string, Omit<SelectionChange, "fileId">>();
+  for (const { fileId, ...change } of changes) byFile.set(fileId, { ...byFile.get(fileId), ...change });
+  return {
+    ...work,
+    files: work.files.map((file) => (byFile.has(file.id) ? { ...file, ...byFile.get(file.id) } : file)),
+  };
+}
+
+// withPending is a project the server answered with, as the page shows it:
+// with the 勾选 and 星标 not answered yet, so a read or the answer to
+// something else does not put back what was there before a click.
+function withPending(client: QueryClient, work: Project): Project {
+  const pending = client.getMutationCache().findAll({ mutationKey: selectionKey(work.id), status: "pending" });
+  return selected(
+    work,
+    pending.flatMap((mutation) => (mutation.state.variables as SelectionChange[] | undefined) ?? []),
+  );
+}
 
 function useInterval(): number | false {
   const shown = useShown();
@@ -51,9 +79,10 @@ export const limitText = (error: unknown) =>
 /** One project: its state, progress and settings, read again while its work goes on, and no more once it is gone. */
 export function useWork(workId: string) {
   const interval = useInterval();
+  const client = useQueryClient();
   return useQuery({
     queryKey: keys.work(workId),
-    queryFn: ({ signal }) => getProject(workId, signal),
+    queryFn: ({ signal }) => getProject(workId, signal).then((work) => withPending(client, work)),
     refetchInterval: (query) => (isGone(query.state.error) ? false : interval),
   });
 }
@@ -76,5 +105,5 @@ export function useRemoveWork() {
 // same function while the page does.
 export function useSetWork() {
   const client = useQueryClient();
-  return useCallback((work: Project) => client.setQueryData(keys.work(work.id), work), [client]);
+  return useCallback((work: Project) => client.setQueryData(keys.work(work.id), withPending(client, work)), [client]);
 }

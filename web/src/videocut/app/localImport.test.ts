@@ -152,7 +152,7 @@ describe("reading files in the browser", () => {
     }
   });
 
-  it("waits for 3 files read before 约N分钟, and estimates again once files are added", async () => {
+  it("waits for 3 files read before 约N分钟, and estimates again once files are added, not when refused", async () => {
     let now = 0;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     try {
@@ -200,6 +200,18 @@ describe("reading files in the browser", () => {
       await read("3.mov");
       // One file in 17 seconds, 106 left.
       expect(minutes()).toBe(31);
+      // Files the server does not take leave the estimate as it was.
+      server.use(
+        http.post("/api/v1/videocut/projects/{projectId}/files", ({ response }) =>
+          response(409).json({ error: { code: "project_state", message: "x" } }),
+        ),
+      );
+      await expect(store.addToProject(id, [video("refused.mov")], 100)).rejects.toMatchObject({
+        code: "project_state",
+      });
+      expect(minutes()).toBe(31);
+      // And the file it did not take, being read already, is not this tab's either.
+      expect(store.getSnapshot().entries.some((e) => e.file.name === "refused.mov")).toBe(false);
     } finally {
       vi.restoreAllMocks();
     }
@@ -248,6 +260,8 @@ describe("files added to a pending project (添加素材)", () => {
     const b = tab();
     expect(b.store.rechoose(project, [...originals, video("other.mov")])).toEqual({ matched: 2, left: 1 });
     await settled(b.store);
+    // Chosen again once more, the files this tab has are the project's: only other.mov is left.
+    expect(b.store.rechoose(project, [...originals, video("other.mov")])).toEqual({ matched: 0, left: 1 });
     const missing = missingFiles(project, b.store.getSnapshot().entries);
     expect(missing.map((file) => file.name)).toEqual(["new-0.mov", "new-1.mov", "new-2.mov", "new-3.mov", "new-4.mov"]);
     // Chosen again, a read file has its frame here and tells the server nothing.

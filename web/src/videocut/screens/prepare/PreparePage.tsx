@@ -1,5 +1,5 @@
 import type { Project } from "../../api/client";
-import { useGenerate, useProjectFiles } from "../../app/features";
+import { useGenerate, useNoneHere } from "../../app/features";
 import { useNav } from "../../app/nav";
 import { ActionButton } from "../../ui/ActionButton";
 import { messages } from "../../ui/messages";
@@ -17,7 +17,7 @@ import { AspectPicker, FilmLength, MusicPicker, StylePicker } from "./Settings";
 export function PreparePage({ work }: { work: Project }) {
   const nav = useNav();
   const generate = useGenerate(work.id);
-  const { noneHere } = useProjectFiles(work);
+  const noneHere = useNoneHere(work);
   const allRead = work.state === "pending" && work.files.every((file) => file.read);
   const chosen = work.files.filter((file) => file.selected).length;
   // Without the files in this tab there is nothing to upload: the top bar

@@ -226,14 +226,19 @@ describe("the prepare page's files", () => {
     expect(fake.project(project.id).fileCount).toBe(3);
   });
 
-  it("shows a click on 勾选 at once, so a second click undoes it (连点)", async () => {
-    const project = await prepare(["a.mov", "b.mov"], 60_000);
+  it("shows a click on 勾选 at once and keeps it while saved, one change after another (连点)", async () => {
+    const project = await prepare(["a.mov", "b.mov"]);
     await waitFor(() => expect(box("a.mov")).toBeChecked());
-    // The server answers only when let go.
+    // The server answers only when let go; the project is read every 30 ms meanwhile.
     const held: (() => void)[] = [];
+    let reads = 0;
     server.use(
       http.patch("/api/v1/videocut/projects/{projectId}/selection", async () => {
         await new Promise<void>((go) => held.push(go));
+        return undefined;
+      }),
+      http.get("/api/v1/videocut/projects/{projectId}", () => {
+        reads += 1;
         return undefined;
       }),
     );
@@ -241,10 +246,65 @@ describe("the prepare page's files", () => {
     expect(box("a.mov")).not.toBeChecked();
     await userEvent.click(box("a.mov"));
     expect(box("a.mov")).toBeChecked();
-    await waitFor(() => expect(held).toHaveLength(2));
-    for (const go of held.splice(0)) go();
+    await waitFor(() => expect(held).toHaveLength(1));
+    // Reads of the project before the server took a change do not put back what was there.
+    const before = reads;
+    await waitFor(() => expect(reads).toBeGreaterThan(before + 2));
+    expect(box("a.mov")).toBeChecked();
+    // The second change waits for the first, so the server takes them in order.
+    expect(held).toHaveLength(1);
+    held.shift()?.();
+    await waitFor(() => expect(held).toHaveLength(1));
+    expect(fake.project(project.id).files[0].selected).toBe(false);
+    expect(box("a.mov")).toBeChecked();
+    held.shift()?.();
     await waitFor(() => expect(fake.project(project.id).files[0].selected).toBe(true));
     expect(box("a.mov")).toBeChecked();
+  });
+
+  it("puts back a 勾选 the server refused, without waiting for the next read", async () => {
+    await prepare(["a.mov", "b.mov"], 60_000);
+    await waitFor(() => expect(box("a.mov")).toBeChecked());
+    server.use(
+      http.patch("/api/v1/videocut/projects/{projectId}/selection", ({ response }) =>
+        response(409).json({ error: { code: "project_state", message: "x" } }),
+      ),
+    );
+    await userEvent.click(box("a.mov"));
+    expect(await screen.findByText("作品的状态已经变化，页面已刷新")).toBeInTheDocument();
+    await waitFor(() => expect(box("a.mov")).toBeChecked());
+  });
+
+  it("keeps 开始生成 off while this tab has only files not to upload, and offers them again", async () => {
+    await prepare(["a.mov", "b.mov"]);
+    await waitFor(() => expect(start()).toBeEnabled());
+    await userEvent.click(box("b.mov"));
+    await waitFor(() => expect(box("b.mov")).not.toBeChecked());
+    // The reload, and only b.mov, which is not selected, chosen again.
+    localImport.clear();
+    picked.files = [video("b.mov")];
+    await userEvent.click(await screen.findByRole("button", { name: "重新选择文件继续" }));
+    await waitFor(() => expect(localImport.getSnapshot().entries).toHaveLength(1));
+    expect(start()).toBeDisabled();
+    expect(screen.getByText("这个标签页没有这些文件，开始生成前要重新选择")).toBeInTheDocument();
+    // Choosing again a file this tab has already is not said to be another project's.
+    picked.files = [video("a.mov"), video("b.mov")];
+    await userEvent.click(screen.getByRole("button", { name: "重新选择文件继续" }));
+    await waitFor(() => expect(start()).toBeEnabled());
+    expect(screen.queryByText(/不在这个作品里/)).toBeNull();
+  });
+
+  it("offers both 重试 and 重新选择文件 when only some failed files are here", async () => {
+    reading.broken.add("bad-1.mov");
+    reading.broken.add("bad-2.mov");
+    await prepare(["a.mov", "bad-1.mov", "bad-2.mov"]);
+    await screen.findByText("2段导入失败");
+    localImport.clear();
+    picked.files = [video("a.mov"), video("bad-1.mov")];
+    await userEvent.click(await screen.findByRole("button", { name: "重新选择文件继续" }));
+    const line = (await screen.findByText("2段导入失败")).parentElement as HTMLElement;
+    await waitFor(() => expect(within(line).getByRole("button", { name: "重试" })).toBeInTheDocument());
+    expect(within(line).getByRole("button", { name: "重新选择文件" })).toBeInTheDocument();
   });
 
   it("keeps 开始生成 off while this tab has none of the files, until they are chosen again", async () => {

@@ -23,6 +23,9 @@ export function ImportStatus({ work }: { work: Project }) {
   const missing = files.missing;
   const noneHere = files.noneHere;
   const editable = work.state === "importing" || work.state === "pending";
+  // A failed file this tab does not have is chosen again here, unless a
+  // line below asks for the files already.
+  const chooseFailed = !noneHere && missing.length === 0 && failed.some((file) => !files.entryOf(file));
 
   const rechoose = () =>
     chooseFiles({ accept: ACCEPT, multiple: true }, (chosen) => {
@@ -61,17 +64,15 @@ export function ImportStatus({ work }: { work: Project }) {
       {editable && failed.length > 0 && (
         <p className={styles.statusLine}>
           <span className={styles.danger}>{messages.failedCount(failed.length)}</span>
-          {retryable.length > 0 ? (
+          {retryable.length > 0 && (
             <button type="button" className={styles.link} onClick={() => void retryAll()}>
               {messages.retryFailed}
             </button>
-          ) : (
-            !noneHere &&
-            failed.some((file) => !files.entryOf(file)) && (
-              <button type="button" className={styles.link} onClick={rechoose}>
-                {messages.chooseAgain}
-              </button>
-            )
+          )}
+          {chooseFailed && (
+            <button type="button" className={styles.link} onClick={rechoose}>
+              {messages.chooseAgain}
+            </button>
           )}
           <button type="button" className={styles.link} onClick={() => void skipAll(failed)}>
             {messages.skipFailed}
