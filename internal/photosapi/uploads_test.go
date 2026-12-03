@@ -167,6 +167,25 @@ func TestResumableUploadCreationRefusesWhatCannotFit(t *testing.T) {
 	if c.do(http.MethodGet, photosapi.UploadsPath+"/none", nil, "").Code != http.StatusNotFound {
 		t.Fatal("an unknown upload is found")
 	}
+	// tusd's own refusals answer in the product API's error shape too.
+	request := httptest.NewRequest(http.MethodPost, photosapi.UploadsPath, nil)
+	request.Header.Set("Tus-Resumable", "1.0.0")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request.WithContext(photosapi.WithPrincipal(request.Context(), alice)))
+	var refusal struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &refusal); recorder.Code != http.StatusBadRequest ||
+		recorder.Header().Get("Content-Type") != "application/json" || err != nil || refusal.Error.Code != "invalid_upload_length" {
+		t.Fatalf("no Upload-Length = %d %q %s", recorder.Code, recorder.Header().Get("Content-Type"), recorder.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodHead, photosapi.UploadsPath+"/none", nil)
+	request.Header.Set("Tus-Resumable", "1.0.0")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request.WithContext(photosapi.WithPrincipal(request.Context(), alice)))
+	if recorder.Code != http.StatusNotFound || recorder.Body.Len() != 0 {
+		t.Fatalf("HEAD of an unknown upload = %d %q", recorder.Code, recorder.Body.String())
+	}
 }
 
 // A fault reading the store while a client looks up its upload answers as a

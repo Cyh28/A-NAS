@@ -394,6 +394,7 @@
       "200":
         description: One item per file, in order
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [items], properties: { items: { type: array, items: { $ref: "../components/photos.yaml#/schemas/PhotoAssetMatch" } } } } } }
+      "400": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/photos/libraries/{libraryId}/directories:

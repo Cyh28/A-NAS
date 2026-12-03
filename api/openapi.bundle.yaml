@@ -7324,6 +7324,8 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/PhotoAssetMatch'
+        '400':
+          $ref: '#/components/responses/ProductError'
         '404':
           $ref: '#/components/responses/ProductError'
         '422':

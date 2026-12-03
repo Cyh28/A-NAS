@@ -18526,6 +18526,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
         };
