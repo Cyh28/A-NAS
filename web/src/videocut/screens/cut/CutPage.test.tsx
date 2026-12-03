@@ -148,6 +148,15 @@ describe("exporting, in the top bar only (M9-2)", () => {
     }
     expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "M6-1" })).toBeInTheDocument();
+    // Grey in one layer: what the panel shows fades, the panel itself stays
+    // whole (open over the player under 1200 wide), and the tabs keep full
+    // strength in the muted colour, so the open one still shows.
+    expect(getComputedStyle(screen.getByRole("tabpanel")).opacity).toBe("0.5");
+    expect(["", "1"]).toContain(getComputedStyle(inspector()).opacity);
+    expect(getComputedStyle(tab(messages.thisShot)).opacity).toBe("1");
+    expect(getComputedStyle(tab(messages.assistant)).opacity).toBe("1");
+    expect(getComputedStyle(candidatesIn(shotPanel())[0]).opacity).toBe("1");
+    expect(tab(messages.thisShot)).toHaveAttribute("aria-selected", "true");
 
     // Done: the line goes, and the page can be changed again.
     act(() => {
@@ -157,6 +166,7 @@ describe("exporting, in the top bar only (M9-2)", () => {
     expect(screen.queryByText(messages.status.exporting)).toBeNull();
     expect(tab(messages.assistant)).toBeEnabled();
     expect(card(4)).toBeEnabled();
+    expect(["", "1"]).toContain(getComputedStyle(screen.getByRole("tabpanel")).opacity);
   });
 });
 

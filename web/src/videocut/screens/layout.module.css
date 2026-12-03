@@ -236,12 +236,33 @@
   background: var(--vn-brand);
 }
 
-/* While the film exports the inspector, the rail and the tracks are grey;
-   their buttons are disabled, and the player stays as it is (M9-2). */
-.cut[data-exporting="true"] .inspector,
-.cut[data-exporting="true"] .rail,
+/* While the film exports the inspector, the rail and the tracks are grey and
+   their buttons disabled; the player stays as it is (M9-2). One layer of
+   grey only: the inspector's panel keeps its own background, so under 1200
+   wide, open over the player, it does not let the film through; what is in
+   it fades. The tabs and the rail's icons turn the muted colour instead,
+   the open one still marked. */
+.cut[data-exporting="true"] .inspectorPanel,
 .cut[data-exporting="true"] .tracks {
   opacity: 0.5;
+}
+
+/* A disabled button greys itself too (.tab, ActionButton): in a faded block
+   it keeps full strength, or the two would multiply. */
+.cut[data-exporting="true"] .inspectorPanel button:disabled,
+.cut[data-exporting="true"] .tracks button:disabled {
+  opacity: 1;
+}
+
+.cut[data-exporting="true"] .tab:disabled,
+.cut[data-exporting="true"] .railIcon:disabled {
+  opacity: 1;
+  color: var(--vn-muted);
+  cursor: default;
+}
+
+.cut[data-exporting="true"] .tab[aria-selected="true"] {
+  border-bottom-color: var(--vn-muted);
 }
 
 .tracks {
