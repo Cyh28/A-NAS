@@ -220,6 +220,16 @@ func TestAFileKeepsTheVideoItWasGiven(t *testing.T) {
 	if err != nil || again.AssetID != "asset:k:a.mov" {
 		t.Fatalf("the same video again: %+v %v", again, err)
 	}
+	// It is still a 报到: given just before the sweep would interrupt the
+	// project, the project keeps uploading.
+	e.clock.advance(app.VenusReportTimeout - time.Second)
+	if _, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "tab2", "asset:k:a.mov", file); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepAfter(2 * time.Second)
+	if state := e.project("user:alice", project.ID).State; state != domain.VenusUploading {
+		t.Fatalf("given again, then swept: %s", state)
+	}
 	// Another video for it is a conflict, and the grant does not take it.
 	e.lib.add("asset:k:other", "user:alice", "object:other", 2)
 	if _, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "tab3", "asset:k:other", file); !errors.Is(err, domain.ErrConflict) {
@@ -260,5 +270,23 @@ func TestAVideoRefusedOnceRegisteredLeavesTheGrantThatDeletingRevokes(t *testing
 		}
 		e.store.Upkeep(t.Context())
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestGivingAVideoLeavesUpdatedAt(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov", "b.mov")
+	before := e.project("user:alice", project.ID).Updated
+	e.clock.advance(time.Minute)
+	if _, err := e.give(project, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.advance(time.Minute)
+	if _, err := e.give(project, 1); err != nil {
+		t.Fatal(err)
+	}
+	// The upload and the generating it leads to are the server's progress.
+	if got := e.project("user:alice", project.ID); got.State != domain.VenusGenerating || !got.Updated.Equal(before) {
+		t.Fatalf("after the upload: %s, updated %v, was %v", got.State, got.Updated, before)
 	}
 }

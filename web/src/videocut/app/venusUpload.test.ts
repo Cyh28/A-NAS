@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { APIError } from "../../api/client";
 import { http, server } from "../../test/server";
 import { getProject, giveVideo, report, resumeUpload } from "../api/client";
 import { VenusFake } from "../mocks/fake";
@@ -213,6 +214,71 @@ describe("the desktop's Venus upload", () => {
     window.dispatchEvent(new Event("online"));
     await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
     await new Promise((wait) => setTimeout(wait, 50));
+    expect(album.tries).toBe(1);
+  });
+
+  it("goes on after the session ended and the member signed in again", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const calls = api();
+    let signedOut = true;
+    calls.report.mockImplementation(async (id: string) => {
+      if (signedOut) throw new APIError(401, "authentication_required");
+      return report(id);
+    });
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]?.failure).toBe("authentication_required"));
+    expect(upload.getSnapshot()[project.id]?.stopped).toBeUndefined();
+    // Signed in again: the transfer queue finishes the file, and it is given.
+    signedOut = false;
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+  });
+
+  it("takes a file given a video elsewhere as given, and goes on with the others", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(album.tries).toBe(1));
+    // Meanwhile another tab gave a1 a video of its own.
+    fake.addVideo(project.id, "other-tab", "asset:other", project.files[0].id);
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(fake.project(project.id).files[0].assetId).toBe("asset:other");
+    expect(album.uploaded).toEqual(["a1.mov", "b2.mov"]);
+  });
+
+  it("stops on the photo library's not found, which says nothing of the project", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.failing = new APIError(404, "not_found", "upload gone");
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() =>
+      expect(upload.getSnapshot()[project.id]).toMatchObject({ stopped: true, failure: "upload gone" }),
+    );
+  });
+
+  it("started again after it stopped, waits for the upload under way instead of queuing it again", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const calls = api();
+    calls.report.mockRejectedValueOnce(new APIError(422, "validation_failed"));
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]?.stopped).toBe(true));
+    upload.start(fake.project(project.id));
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
     expect(album.tries).toBe(1);
   });
 });

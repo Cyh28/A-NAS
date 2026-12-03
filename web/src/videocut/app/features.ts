@@ -218,13 +218,23 @@ function uploadAfter(project: Project) {
 /**
  * The upload of the selected files, as the desktop's Venus upload has it
  * in this tab (venusUpload.ts): state is undefined where this tab uploads
- * nothing for the project. resume goes on after an interruption, and the
- * upload with it.
+ * nothing for the project. resume goes on after an interruption (继续上传,
+ * 重新选择文件继续), and the upload with it, with the files this tab has.
  */
 export function useUpload(workId: string) {
+  const toast = useToast();
   const uploads = useSyncExternalStore(venusUpload.subscribe, venusUpload.getSnapshot);
   const resume = useWorkMutation(() => resumeUpload(workId).then(uploadAfter));
-  return { state: uploads[workId], resume: resume.mutateAsync };
+  return {
+    state: uploads[workId],
+    // A refusal is said here, never thrown at the page.
+    resume: () =>
+      resume.mutateAsync().then(
+        () => undefined,
+        (error: unknown) => toast(errorText(error, "videocut")),
+      ),
+    resuming: resume.isPending,
+  };
 }
 
 /** The files of the start page's list and of projects, as they are read in this tab (localImport.ts). */

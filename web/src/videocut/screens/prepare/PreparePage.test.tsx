@@ -40,6 +40,15 @@ vi.mock("../../../lib/pickedFiles", async (actual) => ({
   chooseFiles: (_options: unknown, onChosen: (files: File[]) => void) => onChosen(picked.files),
 }));
 
+// The photo library stands in for the upload that resume starts: it has
+// none of the files and holds every upload.
+vi.mock("../../app/album", () => ({
+  photoAlbum: {
+    known: async (files: File[]) => files.map(() => undefined),
+    upload: () => new Promise<string>(() => undefined),
+  },
+}));
+
 const modified = Date.parse("2026-11-20T08:00:00Z");
 const video = (name: string) => new File([new Uint8Array(10)], name, { lastModified: modified });
 
@@ -317,5 +326,26 @@ describe("the prepare page's files", () => {
     picked.files = [video("a.mov")];
     await userEvent.click(screen.getByRole("button", { name: "重新选择文件继续" }));
     await waitFor(() => expect(start()).toBeEnabled());
+  });
+
+  it("goes on after an upload was interrupted with the files this tab has (继续上传)", async () => {
+    const project = await prepare(["a.mov", "b.mov"]);
+    fake.generate(project.id, "g");
+    fake.interrupt(project.id);
+    await userEvent.click(await screen.findByRole("button", { name: "继续上传" }));
+    await waitFor(() => expect(fake.project(project.id).state).toBe("uploading"));
+  });
+
+  it("goes on after a reload once the files are chosen again (重新选择文件继续)", async () => {
+    const project = await prepare(["a.mov", "b.mov"]);
+    fake.generate(project.id, "g");
+    fake.interrupt(project.id);
+    // The reload: this tab's files are gone.
+    localImport.clear();
+    expect(await screen.findByText("上传中断·2段要重新选择文件")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "继续上传" })).toBeNull();
+    picked.files = [video("a.mov"), video("b.mov")];
+    await userEvent.click(screen.getByRole("button", { name: "重新选择文件继续" }));
+    await waitFor(() => expect(fake.project(project.id).state).toBe("uploading"));
   });
 });

@@ -2,26 +2,20 @@
 // member's personal library is asked which files it has already, by name,
 // size and modification time, and the others go to it through the desktop's
 // transfer queue (tus, resumable), each answered with the video it became.
-import { QueryClient } from "@tanstack/react-query";
-
 import { listPhotoLibraries, matchPhotoAssets, photoDestination, waitForPhotoUpload } from "../../photos/api";
 import { transferStore } from "../../transfers/store";
 import { messages } from "../ui/messages";
 import { type Album, UploadStopped } from "./venusUpload";
 
-// The member's own library, the private one not viewed for someone else,
-// is asked once; a failure is asked again next time.
-const libraries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-const personalLibrary = () =>
-  libraries.fetchQuery({
-    queryKey: ["photos", "libraries", "personal"],
-    staleTime: Number.POSITIVE_INFINITY,
-    queryFn: async () => {
-      const own = (await listPhotoLibraries()).find((library) => library.kind === "private" && !library.viewing);
-      if (!own) throw new UploadStopped(messages.noLibrary);
-      return own.id;
-    },
-  });
+// The member's own library, the private one not viewed for someone else.
+// It is asked each time rather than kept: a tab signed in again may be
+// another member's, and one request per file next to its upload costs
+// nothing.
+async function personalLibrary() {
+  const own = (await listPhotoLibraries()).find((library) => library.kind === "private" && !library.viewing);
+  if (!own) throw new UploadStopped(messages.noLibrary);
+  return own.id;
+}
 
 export const photoAlbum: Album = {
   async known(files) {

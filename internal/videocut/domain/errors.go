@@ -81,8 +81,9 @@ var (
 	// hidden, trashed and non-video assets answer alike.
 	ErrAssetsRefused = errors.New("a video cannot be added")
 	// ErrConflict: a request key the member used for another request, of
-	// another kind, on another project or with other videos.
-	ErrConflict = errors.New("the request key was used for another request")
+	// another kind, on another project or with other videos; or a Venus
+	// file given another video before (POST .../assets).
+	ErrConflict = errors.New("the request conflicts with one made before")
 	// ErrGrantRevoked: the photo library revoked the project's grant, as
 	// when videocut.db was restored to before the project's deletion; the
 	// project can take no more videos.

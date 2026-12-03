@@ -134,7 +134,7 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, domain.ErrAssetsRefused):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "assets_unavailable", "a video is not one you can add")
 	case errors.Is(err, domain.ErrConflict):
-		httpjson.WriteError(w, http.StatusConflict, "conflict", "the request key was used for another request")
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "the request conflicts with one made before")
 	case errors.Is(err, domain.ErrGrantRevoked):
 		httpjson.WriteError(w, http.StatusConflict, "grant_revoked", "the project can no longer reach its videos")
 	case errors.Is(err, domain.ErrSessionEnded):

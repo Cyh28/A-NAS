@@ -63,8 +63,12 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 		return domain.VenusAsset{}, domain.ErrInvalid
 	}
 	// A file has one video: the same again, as from another tab, is the one
-	// given; another is a conflict, and the grant takes nothing more.
+	// given, and still a 报到; another is a conflict, and the grant takes
+	// nothing more.
 	if file.AssetID == assetID {
+		if err := s.db.ReportVenus(ctx, id, s.now()); err != nil {
+			return domain.VenusAsset{}, err
+		}
 		return venusAsset(*file), nil
 	} else if file.AssetID != "" {
 		return domain.VenusAsset{}, domain.ErrConflict
@@ -119,7 +123,9 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 			file.Width, file.Height = &asset.Width, &asset.Height
 		}
 		project.row.GrantID = grant.ID
-		project.row.Updated, project.row.Reported = now, now
+		// A 报到; updatedAt stays: the upload is the server's progress, not
+		// the member's change (#770).
+		project.row.Reported = now
 		if err := s.arrived(ctx, tx, project); err != nil {
 			return err
 		}

@@ -1,10 +1,11 @@
 // The import's progress (M3-1) and its failures (M3-2), under the top bar:
 // how many files are read here and about how long the rest will take; the
-// files that failed, with 重试 and 跳过; and, after a reload, the files not
-// found in this tab, with 重新选择文件.
+// files that failed, with 重试 and 跳过; after a reload, the files not
+// found in this tab, with 重新选择文件; and once the upload was interrupted,
+// 继续上传 with the files this tab has, or 重新选择文件继续 for the others.
 import { chooseFiles } from "../../../lib/pickedFiles";
 import type { Project } from "../../api/client";
-import { useProjectFiles } from "../../app/features";
+import { useProjectFiles, useUpload } from "../../app/features";
 import { messages } from "../../ui/messages";
 import { useToast } from "../../ui/Toast";
 import styles from "./prepare.module.css";
@@ -13,6 +14,7 @@ export const ACCEPT = "video/mp4,video/quicktime,.mp4,.mov,.m4v";
 
 export function ImportStatus({ work }: { work: Project }) {
   const files = useProjectFiles(work);
+  const upload = useUpload(work.id);
   const toast = useToast();
   const total = work.fileCount;
   const read = work.filesRead;
@@ -26,6 +28,19 @@ export function ImportStatus({ work }: { work: Project }) {
   // A failed file this tab does not have is chosen again here, unless a
   // line below asks for the files already.
   const chooseFailed = !noneHere && missing.length === 0 && failed.some((file) => !files.entryOf(file));
+  // Interrupted: the selected files without a video yet, and those of them
+  // this tab has. Going on resumes the project with them, or on to
+  // generating when every one was given meanwhile; a file chosen again that
+  // the list does not have is not its own.
+  const interrupted = work.state === "upload_interrupted";
+  const unsent = work.files.filter((file) => file.selected && !file.readFailed && file.upload !== "done");
+  const sendable = unsent.filter((file) => files.entryOf(file)).length;
+  const canGoOn = sendable > 0 || unsent.length === 0;
+  const goOn = upload.resume;
+  const chooseToGoOn = () =>
+    chooseFiles({ accept: ACCEPT, multiple: true }, (chosen) => {
+      if (files.rechoose(chosen).matched > 0 || canGoOn) void goOn();
+    });
 
   const rechoose = () =>
     chooseFiles({ accept: ACCEPT, multiple: true }, (chosen) => {
@@ -61,6 +76,26 @@ export function ImportStatus({ work }: { work: Project }) {
         )}
         <span className={styles.muted}>{messages.uploadLater}</span>
       </p>
+      {interrupted && (
+        <p className={styles.statusLine}>
+          <span className={styles.danger}>
+            {sendable === unsent.length ? messages.uploadStopped : messages.uploadNeedsFiles(unsent.length - sendable)}
+          </span>
+          {upload.state?.failure && (
+            <span className={styles.muted}>{messages.uploadFailure(upload.state.failure)}</span>
+          )}
+          {canGoOn && (
+            <button type="button" className={styles.link} onClick={() => void goOn()} disabled={upload.resuming}>
+              {messages.resumeUpload}
+            </button>
+          )}
+          {sendable < unsent.length && (
+            <button type="button" className={styles.link} onClick={chooseToGoOn} disabled={upload.resuming}>
+              {messages.chooseAgainToGo}
+            </button>
+          )}
+        </p>
+      )}
       {editable && failed.length > 0 && (
         <p className={styles.statusLine}>
           <span className={styles.danger}>{messages.failedCount(failed.length)}</span>

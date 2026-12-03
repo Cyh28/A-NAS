@@ -8,9 +8,9 @@
 // (报到) every 30 seconds; when the network is back and the project was
 // interrupted, it resumes it. A failure that trying again cannot mend (a
 // refusal, an upload the member canceled) stops the upload and its reports:
-// the server interrupts the project and the member goes on with resume. The
-// photo library's part (Album) is album.ts, on #779's endpoints; the tests
-// set a stand-in.
+// the server interrupts the project and the member goes on from the prepare
+// page (继续上传 or 重新选择文件继续, ImportStatus.tsx). The photo library's
+// part (Album) is album.ts, on #779's endpoints; the tests set a stand-in.
 import { APIError } from "../../api/client";
 import { requestKey } from "../../api/requestKey";
 import { getProject, giveVideo, type Project, report, resumeUpload } from "../api/client";
@@ -26,11 +26,28 @@ const TRY_AGAIN = 5_000;
 export class UploadStopped extends Error {}
 
 // lasting says whether trying again would fail the same way: a refusal
-// (4xx but a timeout or too many requests), or UploadStopped. A network
-// error or the server's own failure is tried again.
+// (4xx but an ended session, a timeout or too many requests), or
+// UploadStopped. A network error or the server's own failure is tried
+// again, and so is an ended session: the member signs in again in this tab
+// and the transfer queue goes on (transferStore holds for it).
 const lasting = (error: unknown) =>
   error instanceof UploadStopped ||
-  (error instanceof APIError && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status));
+  (error instanceof APIError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status));
+
+// gone says whether the project went on or went away, so that this tab has
+// nothing more to give it. A file given another video (conflict) is not:
+// give takes it as given.
+const gone = (error: unknown) =>
+  error instanceof APIError &&
+  (error.status === 404 || (error.status === 409 && ["project_state", "grant_revoked"].includes(error.code)));
+
+// fromAlbum keeps the photo library's refusals apart from the project's:
+// its 404 or 409 says nothing of the project, and trying again would not
+// mend it.
+const fromAlbum = (error: unknown) =>
+  error instanceof APIError && (error.status === 404 || error.status === 409)
+    ? new UploadStopped(error.message)
+    : error;
 
 // shotAt orders files by when they were shot, those without a time last;
 // takenAt keeps each file's own offset, so strings do not compare.
@@ -89,6 +106,17 @@ export function createVenusUpload({
 } = {}) {
   let album: Album | undefined;
   const jobs = new Map<string, Job>();
+  // The uploads under way, by file: a job started again after one stopped
+  // waits for the same upload instead of queuing the file a second time.
+  const sending = new Map<File, Promise<string>>();
+  const send = (to: Album, file: File) => {
+    let sent = sending.get(file);
+    if (!sent) {
+      sent = to.upload(file).finally(() => sending.delete(file));
+      sending.set(file, sent);
+    }
+    return sent;
+  };
   let snapshot: Readonly<Record<string, UploadState>> = {};
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -111,7 +139,7 @@ export function createVenusUpload({
     if (!current(job)) return;
     job.state.failure = error instanceof Error ? error.message : String(error);
     // A project that went on or went away needs nothing more from this tab.
-    if (error instanceof APIError && (error.status === 404 || error.status === 409)) return finish(job);
+    if (gone(error)) return finish(job);
     if (lasting(error)) {
       // No more tries and no more reports: two minutes on, the server
       // interrupts the project, and resume starts the upload again.
@@ -127,7 +155,12 @@ export function createVenusUpload({
       key = requestKey();
       job.keys.set(fileId, key);
     }
-    await api.give(job.project.id, fileId, assetId, key);
+    try {
+      await api.give(job.project.id, fileId, assetId, key);
+    } catch (error) {
+      // The file was given a video already, as from another tab: it is done.
+      if (!(error instanceof APIError && error.status === 409 && error.code === "conflict")) throw error;
+    }
     job.left.delete(fileId);
     job.state.given += 1;
     job.state.failure = undefined;
@@ -135,18 +168,23 @@ export function createVenusUpload({
   }
 
   async function run(job: Job) {
-    if (job.running || !album || !current(job)) return;
+    const to = album;
+    if (job.running || !to || !current(job)) return;
     job.running = true;
     try {
       const files = [...job.left];
-      const known = await album.known(files.map(([, file]) => file));
+      const known = await to.known(files.map(([, file]) => file)).catch((error: unknown) => {
+        throw fromAlbum(error);
+      });
       for (const [i, [fileId]] of files.entries()) {
         const assetId = known[i];
         if (assetId && current(job)) await give(job, fileId, assetId);
       }
       for (const [fileId, file] of job.left) {
         if (!current(job)) return;
-        const assetId = await album.upload(file);
+        const assetId = await send(to, file).catch((error: unknown) => {
+          throw fromAlbum(error);
+        });
         if (!current(job)) return;
         await give(job, fileId, assetId);
       }
