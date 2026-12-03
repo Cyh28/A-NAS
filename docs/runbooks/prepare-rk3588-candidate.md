@@ -56,7 +56,7 @@
 
 ## 到货后的验收顺序
 
-1. 串口确认目标身份及 eMMC 启动成功，保存系统镜像、内核配置和启动日志。先执行只读预检：
+1. 串口确认目标身份及 eMMC 启动成功，保存系统镜像、内核配置和启动日志。先执行只读预检（脚本只在 `855dca6c` 上有）：
 
    ```bash
    bash scripts/arm64-preflight.sh
@@ -72,7 +72,7 @@
 
    本板离线安装暂存目录为 `/userdata/anas-product-b9209e01-20261118`，须核对它仍在 p8 且与 p3/p6 不重叠。61 个包与清单逐件校验后，以空 sources/lists、`--no-download --no-install-recommends` 重复同一计划执行；归档在专用 `Dir::Cache::archives` 中按 APT 标准名称硬链接，版本中的冒号编码为 `%3a`。仅传本地 `.deb` 路径而不准备缓存，会在此版本 APT 的实际安装阶段报非绝对路径，模拟无法发现。失败保留状态并重新模拟剩余计划，不进入磁盘初始化。正式 ARM 更新链验收前禁用 `anas-update.path` 与 `.timer`、不配置发布源；不要 mask 产品单元，否则健康检查会识别为覆盖软件包。`site.conf` 仅选择已识别的可信局域网接口（本次先选 `end0`，无载波时 SMB 等待地址）；不借用其他 NAS 配置或凭据。软件包回滚前保存本次产品状态，系统级恢复按原 p6/p3 备份进行。
 
-3. 运行 `a-nas-check`，检查服务日志与失败 unit。逐项验证账号、Web、SQLite、权限切换、Landlock 写入边界、SMB、Qdrant、真实媒体编解码、AI 模型与 Hermes 离线工具协议。云端助手的凭据按现有试用手册另行配置。
+3. 运行 `a-nas-check`，检查服务日志与失败 unit。逐项验证账号、Web、SQLite、权限切换、Landlock 写入边界、SMB、Qdrant、真实媒体编解码、AI 模型与 Hermes 离线工具协议。云端助手按[开启 AI 助手](enable-ai-assistant.md)配置。
 
 4. SSD 初始化只按[数据卷手册](provision-v1.0.1-experimental-storage.md)执行：先匹配序列号和 `/dev/disk/by-id`，核对根文件系统所在 eMMC，确认可丢弃数据与回滚方式；本手册不自动分区或格式化。
 

@@ -71,7 +71,7 @@
 - 物体检测（#88）：按[复测整理速度](enable-photo-objects.md#复测整理速度可选)重排全部任务，确认闲时用上空余的核（[调查](../investigations/2026-10-13-idle-detection-used-one-core.md)）；再用家庭照片核对“检测到”与找相似。
 - 人物与宠物（#119、#134）：首次扫描已有照片，记录每张耗时与 Worker 内存，再用家庭照片验收命名、合并、移出与搜索。
 - 超大图片（#265）：上传超出解码预算的图片（如 16384 × 16384 的 16 位 PNG）被拒绝并说明原因，相册服务没有因内存上限重启（[调查](../investigations/2026-10-26-photo-decode-memory-budget.md)）。
-- 视频（#146）：用 iPhone（HEVC、竖拍、实况 MOV）、安卓与摄像机的真实文件验收导入、封面、播放与转码负载。Catalog 已到第 13 次迁移，回滚到更早的 release 前须先彻底删除视频资产。
+- 视频（#146）：用 iPhone（HEVC、竖拍、实况 MOV）、安卓与摄像机的真实文件验收导入、封面、播放与转码负载。视频从 Catalog 第 13 次迁移起才有，回滚到更早的 release 前须先彻底删除视频资产。
 - 向量索引（#411）：按[启用向量索引第 5 步](enable-vector-index.md#步骤)核对相册排序从索引读的结果与精确扫描一致（[读路径](../architecture/vector-index.md#读路径)）。
 - 照片中的文字（[OCR 步骤 6](../architecture/photo-ocr.md)）：
   - 进度与资源：把仓库里的 [report-photo-text.py](../../scripts/report-photo-text.py) 放在相册服务账号可读的目录，从该目录执行 `sudo -u a-nas-photos python3 -I ./report-photo-text.py`。脚本只读 Catalog，把汇总写到标准输出。记录设备版本、统计时间、照片总数、分流与失败数、按文件名识别的截图中送读的比例，以及 AI 切片的 `memory.events`。相邻结果写入间隔只统计小于 15 分钟的间隔，包含排队和空闲时间。

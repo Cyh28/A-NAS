@@ -255,7 +255,7 @@ SDK `atk_dlrk3588_linux6.12_sdk_release_v1.2.0_20261104.tar.gz` 已下载完成�
 
 ## AI 依赖
 
-[当前 Python 依赖](../../ai/requirements.txt)有 18 个固定版本，不再使用旧分支的 `ai/requirements.lock`。判断 wheel 时必须包含 `py3-none` 通用标签、兼容的 `abi3` 标签与 aarch64 平台；只搜 `cp313-cp313` 会错误排除有效候选，尤其不能据此声称 MediaPipe 缺 ARM wheel。
+2026-11-18 时，[当时的 Python 依赖](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/ai/requirements.txt)有 18 个固定版本，不再使用旧分支的 `ai/requirements.lock`；本节的数字都是那时的。`main` 后来改为 uv 生成、带哈希的锁，并按 x86_64 的 CPU wheel 地址固定 PyTorch，ARM 要另配这两项（[#712](https://github.com/zhongwater123/A-NAS/issues/712)）。判断 wheel 时必须包含 `py3-none` 通用标签、兼容的 `abi3` 标签与 aarch64 平台；只搜 `cp313-cp313` 会错误排除有效候选，尤其不能据此声称 MediaPipe 缺 ARM wheel。
 
 准备阶段查询 18 个固定版本的官方 PyPI JSON，按 CPython 3.13、Linux aarch64、manylinux 的 glibc 下限不高于 2.41 筛选，18 项均有候选，但原锁仅 9 项包含对应候选哈希。因此已生成独立的 [AI ARM 锁](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/ai/requirements-arm64.txt)和[搜索 ARM 锁](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/deploy/search/requirements-arm64.txt)，保持既有版本，按完整哈希安装；不复用 x86 哈希集合。最初的静态候选审计保留在 `.cache/rk3588-current/`，最终执行证据以[本地验证](#本地验证边界)为准。
 
