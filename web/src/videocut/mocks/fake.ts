@@ -130,8 +130,9 @@ function songChangeable(project: VideoCutProject): boolean {
       return true;
     case "generating":
       return project.progress.percent === 0;
+    // Whatever it failed for: a retry is song_unusable until the song is changed.
     case "failed":
-      return project.failure?.reason === "song_unusable";
+      return true;
     default:
       return false;
   }
@@ -569,8 +570,11 @@ export class VenusFake {
       if (!file) throw new FakeError(404, "not_found");
       // A file the browser could not read is never chosen.
       if (file.readFailed && (change.selected || change.starred)) throw new FakeError(400, "validation_failed");
+      // A star selects its file (星标自动勾选): starred and unselected at once is a contradiction.
+      if (change.starred && change.selected === false) throw new FakeError(400, "validation_failed");
       if (change.selected !== undefined) file.selected = change.selected;
       if (change.starred !== undefined) file.starred = change.starred;
+      if (change.starred) file.selected = true;
     }
     if (next.filter((file) => file.starred).length > MAX_STARS) throw new FakeError(422, "too_many_stars");
     stored.project.files = next;
@@ -725,10 +729,15 @@ export class VenusFake {
       this.touch(stored);
       return stored.project;
     }
+    // Going on to arranging with a song found unusable since: refused, and
+    // not counted. Back to uploading, the song may still be changed.
+    if (failure && failure.step !== "upload" && stored.project.settings.song?.status === "unusable") {
+      throw new FakeError(422, "song_unusable");
+    }
     if (!failure || failure.retries >= MAX_RETRIES) throw new FakeError(409, "too_many_retries");
     stored.retries = failure.retries + 1;
     // Back to the step that failed; generating starts over and waits its
-    // turn like any other, and fails again on a song found unusable since.
+    // turn like any other.
     stored.project.failure = undefined;
     if (failure.step === "upload") stored.project.state = "uploading";
     else this.startMaking(stored);

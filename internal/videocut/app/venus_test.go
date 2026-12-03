@@ -127,6 +127,29 @@ func TestAVenusProjectIsPendingOnceEveryFileIsReadOrFailed(t *testing.T) {
 	}
 }
 
+func TestAStarSelectsItsFile(t *testing.T) {
+	e := newVenusEnv(t)
+	project := e.create("user:alice", "k", localFile("a.mov", 2), localFile("b.mov", 3))
+	b := project.Files[1].ID
+	if _, err := e.store.SelectVenusFiles(t.Context(), "user:alice", project.ID, []app.VenusSelection{choose(b, no(), nil)}); err != nil {
+		t.Fatal(err)
+	}
+	// A star with selected false says two things at once: nothing changes.
+	if _, err := e.store.SelectVenusFiles(t.Context(), "user:alice", project.ID, []app.VenusSelection{choose(b, no(), yes())}); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("a star unselected: %v", err)
+	}
+	if got, want := fileStates(e.project("user:alice", project.ID)), [][3]any{{"a.mov", true, false}, {"b.mov", false, false}}; !slices.Equal(got, want) {
+		t.Fatalf("after the refusal: %v", got)
+	}
+	// The star alone selects it, kept for the next look (星标自动勾选).
+	if _, err := e.store.SelectVenusFiles(t.Context(), "user:alice", project.ID, []app.VenusSelection{choose(b, nil, yes())}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fileStates(e.project("user:alice", project.ID)), [][3]any{{"a.mov", true, false}, {"b.mov", true, true}}; !slices.Equal(got, want) {
+		t.Fatalf("starred: %v", got)
+	}
+}
+
 func TestAddingFilesLeavesAPendingProjectPendingAndGeneratingWaitsForThem(t *testing.T) {
 	e := newVenusEnv(t)
 	project := e.create("user:alice", "k", localFile("a.mov", 2), localFile("b.mov", 3))

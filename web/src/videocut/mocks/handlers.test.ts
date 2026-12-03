@@ -288,6 +288,23 @@ describe("VenusFake for the start and prepare pages", () => {
   };
   const stepped = () => new VenusFake({ uploadsArrive: false, advanceOnRead: false });
 
+  it("selects a file its star is put on, and refuses a star unselected", () => {
+    const fake = stepped();
+    const { project } = fake.create("k", [file("a.mp4"), file("b.mp4")]);
+    const [, b] = project.files;
+    fake.select(project.id, [{ fileId: b.id, selected: false }]);
+    expect(refused(() => fake.select(project.id, [{ fileId: b.id, selected: false, starred: true }]))).toMatchObject({
+      status: 400,
+      code: "validation_failed",
+    });
+    expect(project.files[1]).toMatchObject({ selected: false, starred: false });
+    fake.select(project.id, [{ fileId: b.id, starred: true }]);
+    expect(project.files[1]).toMatchObject({ selected: true, starred: true });
+    // Taking the star off leaves it selected.
+    fake.select(project.id, [{ fileId: b.id, starred: false }]);
+    expect(project.files[1]).toMatchObject({ selected: true, starred: false });
+  });
+
   it("counts a file whose reading failed as read, and takes its 勾选 and 星标", () => {
     const fake = stepped();
     const { project } = fake.create("k", [file("a.mp4"), file("b.mp4", false)]);
@@ -497,7 +514,7 @@ describe("VenusFake for the start and prepare pages", () => {
       expect(second).toMatchObject({ state: "failed", failure: { reason: "song_unusable" } });
     });
 
-    it("checks the song again when generating is retried after it got part of the way", () => {
+    it("refuses a retry on to arranging with a song found unusable since, counting none, until it is changed", () => {
       const fake = new VenusFake({ advanceOnRead: false });
       const project = uploading(fake, "k");
       fake.step(project.id);
@@ -505,11 +522,20 @@ describe("VenusFake for the start and prepare pages", () => {
       expect(project).toMatchObject({ state: "generating", progress: { percent: 50 } });
       fake.fail(project.id, "generate", "busy");
       fake.songUnusable(project.id);
-      expect(fake.retry(project.id)).toMatchObject({
-        state: "failed",
-        progress: { percent: 0 },
-        failure: { reason: "song_unusable", retries: 1 },
-      });
+      expect(refused(() => fake.retry(project.id))).toMatchObject({ status: 422, code: "song_unusable" });
+      expect(project).toMatchObject({ state: "failed", failure: { step: "generate", reason: "busy", retries: 0 } });
+      // Failed for another reason, the song may be changed all the same.
+      fake.settings(project.id, { builtinSong: catalog.songs[1].id });
+      expect(fake.retry(project.id)).toMatchObject({ state: "generating", progress: { percent: 0 } });
+      expect(project.failure).toBeUndefined();
+    });
+
+    it("lets a failed upload go back to uploading with an unusable song, which may change on the way", () => {
+      const fake = new VenusFake({ advanceOnRead: false, uploadsArrive: false });
+      const project = uploading(fake, "k");
+      fake.fail(project.id, "upload", "network");
+      fake.songUnusable(project.id);
+      expect(fake.retry(project.id).state).toBe("uploading");
     });
   });
 

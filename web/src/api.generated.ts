@@ -2806,7 +2806,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422); selecting or starring a file whose reading failed is validation_failed (400). Either changes nothing */
+        /**
+         * 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422); selecting or starring a file whose reading failed is validation_failed (400). Either changes nothing
+         * @description A star selects its file too (星标自动勾选), so starred true with selected false is validation_failed (400). Taking a star off leaves the file selected.
+         */
         patch: operations["updateVideoCutSelection"];
         trace?: never;
     };
@@ -2825,7 +2828,7 @@ export interface paths {
         head?: never;
         /**
          * The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)
-         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom; styleText follows any of them. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed for song_unusable. Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.
+         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom; styleText follows any of them. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed, for song_unusable or anything else (a retry is song_unusable until it is changed). Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.
          */
         patch: operations["updateVideoCutSettings"];
         trace?: never;
@@ -2949,7 +2952,7 @@ export interface paths {
         put?: never;
         /**
          * Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)
-         * @description Like .../resume it counts as a 报到: the last one was before the project failed. After song_unusable it queues or arranges the film with the snapshot's new song: nothing is uploaded or analysed again, and it does not count as a retry. While that song is still unusable it is song_unusable (422), and the project stays as it was.
+         * @description Like .../resume it counts as a 报到: the last one was before the project failed. After song_unusable it queues or arranges the film with the snapshot's new song: nothing is uploaded or analysed again, and it does not count as a retry. While the snapshot's song is unusable, a retry that would go on to arranging the film (any step but upload) is song_unusable (422): the project stays as it was, and the try is not counted. Back to uploading, the song may still be changed, as on the way.
          */
         post: operations["retryVideoCutProject"];
         delete?: never;
