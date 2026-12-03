@@ -24,6 +24,32 @@ func TestTheVideoListHoldsLowerCaseExtensions(t *testing.T) {
 	}
 }
 
+// The same holds for the audio list's keys; each names a format.
+func TestTheAudioListHoldsLowerCaseExtensions(t *testing.T) {
+	t.Parallel()
+	var formats map[string]string
+	if err := json.Unmarshal(audioList, &formats); err != nil {
+		t.Fatal(err)
+	}
+	for extension, format := range formats {
+		if !strings.HasPrefix(extension, ".") || extension != strings.ToLower(extension) || format == "" {
+			t.Errorf("audio-formats.json has %q: %q; want a lower-case extension with its dot and a format", extension, format)
+		}
+	}
+}
+
+func TestMusicIsKnownByExtensionInAnyCase(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]string{
+		"song.FLAC": "flac", "live/track.oga": "ogg", "old.AIF": "aiff", "dsd/track.dff": "dff",
+		"film.mp4": "", "notes.mp3.txt": "", "mp3": "",
+	} {
+		if got := AudioFormat(name); got != want {
+			t.Errorf("AudioFormat(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestVideosAreKnownByExtensionInAnyCase(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]bool{

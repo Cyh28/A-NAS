@@ -6,6 +6,8 @@ space from VOLUME (in bytes), so the switch and the reserve run without root or 
 
 import gzip
 import os
+import re
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -15,6 +17,8 @@ from pathlib import Path
 SCRIPT = Path(__file__).with_name("restore-workspace.sh").resolve()
 DAY = "2026-12-02"
 TIB = 1 << 40
+# The schema steps the script takes for this build's (Go's tests hold it to databaseSchema).
+STEPS = int(re.search(r"^schema_steps=(\d+)$", SCRIPT.read_text(encoding="utf-8"), re.MULTILINE)[1])
 
 STAND_INS = {
     "systemctl": '#!/bin/sh\necho "$SERVICE_STATE"\n[ "$SERVICE_STATE" = active ]\n',
@@ -22,30 +26,39 @@ STAND_INS = {
 }
 
 
+def database(path, version, downgrades=(), pages="pages"):
+    """A workspace database at schema version, with the reverse steps of the versions in downgrades; its bytes."""
+    with sqlite3.connect(path) as db:
+        db.execute(f"CREATE TABLE {pages}(id, latest_version)")
+        db.execute("CREATE TABLE versions(page_id, version)")
+        if downgrades:
+            db.execute("CREATE TABLE schema_downgrades(version INTEGER PRIMARY KEY, statements TEXT NOT NULL)")
+            db.executemany("INSERT INTO schema_downgrades VALUES (?, '')", [(step,) for step in downgrades])
+        db.execute(f"PRAGMA user_version = {version}")
+    db.close()
+    return Path(path).read_bytes()
+
+
 class RestoreWorkspaceTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name, "workspace")
+        self.scratch = Path(directory.name)
+        self.root = self.scratch / "workspace"
         (self.root / "backups").mkdir(parents=True)
         self.live = self.root / "workspace.db"
         self.live.write_bytes(b"running database")
-        backup = Path(directory.name, "backup.db")
-        with sqlite3.connect(backup) as db:
-            db.execute("CREATE TABLE pages(id, latest_version)")
-            db.execute("CREATE TABLE versions(page_id, version)")
-        db.close()
-        self.backup = backup.read_bytes()
+        self.backup = database(self.scratch / "backup.db", 1)
         self.archive = self.root / "backups" / f"workspace-{DAY}.db.gz"
         self.archive.write_bytes(gzip.compress(self.backup))
-        bin = Path(directory.name, "bin")
-        bin.mkdir()
+        self.bin = self.scratch / "bin"
+        self.bin.mkdir()
         for name, body in STAND_INS.items():
-            (bin / name).write_text(body)
-            (bin / name).chmod(0o755)
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
         self.environment = {
             **os.environ,
-            "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}",
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "ANAS_WORKSPACE_ROOT": str(self.root),
             "SERVICE_STATE": "inactive",
             "VOLUME": f"{4 * TIB} {2 * TIB}",
@@ -93,6 +106,27 @@ class RestoreWorkspaceTest(unittest.TestCase):
             self.assertEqual(ran.returncode, 1)
             self.assertIn(f"workspace-{DAY}.db.gz", ran.stderr)
             self.assert_untouched()
+
+    def test_prepare_takes_a_schema_version_the_service_opens(self):
+        cases = {
+            "0, which the workspace never writes": (0, (), "pages", False),
+            "this build's": (STEPS, (), "pages", True),
+            "this build's without its pages": (STEPS, (), "documents", False),
+            "a newer one with the steps back": (STEPS + 1, (STEPS + 1,), "pages", True),
+            # Its tables are its own until the service runs the steps back.
+            "a newer one that renamed pages, with the steps back": (STEPS + 1, (STEPS + 1,), "documents", True),
+            "a newer one without them": (STEPS + 1, (), "pages", False),
+        }
+        for number, (case, (version, downgrades, pages, admitted)) in enumerate(cases.items()):
+            with self.subTest(case):
+                backup = database(self.scratch / f"{number}.db", version, downgrades, pages)
+                self.archive.write_bytes(gzip.compress(backup))
+                ran = self.run_script("prepare", DAY)
+                self.assertEqual(ran.returncode, 0 if admitted else 1, ran.stderr)
+                for stage in self.root.glob("restore-*"):
+                    (stage / "workspace.db").unlink()
+                    stage.rmdir()
+        self.assert_untouched()
 
     def test_prepare_keeps_the_volume_reserve(self):
         # 10 GiB stays free on a volume of 100 GiB, where 5% is less.
@@ -150,7 +184,22 @@ class RestoreWorkspaceTest(unittest.TestCase):
         self.assertEqual(ran.returncode, 1)
         self.assertIn("the files are back where they were", ran.stderr)
         self.assertEqual(self.live.read_bytes(), self.backup)
-        self.assertEqual(list((stage / "restored").iterdir()), [])
+        self.assertFalse((stage / "restored").exists())
+        # Nothing of the failed try stands in the way of the next.
+        (stage / "original").chmod(0o700)
+        self.assertEqual(self.run_script("rollback", str(stage)).returncode, 0)
+        self.assertEqual(self.live.read_bytes(), b"running database")
+
+    def test_a_hangup_does_not_stop_a_switch_halfway(self):
+        (self.root / "workspace.db-wal").write_bytes(b"running wal")
+        stage = self.prepare()
+        # Every mv first hangs up on the script, as a closed terminal would.
+        (self.bin / "mv").write_text(f'#!/bin/sh\nkill -HUP "$PPID"\nexec {shutil.which("mv")} "$@"\n')
+        (self.bin / "mv").chmod(0o755)
+        ran = self.run_script("switch", str(stage))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(self.live.read_bytes(), self.backup)
+        self.assertEqual(sorted(path.name for path in (stage / "original").iterdir()), ["workspace.db", "workspace.db-wal"])
 
     def test_switch_takes_only_a_folder_prepare_made(self):
         stage = self.prepare()
