@@ -2,8 +2,9 @@
 # Hermes Agent spike for the AI assistant (docs/research/hermes-agent-runtime.md).
 # Runs on a Linux development machine with Docker, Go (sandbox builds broker-spike, the File
 # Broker's executor of the assistants' changes) and the local images
-# anas-ai-dev:trixie (ai/dev.Dockerfile) and anas-systemd:trixie
-# (scripts/build-system-test-image.sh). Nothing here touches a NAS.
+# anas-ai-dev:trixie (ai/dev.Dockerfile; ANAS_AI_DEV_IMAGE names another) and
+# anas-systemd:trixie (scripts/build-system-test-image.sh; SYSTEM_TEST_IMAGE names another).
+# Nothing here touches a NAS.
 #
 #   ai/assistant-spike/run.sh build        clone the pinned commit, build the runtime tarball
 #   ai/assistant-spike/run.sh sandbox      start the disposable systemd container and probe the sandbox

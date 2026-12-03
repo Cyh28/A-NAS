@@ -28,14 +28,15 @@ expected_inputs=$(bash "$repo/scripts/system-test-image-key.sh" --inputs)
 expected_week=$(bash "$repo/scripts/system-test-image-key.sh" --week)
 fail=0
 
-if ! docker image inspect "$image" >/dev/null 2>&1; then
+# One inspect reads all three labels; an image without them gives empty fields.
+if ! labels=$(docker image inspect --format \
+  '{{ index .Config.Labels "anas.image.inputs" }}|{{ index .Config.Labels "anas.image.week" }}|{{ index .Config.Labels "anas.image.commit" }}' \
+  "$image" 2>/dev/null); then
   echo "image not found: $image" >&2
   echo "build it: scripts/build-system-test-image.sh $image" >&2
   exit 2
 fi
-label_inputs=$(docker image inspect --format '{{ index .Config.Labels "anas.image.inputs" }}' "$image" 2>/dev/null || true)
-label_week=$(docker image inspect --format '{{ index .Config.Labels "anas.image.week" }}' "$image" 2>/dev/null || true)
-label_commit=$(docker image inspect --format '{{ index .Config.Labels "anas.image.commit" }}' "$image" 2>/dev/null || true)
+IFS='|' read -r label_inputs label_week label_commit <<<"$labels"
 if [[ -z "$label_inputs" ]]; then
   echo "image $image has no anas.image.inputs label" >&2
   echo "it predates the labels or was built by hand; rebuild it with scripts/build-system-test-image.sh" >&2
@@ -56,10 +57,15 @@ if [[ -n "$runtime" ]]; then
     echo "jq is needed to read ai/assistant/runtime.json" >&2
     exit 2
   fi
-  expected=$(jq -r .sha256 "$repo/ai/assistant/runtime.json")
+  # shellcheck source=scripts/lib/content.sh
+  . "$repo/scripts/lib/content.sh"
+  pin="$repo/ai/assistant/runtime.json"
+  expected=$(pin_field "$pin" sha256)
+  expected_size=$(pin_field "$pin" sizeBytes)
   actual=$(sha256sum "$runtime" | awk '{print $1}')
-  if [[ "$actual" != "$expected" ]]; then
-    echo "runtime $runtime sha256 $actual; ai/assistant/runtime.json pins $expected" >&2
+  actual_size=$(stat -c %s "$runtime")
+  if [[ "$actual" != "$expected" || "$actual_size" != "$expected_size" ]]; then
+    echo "runtime $runtime is $actual_size bytes, sha256 $actual; ai/assistant/runtime.json pins $expected_size bytes, $expected" >&2
     fail=1
   else
     echo "assistant runtime matches"
