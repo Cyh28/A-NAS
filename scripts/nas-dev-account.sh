@@ -137,11 +137,14 @@ cmd_setup() {
       sshd -t || true
       die "sshd rejected the new rules; restored the previous state, ssh was not reloaded"
     fi
-    # Reloading keeps open sessions; a socket-activated sshd reads the file
-    # on the next connection anyway.
-    if systemctl is-active --quiet ssh.service; then systemctl reload ssh.service; fi
-    say "sshd rules written to $sshd_dropin and in effect for new logins${backup:+ (previous: $backup)}"
+    say "sshd rules written to $sshd_dropin${backup:+ (previous: $backup)}"
   fi
+  # Reload even when the rules were already there: a run that wrote them and
+  # then failed to reload left sshd on the old ones. Reloading keeps open
+  # sessions; a socket-activated sshd reads the file on the next connection
+  # anyway.
+  if systemctl is-active --quiet ssh.service; then systemctl reload ssh.service; fi
+  say "sshd rules in effect for new logins"
   say "setup done"
 }
 

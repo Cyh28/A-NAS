@@ -80,9 +80,10 @@
 
 ### 开一个账号
 
-4. 开发者按[接入说明](../development/experimental-nas-access.md)生成钥匙，把 `.pub` 文件和自己电脑上看到的指纹交给设备所有者。所有者核对指纹后，以 `anas-dev` 把文件传到 NAS：
+4. 开发者按[接入说明](../development/experimental-nas-access.md)生成钥匙，把 `.pub` 文件和自己电脑上看到的指纹交给设备所有者。所有者核对指纹后，以 `anas-dev` 把文件传到 NAS（`scp` 不建目录，先建 `keys`）：
 
    ```powershell
+   ssh a-nas-dev "install -d -m 0700 ~/keys"
    scp <文件>.pub a-nas-dev:keys/dev-<缩写>.pub
    ```
 
@@ -133,7 +134,7 @@
 
 ## 回滚或恢复
 
-- 撤掉全部规则：root 删除 `/etc/ssh/sshd_config.d/90-a-nas-devs.conf`，`sshd -t` 通过后 `systemctl reload ssh`。之后开发者账号回到默认规则：认自己 `~/.ssh/authorized_keys` 中的钥匙，而那里是空的，所以仍然登录不了。
+- 撤掉全部规则：规则一撤，开发者账号回到默认规则，认自己 `~/.ssh/authorized_keys` 中的钥匙，而开发者可以自己往那里放钥匙。所以先对 `list` 列出的每个开发者账号 `revoke`（账号到期，登录不了），再由 root 删除这些账号家目录里的 `.ssh/authorized_keys` 与 `.ssh/authorized_keys2`；然后删除 `/etc/ssh/sshd_config.d/90-a-nas-devs.conf`，`sshd -t` 通过后 `systemctl reload ssh`。
 - `setup` 改写已有规则时，旧文件留在同目录的 `90-a-nas-devs.conf.<时间>.bak`；`.bak` 不以 `.conf` 结尾，sshd 不读。
 - 某把钥匙疑似泄露：`revoke` 该账号，让开发者生成新钥匙，再 `add`。
 - 误撤销：`add` 同一账号与钥匙即恢复，它会清掉到期日。
