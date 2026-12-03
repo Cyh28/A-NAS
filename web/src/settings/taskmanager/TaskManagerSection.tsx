@@ -14,7 +14,7 @@ import {
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 
 import { formatBytes, formatRate } from "../../lib/bytes";
-import { type SnapshotView, useSnapshot } from "../../lib/useSnapshot";
+import { type SnapshotView, useSnapshot } from "../../ui/useSnapshot";
 import { Banner, PageHeader } from "../parts";
 import styles from "../settings.module.css";
 import { FanSpeed, fanName, TemperatureGauge } from "../Temperature";
