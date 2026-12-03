@@ -413,12 +413,13 @@ it("keeps older loaded shares visible when the background list refreshes", async
   vi.useFakeTimers();
   server.use(...sharesHandlers());
   server.use(
-    // Received shares come in pages of one: a newer one, then an older one.
+    // A new share arriving between pages can move the first item onto the second page.
     http.get("/api/v1/shares", ({ query, response }) => {
       if (query.get("direction") !== "received") return response(200).json({ items: [] });
       const offset = Number(query.get("offset"));
       return response(200).json({
         items: [
+          ...(offset ? [{ ...share, id: "page-0", entries: [{ ...share.entries[0], path: "分页重叠.txt" }] }] : []),
           {
             ...share,
             id: `page-${offset}`,
@@ -438,6 +439,8 @@ it("keeps older loaded shares visible when the background list refreshes", async
   fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
   await tick();
   expect(screen.getByText("较早分享.txt")).toBeTruthy();
+  expect(screen.getByText("新的分享.txt")).toBeTruthy();
+  expect(screen.queryByText("分页重叠.txt")).toBeNull();
   await tick(5000);
   expect(screen.getByText("较早分享.txt")).toBeTruthy();
 });
