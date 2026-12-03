@@ -142,7 +142,10 @@ describe("what the shell tells once", () => {
         <BannerProvider>{children}</BannerProvider>
       </ToastProvider>
     );
-    const { rerender } = renderHook((work: Project) => useWorkEvents(work), { wrapper: shell, initialProps: exporting });
+    const { rerender } = renderHook((work: Project) => useWorkEvents(work), {
+      wrapper: shell,
+      initialProps: exporting,
+    });
     rerender(exported);
     expect(await screen.findByText(messages.exported())).toBeInTheDocument();
     expect(screen.getByText(messages.exported())).toHaveTextContent(/1080p$/);

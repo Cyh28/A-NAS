@@ -72,7 +72,7 @@ describe("the film page's shared state", () => {
     });
     // The panel is gone before the answer: the failure is still told in the conversation.
     panel.unmount();
-    await act(() => expect(sent).rejects.toThrow());
+    await act(() => expect(sent).rejects.toBeInstanceOf(Error));
     expect(store.get().chat).toEqual([
       { from: "member", text: "找一段海" },
       { from: "assistant", failed: "剪辑中心暂不可用，请稍后重试" },
