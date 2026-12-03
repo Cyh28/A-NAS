@@ -2,15 +2,21 @@ package app_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhongwater123/A-NAS/internal/accounts"
 	"github.com/zhongwater123/A-NAS/internal/videocut/app"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+	"github.com/zhongwater123/A-NAS/internal/videocut/protocol"
 )
 
 // importEnv is a Venus store with the FFmpeg worker and allin1 standing in,
@@ -295,6 +301,21 @@ func TestGeneratingWithAnUnusableSongIsRefused(t *testing.T) {
 	}
 	if _, err := e.store.GenerateVenus(t.Context(), owner, project.ID, "g"); !errors.Is(err, domain.ErrVenusSongUnusable) {
 		t.Fatalf("generating = %v", err)
+	}
+	// The page is told song_unusable (422), as the contract says.
+	request := httptest.NewRequest(http.MethodPost, protocol.PathPrefix+"/projects/"+project.ID+"/generate",
+		strings.NewReader(`{"requestKey":"h"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request = request.WithContext(accounts.WithUser(request.Context(), accounts.User{ID: owner, Username: "alice"}))
+	recorder := httptest.NewRecorder()
+	protocol.New(e.store, nil).ServeHTTP(recorder, request)
+	var answer struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &answer); err != nil || recorder.Code != http.StatusUnprocessableEntity || answer.Error.Code != "song_unusable" {
+		t.Fatalf("POST .../generate = %d %s", recorder.Code, recorder.Body)
 	}
 	if got := e.project(owner, project.ID).State; got != domain.VenusPending {
 		t.Fatalf("state = %s, want pending", got)

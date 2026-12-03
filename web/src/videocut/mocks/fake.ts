@@ -311,6 +311,8 @@ export class VenusFake {
   private advance(stored: Stored) {
     const project = stored.project;
     const progress = project.progress;
+    // An imported song's analysis is done by the next step.
+    if (project.settings.song?.status === "analysing") this.songReady(project.id);
     switch (project.state) {
       case "uploading": {
         if (this.options.uploadsArrive) {
@@ -650,14 +652,25 @@ export class VenusFake {
   }
 
   // chooseSong is an imported song: before generating, or for the snapshot
-  // while its song is unusable.
+  // while its song is unusable. As on the server, it is analysed first:
+  // songReady or songUnusable says what the analysis found, and the next
+  // step finds it ready.
   chooseSong(id: string, song: Omit<VideoCutProjectSong, "status">): VideoCutProject {
     const stored = this.writable(id);
     if (!songChangeable(stored.project)) this.inState(stored, "importing", "pending");
-    // allin1 finds its highlight at once here.
-    stored.project.settings.song = { ...song, status: "ready", highlightStart: 20 };
+    stored.project.settings.song = { ...song, status: "analysing" };
     this.touch(stored);
     return stored.project;
+  }
+
+  // songReady is what the song's analysis finds in the background: a verse
+  // and chorus to cut to, and the highlight 试听 starts at (allin1).
+  songReady(id: string): VideoCutProject {
+    const { project } = this.find(id);
+    if (!project.settings.song) throw new FakeError(404, "not_found");
+    project.settings.song.status = "ready";
+    project.settings.song.highlightStart ??= 20;
+    return project;
   }
 
   // songUnusable is what the song's analysis finds in the background: no

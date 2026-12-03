@@ -23,15 +23,18 @@ const HIGHLIGHT_SECONDS = 15;
 
 const editable = (work: Project) => work.state === "importing" || work.state === "pending";
 
-// songChangeable says whether the snapshot's song may change after
-// generating was asked for (#781): while it is unusable, uploading, queued or
-// generating before the film is arranged, or failed for it.
-export const songChangeable = (work: Project) =>
-  work.settings.song?.status === "unusable" &&
-  (work.state === "uploading" ||
-    work.state === "queued" ||
-    (work.state === "generating" && work.progress.percent === 0) ||
-    (work.state === "failed" && work.failure?.reason === "song_unusable"));
+// songChangeTime says whether the project is where the snapshot's song may
+// change after generating was asked for (#781): uploading, queued or
+// generating before the film is arranged, or failed for its song.
+export const songChangeTime = (work: Project) =>
+  work.state === "uploading" ||
+  work.state === "queued" ||
+  (work.state === "generating" && work.progress.percent === 0) ||
+  (work.state === "failed" && work.failure?.reason === "song_unusable");
+
+// songChangeable says whether the snapshot's song may change: while it is
+// unusable, at songChangeTime.
+export const songChangeable = (work: Project) => work.settings.song?.status === "unusable" && songChangeTime(work);
 
 // How a row is being listened to (M4-1, A.1): 试听 plays the 15-second
 // highlight and offers 听整首; once it is over only 听整首 stays; 听整首
