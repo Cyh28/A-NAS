@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -7,6 +7,7 @@ import { readCursors, sharesHandlers } from "../test/handlers/shares";
 import { apiError, http, server } from "../test/server";
 import type { Share } from "./api";
 import { useThread } from "./Conversation";
+import { sharesQueryClient } from "./queries";
 import { SharesPanel } from "./SharesPanel";
 import { SharesProvider, useShares } from "./SharesProvider";
 
@@ -32,7 +33,7 @@ async function tick(ms = 0) {
 
 // queries gives a hook the query client SharesProvider gives the window.
 function queries() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+  const client = sharesQueryClient();
   return ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );

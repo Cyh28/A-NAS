@@ -469,6 +469,29 @@ it("retries a failed read cursor update after the connection recovers", async ()
   expect(reads).toBe(2);
 });
 
+it("does not send again a read cursor update the server refused", async () => {
+  vi.useFakeTimers();
+  let reads = 0;
+  server.use(
+    ...sharesHandlers({ received: [share], messages: () => [message(1, "一条消息")] }),
+    http.post("/api/v1/shares/{shareId}/read", ({ response }) => {
+      reads++;
+      return response("default").json(apiError("share_not_found"), { status: 404 });
+    }),
+  );
+  render(
+    <SharesProvider userId="bob" active onOpen={() => undefined}>
+      <SharesPanel />
+    </SharesProvider>,
+  );
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: /计划.txt/ }));
+  await tick();
+  expect(reads).toBe(1);
+  await tick(9000);
+  expect(reads).toBe(1);
+});
+
 it("marks a newly received share unread even when it has no initial message", async () => {
   const value = { ...share, recipients: [{ ...share.recipients[0], lastMessage: 0 }] };
   server.use(...sharesHandlers({ received: [value] }));

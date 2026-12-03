@@ -117,7 +117,7 @@ export function SharesPanel() {
             {error}
           </p>
         )}
-        <nav className={styles.shRows} aria-label="分享列表" aria-busy={list.isFetching}>
+        <nav className={styles.shRows} aria-label="分享列表" aria-busy={list.isPending || list.isFetchingNextPage}>
           {shown.map((share) => (
             <ShareRow
               key={share.id}
@@ -152,7 +152,11 @@ export function SharesPanel() {
               </div>
             ))}
           {list.hasNextPage && (
-            <button className={styles.shMore} disabled={list.isFetching} onClick={() => void list.fetchNextPage()}>
+            <button
+              className={styles.shMore}
+              disabled={list.isFetchingNextPage}
+              onClick={() => void list.fetchNextPage()}
+            >
               加载更多
             </button>
           )}

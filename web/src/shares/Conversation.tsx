@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, LockKeyhole, Send, X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 
+import { APIError } from "../api/client";
 import { usePeople } from "../people/people";
 import { listMessages, type Message, markRead, requestKey, type Share, sendMessage } from "./api";
 import { Avatar, nameOf } from "./avatars";
@@ -28,8 +29,9 @@ export function useThread(shareId: string, recipientId: string, visible = true) 
   const key = threadKey(shareId, recipientId);
   const thread = useQuery({
     queryKey: key,
-    // Each read asks only for what came after the last message held; with
-    // nothing new it returns the same list, so nothing renders again.
+    // Each read asks only for what came after the last message held. With
+    // nothing new the list is equal to the last, which the query keeps, so
+    // nothing renders again.
     queryFn: async ({ signal }) => {
       const previous = queries.getQueryData<Message[]>(key) ?? noMessages;
       const collected: Message[] = [];
@@ -41,7 +43,7 @@ export function useThread(shareId: string, recipientId: string, visible = true) 
         if (page.length < 100 || !fresh.length) break;
         after = fresh[fresh.length - 1].id;
       }
-      return collected.length ? [...previous, ...collected] : previous;
+      return [...previous, ...collected];
     },
     enabled: Boolean(recipientId) && visible,
     refetchInterval: pollInterval,
@@ -116,16 +118,15 @@ export function Conversation({
     reset: forgetRead,
   } = useMutation({
     mutationFn: async (read: Read) => {
-      if (wanted.current !== read) return false;
-      await markRead(read.shareId, read.recipientId, read.through);
-      return true;
+      if (wanted.current === read) await markRead(read.shareId, read.recipientId, read.through);
     },
-    // A failed acknowledgement is sent again until it arrives, even when no
-    // new message comes to send it again; the server only moves the cursor on.
-    retry: true,
+    // An acknowledgement lost to the connection or the server is sent again
+    // until it arrives, even when no new message comes to send it again; the
+    // server only moves the cursor on. One the server refused stays refused.
+    retry: (_, error) => !(error instanceof APIError && error.status >= 400 && error.status < 500),
     retryDelay: pollInterval,
-    onSuccess: (sent, read) => {
-      if (!sent || wanted.current !== read) return;
+    onSuccess: (_, read) => {
+      if (wanted.current !== read) return;
       through.current = read.through;
       refresh();
     },
