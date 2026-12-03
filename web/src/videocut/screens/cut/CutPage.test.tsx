@@ -71,8 +71,10 @@ describe("the inspector's tabs (M8-1)", () => {
 
   it("folds into the rail's icons under 1200 wide: 分镜 greyed but says why", async () => {
     await openFilm();
-    const assistantIcon = screen.getByRole("button", { name: messages.assistant });
-    const shotIcon = screen.getByRole("button", { name: messages.thisShot });
+    // jsdom applies the stylesheet's base rules but no container query, so
+    // the rail and 收起, shown only under 1200 wide, count as hidden here.
+    const assistantIcon = screen.getByRole("button", { name: messages.assistant, hidden: true });
+    const shotIcon = screen.getByRole("button", { name: messages.thisShot, hidden: true });
     expect(shotIcon).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(shotIcon);
     expect(await screen.findByText(messages.pickShotFirst)).toBeInTheDocument();
@@ -81,7 +83,7 @@ describe("the inspector's tabs (M8-1)", () => {
     await userEvent.click(assistantIcon);
     expect(inspector()).toHaveAttribute("data-open", "true");
     expect(assistantIcon).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(screen.getByRole("button", { name: messages.collapse }));
+    await userEvent.click(screen.getByRole("button", { name: messages.collapse, hidden: true }));
     expect(inspector()).toHaveAttribute("data-open", "false");
 
     await userEvent.click(card(2));

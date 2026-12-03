@@ -59,7 +59,10 @@ export function useWorkEvents(work: Project | undefined) {
     const film = work.film;
     if (work.state === "exported" && film?.exportedAt && tell(`exported:${work.id}:${film.exportedAt}`) && last) {
       download(work);
-      toast(messages.exported(formatBytes(film.size ?? 0)), { label: messages.downloadHere, run: () => download(work) });
+      toast(messages.exported(formatBytes(film.size ?? 0)), {
+        label: messages.downloadHere,
+        run: () => download(work),
+      });
     }
   }, [work, toast, banner]);
 }
