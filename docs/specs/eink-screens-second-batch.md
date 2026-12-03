@@ -138,7 +138,7 @@ VNAS 操作的是管理员自己的桌面（[ADR 0024](../adr/0024-run-a-sandbox
 - 第一批规格：[墨水屏](eink-screens.md)
 - 定位与上线清单：[#687](https://github.com/zhongwater123/A-NAS/issues/687)；原来的只读宝宝摘要提议：[#630](https://github.com/zhongwater123/A-NAS/issues/630)
 - 决定：[墨水屏第二批的默认值](../decisions/2026-11-30-eink-screens-second-batch.md)
-- ADR：[0041](../adr/0041-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（设备令牌、出图）、[0024](../adr/0024-run-a-sandboxed-hermes-agent-per-member.md)（VNAS 操作桌面）、[0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)（宝宝与家庭服务）
+- ADR：[0042](../adr/0042-let-eink-screens-read-their-picture-with-device-tokens-the-family-service-keeps.md)（设备令牌、出图）、[0024](../adr/0024-run-a-sandboxed-hermes-agent-per-member.md)（VNAS 操作桌面）、[0029](../adr/0029-keep-the-baby-as-a-profile-and-channel-photos-in-the-shared-library.md)（宝宝与家庭服务）
 - 规格：[家庭中心](family-center.md)、[系统健康](system-health.md)、[AI 助手](ai-assistant.md)、[设置](settings.md)
 - 接口契约：[路径](../../api/paths/eink.yaml)、[组件](../../api/components/eink.yaml)
 - 代码：[玄关](../../internal/family/eink_door.go)、[宝宝的今天](../../internal/family/eink_baby.go)、[屏的岗位](../../internal/family/eink_screens.go)、[出图](../../internal/eink/draw.go)、[按岗位出画面](../../internal/familyapi/eink.go)、[健康项](../../internal/hoststate/assess.go)、[device 姿态](../../internal/httpapi/device.go)、[设置页](../../web/src/settings/EinkSection.tsx)、[桌面写操作规则](../../web/src/assistant/webosWrites.ts)、[VNAS 的桌面技能](../../ai/assistant/skills/anas-desktop/SKILL.md)
