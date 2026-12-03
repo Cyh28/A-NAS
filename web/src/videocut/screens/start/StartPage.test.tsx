@@ -81,6 +81,82 @@ describe("the start page", () => {
     await waitFor(() => expect(fake.list().items[0]).toMatchObject({ state: "pending", filesRead: 2 }));
   });
 
+  it("takes files off the list with ×, out of the project after 下一步, and adds more to it (M2-1, M2-2)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov"), video("b.mov"), video("c.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getAllByText("已导入")).toHaveLength(3));
+    await userEvent.click(within(panel).getByRole("button", { name: "去掉 c.mov" }));
+    expect(within(panel).getByText("2段")).toBeInTheDocument();
+
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    await screen.findByRole("region", { name: "M3-3" });
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+    const remove = within(back).getByRole("button", { name: "去掉 b.mov" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    await userEvent.click(remove);
+    await waitFor(() => expect(within(back).getByText("1段")).toBeInTheDocument());
+    expect(fake.list().items[0]).toMatchObject({ fileCount: 1 });
+
+    // 继续选择 adds to the project, not to a new list.
+    drop([video("d.mov")]);
+    await waitFor(() => expect(fake.list().items[0]).toMatchObject({ fileCount: 2, filesRead: 2 }));
+    expect(within(back).getByText("2段")).toBeInTheDocument();
+    expect(fake.list().items.filter((item) => item.id !== SAMPLE_ID)).toHaveLength(1);
+  });
+
+  it("tells when × fails, and keeps the file", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov"), video("b.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getAllByText("已导入")).toHaveLength(2));
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    await screen.findByRole("region", { name: "M3-3" });
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+    server.use(
+      http.delete("/api/v1/videocut/projects/{projectId}/files/{fileId}", ({ response }) =>
+        response(409).json({ error: { code: "project_state", message: "x" } }),
+      ),
+    );
+    const remove = within(back).getByRole("button", { name: "去掉 b.mov" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    await userEvent.click(remove);
+    expect(await screen.findByText("没能去掉这段，请重试")).toBeInTheDocument();
+    expect(within(back).getByText("2段")).toBeInTheDocument();
+  });
+
+  it("keeps the project's list through a failed read and empties once it is generated (M2-2)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getByText("1段已就绪")).toBeInTheDocument());
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    await screen.findByRole("region", { name: "M3-3" });
+    const [made] = fake.list().items;
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+
+    // A read that fails may succeed the next time: the list stays.
+    server.use(
+      http.get("/api/v1/videocut/projects/{projectId}", ({ response }) =>
+        response(503).json({ error: { code: "videocut_unavailable", message: "x" } }),
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(within(back).getByText("1段")).toBeInTheDocument();
+    server.resetHandlers();
+    server.use(...videocutHandlers(fake, http));
+
+    // Generated, the project is no longer the list's.
+    fake.generate(made.id, "g");
+    expect(await within(back).findByText("把这趟旅行的视频拖到这里")).toBeInTheDocument();
+  });
+
   it("says what it left of a drop: past 4 GiB, other formats and past 200 (不支持的格式和超限)", async () => {
     render(<VideoCutPanel poll={30} />);
     await screen.findByText("把这趟旅行的视频拖到这里");

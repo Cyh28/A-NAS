@@ -9,7 +9,7 @@ import type { Project } from "../../api/client";
 import { useLocalImport } from "../../app/features";
 import { type Added, keyOf, type LocalEntry } from "../../app/localImport";
 import { useNav } from "../../app/nav";
-import { useWork } from "../../app/works";
+import { isGone, useWork } from "../../app/works";
 import { daysName } from "../../lib/days";
 import { clock } from "../../lib/time";
 import { messages } from "../../ui/messages";
@@ -38,7 +38,8 @@ export function ImportPanel() {
       (added) => {
         for (const sentence of told(added, files.length)) toast(sentence);
       },
-      () => toast(messages.createFailed),
+      // Only adding to the list's project asks the server, and can fail.
+      () => toast(messages.addFailed),
     );
   const choose = () => chooseFiles({ accept: ACCEPT, multiple: true }, (files) => void take(files));
   const drop = (event: DragEvent) => {
@@ -47,6 +48,10 @@ export function ImportPanel() {
     setOver(false);
     // Folders are walked for their files (pickedFromDrop).
     void pickedFromDrop(event.dataTransfer).then((picked) => take(picked.map(({ file }) => file)));
+  };
+  // Leaving the panel, not moving onto one of its rows or buttons.
+  const dragLeave = (event: DragEvent) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
   };
   const dragOver = (event: DragEvent) => {
     if (!carriesFiles(event.dataTransfer)) return;
@@ -62,7 +67,7 @@ export function ImportPanel() {
       </h2>
       <p className={styles.subhead}>{messages.subhead}</p>
       {/* Files may be dropped anywhere on the list or the empty panel. */}
-      <div className={styles.dropTarget} onDragOver={dragOver} onDragLeave={() => setOver(false)} onDrop={drop}>
+      <div className={styles.dropTarget} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={drop}>
         {local.entries.length === 0 ? (
           // The whole empty panel opens the picker, as its button does.
           <button type="button" className={styles.dropZone} onClick={choose}>
@@ -94,7 +99,8 @@ function ProjectList({
   const work = useWork(workId);
   const { leave } = useLocalImport();
   const state = work.data?.state;
-  const gone = work.isError;
+  // Gone only by the server's not_found: a failed read may succeed the next time.
+  const gone = isGone(work.error);
   useEffect(() => {
     if (gone || (state && state !== "importing" && state !== "pending")) leave(workId);
   }, [gone, state, leave, workId]);
@@ -118,6 +124,8 @@ function FileList({
   const length = entries.reduce((sum, entry) => sum + (entry.metadata?.duration ?? 0), 0);
   const days = daysName(entries.map((entry) => entry.metadata?.takenAt));
   const fileIdOf = (key: string) => project?.files.find((file) => keyOf(file, Date.parse(file.modifiedAt)) === key)?.id;
+  const remove = (key: string, fileId: string | undefined) =>
+    local.remove(key, fileId).catch(() => toast(messages.removeFailed));
   const next = () => {
     if (local.project) return nav.openWork(local.project);
     local.create().then(
@@ -138,18 +146,21 @@ function FileList({
         </button>
       </header>
       <ul className={styles.files}>
-        {entries.map((entry) => (
-          <FileRow
-            key={entry.key}
-            entry={entry}
-            onRetry={() => local.retry(entry.key)}
-            onRemove={() => void local.remove(entry.key, fileIdOf(entry.key))}
-          />
-        ))}
+        {entries.map((entry) => {
+          const fileId = fileIdOf(entry.key);
+          // In the project, × waits until the server lists the file.
+          const onRemove = local.project && !fileId ? undefined : () => void remove(entry.key, fileId);
+          return <FileRow key={entry.key} entry={entry} onRetry={() => local.retry(entry.key)} onRemove={onRemove} />;
+        })}
       </ul>
       <footer className={styles.listFoot}>
         <span className={styles.muted}>{messages.readyCount(ready)}</span>
-        <button type="button" className={styles.primary} disabled={ready === 0 || local.creating} onClick={next}>
+        <button
+          type="button"
+          className={styles.primary}
+          disabled={!local.project && (ready === 0 || local.creating)}
+          onClick={next}
+        >
           {messages.next}
         </button>
       </footer>
@@ -159,7 +170,7 @@ function FileList({
 
 const SHARE: Record<LocalEntry["state"], number> = { waiting: 0, reading: 50, read: 100, failed: 100 };
 
-function FileRow({ entry, onRetry, onRemove }: { entry: LocalEntry; onRetry: () => void; onRemove: () => void }) {
+function FileRow({ entry, onRetry, onRemove }: { entry: LocalEntry; onRetry: () => void; onRemove?: () => void }) {
   const failed = entry.state === "failed";
   return (
     <li className={styles.file} data-state={entry.state}>
@@ -183,6 +194,7 @@ function FileRow({ entry, onRetry, onRemove }: { entry: LocalEntry; onRetry: () 
         type="button"
         className={styles.remove}
         aria-label={messages.removeFile(entry.file.name)}
+        disabled={!onRemove}
         onClick={onRemove}
       >
         ×

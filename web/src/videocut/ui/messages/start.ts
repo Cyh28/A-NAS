@@ -28,6 +28,9 @@ export const start = {
   deleted: "已删除",
   deleteFailed: "没能删除，请重试",
   createFailed: "没能建好作品，请重试",
+  addFailed: "没能加进作品，请重试",
+  removeFailed: "没能去掉这段，请重试",
+  feedbackSource: "列表",
   card: {
     importing: (read: number, total: number) => `导入中 ${read}/${total}`,
     pending: "待生成",
