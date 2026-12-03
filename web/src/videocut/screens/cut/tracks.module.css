@@ -1,0 +1,189 @@
+/* 镜头轨 (M6-2) and 音乐轴 (M6-4). The tracks' frame and the room between
+   them are the skeleton's (screens/layout.module.css). */
+.shotTrack {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.tools {
+  display: flex;
+  gap: var(--space-3);
+  margin: 0;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.partName {
+  color: var(--vn-text);
+  font-weight: 600;
+}
+
+/* The cards share the row by their slots' lengths, no card narrower than
+   48 px; with more than the row holds (900–1023 wide, a long part) the row
+   scrolls inside itself. */
+.cards {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.column {
+  position: relative;
+  display: grid;
+  grid-template-rows: 12px 84px;
+  flex-basis: 0;
+  min-width: 48px;
+}
+
+/* The band over the cards: one tick a beat, and where the playhead is dragged from. */
+.band {
+  position: relative;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 6px;
+  background: var(--vn-muted);
+}
+
+.card {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: var(--radius-xs);
+  background: var(--vn-raised);
+  color: #fff;
+  font: inherit;
+  font-size: var(--vn-text-11);
+  cursor: pointer;
+  container-type: inline-size;
+}
+
+.card[aria-pressed="true"] {
+  border-color: var(--vn-brand);
+}
+
+.card:disabled {
+  cursor: default;
+}
+
+.frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.index,
+.length {
+  position: absolute;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.index {
+  top: 2px;
+  left: 2px;
+}
+
+.length {
+  right: 2px;
+  bottom: 2px;
+}
+
+/* A card held at 48 px shows its number only. */
+@container (max-width: 44px) {
+  .frame,
+  .length {
+    display: none;
+  }
+}
+
+/* The playhead: an orange line over its shot's band and card, dragged by its knob. */
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--vn-brand);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.playhead::before {
+  position: absolute;
+  top: 0;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--vn-brand);
+  content: "";
+}
+
+/* 音乐轴: 56 high, 36 in a low window; it cannot be clicked. */
+.music {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  height: 56px;
+}
+
+.musicLabel {
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.axis {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.energy {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: rgba(154, 161, 171, 0.35);
+}
+
+.boundary {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--vn-line);
+}
+
+.musicPlayhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--vn-brand);
+}
+
+@container venus (max-height: 748px) {
+  .music {
+    height: 36px;
+  }
+  .column {
+    grid-template-rows: 12px 60px;
+  }
+}

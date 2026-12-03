@@ -1,14 +1,13 @@
 import { Film as FilmIcon, MessageSquare, PanelRight } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { formatPosition } from "../../../lib/time";
 import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, type InspectorTab, select, useCut, useCutStore } from "../../app/cutStore";
 import { useEditor } from "../../app/editor";
 import { useExportFailure } from "../../app/events";
 import { useSongStructure, useTimeline } from "../../app/features";
 import { useNav } from "../../app/nav";
-import { useFollowSelection } from "../../app/player";
+import { useFollowSelection, usePlayer } from "../../app/player";
 import { useShortcuts } from "../../app/shortcuts";
 import { type CutMode, cutModeOf, isMaking, statusOf } from "../../lib/pages";
 import { ActionLock } from "../../ui/lock";
@@ -16,6 +15,9 @@ import { messages } from "../../ui/messages";
 import { Slot } from "../../ui/Slot";
 import { useToast } from "../../ui/Toast";
 import styles from "../layout.module.css";
+import { MusicTrack } from "./MusicTrack";
+import { Player } from "./Player";
+import { ShotTrack } from "./ShotTrack";
 import { ThisShot } from "./ThisShot";
 import { UndoButton } from "./UndoButton";
 
@@ -35,20 +37,28 @@ export function CutPage({ work }: { work: Project }) {
 
 function Film({ work }: { work: Project }) {
   const nav = useNav();
+  const store = useCutStore();
   const mode = useCut((state) => state.mode);
   const editor = useEditor(work.id);
   useTimeline(work.id, !isMaking(mode));
   useFollowSelection(work.id);
+  const player = usePlayer(work.id);
   useExportFailure(work);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const status = statusOf(mode);
   const label = status && messages.status[status];
 
-  // Ctrl+Z (⌘Z) undoes (app/shortcuts.ts).
+  // Ctrl+Z (⌘Z) undoes, the space bar plays and pauses, and Esc takes the
+  // selection away, as a press on the shot track's blank does (app/shortcuts.ts).
   const page = useRef<HTMLDivElement>(null);
   useShortcuts(page, {
     undo: () => {
       if (editor.canUndo) void editor.undo();
+    },
+    playPause: player.toggle,
+    deselect: () => {
+      const { mode: now, busy } = store.get();
+      if (now !== "exporting" && !busy) store.set(select(null));
     },
   });
 
@@ -75,7 +85,7 @@ function Film({ work }: { work: Project }) {
         </header>
         <div className={styles.cutMain}>
           <div className={styles.center}>
-            <Center mode={mode} />
+            <Center mode={mode} work={work} />
           </div>
           <div className={styles.rail}>
             <Rail mode={mode} open={inspectorOpen} setOpen={setInspectorOpen} />
@@ -101,20 +111,10 @@ function ExportLine() {
   );
 }
 
-function Center({ mode }: { mode: CutMode }) {
+function Center({ mode, work }: { mode: CutMode; work: Project }) {
   if (mode === "generating") return <Slot id="M5-1" />;
   if (mode === "failed") return <Slot id="M5-3" />;
-  return (
-    <Slot id="M6-1">
-      <Clock />
-    </Slot>
-  );
-}
-
-// Clock redraws when the shown second changes, not on every frame of the playhead.
-function Clock() {
-  const text = useCut((state) => formatPosition(state.playhead));
-  return <output aria-label={messages.playhead}>{text}</output>;
+  return <Player workId={work.id} aspect={work.settings.aspect} />;
 }
 
 // shownTab is the tab the inspector shows: 分镜 only while a shot is selected.
@@ -256,15 +256,21 @@ function Tracks({ mode, workId }: { mode: CutMode; workId: string }) {
       <Slot id="M6-3">
         <Parts workId={workId} making={making} />
       </Slot>
-      <Slot id="M6-4" />
-      <Slot id="M6-2">{making ? <p>{messages.shotsAfterGenerating}</p> : <Shots workId={workId} />}</Slot>
+      <MusicTrack workId={workId} making={making} />
+      {making ? (
+        <Slot id="M6-2">
+          <p>{messages.shotsAfterGenerating}</p>
+        </Slot>
+      ) : (
+        <ShotTrack workId={workId} />
+      )}
     </div>
   );
 }
 
-// Parts and Shots stand in for M6-3's blocks and M6-2's cards until the
-// features. While the film is made the parts cannot be clicked; while it
-// exports neither can (M9-2: the timeline is grey and read only).
+// Parts stands in for M6-3's blocks until the feature. While the film is
+// made the parts cannot be clicked; while it exports neither can (M9-2: the
+// timeline is grey and read only).
 function Parts({ workId, making }: { workId: string; making: boolean }) {
   const store = useCutStore();
   const exporting = useCut((state) => state.mode === "exporting");
@@ -282,31 +288,6 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
           onClick={() => store.set({ activePart: part.index, playhead: part.start })}
         >
           {part.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-// A click on a shot card selects the shot, which turns the inspector to 分镜,
-// and nothing else.
-function Shots({ workId }: { workId: string }) {
-  const store = useCutStore();
-  const selected = useCut((state) => state.selectedSlot);
-  const exporting = useCut((state) => state.mode === "exporting");
-  const shots = useTimeline(workId, false).data?.shots ?? [];
-  return (
-    <div className={styles.shots}>
-      {shots.map((shot) => (
-        <button
-          key={shot.slot}
-          type="button"
-          className={styles.shot}
-          aria-pressed={selected === shot.slot}
-          disabled={exporting}
-          onClick={() => store.set(select(shot.slot))}
-        >
-          {messages.shot(shot.slot)}
         </button>
       ))}
     </div>

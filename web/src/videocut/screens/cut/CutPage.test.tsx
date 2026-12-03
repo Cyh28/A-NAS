@@ -39,6 +39,9 @@ const card = (slot: number) => screen.getByRole("button", { name: messages.shot(
 const shotPanel = () => screen.getByRole("region", { name: messages.thisShot });
 const inspector = () => screen.getByRole("complementary", { name: messages.inspector });
 const candidatesIn = (panel: HTMLElement) => within(panel).getAllByRole("button", { name: /^候选 \d$/ });
+// showPart turns the shot track to a part: it shows one part's cards at a time (M6-2).
+const showPart = (label: string) =>
+  userEvent.click(within(screen.getByRole("region", { name: "M6-3" })).getByRole("button", { name: label }));
 
 describe("the inspector's tabs (M8-1)", () => {
   it("turns to 分镜 on a shot card, and back to 助手 keeping the selection", async () => {
@@ -48,6 +51,7 @@ describe("the inspector's tabs (M8-1)", () => {
     expect(tab(messages.thisShot)).toBeDisabled();
     expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
 
+    await showPart("主歌");
     await userEvent.click(card(3));
     expect(tab(messages.thisShot)).toHaveAttribute("aria-selected", "true");
     expect(within(shotPanel()).getByText(messages.shot(3))).toBeInTheDocument();
@@ -110,6 +114,7 @@ describe("the inspector's tabs (M8-1)", () => {
       }),
     );
     await openFilm();
+    await showPart("主歌");
     await userEvent.click(card(3));
     await waitFor(() => expect(candidatesIn(shotPanel())).toHaveLength(6));
     await userEvent.click(candidatesIn(shotPanel())[0]);
@@ -141,13 +146,13 @@ describe("exporting, in the top bar only (M9-2)", () => {
     for (const name of [messages.assistant, messages.thisShot]) {
       expect(screen.getByRole("button", { name, hidden: true })).toBeDisabled();
     }
+    expect(card(1)).toBeDisabled();
     expect(card(2)).toBeDisabled();
-    expect(card(4)).toBeDisabled();
     for (const part of within(screen.getByRole("region", { name: "M6-3" })).getAllByRole("button")) {
       expect(part).toBeDisabled();
     }
     expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "M6-1" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: messages.player })).toBeInTheDocument();
     // Grey in one layer: what the panel shows fades, the panel itself stays
     // whole (open over the player under 1200 wide), and the tabs keep full
     // strength in the muted colour, so the open one still shows.
@@ -165,7 +170,7 @@ describe("exporting, in the top bar only (M9-2)", () => {
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
     expect(screen.queryByText(messages.status.exporting)).toBeNull();
     expect(tab(messages.assistant)).toBeEnabled();
-    expect(card(4)).toBeEnabled();
+    expect(card(1)).toBeEnabled();
     expect(["", "1"]).toContain(getComputedStyle(screen.getByRole("tabpanel")).opacity);
   });
 });

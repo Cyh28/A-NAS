@@ -126,3 +126,11 @@ export const filmURL = (projectId: string) => `/api/v1/videocut/projects/${encod
 // frameURL is a frame of one of the project's videos, t milliseconds in.
 export const frameURL = (projectId: string, assetId: string, t = 0) =>
   `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/frame?t=${t}`;
+
+// proxyURL is one of the project's videos as the film page's preview plays it, with Range.
+export const proxyURL = (projectId: string, assetId: string) =>
+  `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/proxy`;
+
+// projectSongURL is the project's own song, with Range: the preview's clock.
+export const projectSongURL = (projectId: string) =>
+  `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/song/audio`;

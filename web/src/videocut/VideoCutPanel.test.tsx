@@ -79,7 +79,7 @@ describe("Venus's shell", () => {
     // Made: the player, the assistant and the shots; the label goes.
     expect(await screen.findByRole("button", { name: "镜头 1" }, { timeout: 5_000 })).toBeInTheDocument();
     expect(screen.queryByText("生成中")).toBeNull();
-    expect(screen.getByRole("region", { name: "M6-1" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: messages.player })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
     expect(await screen.findByText("成片已生成")).toBeInTheDocument();
   });
@@ -87,12 +87,14 @@ describe("Venus's shell", () => {
   it("turns the inspector to the shot clicked, and moves the playhead to it", async () => {
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: "示例" }));
+    // The shot track shows one part at a time: slot 3 is the first of 主歌.
+    await userEvent.click(await screen.findByRole("button", { name: "主歌" }));
     await userEvent.click(await screen.findByRole("button", { name: "镜头 3" }));
     expect(screen.getByRole("button", { name: "镜头 3" })).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByRole("region", { name: "这一镜" })).getByText("镜头 3")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "M8" })).toBeNull();
     // Slot 3 starts 4 seconds in: two 2-second slots of 前奏 before it.
-    expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent(/^00:04$/);
+    expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent(/^0:04\.0$/);
   });
 });
 
@@ -108,7 +110,7 @@ describe("what the shell tells once", () => {
     localStorage.clear();
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
-    await screen.findByRole("region", { name: "M6-1" });
+    await screen.findByRole("region", { name: messages.player });
     act(() => {
       fake.options.advanceOnRead = false;
       fake.export(project.id, "e");
@@ -160,7 +162,7 @@ describe("what the shell tells once", () => {
     localStorage.clear();
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
-    await screen.findByRole("region", { name: "M6-1" });
+    await screen.findByRole("region", { name: messages.player });
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(downloads).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: messages.downloadHere })).toBeNull();

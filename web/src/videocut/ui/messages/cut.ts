@@ -4,6 +4,19 @@ export const cut = {
   playhead: "播放头",
   shot: (slot: number) => `镜头 ${slot}`,
   shotsAfterGenerating: "生成完成后出现",
+  // The player (M6-1): the transport row, the shot under the picture, and
+  // a shot whose video has not loaded.
+  player: "播放器",
+  play: "播放",
+  pause: "暂停",
+  previewTag: "预览",
+  fullScreen: "全屏",
+  pictureLoading: "加载中",
+  playingShot: (part: string, slot: number) => `${part} · 镜头 ${slot}`,
+  // The shot track (M6-2) and the music track (M6-4).
+  shotTrack: "镜头轨",
+  shotCount: (n: number) => `${n} 个镜头`,
+  musicTrack: "音乐",
   slow: "比预计慢，仍在处理",
   generated: "成片已生成",
   skipped: (count: number) => `${count} 段无法分析，已跳过`,

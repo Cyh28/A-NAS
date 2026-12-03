@@ -1,9 +1,9 @@
 // Where the page loads a project's media from: frames for shot cards and
-// candidates, and the exported film. The page gets these from here, never
-// from api/.
-import { filmURL, frameURL as served } from "../api/client";
+// candidates, the preview's song and pictures, and the exported film. The
+// page gets these from here, never from api/.
+import { filmURL, projectSongURL, proxyURL, frameURL as served } from "../api/client";
 
-export { filmURL };
+export { filmURL, projectSongURL, proxyURL };
 
 // In the Fake preview's build the stand-ins answer fetch, which an <img>
 // does not use, so a frame is drawn here instead: the video and the time it

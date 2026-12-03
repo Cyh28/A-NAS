@@ -37,6 +37,12 @@ const inWindow = ({ children }: { children: ReactNode }) => (
 async function openShot(slot: number, wrapper?: typeof inWindow) {
   render(<VideoCutPanel poll={30} />, { wrapper });
   await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
+  // The shot track shows one part at a time (M6-2): the slot's part first.
+  const part = fake.timeline(workId).parts.find((p) => p.slots.some((s) => s.slot === slot));
+  if (part) {
+    const parts = await screen.findByRole("region", { name: "M6-3" });
+    await userEvent.click(await within(parts).findByRole("button", { name: part.label }));
+  }
   await userEvent.click(await screen.findByRole("button", { name: `镜头 ${slot}` }));
   return screen.getByRole("region", { name: "这一镜" });
 }
@@ -70,7 +76,7 @@ describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
     // The beat taken out is the first candidate now.
     await waitFor(() => expect(candidatesIn(panel)[0].querySelector("img")?.getAttribute("src")).toBe(before));
     // The player plays again from the shot changed.
-    expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent("0:04");
+    expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent("0:04.0");
 
     await waitFor(() => expect(undo).toBeEnabled());
     await userEvent.click(undo);
@@ -100,7 +106,7 @@ describe("这一镜: replacing a shot with a candidate (M7-1)", () => {
     expect(await screen.findByText("导出中")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "这一镜" })).getByText("导出中，暂不能修改")).toBeInTheDocument();
     for (const candidate of candidatesIn(panel)) expect(candidate).toBeDisabled();
-    expect(screen.getByRole("region", { name: "M6-1" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "播放器" })).toBeInTheDocument();
   });
 
   it("shows the sample's candidates, locked", async () => {
