@@ -64,7 +64,7 @@ type Store struct {
 	streams         map[string]*contentReader
 	nextEvent       int64
 	wg              sync.WaitGroup
-	stop            chan struct{}
+	stopMaintenance context.CancelFunc
 	closed          bool
 	interruptReason string
 	fenced          map[string]bool // Acknowledgements belong only to this bridge/store generation.
@@ -99,7 +99,7 @@ func Open(dbPath, contentDir string, options Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dir: contentDir, options: options, records: map[string]*record{}, running: map[string]running{}, streams: map[string]*contentReader{}, stop: make(chan struct{})}
+	s := &Store{db: db, dir: contentDir, options: options, records: map[string]*record{}, running: map[string]running{}, streams: map[string]*contentReader{}}
 	s.fenced = map[string]bool{}
 	if err = sqlitedb.Migrate(context.Background(), db, databaseSchema); err != nil {
 		_ = db.Close()
@@ -175,28 +175,31 @@ func Open(dbPath, contentDir string, options Options) (*Store, error) {
 			}
 		}
 	}
+	maintenance, stop := context.WithCancel(context.Background())
+	s.stopMaintenance = stop
 	s.wg.Go(func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-s.stop:
+			case <-maintenance.Done():
 				return
 			case <-ticker.C:
-				_ = s.Maintain(context.Background())
+				_ = s.Maintain(maintenance)
 			}
 		}
 	})
 	return s, nil
 }
 func (s *Store) Close() error {
+	// A maintenance lookup can be waiting on another service while it holds mu.
+	s.stopMaintenance()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return nil
 	}
 	s.closed = true
-	close(s.stop)
 	for _, r := range s.running {
 		r.cancel()
 	}
