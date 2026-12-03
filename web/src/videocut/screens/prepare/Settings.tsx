@@ -358,6 +358,10 @@ export function FilmLength({ work }: { work: Project }) {
 
 const CUSTOM = "custom";
 const SAVE_AFTER = 800;
+// 自定义's words at most (MaxVenusStyleText). The box counts UTF-16 units, so
+// an emoji counts twice here: stricter than the server, which counts
+// characters, and never refused by it.
+const MAX_STYLE_TEXT = 100;
 
 /** 剪辑风格 (M4-4): the presets and 自定义, whose words are saved as they are written. */
 export function StylePicker({ work }: { work: Project }) {
@@ -408,7 +412,7 @@ export function StylePicker({ work }: { work: Project }) {
           className={styles.styleText}
           aria-label={messages.customStyle}
           placeholder={messages.customPlaceholder}
-          maxLength={100}
+          maxLength={MAX_STYLE_TEXT}
           value={text}
           disabled={!open}
           onChange={(event) => write(event.target.value)}

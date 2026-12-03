@@ -32,5 +32,7 @@ class CutOptions:
     videos: frozenset | None = None
 
     def instruction(self, case: Case) -> str:
-        base = case.instruction.replace("按拍摄时间顺序", "") if self.free_order else case.instruction
+        # Without the shooting order the instruction loses those words and the comma after them, so it does not
+        # start with “，” (#778).
+        base = case.instruction.replace("按拍摄时间顺序", "").lstrip("，, ") if self.free_order else case.instruction
         return f"{base}；{self.ask.strip()}" if self.ask.strip() else base

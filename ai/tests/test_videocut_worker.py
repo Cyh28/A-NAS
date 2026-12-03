@@ -304,6 +304,7 @@ class BriefTest(unittest.TestCase):
                 self.assertIn(planning["ask"], data["instruction"])
                 self.assertEqual(data["order"], "shooting" if planning["chronological"] else "free")
                 self.assertEqual("按拍摄时间顺序" in data["instruction"], planning["chronological"])
+                self.assertTrue(data["instruction"].startswith(("按拍摄时间顺序，把", "把")), data["instruction"])
 
     def test_a_recuts_briefs_carry_its_sentence_and_the_plan_it_starts_from(self):
         from anas_videocut.ops import brief

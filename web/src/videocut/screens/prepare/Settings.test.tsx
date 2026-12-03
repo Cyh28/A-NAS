@@ -162,6 +162,8 @@ describe("生成设置", () => {
     await userEvent.click(within(style).getByRole("radio", { name: "自定义" }));
     const text = await within(style).findByRole("textbox", { name: "自定义" });
     expect(text).toHaveAttribute("placeholder", "用一句话说想要的剪法，或直接贴脚本");
+    // At most 100 characters, as the server takes.
+    expect(text).toHaveAttribute("maxlength", "100");
     await userEvent.type(text, "先风景后人物");
     await waitFor(() => expect(fake.project(workId).settings.styleText).toBe("先风景后人物"), { timeout: 3000 });
     await userEvent.click(within(style).getByRole("radio", { name: "人物优先" }));

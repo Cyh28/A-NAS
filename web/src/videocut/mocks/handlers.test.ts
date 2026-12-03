@@ -552,6 +552,21 @@ describe("VenusFake for the start and prepare pages", () => {
       expect(refused(() => fake.settings(project.id, { style: "natural" }))).toMatchObject({ status: 400 });
     });
 
+    it("takes 自定义's words up to 100 characters, as the server does", () => {
+      const fake = stepped();
+      const { project } = fake.create("k", [file("a.mp4")]);
+      // 100 characters, though an emoji is two UTF-16 units.
+      fake.settings(project.id, { styleText: "😀".repeat(100) });
+      expect(project.settings.styleText).toBe("😀".repeat(100));
+      for (const styleText of ["字".repeat(101), "先风景\0后人物"]) {
+        expect(refused(() => fake.settings(project.id, { styleText }))).toMatchObject({
+          status: 400,
+          code: "validation_failed",
+        });
+      }
+      expect(project.settings.styleText).toBe("😀".repeat(100));
+    });
+
     it("has three pinned songs, fast to slow, and the rest by mood", () => {
       expect(catalog.songs.filter((song) => song.pinned)).toHaveLength(3);
       expect(new Set(catalog.songs.map((song) => song.mood)).size).toBeGreaterThan(1);

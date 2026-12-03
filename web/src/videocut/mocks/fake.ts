@@ -40,6 +40,8 @@ export class FakeError extends Error {
 export const SAMPLE_ID = "sample";
 const MAX_FILES = 200;
 const MAX_STARS = 5;
+// 自定义's words at most (MaxVenusStyleText), counted in characters as the server does.
+const MAX_STYLE_TEXT = 100;
 const MAX_RETRIES = 3;
 const CANDIDATES = 6;
 // Two minutes without a 报到 (docs/specs/venus.md#网页报到).
@@ -616,6 +618,12 @@ export class VenusFake {
       change.style !== undefined &&
       change.style !== CUSTOM_STYLE &&
       !catalog.styles.some((s) => s.id === change.style)
+    ) {
+      throw new FakeError(400, "validation_failed");
+    }
+    if (
+      change.styleText !== undefined &&
+      ([...change.styleText].length > MAX_STYLE_TEXT || change.styleText.includes("\0"))
     ) {
       throw new FakeError(400, "validation_failed");
     }
