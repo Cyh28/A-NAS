@@ -14,6 +14,7 @@ import {
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 
 import { formatBytes, formatRate } from "../../lib/bytes";
+import { type SnapshotView, useSnapshot } from "../../lib/useSnapshot";
 import { Banner, PageHeader } from "../parts";
 import styles from "../settings.module.css";
 import { FanSpeed, fanName, TemperatureGauge } from "../Temperature";
@@ -28,7 +29,6 @@ import {
   type Temperature,
 } from "./api";
 import { TaskIcon } from "./TaskIcon";
-import { type SnapshotView, useSnapshot } from "./useSnapshot";
 
 const deviceTabs = ["总览", "CPU", "GPU", "NPU", "内存", "网络", "硬盘"] as const;
 type DeviceTab = (typeof deviceTabs)[number];
