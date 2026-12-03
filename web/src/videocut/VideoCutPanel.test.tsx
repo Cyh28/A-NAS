@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { formatBytes } from "../lib/bytes";
 import { http, server } from "../test/server";
 import { getTimeline, type Project } from "./api/client";
 import { CutProvider, type CutStore, createCutStore } from "./app/cutStore";
@@ -137,7 +136,8 @@ describe("what the shell tells once", () => {
       fake.step(project.id);
       fake.step(project.id);
     });
-    expect(await screen.findByText(messages.exported(formatBytes(48_000_000)))).toBeInTheDocument();
+    // The stand-in's film is 48,000,000 bytes: 48 MB as the PRD writes it, not 45.8 MiB.
+    expect(await screen.findByText(messages.exported("48 MB"))).toBeInTheDocument();
     expect(downloads).toHaveBeenCalledTimes(1);
     // A plain click: the toast's swipe handling asks for pointer capture.
     fireEvent.click(screen.getByRole("button", { name: messages.downloadHere }));

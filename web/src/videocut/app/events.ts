@@ -9,9 +9,9 @@
 // (M9-1). An upload that does not move is (useUploadStallBanner).
 import { useEffect, useRef } from "react";
 
-import { formatBytes } from "../../lib/bytes";
 import { filmURL, type Project } from "../api/client";
 import { hasFilm } from "../lib/pages";
+import { megabytes } from "../lib/size";
 import { useBanner } from "../ui/Banner";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
@@ -52,8 +52,9 @@ export function useWorkEvents(work: Project | undefined) {
     const film = work.film;
     if (work.state === "exported" && film?.exportedAt && tell(`exported:${work.id}:${film.exportedAt}`) && last) {
       download(work);
-      // The contract lets a film come without its size: then none is said, not 0 B.
-      toast(messages.exported(film.size === undefined ? undefined : formatBytes(film.size)), {
+      // The contract lets a film come without its size: then none is said, not 0 MB.
+      // The size is in MB as the PRD writes it (lib/size.ts), not the desktop's MiB.
+      toast(messages.exported(film.size === undefined ? undefined : megabytes(film.size)), {
         label: messages.downloadHere,
         run: () => download(work),
       });
