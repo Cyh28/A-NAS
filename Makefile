@@ -54,7 +54,11 @@ api-install: $(OPENAPI_DEPS_STAMP)
 contract-lists:
 	scripts/contract-lists.sh
 
+# npm installs only with a Node built for this system (scripts/check-node-runtime.sh):
+# one from Windows' PATH under WSL lays packages Linux cannot run, behind a stamp
+# that keeps them.
 $(OPENAPI_DEPS_STAMP): tools/openapi/package.json tools/openapi/package-lock.json
+	NPM=$(NPM) scripts/check-node-runtime.sh
 	cd tools/openapi && $(NPM) ci --no-audit --no-fund
 	@test -f $(OPENAPI_DEPS_STAMP)
 
@@ -91,6 +95,7 @@ web-install: $(WEB_DEPS_STAMP)
 # --no-audit: the install's own audit only prints; vuln-check runs npm audit
 # so that an advisory fails the check.
 $(WEB_DEPS_STAMP): web/package.json web/package-lock.json
+	NPM=$(NPM) scripts/check-node-runtime.sh
 	cd web && $(NPM) ci --no-audit --no-fund
 	@test -f $(WEB_DEPS_STAMP)
 
