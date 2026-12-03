@@ -42,6 +42,9 @@ it("keeps the last selection and releases images decoded after replacement or un
   hook.unmount();
   finishLate();
   await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:late"));
+  // A picker that answers after the window closed starts nothing.
+  start("blob:after")();
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:after"));
   expect(revoke).toHaveBeenCalledWith("blob:new");
   expect(setPlace).toHaveBeenCalledOnce();
   expect(setPlace.mock.calls[0][0].query.url).toBe("blob:new");

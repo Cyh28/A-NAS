@@ -19,14 +19,17 @@ export function useImageSearch({ caller, placeRef, setPlace, setImageOver, endDr
   // The images searched by stay viewable while their places can come back.
   const imageURLs = useRef<string[]>([]);
   const request = useRef(0);
-  useEffect(
-    () => () => {
+  // A file picker can answer after the window closed.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       ++request.current;
       for (const url of imageURLs.current) URL.revokeObjectURL(url);
       imageURLs.current = [];
-    },
-    [],
-  );
+    };
+  }, []);
 
   // The browser reads the image; local AI on the NAS encodes it once and the
   // photos like it come back as similar photos do. Another image takes the
@@ -37,11 +40,11 @@ export function useImageSearch({ caller, placeRef, setPlace, setImageOver, endDr
     try {
       query = await prepareImageQuery(file, pasted ? "粘贴的图片" : file.name || "图片");
     } catch {
-      if (current === request.current) reportError("无法读取这张图片，换一张试试");
+      if (mounted.current && current === request.current) reportError("无法读取这张图片，换一张试试");
       return;
     }
     const from = placeRef.current;
-    if (request.current !== current || !from) {
+    if (!mounted.current || request.current !== current || !from) {
       URL.revokeObjectURL(query.url);
       return;
     }
