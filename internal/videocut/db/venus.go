@@ -239,13 +239,13 @@ func addedAt(at time.Time) string {
 	return sqlitedb.FormatTime(at)
 }
 
-// VenusGenerating reports whether owner has a project other than except
-// generating: a project whose videos have all arrived waits for it
-// (排队中).
-func (c *conn) VenusGenerating(ctx context.Context, owner, except string) (bool, error) {
+// VenusGenerating reports whether a project other than except is
+// generating, whoever's it is: the NAS makes one film at a time, and a
+// project whose videos have all arrived waits for it (排队中).
+func (c *conn) VenusGenerating(ctx context.Context, except string) (bool, error) {
 	var found bool
-	err := queryRow(ctx, c.q, "SELECT EXISTS(SELECT 1 FROM venus_projects WHERE owner_user_id = ? AND id <> ? AND state = 'generating')",
-		owner, except).Scan(&found)
+	err := queryRow(ctx, c.q, "SELECT EXISTS(SELECT 1 FROM venus_projects WHERE id <> ? AND state = 'generating')",
+		except).Scan(&found)
 	return found, err
 }
 

@@ -163,8 +163,9 @@ func (s *Store) ResumeVenus(ctx context.Context, owner, id string) (domain.Venus
 }
 
 // arrived moves an uploading project whose selected files' videos have all
-// arrived on: generating, or queued while another of the member's projects
-// is (两个作品同时开始生成时上传都进行、生成排队).
+// arrived on: generating, or queued while another project is, any member's:
+// the NAS makes one film at a time (两个作品同时开始生成时上传都进行、生成排队;
+// #709 D13, 2026-12-03 user decision).
 func (s *Store) arrived(ctx context.Context, tx *db.Tx, project *venusProject) error {
 	if project.state() != domain.VenusUploading {
 		return nil
@@ -174,7 +175,7 @@ func (s *Store) arrived(ctx context.Context, tx *db.Tx, project *venusProject) e
 			return nil
 		}
 	}
-	busy, err := tx.VenusGenerating(ctx, project.row.Owner, project.row.ID)
+	busy, err := tx.VenusGenerating(ctx, project.row.ID)
 	if err != nil {
 		return err
 	}

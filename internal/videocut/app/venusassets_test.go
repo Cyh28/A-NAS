@@ -88,6 +88,19 @@ func TestAProjectGeneratesOnceEverySelectedVideoArrivedAndQueuesBehindAnother(t 
 	if state := e.project("user:alice", second.ID).State; state != domain.VenusQueued {
 		t.Fatalf("behind the first: %s", state)
 	}
+	// Another member's waits too: the NAS makes one film at a time.
+	e.lib.add("asset:k3:d.mov", "user:bob", "object:d.mov", 2)
+	bob := e.create("user:bob", "k3", localFile("d.mov", 2))
+	bob, err = e.store.GenerateVenus(t.Context(), "user:bob", bob.ID, "generate:k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.AddVenusAsset(t.Context(), "user:bob", "bob", bob.ID, bob.ID+":d.mov", "asset:k3:d.mov", bob.Files[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.project("user:bob", bob.ID).State; state != domain.VenusQueued {
+		t.Fatalf("another member's, behind the first: %s", state)
+	}
 }
 
 func TestAVideoArrivingWhileInterruptedWaitsForResume(t *testing.T) {
