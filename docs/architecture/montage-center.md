@@ -288,7 +288,7 @@ montage/
 | 表 | 主要列 |
 |---|---|
 | `video_windows` | object_id、idx、start_ms、end_ms、flat、vector（BLOB，768 个 float32）、identity |
-| `video_cards` | object_id、card、start_ms、end_ms、keyframes（JSON：关键帧时刻）、identity |
+| `video_cards` | object_id、card、start_ms、end_ms、keyframes（JSON：关键帧时刻）、beats（JSON：每张关键帧的节拍，Catalog 第 23 步）、identity |
 | `video_card_quality` | object_id、card、result（JSON）、identity |
 | `video_card_descriptions` | object_id、card、result（JSON）、identity |
 | `montage_grants` | id、owner_user_id、project_id、created_at、revoked_at |

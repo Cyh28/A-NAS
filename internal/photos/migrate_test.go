@@ -150,6 +150,8 @@ func TestStoredBoxesRoundTrip(t *testing.T) {
 // with migration 17's stored Down when it opens the Catalog; the statements
 // that undo older migrations by hand come after it.
 var undoMontageGrants = []string{
+	migrations[22].Down,
+	"DELETE FROM schema_downgrades WHERE version = 23",
 	migrations[21].Down,
 	"DELETE FROM schema_downgrades WHERE version = 22",
 	"DROP TABLE montage_films",
@@ -393,5 +395,82 @@ func TestDescriptionReleaseMigrationRoundTrips(t *testing.T) {
 	}
 	if columns, rows, release := state(); columns != 1 || rows != 1 || release != "" {
 		t.Fatalf("after migrating again: %d columns, %d rows, release %q", columns, rows, release)
+	}
+}
+
+// Step 23 adds each card's beats and its Down takes them away again, keeping
+// the cards: 22 → 23 → 22 → 23 with a card cut under step 22.
+func TestCardBeatsMigrationRoundTripsWithACard(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "photos")
+	service, err := Open(root, Options{DisableCapacityReserve: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = service.Close() }()
+	release22 := sqlitedb.Schema{Name: "the photo catalog", Steps: migrations[:22], WithoutDown: migrationsWithoutDown}
+	if err := sqlitedb.Migrate(ctx, service.db, release22); err != nil {
+		t.Fatalf("back to step 22: %v", err)
+	}
+	const keyframes, identity = `[1200,3400]`, "cards/v1|input=window"
+	for _, statement := range []string{
+		"INSERT INTO objects(id, size_bytes, media_type, created_at) VALUES('" + zeroObjectID + "', 1, 'video/mp4', '')",
+		"INSERT INTO video_cards(object_id, card, start_ms, end_ms, keyframes, identity) VALUES('" + zeroObjectID + "', 1, 1000, 4000, '" + keyframes + "', '" + identity + "')",
+	} {
+		if _, err := service.db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	columns := func() int {
+		t.Helper()
+		var n int
+		if err := service.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_table_info('video_cards') WHERE name = 'beats'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	card := func() (start, end int64, frames, cut string) {
+		t.Helper()
+		if err := service.db.QueryRowContext(ctx, "SELECT start_ms, end_ms, keyframes, identity FROM video_cards WHERE object_id = ? AND card = 1",
+			zeroObjectID).Scan(&start, &end, &frames, &cut); err != nil {
+			t.Fatal(err)
+		}
+		return start, end, frames, cut
+	}
+	beats := func() string {
+		t.Helper()
+		var b string
+		if err := service.db.QueryRowContext(ctx, "SELECT beats FROM video_cards WHERE object_id = ? AND card = 1", zeroObjectID).Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	if err := migrate(ctx, service.db); err != nil {
+		t.Fatal(err)
+	}
+	if got := beats(); got != "" {
+		t.Fatalf("beats after step 23 = %q, want empty", got)
+	}
+	if _, err := service.db.ExecContext(ctx, "UPDATE video_cards SET beats = ? WHERE object_id = ?", `[[0,1]]`, zeroObjectID); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitedb.Migrate(ctx, service.db, release22); err != nil {
+		t.Fatalf("back to step 22 with beats: %v", err)
+	}
+	if n := columns(); n != 0 {
+		t.Fatalf("beats columns after going back = %d", n)
+	}
+	if start, end, frames, cut := card(); start != 1000 || end != 4000 || frames != keyframes || cut != identity {
+		t.Fatalf("card after going back = %d–%d %s %s", start, end, frames, cut)
+	}
+	if err := migrate(ctx, service.db); err != nil {
+		t.Fatal(err)
+	}
+	if start, end, frames, cut := card(); start != 1000 || end != 4000 || frames != keyframes || cut != identity {
+		t.Fatalf("card after step 23 again = %d–%d %s %s", start, end, frames, cut)
+	}
+	if got := beats(); got != "" {
+		t.Fatalf("beats after step 23 again = %q, want empty", got)
 	}
 }
