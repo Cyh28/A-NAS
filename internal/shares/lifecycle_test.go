@@ -13,42 +13,51 @@ import (
 	"time"
 )
 
-func TestCloseCancelsPendingMaintenance(t *testing.T) {
-	dir := t.TempDir()
-	started := make(chan struct{})
-	markStarted := sync.OnceFunc(func() { close(started) })
-	release := make(chan struct{})
-	defer close(release)
-	s, err := Open(filepath.Join(dir, "db"), filepath.Join(dir, "content"), Options{
-		Backend: &testBackend{},
-		Active:  func(context.Context, string) (bool, error) { return true, nil },
-		ActiveAccounts: func(ctx context.Context) (map[string]bool, error) {
-			markStarted()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-release:
-				return nil, nil
+// Closing the store, and the supervisor's interrupt that closes it, cancel a
+// maintenance lookup that holds the store lock while it waits on another service.
+func TestStoppingCancelsPendingMaintenance(t *testing.T) {
+	for name, stop := range map[string]func(*Store) error{
+		"close":     (*Store).Close,
+		"interrupt": func(s *Store) error { return s.Interrupt("bridge failed") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			started := make(chan struct{})
+			markStarted := sync.OnceFunc(func() { close(started) })
+			release := make(chan struct{})
+			defer close(release)
+			s, err := Open(filepath.Join(dir, "db"), filepath.Join(dir, "content"), Options{
+				Backend: &testBackend{},
+				Active:  func(context.Context, string) (bool, error) { return true, nil },
+				ActiveAccounts: func(ctx context.Context) (map[string]bool, error) {
+					markStarted()
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-release:
+						return nil, nil
+					}
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("maintenance did not start")
-	}
-	done := make(chan error, 1)
-	go func() { done <- s.Close() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("close waited on the account lookup")
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("maintenance did not start")
+			}
+			done := make(chan error, 1)
+			go func() { done <- stop(s) }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("%s waited on the account lookup", name)
+			}
+		})
 	}
 }
 

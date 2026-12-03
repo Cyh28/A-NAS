@@ -214,6 +214,8 @@ func (s *Store) Close() error {
 // Interrupt stops this store generation without restarting or expanding any
 // accepted task. A fresh store/bridge handshake is required before new work.
 func (s *Store) Interrupt(reason string) error {
+	// As in Close, before mu: a maintenance lookup can hold it while it waits.
+	s.stopMaintenance()
 	s.mu.Lock()
 	if !s.closed {
 		s.interruptReason = reason
