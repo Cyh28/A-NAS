@@ -9494,7 +9494,7 @@ export interface components {
              */
             step: "upload" | "analysis" | "generate";
             reason: components["schemas"]["VideoCutFailureReason"];
-            /** @description Retries made, with no limit. From the third failure in a row on (retries 2), the page also says to contact us. */
+            /** @description Retries made, with no limit. From retries 2 on (the third failure counted), the page also says to contact us. */
             retries: number;
         };
         VideoCutFilm: {
