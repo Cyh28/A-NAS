@@ -323,7 +323,7 @@ describe("MediaCenter", () => {
     await waitFor(() => expect(lists.queries.some((query) => query.get("q") === "沙丘")).toBe(true));
   });
 
-  it("leaves Enter on a card's own button to that button", async () => {
+  it("gives each of a card's controls its own button", async () => {
     const favorites: string[] = [];
     serve([library], { titles: listed().titles, videos: [detail(film)] });
     server.use(
@@ -335,21 +335,43 @@ describe("MediaCenter", () => {
     const user = userEvent.setup();
     render(<MediaCenter userId="user:admin" isAdmin />);
     const recent = await screen.findByRole("region", { name: "最近添加" });
-    within(within(recent).getByRole("button", { name: "打开盗火线" }))
-      .getByRole("button", { name: "收藏" })
-      .focus();
+    const card = within(recent).getByRole("article", { name: "盗火线" });
+    // A button's contents are not separate controls, so the cover holds none
+    // of the others; Tab goes cover, play, 收藏, more.
+    const cover = within(card).getByRole("button", { name: "打开盗火线" });
+    const controls = [
+      within(card).getByRole("button", { name: "播放盗火线" }),
+      within(card).getByRole("button", { name: "收藏" }),
+      within(card).getByRole("button", { name: "盗火线的更多操作" }),
+    ];
+    for (const control of controls) expect(cover.contains(control)).toBe(false);
+    cover.focus();
+    for (const control of controls) {
+      await user.tab();
+      expect(document.activeElement).toBe(control);
+    }
+
+    // Enter on 收藏 is the heart's alone.
+    controls[1].focus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(favorites).toEqual(["video:heat"]));
-    expect(screen.getByRole("region", { name: "最近添加" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "盗火线" })).toBeNull();
 
-    // A still card plays on Enter; on its menu, Enter opens the menu only.
+    // On a still card's menu, Enter opens the menu, not the player.
     within(screen.getByRole("region", { name: "继续观看" }))
       .getByRole("button", { name: "沙丘的更多操作" })
       .focus();
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("menu")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "播放 沙丘" })).toBeNull();
+    await user.keyboard("{Escape}");
+
+    // Space on the cover opens the title, as Enter does.
+    within(screen.getByRole("region", { name: "最近添加" }))
+      .getByRole("button", { name: "打开盗火线" })
+      .focus();
+    await user.keyboard(" ");
+    expect(await screen.findByRole("heading", { name: "盗火线" })).toBeTruthy();
   });
 
   it("lists history by day and removes entries", async () => {
