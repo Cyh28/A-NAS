@@ -23,6 +23,7 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/hoststate/fake"
 	"github.com/zhongwater123/A-NAS/internal/httpapi"
 	"github.com/zhongwater123/A-NAS/internal/sessiondir"
+	"github.com/zhongwater123/A-NAS/internal/workspace"
 	"github.com/zhongwater123/A-NAS/internal/workspaceservice"
 )
 
@@ -224,8 +225,18 @@ func TestAMembersAgentChangesWhatTheMemberPicked(t *testing.T) {
 		"page": page.ID, "base_version": 1, "note": "把按钮改小",
 		"edits": []map[string]string{{"old_text": rule, "new_text": strings.Replace(rule, "padding: 14px 28px; font-size: 16px", "padding: 8px 18px; font-size: 14px", 1)}},
 	}})
-	if err != nil || !strings.HasPrefix(text(edited), "Saved v2.") {
+	if err != nil || !strings.HasPrefix(text(edited), "Saved v2 at ") {
 		t.Fatalf("the edit: %v %s", err, text(edited))
+	}
+	// The answer is a receipt the agent hands the member: who saved what,
+	// that the version before is kept, and a link that opens this version at
+	// the address the agent reached the NAS at.
+	receipt := text(edited)
+	link := product.URL + workspace.PageTabPath + page.ID + "?version=2"
+	for _, want := range []string{" by alice via 办公电脑.", "v1 and every version before it are kept", "with its change marked: " + link} {
+		if !strings.Contains(receipt, want) {
+			t.Fatalf("the edit's receipt lacks %q: %s", want, receipt)
+		}
 	}
 
 	status, body = member.call(t, http.MethodGet, "/api/v1/workspace/pages/"+page.ID, "", nil)

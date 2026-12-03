@@ -1,6 +1,6 @@
 # 测试与验证
 
-更新时间：2026-11-30
+更新时间：2026-12-02
 
 本文维护检查目标、测试依赖与覆盖范围。机器配置从[开发环境入口](LOCAL_ENVIRONMENT.md)选择；变更需要执行哪些检查，以 [AGENTS.md](../../AGENTS.md#验证) 为准。
 
@@ -17,6 +17,8 @@
 `make check-steps` 执行 `make check` 的检查目标；后者还依赖 Git 写入部署校验清单。开发机上 `make check` 以 `make -k` 运行这些目标，一步失败后继续运行其余各步，一次报出全部失败；CI 把 Makefile 的 `CHECK_FLAGS` 设为空，在第一个失败处停止。直接运行 `make check-steps` 时同样加 `-k`。记录实际目标、失败项和日志位置；纯文档检查或缺依赖跳过的测试不能作为完整门禁证据。
 
 `make test` 与 `make race-test` 带 `-count=1`，每个测试都实际运行。不带它时，源码没变的包由 Go 的构建缓存直接回答 `ok (cached)`，而 CI 每次都恢复这份缓存：2026-11-30 两个必需的测试作业各有 97 个包中的 37 个没有运行，11-27 的一次 `main` 推送是 75 个，结果都来自 11-26 存下的缓存。缓存的结果只认源码，看不到 runner 的工具与内核、当天的日期，也不会再碰一次偶发失败的测试。开发时反复跑一个包，直接用 `go test ./internal/<包>`，缓存照常生效；门禁的日志里出现 `(cached)` 就不是完整的门禁证据。
+
+`make test` 还要 PyPI 与能建 venv 的 `python3`（与 `make ai-sdk-test` 一样要 `ensurepip`，见[静态检查](#静态检查)）：它把固定版本的 Schemathesis 装进 `build/schemathesis`，给 `internal/httpapi` 的[服务端的契约测试](api-contract.md#服务端的契约测试)用。CI 与共享开发服务器上是 Python 3.13。
 
 ### 并行
 
@@ -72,6 +74,7 @@ scripts/build-system-test-image.sh && make app-docker-test
 | [真实编解码器的 6 个测试](#真实编解码器的测试) | 缺 FFmpeg 或 libheif 时跳过 | 系统测试作业，[`codec-test.sh`](../../scripts/codec-test.sh) 要求它们出现并通过 |
 | `internal/appstore/engine` 的 5 个真实 Docker 测试 | 构建标签 `dockerintegration` | 系统测试作业，[`app-docker-test.sh`](../../scripts/app-docker-test.sh) 要求它们出现并通过 |
 | `ai/tests` 中伙伴与桌面 MCP 服务器的 `SdkPathTests`、`test_worker.ScorerBundleTest` | 缺 MCP SDK 或 pydantic | `make ai-sdk-test`，缺 SDK 即失败 |
+| `internal/httpapi` 的 `TestTheProductServiceKeepsToTheContractForWhatAToolAsks` | 没有 `ANAS_CONTRACT_TOOL` 时跳过：直接 `go test`，以及 `make race-test` | `make test` 安装 Schemathesis 并设置它；工具装不上、或没有问到该问的操作即失败，见[服务端的契约测试](api-contract.md#服务端的契约测试) |
 | `deploy/network/test_phone_hotspot.py` 的 2 个网络测试 | 要隔离的 root 网络 | 系统测试（[`system-test.sh`](../../scripts/system-test.sh)） |
 
 没有检查运行：
@@ -145,6 +148,7 @@ npm run dev
 | 目标 | 检查 |
 |---|---|
 | `make api-check` | 检查接口契约（`redocly lint`），再由它重新生成打包文档、Web 类型与响应校验，与已提交的不一致即失败，见[接口契约](api-contract.md#接口契约) |
+| `make contract-lists` | 接口契约的两份清单（没有经检查的成功响应的操作、已知不符合契约的响应）只减不增：比改动的基线多出一行即失败，见[服务端的契约测试](api-contract.md#服务端的契约测试) |
 | `make web-lint` | `web/` 中的 `npm run lint`：Oxlint（含 jsx-a11y）与 eslint-plugin-react-hooks（含 React Compiler 的规则），再由 Biome 检查格式与导入顺序；规则列在 `web/.oxlintrc.json`，所有文件都须通过 |
 | `make go-lint` | golangci-lint，版本由 `tools/golangci-lint/go.mod` 固定，首次运行经 `go tool` 从 `proxy.golang.org` 构建；规则与理由见 `.golangci.yml` |
 | `make ai-lint` | Ruff 检查 `ai/`，规则与理由见 `ai/ruff.toml`；`ai/requirements-dev.txt` 按哈希固定版本，`PATH` 上的 `ruff` 版本不同即失败。Ruff 在 WSL 中不检查可执行位（EXE001/EXE002），这两条只在 CI 报出：Python 文件在 Git 中是 0644，不写 shebang |
@@ -178,17 +182,23 @@ python3 -m venv ~/.local/opt/ai-tools
 
 Web 代码由 Biome 格式化并排列导入（`web/biome.json`：先 Node 与 npm 包，空一行，再相对路径）：提交前运行 `make fmt`，它只格式化改动的 Go 与 Web 文件，Claude Code 与 Codex 的钩子在每次编辑后也运行它（[编码工具](../../AGENTS.md#编码工具)）；整个 `web/` 仍可用 `cd web && npm run format`。2026-10-22 对全部 Web 代码的一次格式化提交列在 `.git-blame-ignore-revs`，GitHub 的 blame 跳过它，本地运行 `git config blame.ignoreRevsFile .git-blame-ignore-revs`。在它之前分出的分支先合并它的父提交，在分支上运行 `npm run format` 并提交，再合并 `main`，这样只剩真正的冲突。
 
-各作业的 Go 版本取自 `.go-version`，Node.js 版本取自 `.nvmrc`；`package.json` 的 `engines` 只是允许的范围。竞态作业不装 Node.js：`make race-test` 不跑只服务前端构建产物的 `internal/webui`，它由 `make check` 覆盖。系统测试的 Debian 13 镜像按构建脚本与 `a-nas-host` 包定义的哈希及所在的周缓存，二者改了或过了一周才重新组装。
+各作业的 Go 版本取自 `.go-version`，Node.js 版本取自 `.nvmrc`；`package.json` 的 `engines` 只是允许的范围。竞态作业不装 Node.js：`make race-test` 不跑只服务前端构建产物的 `internal/webui`，它由 `make check` 覆盖。系统测试的 Debian 13 镜像按构建脚本、`a-nas-host` 与 `a-nas-docker-policy` 的包定义、`deploy/upstream/packages.json` 的哈希及所在的周缓存，这些文件改了或过了一周才重新组装。镜像只由 `main` 保存：改了这些文件的 PR 每次运行都重新组装，它自己的一份（约 390 MB）别的 PR 用不上。
 
-Go 的模块与构建缓存三个作业各有一份，键里带日期：`main` 上每天第一次运行在作业结束时保存，其余运行（包括所有 PR）只恢复最新的一份、不保存，所以 PR 不留下自己的缓存。缓存只省编译，测试结果从不取自缓存（`-count=1`，见[运行入口](#运行入口)）。此前用的是 `setup-go` 自带的缓存，它的键只有 `go.sum` 的哈希：`go.sum` 上次变化时存一次，之后一天比一天旧；竞态与系统测试两个作业还共用一把键，而它们的编译方式不同（`-race`、`-trimpath`），系统测试作业每次都从头编译。2026-11-30 在一个实验 PR 上测得（每个测试都运行，改动在一个被别的包引用的包里，各一次运行）：
+Go 的模块与构建缓存三个作业各有一份，键里带日期：`main` 上每天第一次运行在作业结束时保存，其余运行（包括所有 PR）只恢复最新的一份、不保存，所以 PR 不留下自己的缓存。缓存只省编译，测试结果从不取自缓存（`-count=1`，见[运行入口](#运行入口)）。此前用的是 `setup-go` 自带的缓存，它的键只有 `go.sum` 的哈希：`go.sum` 上次变化时存一次，之后一天比一天旧；竞态与系统测试两个作业还共用一把键，而它们的编译方式不同（`-race`、`-trimpath`），系统测试作业每次都从头编译。
 
-| 作业 | 旧缓存 | 新缓存，已保存 | 新缓存，第一次（没有可恢复的） |
-|---|---|---|---|
-| 系统测试 | 637 秒 | 474 秒 | 620 秒 |
-| 项目检查 | 436 秒 | 330 秒 | 723 秒 |
-| 竞态测试 | 296 秒 | 241 秒 | 372 秒 |
+测得的耗时是整个作业的秒数，每个测试都运行。“实验”是 2026-11-30 在一个实验 PR 上各跑一次，改动在一个被别的包引用的包里；“合并后”是 2026-12-01 恢复到当天缓存的 9 次运行（`main` 4 次、PR 5 次；系统测试 8 次）：
 
-三份缓存合计约 1.5 GB（项目检查的一份含 golangci-lint 自己的缓存）。仓库的缓存上限是 10 GB，超出时 GitHub 先删最久没用的，旧日期的缓存就这样退出。换 Go 版本后的第一次运行没有可恢复的缓存，是最右一栏。
+| 作业 | 旧缓存（实验，1 次） | 新缓存，已保存（实验，1 次） | 新缓存，已保存（合并后：范围，中位数） | 没有可恢复的（实验 1 次，`main` 上第一次） |
+|---|---|---|---|---|
+| 系统测试 | 637 | 474 | 464–517，495 | 620，641 |
+| 项目检查 | 436 | 330 | 272–410，350 | 723，425 |
+| 竞态测试 | 296 | 241 | 209–334，294 | 372，303 |
+
+同一个作业各次运行能差 100 多秒，只跑一次的几栏只说明方向，实验的“已保存”一栏偏乐观。按合并后的运行：系统测试快两分多钟，项目检查快一分多钟，竞态测试看不出差别，`main` 上没有缓存的那一次（303 秒）也落在它的范围里。旧缓存只有实验那一次可比，更早的运行里测试结果取自缓存。系统测试一行的合并后数字扣掉了后来加进这个作业的[真实 Docker 测试](#应用中心的真实-docker-测试)（64–87 秒），含它是 531–588 秒。
+
+三份缓存合计约 1.6 GB（项目检查的一份含 golangci-lint 自己的缓存）。仓库的缓存上限是 10 GB，超出时 GitHub 先删最久没用的，旧日期的缓存就这样退出。换 Go 版本后的第一次运行没有可恢复的缓存，是最右一栏。
+
+其余缓存：系统测试镜像约 0.3–0.4 GB；Qdrant、llama.cpp 与上游包按固定版本的文件各存一份，共约 0.2 GB；`security.yml` 的 Gitleaks 构建约 0.3 GB；CodeQL 默认设置自己的约 1 GB。npm 不缓存：没有缓存时 `web/` 的 `npm ci` 用 6–9 秒，有缓存时 6 秒，而每个改了 lockfile 的 PR 都会另存一份 106 MB。每周的 `fuzz.yml` 与 `vuln.yml` 不用 Go 缓存：只有它们自己读，一周没人读的缓存会被删掉。PR 只在改了 Qdrant、llama.cpp、上游包或 Gitleaks 的固定版本时留下自己的缓存。2026-12-02 改成这样之前，缓存共 10.6 GB，其中约 5.0 GB 是 PR 各自的 npm 缓存与系统测试镜像，以及只有每周任务还在读的两份旧 Go 缓存。
 
 另有两个每周定时、不在规则集中的工作流：`vuln.yml` 运行 `make vuln-check`，报告此后新发布的公告；`fuzz.yml` 从代码中找出全部 `func Fuzz…`，每个目标跑 5 分钟，失败时上传触发失败的输入，把它放进该包的 `testdata/fuzz/<目标>/` 就成为回归用例。
 
