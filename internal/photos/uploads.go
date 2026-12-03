@@ -596,8 +596,18 @@ func (s *Service) CancelUpload(ctx context.Context, p Principal, id string) erro
 	if row.state == UploadImporting {
 		return ErrUploadState
 	}
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM uploads WHERE id = ? AND state = ?", id, row.state); err != nil {
+	deleted, err := s.db.ExecContext(ctx, "DELETE FROM uploads WHERE id = ? AND state = ?", id, row.state)
+	if err != nil {
 		return err
+	}
+	count, err := deleted.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		// The importer can claim the row after uploadOf. Its part must
+		// stay available until it moves it into staging.
+		return ErrUploadState
 	}
 	if row.state == UploadReceiving {
 		if err := s.root.Remove(uploadPath(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -671,7 +671,42 @@ func openCatalog(path string) (*sql.DB, error) {
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version == 23 {
+		if err := alignPreviewUploadStep(ctx, db); err != nil {
+			return err
+		}
+	}
 	return sqlitedb.Migrate(ctx, db, sqlitedb.Schema{Name: "the photo catalog", Steps: migrations, WithoutDown: migrationsWithoutDown})
+}
+
+// An early build of #785 recorded uploads at step 23 before beats took that
+// number. Its stored reverse SQL identifies that schema. Keep the upload
+// rows and record both steps atomically so an older release can undo them.
+func alignPreviewUploadStep(ctx context.Context, db *sql.DB) error {
+	beats, uploads := migrations[22], migrations[23]
+	return sqlitedb.WithTx(ctx, db, func(tx *sql.Tx) error {
+		moved, err := tx.ExecContext(ctx, `UPDATE schema_downgrades SET version = 24
+			WHERE version = 23 AND statements = ? AND (SELECT user_version FROM pragma_user_version) = 23`, uploads.Down)
+		if err != nil {
+			return err
+		}
+		n, err := moved.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, beats.Up); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_downgrades(version, statements) VALUES (23, ?)", beats.Down); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "PRAGMA user_version = 24")
+		return err
+	})
 }
 
 // timeLayout is how stored timestamps are read (sqlitedb.TimeLayout).

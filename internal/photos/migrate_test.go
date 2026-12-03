@@ -460,6 +460,51 @@ func TestUploadsMigrationRoundTrips(t *testing.T) {
 	}
 }
 
+// A #785 preview numbered uploads 23. Opening it twice preserves the
+// upload and leaves the same rollback history as the released ordering.
+func TestPreviewUploadCatalogKeepsItsUploads(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), catalogFile)
+	db, err := sqlitedb.Open(path, sqlitedb.Options{Durable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	oldSteps := append(slices.Clone(migrations[:22]), migrations[23])
+	schema := sqlitedb.Schema{Name: "preview catalog", Steps: oldSteps, WithoutDown: migrationsWithoutDown}
+	if err := sqlitedb.Migrate(ctx, db, schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO libraries(id, kind, created_at) VALUES('lib', 'shared', '');
+		INSERT INTO uploads(id, library_id, user_id, name, size_bytes, state, created_at, updated_at)
+		VALUES('upload', 'lib', 'user', 'a.png', 10, 'receiving', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrate(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var state string
+	if err := db.QueryRow("SELECT state FROM uploads WHERE id='upload'").Scan(&state); err != nil || state != UploadReceiving {
+		t.Fatalf("original upload = %q, %v", state, err)
+	}
+	var version, beats int
+	if err := db.QueryRow(`SELECT user_version, (SELECT count(*) FROM pragma_table_info('video_cards') WHERE name='beats') FROM pragma_user_version`).Scan(&version, &beats); err != nil || version != len(migrations) || beats != 1 {
+		t.Fatalf("version %d, beats columns %d, %v", version, beats, err)
+	}
+	for _, step := range []int{23, 24} {
+		var down string
+		if err := db.QueryRow("SELECT statements FROM schema_downgrades WHERE version=?", step).Scan(&down); err != nil || down != migrations[step-1].Down {
+			t.Fatalf("wrong reverse migration at step %d: %v", step, err)
+		}
+	}
+	schema.Steps = migrations[:22]
+	if err := sqlitedb.Migrate(ctx, db, schema); err != nil {
+		t.Fatalf("back to 22: %v", err)
+	}
+}
+
 // Step 23 adds each card's beats and its Down takes them away again, keeping
 // the cards: 22 → 23 → 22 → 23 with a card cut under step 22.
 func TestCardBeatsMigrationRoundTripsWithACard(t *testing.T) {

@@ -597,6 +597,40 @@ func TestAnUploadCanceledWhileWaitingToImportIsSkipped(t *testing.T) {
 	}
 }
 
+// The importer can claim the part between CancelUpload's read and delete.
+// The trigger makes that interleaving deterministic at the conditional delete.
+func TestCancelUploadKeepsThePartWhenImportClaimsIt(t *testing.T) {
+	ctx := context.Background()
+	service, _, root := newService(t)
+	private, _ := libraries(t, service, alice)
+	content := pngBytes(t, 0x61)
+	id, err := service.BeginUpload(ctx, alice, photos.UploadRequest{LibraryID: private.ID, Name: "claimed.png", Size: int64(len(content))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.WriteUpload(ctx, alice, id, 0, bytes.NewReader(content)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalogDB(t, root).Exec(`CREATE TRIGGER claim_before_cancel BEFORE DELETE ON uploads
+		WHEN OLD.state = 'receiving' BEGIN
+		  UPDATE uploads SET state = 'importing' WHERE id = OLD.id;
+		  SELECT RAISE(IGNORE);
+		END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.CancelUpload(ctx, alice, id); !errors.Is(err, photos.ErrUploadState) {
+		t.Fatalf("cancel after claim = %v, want ErrUploadState", err)
+	}
+	status, err := service.UploadStatus(ctx, alice, id)
+	if err != nil || status.State != photos.UploadImporting {
+		t.Fatalf("claimed upload = %+v, %v", status, err)
+	}
+	part, err := os.ReadFile(filepath.Join(root, "uploads", id+".part"))
+	if err != nil || !bytes.Equal(part, content) {
+		t.Fatalf("claimed part has %d bytes, want original %d bytes: %v", len(part), len(content), err)
+	}
+}
+
 // A Live Photo's MOV sent on its own records its upload done with the
 // stills it completed in the transaction that pairs them: a stop right after
 // the pairing leaves an upload that still answers with them.
