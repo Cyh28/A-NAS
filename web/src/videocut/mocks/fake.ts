@@ -7,11 +7,13 @@
 // moves it and sweeps as the server would every 30 seconds. Nothing here is
 // a product rule to copy: films are made of made-up beats.
 import type {
+  VideoCutAssistantRating,
   VideoCutAssistantReply,
   VideoCutCandidate,
   VideoCutCandidates,
   VideoCutCatalog,
   VideoCutEdit,
+  VideoCutExportFailure,
   VideoCutFailure,
   VideoCutLocalFile,
   VideoCutPart,
@@ -44,7 +46,6 @@ const MAX_STARS = 5;
 const MAX_STYLE_TEXT = 100;
 // A member keeps this many projects at most, the sample aside.
 const MAX_PROJECTS = 999;
-const MAX_RETRIES = 3;
 const CANDIDATES = 6;
 // Two minutes without a 报到 (docs/specs/venus.md#网页报到).
 const REPORT_MS = 2 * 60 * 1000;
@@ -72,31 +73,70 @@ export const catalog: VideoCutCatalog = {
 };
 
 // The film every song makes here: four parts of 2-second slots, 30 seconds.
-const SECTIONS: [label: string, slots: number][] = [
-  ["前奏", 2],
-  ["主歌", 5],
-  ["副歌", 6],
-  ["尾奏", 2],
+// Their names stand in for the content words the server finds (段落名).
+const SECTIONS: [label: string, section: VideoCutPart["section"], slots: number][] = [
+  ["前奏", "intro", 2],
+  ["主歌", "verse", 5],
+  ["副歌", "chorus", 6],
+  ["尾奏", "outro", 2],
 ];
 const SLOT_SECONDS = 2;
+// The song's beats here: 120 a minute, a beat every half second of the film.
+const BEAT_SECONDS = 0.5;
+// The whole videos the fake's shots come from, as addAsset tells them.
+const SOURCE_SECONDS = 12;
 
 function partsOfSong(): VideoCutPart[] {
   const parts: VideoCutPart[] = [];
   let slot = 1;
   let at = 0;
-  SECTIONS.forEach(([label, count], i) => {
+  SECTIONS.forEach(([label, section, count], i) => {
     const start = at;
     const slots = Array.from({ length: count }, () => {
       const span = { slot: slot++, start: at, end: at + SLOT_SECONDS };
       at += SLOT_SECONDS;
       return span;
     });
-    parts.push({ index: i + 1, label, start, end: at, slots });
+    parts.push({ index: i + 1, label, section, start, end: at, slots });
   });
   return parts;
 }
 
 const filmSeconds = () => partsOfSong().at(-1)?.end ?? 0;
+
+// The song's loudness, one sample a beat: quiet in 前奏 and 尾奏, loudest in 副歌.
+function energyOf(parts: VideoCutPart[]): number[] {
+  const samples = Math.round(filmSeconds() / BEAT_SECONDS) + 1;
+  const level = { intro: 0.25, verse: 0.5, chorus: 0.9, outro: 0.3 };
+  return Array.from({ length: samples }, (_, i) => {
+    const t = i * BEAT_SECONDS;
+    const part = parts.find((p) => t < p.end) ?? parts[parts.length - 1];
+    // A little up and down within the part, so the area is not flat.
+    return Math.round((level[part.section] + (i % 2 === 0 ? 0.05 : -0.05)) * 100) / 100;
+  });
+}
+
+const beatsOf = () => Array.from({ length: Math.round(filmSeconds() / BEAT_SECONDS) + 1 }, (_, i) => i * BEAT_SECONDS);
+
+// The assistant's replies, by the words the fake looks for; the server's rules
+// (M8-6) are its own, and only the kinds are the contract's.
+const UNSUPPORTED: [RegExp, VideoCutAssistantReply["category"], VideoCutAssistantReply["effect"]?][] = [
+  [/合并|合成一个|占两个小节/, "merge"],
+  [/字幕/, "effect", "subtitle"],
+  [/转场/, "effect", "transition"],
+  [/调色/, "effect", "color"],
+  [/滤镜/, "effect", "filter"],
+  [/配音/, "effect", "voiceover"],
+  [/稳|抖|亮|暗|清晰|远|近/, "quality"],
+  [/节奏|换首歌|短一点|竖屏|开场/, "overall"],
+];
+const GUIDES: [RegExp, VideoCutAssistantReply["category"]][] = [
+  [/删/, "delete"],
+  [/入点/, "in_point"],
+  [/换顺序|换序/, "reorder"],
+  [/撤销/, "undo"],
+  [/添加素材/, "add_footage"],
+];
 
 interface Stored {
   project: VideoCutProject;
@@ -110,6 +150,10 @@ interface Stored {
   undoReplaced?: Map<number, VideoCutCandidate[]>;
   // Retries made since the project last failed, kept once the failure clears.
   retries?: number;
+  // Exports failed in a row, for the next exportFailure.
+  exportFailures?: number;
+  // The assistant's replies, by id, and the latest rating of each (M8-7).
+  replies?: Map<string, VideoCutAssistantRating | undefined>;
   // The fake's clock at the last 报到, or at a request that counts as one.
   reportedAt: number;
   // The catalog's song chosen before a song was imported: it takes the
@@ -336,10 +380,19 @@ export class VenusFake {
           project.coverAt = stored.timeline.shots[0]?.from ?? 0;
         }
         break;
-      case "exporting":
+      case "exporting": {
+        // Half the shots a look: 0 when asked, 50, then exported.
+        const percent = (project.exportProgress?.percent ?? 0) + 50;
+        if (percent < 100) {
+          project.exportProgress = { percent, remainingSeconds: 30 };
+          break;
+        }
         project.state = "exported";
+        project.exportProgress = undefined;
+        stored.exportFailures = 0;
         project.film = { duration: stored.timeline?.duration ?? 0, exportedAt: this.now(), size: 48_000_000 };
         break;
+      }
       default:
         return;
     }
@@ -673,7 +726,16 @@ export class VenusFake {
   songStructure(id: string): VideoCutSongStructure {
     const song = this.find(id).project.settings.song;
     if (!song || song.status !== "ready") throw new FakeError(409, "song_not_ready");
-    return { song, from: 0, to: filmSeconds(), parts: partsOfSong() };
+    const parts = partsOfSong();
+    return {
+      song,
+      from: 0,
+      to: filmSeconds(),
+      parts,
+      energy: energyOf(parts),
+      energyStep: BEAT_SECONDS,
+      beats: beatsOf(),
+    };
   }
 
   heartbeat(id: string) {
@@ -731,7 +793,8 @@ export class VenusFake {
     const stored = this.writable(id);
     this.inState(stored, "failed");
     const failure = stored.project.failure;
-    if (!failure || failure.retries >= MAX_RETRIES) throw new FakeError(409, "too_many_retries");
+    // As many retries as asked (M5-3); the page counts them to say 联系我们.
+    if (!failure) throw new FakeError(409, "project_state");
     stored.retries = failure.retries + 1;
     // Back to the step that failed; generating starts over and waits its
     // turn like any other.
@@ -843,9 +906,11 @@ export class VenusFake {
           part: part.index,
           start: span.start,
           end: span.end,
-          musicBeats: part.label === "副歌" ? 1 : 2,
+          // A 2-second slot at 120 beats a minute is one bar of four.
+          bars: 1,
           beat: `${assetId}/${span.slot}`,
           assetId,
+          sourceDuration: SOURCE_SECONDS,
           from: 0,
           to: SLOT_SECONDS,
           speed: 1,
@@ -877,7 +942,8 @@ export class VenusFake {
     for (let k = 1; items.length < CANDIDATES && k <= CANDIDATES * 2; k++) {
       const beat = `${shot.assetId}/${slot}-${k}`;
       if (used.has(beat) || items.some((c) => c.beat === beat)) continue;
-      items.push({ beat, assetId: shot.assetId, from: k, to: k + SLOT_SECONDS, duration: SLOT_SECONDS, fitted: false });
+      const from = k % (SOURCE_SECONDS - SLOT_SECONDS);
+      items.push({ beat, assetId: shot.assetId, from, to: from + SLOT_SECONDS, duration: SLOT_SECONDS, fitted: false });
     }
     return { slot, items };
   }
@@ -895,11 +961,22 @@ export class VenusFake {
     };
     const replacedBefore = new Map(stored.replaced);
     let changed: number[];
+    let parts = before.parts;
+    let unfilled: number[] = [];
     switch (edit.kind) {
       case "replace": {
         const shot = at(edit.slot);
-        // The candidate's piece, as 取段规则 picked it; a search result's from its start.
-        const picked = this.candidates(id, edit.slot).items.find((c) => c.beat === edit.beat);
+        // The candidate's piece, as 取段规则 picked it; a search result's around
+        // its hit frame (at), else from its start.
+        const length = shot.end - shot.start;
+        const around =
+          edit.at === undefined
+            ? undefined
+            : Math.min(Math.max(0, edit.at - length / 2), Math.max(0, SOURCE_SECONDS - length));
+        const picked =
+          around === undefined
+            ? this.candidates(id, edit.slot).items.find((c) => c.beat === edit.beat)
+            : { assetId: edit.beat.split("/")[0], from: around, to: around + length, fitted: false };
         const { beat, assetId, from, to, fitted } = shot;
         const out = { beat, assetId, from, to, fitted, duration: to - from };
         stored.replaced ??= new Map();
@@ -949,15 +1026,22 @@ export class VenusFake {
         changed = [edit.slot];
         break;
       }
-      case "reorder_parts":
-        changed = reorder(before.parts, shots, edit.from, edit.to);
-        // The shots moved to other slots: what each slot gave up is no longer its own.
+      case "reorder_parts": {
+        const swapped = swap(before.parts, shots, edit.from, edit.to);
+        changed = swapped.changed;
+        parts = swapped.parts;
+        unfilled = swapped.unfilled;
+        // The shots moved to other slots. The server moves their candidates and
+        // blacklists with them; the fake keeps none across a swap.
         stored.replaced = undefined;
         break;
+      }
     }
     stored.undo = before;
     stored.undoReplaced = replacedBefore;
-    stored.timeline = { ...before, revision: before.revision + 1, shots, canUndo: true, changedSlots: changed };
+    stored.timeline = { ...before, parts, revision: before.revision + 1, shots, canUndo: true, changedSlots: changed };
+    if (unfilled.length > 0) stored.timeline.unfilledSlots = unfilled;
+    else delete stored.timeline.unfilledSlots;
     if (stored.project.state === "exported") stored.project.state = "ready";
     this.touch(stored);
     return stored.timeline;
@@ -980,14 +1064,66 @@ export class VenusFake {
     return stored.timeline;
   }
 
+  // search says whether searching the member's videos works now (M8-1);
+  // setSearch turns it off, as when the vector search is down.
+  search = true;
+
+  setSearch(on: boolean) {
+    this.search = on;
+  }
+
+  // ask sorts a sentence by the words the fake looks for (UNSUPPORTED,
+  // GUIDES): 找 searches, 哪天 and 什么 ask about the shot, anything else is
+  // not understood. 找 with 没有 in it finds nothing.
   ask(id: string, text: string, slot?: number): VideoCutAssistantReply {
+    const stored = this.find(id);
     const timeline = this.timeline(id);
+    stored.replies ??= new Map();
+    const reply = { id: `reply:${id}:${stored.replies.size + 1}` };
+    stored.replies.set(reply.id, undefined);
     const target = slot ?? timeline.shots[0]?.slot ?? 1;
-    const items = this.candidates(id, target).items;
-    return {
-      text: `找到 ${items.length} 段和“${text}”相近的画面`,
-      groups: [{ title: text, slot: target, items }],
-    };
+    for (const [words, category, effect] of UNSUPPORTED) {
+      if (words.test(text)) return { ...reply, kind: "unsupported", category, ...(effect && { effect }) };
+    }
+    for (const [words, category] of GUIDES) {
+      if (words.test(text)) return { ...reply, kind: "guide", category };
+    }
+    if (/找/.test(text)) {
+      if (!this.search) return { ...reply, kind: "search_unavailable" };
+      if (/没有/.test(text)) return { ...reply, kind: "none_found" };
+      const title = text.replace(/^找(一段)?(有)?/, "").replace(/的$/, "") || text;
+      const items = this.candidates(id, target).items.map((c) => ({ ...c, at: c.from + c.duration / 2 }));
+      return { ...reply, kind: "results", group: { title, ...(slot !== undefined && { slot }), items } };
+    }
+    if (/哪天|什么|多长/.test(text)) {
+      const shot = timeline.shots.find((s) => s.slot === target);
+      if (!shot) throw new FakeError(404, "not_found");
+      return {
+        ...reply,
+        kind: "answer",
+        answer: {
+          slot: shot.slot,
+          takenAt: shot.takenAt ?? "2026-11-20T06:32:00Z",
+          sourceDuration: shot.sourceDuration,
+          width: 1920,
+          height: 1080,
+          description: "海边沙滩上的两个人",
+        },
+      };
+    }
+    return { ...reply, kind: "fallback" };
+  }
+
+  // rate keeps a reply's latest rating (M8-7); a reply it never gave is not_found.
+  rate(id: string, messageId: string, rating: VideoCutAssistantRating) {
+    const stored = this.find(id);
+    if (!stored.replies?.has(messageId)) throw new FakeError(404, "not_found");
+    stored.replies.set(messageId, rating.rating === "none" ? undefined : rating);
+  }
+
+  // ratingOf is what rate kept, for the tests.
+  ratingOf(id: string, messageId: string): VideoCutAssistantRating | undefined {
+    return this.find(id).replies?.get(messageId);
   }
 
   export(id: string, requestKey: string): VideoCutProject {
@@ -998,7 +1134,21 @@ export class VenusFake {
     stored.requestKeys.set(requestKey, request);
     stored.project.state = "exporting";
     stored.project.exportFailure = undefined;
+    stored.project.exportProgress = { percent: 0 };
     this.touch(stored);
+    return stored.project;
+  }
+
+  // failExport makes an export fail, as the server would: 已完成 again, with
+  // its reason and how many failed in a row before it, without limit (M9-4).
+  failExport(id: string, reason: VideoCutExportFailure["reason"]): VideoCutProject {
+    const stored = this.find(id);
+    this.inState(stored, "exporting");
+    const retries = stored.exportFailures ?? 0;
+    stored.exportFailures = retries + 1;
+    stored.project.state = "ready";
+    stored.project.exportProgress = undefined;
+    stored.project.exportFailure = { reason, retries, at: this.now() };
     return stored.project;
   }
 
@@ -1018,34 +1168,68 @@ export class VenusFake {
   }
 }
 
-// reorder moves part from's shots to part to's place; the slots stay, and
-// the shots of the parts between move along. Each part takes as many shots
-// as it has slots: ones short are made up, ones over are dropped.
-function reorder(parts: VideoCutPart[], shots: VideoCutShot[], from: number, to: number): number[] {
-  if (from === to || !parts.some((p) => p.index === from) || !parts.some((p) => p.index === to)) {
-    throw new FakeError(422, "edit_refused");
-  }
-  const contents = parts.map((part) => shots.filter((shot) => shot.part === part.index).map((shot) => ({ ...shot })));
-  const [moved] = contents.splice(from - 1, 1);
-  contents.splice(to - 1, 0, moved);
+// swap swaps parts from's and to's shots (M6-3): each set is poured into the
+// other's slots, which stay, and the part names go with the shots; the
+// sections stay with the places. A slot more takes another part of an
+// incoming shot's video and is unfilled (the server first tries their
+// candidates, which the fake does not keep); a slot fewer drops shots from
+// the end, anchors last.
+function swap(
+  parts: VideoCutPart[],
+  shots: VideoCutShot[],
+  from: number,
+  to: number,
+): { parts: VideoCutPart[]; changed: number[]; unfilled: number[] } {
+  const a = parts.find((p) => p.index === from);
+  const b = parts.find((p) => p.index === to);
+  if (from === to || !a || !b) throw new FakeError(422, "edit_refused");
+  const contentOf = (part: VideoCutPart) =>
+    shots.filter((shot) => shot.part === part.index).map((shot) => ({ ...shot }));
+  const [intoB, intoA] = [contentOf(a), contentOf(b)];
   const changed: number[] = [];
-  parts.forEach((part, i) => {
-    const content = contents[i];
+  const unfilled: number[] = [];
+  const pour = (part: VideoCutPart, incoming: VideoCutShot[]) => {
+    // Fewer slots: drop from the end, keeping anchors as long as can be.
+    while (incoming.length > part.slots.length) {
+      let drop = incoming.length - 1;
+      while (drop > 0 && incoming[drop].anchor) drop--;
+      incoming.splice(incoming[drop].anchor ? incoming.length - 1 : drop, 1);
+    }
     part.slots.forEach((span, k) => {
       const shot = shots.find((s) => s.slot === span.slot);
-      const source = content[k] ?? content[content.length - 1];
-      if (!shot || !source) return;
+      if (!shot) return;
+      let source = incoming[k];
+      if (!source) {
+        const like = incoming[k % incoming.length];
+        const length = span.end - span.start;
+        const start = (like.to + length * k) % Math.max(length, SOURCE_SECONDS - length);
+        source = { ...like, beat: `${like.assetId}/more-${span.slot}`, from: start, to: start + length, anchor: false };
+        unfilled.push(span.slot);
+      }
       if (shot.beat !== source.beat) changed.push(span.slot);
+      const { beat, assetId, sourceDuration, anchor, fitted, takenAt } = source;
+      const length = span.end - span.start;
       Object.assign(shot, {
-        beat: source.beat,
-        assetId: source.assetId,
+        beat,
+        assetId,
+        sourceDuration,
+        anchor,
+        fitted,
         from: source.from,
-        to: source.to,
-        anchor: source.anchor,
+        to: source.from + length,
       });
+      if (takenAt) shot.takenAt = takenAt;
+      else delete shot.takenAt;
     });
+  };
+  pour(b, intoB);
+  pour(a, intoA);
+  const named = parts.map((part) => {
+    if (part.index === a.index) return { ...part, label: b.label };
+    if (part.index === b.index) return { ...part, label: a.label };
+    return part;
   });
-  return changed;
+  return { parts: named, changed: changed.sort((x, y) => x - y), unfilled: unfilled.sort((x, y) => x - y) };
 }
 
 function summaryOf(project: VideoCutProject): VideoCutProjectSummary {

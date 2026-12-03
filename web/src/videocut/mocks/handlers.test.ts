@@ -120,13 +120,23 @@ describe("VenusFake behind the stand-ins", () => {
     expect(undone.body.canUndo).toBe(false);
 
     expect((await send("GET", `/projects/${id}/film`)).status).toBe(404);
-    expect((await send("POST", `/projects/${id}/export`, { requestKey: "e1" })).body.state).toBe("exporting");
+    expect((await send("POST", `/projects/${id}/export`, { requestKey: "e1" })).body).toMatchObject({
+      state: "exporting",
+      exportProgress: { percent: 0 },
+    });
     const editing = await send("POST", `/projects/${id}/timeline/edits`, {
       baseRevision: 3,
       edit: { kind: "remove", slot: 1 },
     });
     expect(editing.body.error.code).toBe("project_state");
-    expect((await send("GET", `/projects/${id}`)).body.state).toBe("exported");
+    // Half the shots a look, then exported, with the progress gone.
+    expect((await send("GET", `/projects/${id}`)).body).toMatchObject({
+      state: "exporting",
+      exportProgress: { percent: 50, remainingSeconds: 30 },
+    });
+    const exported = (await send("GET", `/projects/${id}`)).body;
+    expect(exported.state).toBe("exported");
+    expect(exported.exportProgress).toBeUndefined();
     expect((await send("GET", `/projects/${id}/film`)).status).toBe(200);
   });
 
@@ -255,12 +265,14 @@ describe("VenusFake behind the stand-ins", () => {
     await send("POST", `/projects/${body.id}/generate`, { requestKey: "g8" });
     while ((await send("GET", `/projects/${body.id}`)).body.state !== "ready");
     await send("POST", `/projects/${body.id}/export`, { requestKey: "e8" });
+    while ((await send("GET", `/projects/${body.id}`)).body.state === "exporting");
     expect((await send("GET", `/projects/${body.id}`)).body.state).toBe("exported");
     const edited = await send("POST", `/projects/${body.id}/timeline/edits`, {
       baseRevision: 1,
       edit: { kind: "remove", slot: 1 },
     });
     await send("POST", `/projects/${body.id}/export`, { requestKey: "e9" });
+    while ((await send("GET", `/projects/${body.id}`)).body.state === "exporting");
     expect((await send("GET", `/projects/${body.id}`)).body.state).toBe("exported");
     await send("POST", `/projects/${body.id}/timeline/undo`, { baseRevision: edited.body.revision });
     expect((await send("GET", `/projects/${body.id}`)).body.state).toBe("ready");
@@ -290,6 +302,177 @@ describe("VenusFake behind the stand-ins", () => {
     // Next is the beat the replace took out, as the list leads with it.
     expect(removed.shots[2].beat).toBe(original);
     expect(fake.candidates(id, 3).items[0].beat).not.toBe(put);
+  });
+});
+
+// What #842 added to the contract (docs/architecture/venus-cut.md#接口变更).
+describe("VenusFake for the film page", () => {
+  const file = (name: string) => ({
+    name,
+    size: 1000,
+    modifiedAt: "2026-11-20T08:00:00Z",
+    read: true,
+    duration: 8,
+    width: 1920,
+    height: 1080,
+  });
+  const madeOne = (key: string) => {
+    const fake = new VenusFake();
+    return { fake, id: fake.made(key, [file(`${key}.mp4`)]).id };
+  };
+  const refused = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      const { status, code } = error as FakeError;
+      return { status, code };
+    }
+    return undefined;
+  };
+
+  it("gives the song's beats and loudness in the film's seconds, and parts by name and section", () => {
+    const { fake, id } = madeOne("s1");
+    const structure = fake.songStructure(id);
+    expect(structure.beats?.slice(0, 3)).toEqual([0, 0.5, 1]);
+    expect(structure.beats?.at(-1)).toBe(structure.to);
+    expect(structure.energyStep).toBe(0.5);
+    expect(structure.energy).toHaveLength((structure.to - structure.from) / 0.5 + 1);
+    expect(structure.energy?.every((e) => e >= 0 && e <= 1)).toBe(true);
+    expect(structure.parts.map((p) => p.section)).toEqual(["intro", "verse", "chorus", "outro"]);
+    const [shot] = fake.timeline(id).shots;
+    expect(shot).toMatchObject({ bars: 1, sourceDuration: 12 });
+  });
+
+  it("swaps two parts' shots: the names go with them, the slots and sections stay, and undo brings all back", () => {
+    const { fake, id } = madeOne("s2");
+    const before = fake.timeline(id);
+    const verse = before.shots.filter((s) => s.part === 2);
+    const chorus = before.shots.filter((s) => s.part === 3);
+    const swapped = fake.edit(id, before.revision, { kind: "reorder_parts", from: 2, to: 3 });
+    // 主歌 has 5 slots, 副歌 6: 主歌's place takes the first 5 of 副歌's shots,
+    // 副歌's place 主歌's 5 and one more, from the same videos and unfilled.
+    expect(swapped.shots.filter((s) => s.part === 2).map((s) => s.beat)).toEqual(chorus.slice(0, 5).map((s) => s.beat));
+    const intoChorus = swapped.shots.filter((s) => s.part === 3);
+    expect(intoChorus.slice(0, 5).map((s) => s.beat)).toEqual(verse.map((s) => s.beat));
+    expect(swapped.unfilledSlots).toEqual([intoChorus[5].slot]);
+    expect(swapped.parts.map((p) => [p.label, p.section])).toEqual([
+      ["前奏", "intro"],
+      ["副歌", "verse"],
+      ["主歌", "chorus"],
+      ["尾奏", "outro"],
+    ]);
+    expect(swapped.shots.map((s) => [s.slot, s.start, s.end])).toEqual(
+      before.shots.map((s) => [s.slot, s.start, s.end]),
+    );
+    const undone = fake.undo(id, swapped.revision);
+    expect(undone.shots.map((s) => s.beat)).toEqual(before.shots.map((s) => s.beat));
+    expect(undone.parts.map((p) => p.label)).toEqual(before.parts.map((p) => p.label));
+    expect(undone.unfilledSlots).toBeUndefined();
+  });
+
+  it("keeps an anchor when a part with more shots goes to fewer slots", () => {
+    const { fake, id } = madeOne("s3");
+    const last = fake
+      .timeline(id)
+      .shots.filter((s) => s.part === 3)
+      .at(-1);
+    if (!last) throw new Error("no 副歌");
+    fake.edit(id, fake.timeline(id).revision, { kind: "set_in_point", slot: last.slot, from: 3 });
+    const kept = fake.timeline(id).shots.find((s) => s.slot === last.slot)?.beat;
+    const swapped = fake.edit(id, fake.timeline(id).revision, { kind: "reorder_parts", from: 3, to: 2 });
+    expect(swapped.shots.filter((s) => s.part === 2).some((s) => s.beat === kept && s.anchor)).toBe(true);
+  });
+
+  it("takes a search result around its hit frame", () => {
+    const { fake, id } = madeOne("s4");
+    const { assetId } = fake.timeline(id).shots[0];
+    const put = fake.edit(id, 1, { kind: "replace", slot: 1, beat: `${assetId}/hit`, at: 6 });
+    expect(put.shots[0]).toMatchObject({ beat: `${assetId}/hit`, from: 5, to: 7, anchor: true });
+    // Near the end of the video the shot stays within it.
+    const late = fake.edit(id, 2, { kind: "replace", slot: 2, beat: `${assetId}/late`, at: 11.9 });
+    expect(late.shots[1]).toMatchObject({ from: 10, to: 12 });
+  });
+
+  it("retries a failed project as many times as asked", () => {
+    const { fake, id } = madeOne("s5");
+    for (let n = 0; n < 5; n++) {
+      expect(fake.fail(id, "generate", "service_down").failure?.retries).toBe(n);
+      expect(fake.retry(id).state).toBe("generating");
+    }
+  });
+
+  it("fails an export with its own reason, counting failures in a row without limit, and clears them on success", () => {
+    const { fake, id } = madeOne("s6");
+    for (let n = 0; n < 4; n++) {
+      fake.export(id, `e${n}`);
+      const failed = fake.failExport(id, "no_space");
+      expect(failed).toMatchObject({ state: "ready", exportFailure: { reason: "no_space", retries: n } });
+      expect(failed.exportProgress).toBeUndefined();
+    }
+    fake.export(id, "e9");
+    fake.step(id);
+    expect(fake.step(id).state).toBe("exported");
+    fake.edit(id, fake.timeline(id).revision, { kind: "remove", slot: 1 });
+    fake.export(id, "e10");
+    expect(fake.failExport(id, "render_failed").exportFailure?.retries).toBe(0);
+  });
+
+  it("answers each kind of sentence, every reply with an id", () => {
+    const { fake, id } = madeOne("s7");
+    const ask = (text: string, slot?: number) => fake.ask(id, text, slot);
+    const found = ask("找一段有海的", 3);
+    expect(found).toMatchObject({ kind: "results", group: { title: "海", slot: 3 } });
+    expect(found.group?.items.length).toBeLessThanOrEqual(6);
+    expect(found.group?.items.every((c) => c.at !== undefined && c.at >= c.from && c.at <= c.to)).toBe(true);
+    expect(ask("找没有的东西").kind).toBe("none_found");
+    expect(ask("这段是哪天拍的", 4)).toMatchObject({ kind: "answer", answer: { slot: 4, sourceDuration: 12 } });
+    expect(ask("把3、4合并")).toMatchObject({ kind: "unsupported", category: "merge" });
+    expect(ask("加个滤镜")).toMatchObject({ kind: "unsupported", category: "effect", effect: "filter" });
+    expect(ask("删掉这个")).toMatchObject({ kind: "guide", category: "delete" });
+    expect(ask("你好").kind).toBe("fallback");
+    const ids = [found, ask("你好")].map((r) => r.id);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("answers searches with search_unavailable while the search is down, and questions as ever", async () => {
+    const fake = new VenusFake();
+    const { id } = fake.made("s8", [file("s8.mp4")]);
+    server.use(...videocutHandlers(fake, http));
+    fake.setSearch(false);
+    const base = `${window.location.origin}/api/v1/videocut`;
+    expect(await (await fetch(`${base}/assistant`)).json()).toEqual({ search: false });
+    const ask = async (text: string) =>
+      (
+        await fetch(`${base}/projects/${id}/assistant`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        })
+      ).json();
+    expect(await ask("找一段有海的")).toMatchObject({ kind: "search_unavailable" });
+    expect(await ask("这段是哪天拍的")).toMatchObject({ kind: "answer" });
+  });
+
+  it("keeps a reply's latest rating, takes none as taking it back, and refuses a reply it never gave", async () => {
+    const fake = new VenusFake();
+    const { id } = fake.made("s9", [file("s9.mp4")]);
+    server.use(...videocutHandlers(fake, http));
+    const reply = fake.ask(id, "你好");
+    const rate = (messageId: string, body: unknown) =>
+      fetch(`${window.location.origin}/api/v1/videocut/projects/${id}/assistant/${messageId}/rating`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await rate(reply.id, { rating: "up" })).status).toBe(204);
+    expect(fake.ratingOf(id, reply.id)).toEqual({ rating: "up" });
+    const down = { rating: "down", reasons: ["irrelevant"], text: "想要水下的" };
+    expect((await rate(reply.id, down)).status).toBe(204);
+    expect(fake.ratingOf(id, reply.id)).toEqual(down);
+    expect((await rate(reply.id, { rating: "none" })).status).toBe(204);
+    expect(fake.ratingOf(id, reply.id)).toBeUndefined();
+    expect((await rate("reply:never", { rating: "up" })).status).toBe(404);
+    expect(refused(() => fake.rate(id, "reply:never", { rating: "up" }))).toEqual({ status: 404, code: "not_found" });
   });
 });
 
@@ -453,7 +636,7 @@ describe("VenusFake for the start and prepare pages", () => {
   it("counts a retry as a 报到, the last one being from before the project failed", () => {
     const fake = stepped();
     const project = uploading(fake, "k");
-    fake.fail(project.id, "upload", "network");
+    fake.fail(project.id, "upload", "service_down");
     fake.elapse(600);
     expect(fake.retry(project.id).state).toBe("uploading");
     fake.elapse(119);

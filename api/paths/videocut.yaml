@@ -315,7 +315,7 @@
 /api/v1/videocut/projects/{projectId}/retry:
   post:
     operationId: retryVideoCutProject
-    summary: "Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)"
+    summary: "Go back to the step a failed project failed at, as many times as asked (M5-3). Other states are project_state (409)"
     description: >-
       Like .../resume it counts as a 报到: the last one was before the project failed.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
@@ -461,7 +461,7 @@
 /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates:
   get:
     operationId: listVideoCutCandidates
-    summary: "The slot's candidates, at most six (M7-1): none already in the film, of another orientation, or of the same video as a shot beside it"
+    summary: "The slot's candidates, at most six (M7-1): another orientation comes last; the same part of a video already in the film and the slot's blacklist are left out"
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/videocut.yaml#/parameters/VideoCutSlot" }]
     responses:
       "200": { description: The candidates, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutCandidates" } } } }
@@ -480,10 +480,10 @@
   post:
     operationId: askVideoCutAssistant
     description: >-
-      One sentence to the assistant (M8): a search of the project's videos, answered with groups of beats to put in a
-      slot, or a question, answered in words. With slot it is about that shot, as from the box under 分镜 (M8-2,
-      M8-3). Nothing changes until the page makes an edit. Searching that does not work now is search_unavailable
-      (503).
+      One sentence to the assistant (M8), sorted into one kind (M8-6): a search of the project's videos, answered with
+      a group of beats, a question about a shot, answered with its facts, or a fixed reply. slot is the shot selected,
+      or the one under the playhead when none is (M8-5). Nothing changes until the page makes an edit. Searching that
+      does not work now is still 200, of kind search_unavailable; 503 is only VideoCut itself being out of reach.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -501,6 +501,26 @@
       "400": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "503": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
+/api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating:
+  post:
+    operationId: rateVideoCutAssistantReply
+    summary: "赞 or 踩 one of the assistant's replies (M8-7), the latest counting; none takes it back. The sample project takes them too"
+    parameters:
+      - { $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }
+      - { name: messageId, in: path, required: true, description: "The reply's id.", schema: { type: string, minLength: 1 } }
+      - { $ref: "../components/common.yaml#/parameters/CSRFToken" }
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutAssistantRating" }
+    responses:
+      "204": { description: Recorded. }
+      "400": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "403": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
       "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/export:

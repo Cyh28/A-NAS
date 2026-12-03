@@ -190,11 +190,17 @@ export function videocutHandlers(fake: VenusFake, http: OpenApiHttpHandlers<path
     http.get("/api/v1/videocut/projects/{projectId}/slots/{slot}/candidates", ({ params, response }) =>
       answer(() => response(200).json(fake.candidates(params.projectId, Number(params.slot)))),
     ),
-    http.get("/api/v1/videocut/assistant", ({ response }) => response(200).json({ search: true })),
+    http.get("/api/v1/videocut/assistant", ({ response }) => response(200).json({ search: fake.search })),
     http.post("/api/v1/videocut/projects/{projectId}/assistant", ({ params, request, response }) =>
       answer(async () => {
         const body = await request.json();
         return response(200).json(fake.ask(params.projectId, body.text, body.slot));
+      }),
+    ),
+    http.post("/api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating", ({ params, request, response }) =>
+      answer(async () => {
+        fake.rate(params.projectId, params.messageId, await request.json());
+        return response(204).empty();
       }),
     ),
     http.post("/api/v1/videocut/projects/{projectId}/export", ({ params, request, response }) =>

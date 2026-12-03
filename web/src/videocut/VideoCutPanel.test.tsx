@@ -132,7 +132,9 @@ describe("what the shell tells once", () => {
       fake.export(project.id, "e");
     });
     expect(await screen.findByText(messages.status.exporting)).toBeInTheDocument();
+    // Half the shots, then the rest (exportProgress).
     act(() => {
+      fake.step(project.id);
       fake.step(project.id);
     });
     expect(await screen.findByText(messages.exported(formatBytes(48_000_000)))).toBeInTheDocument();
@@ -332,7 +334,7 @@ describe("useExportFailure", () => {
     });
     localStorage.clear();
     const wrapper = wrapperFor(new QueryClient(), createCutStore({ mode: "ready" }));
-    const told = `${messages.exportFailed}：${messages.failure.busy}`;
+    const told = `${messages.exportFailed}：${messages.exportFailureReason.busy}`;
     const { rerender } = renderHook((work: Project) => useExportFailure(work), {
       wrapper,
       initialProps: failedAt(0, "2026-12-01T10:00:00Z"),
@@ -355,7 +357,7 @@ describe("useExportFailure", () => {
     const project = madeFilm("k6");
     const failed: Project = {
       ...fake.step(project.id),
-      exportFailure: { reason: "network", retries: 0, at: "2026-12-01T10:00:00Z" },
+      exportFailure: { reason: "render_failed", retries: 0, at: "2026-12-01T10:00:00Z" },
     };
     localStorage.clear();
     const store = createCutStore({ mode: "ready", busy: true });

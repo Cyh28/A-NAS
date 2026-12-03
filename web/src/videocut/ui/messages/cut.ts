@@ -36,7 +36,7 @@ export const cut = {
   candidate: (n: number) => `候选 ${n}`,
   noCandidates: "这一镜没有可替换的片段",
   candidatesFailed: "没能读取候选片段",
-  beats: (n: number) => `${n} 拍`,
+  bars: (n: number) => `${n} 小节`,
   // The inspector's tabs (M8-1); 分镜 is thisShot. Under 1200 wide its head
   // has the tab's name and 收起; 处理中 shows there after a second (M7).
   assistant: "助手",

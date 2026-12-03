@@ -166,6 +166,7 @@ describe("exporting, in the top bar only (M9-2)", () => {
     // Done: the line goes, and the page can be changed again.
     act(() => {
       fake.step(workId);
+      fake.step(workId);
     });
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
     expect(screen.queryByText(messages.status.exporting)).toBeNull();

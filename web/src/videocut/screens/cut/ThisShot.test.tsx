@@ -64,7 +64,7 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
     const panel = await openShot(3);
     const facts = within(panel).getByText("0:04–0:06").parentElement;
     expect(facts).toHaveTextContent("2秒");
-    expect(facts).toHaveTextContent("2 拍");
+    expect(facts).toHaveTextContent("1 小节");
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     const before = stillOf(panel);
     const undo = screen.getByRole("button", { name: "撤销" });

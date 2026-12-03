@@ -23,7 +23,7 @@ export function ThisShot({ workId, slot }: { workId: string; slot: number }) {
       <p className={styles.facts}>
         <span>{`${clock(shot.start)}–${clock(shot.end)}`}</span>
         <span>{duration(shot.end - shot.start)}</span>
-        <span>{messages.beats(shot.musicBeats)}</span>
+        <span>{messages.bars(shot.bars)}</span>
       </p>
       <Candidates workId={workId} slot={slot} />
       <Slot id="M7-2" />

@@ -47,7 +47,7 @@ describe("the film page's shared state", () => {
     await act(() => sent);
     const [said, reply] = store.get().chat;
     expect(said).toEqual({ from: "member", text: "找一段海", slot: 2 });
-    expect(reply).toMatchObject({ from: "assistant", reply: { text: expect.any(String) } });
+    expect(reply).toMatchObject({ from: "assistant", reply: { kind: "results" } });
   });
 
   it("leaves why in the conversation when the assistant could not answer", async () => {

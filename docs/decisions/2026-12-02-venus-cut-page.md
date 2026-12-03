@@ -1,7 +1,7 @@
 # Venus 成片页：窗口下限、示例作品与下载被拦截
 
 状态：decided（2026-12-02，用户（陈信））
-更新时间：2026-12-02
+更新时间：2026-12-03
 
 ## 问题
 
@@ -36,9 +36,29 @@
 
 - **段落互换后候选补不满时提示成员自己补**：候选、黑名单与锚点跟着镜头走是审核人 liangjianshu 在 #836 定的；他指出搬进来这组镜头的候选可能补不满多出的卡位，要定补不满时怎么办。用户（陈信）定：“补不满时提示成员自己补，我决定的。”补不满的卡位用这组原片的另一段时刻填上（PRD 3.1“素材不足”的做法），提示成员搜索或添加素材替换。未与产品确认。
 
+## 契约细节（#842）
+
+2026-12-03，写[接口变更](../architecture/venus-cut.md#接口变更)那张表时，原型、PRD 与技术设计都没写清的字段细节。实施者（#842 的会话）列出问题和提议的做法，由总控转给用户。标“用户定（默认做法，可改）”的是实施者提议、用户（陈信）12-03 确认“按建议来”的；标“待产品确认”的先照做，再在功能 issue 里请产品确认；“按 PRD”“按原型”的照文档。
+
+| # | 问题 | 选项 | 决定 | 谁定的 |
+|---|---|---|---|---|
+| 1 | `VideoCutSongStructure.beats` 是歌里的秒数还是成片里的秒数 | 歌曲时间（网页减去 `from`）；成片时间 | 成片时间，从成片开头算，升序，只给 `from` 到 `to` 之间的；#846 已按此接 | 用户定（默认做法，可改） |
+| 2 | `energy` 怎么采样，间隔放不放进契约 | 全片等间隔、网页自己算间隔；契约另给间隔 | 0–1 的数组，覆盖 `from` 到 `to`，另加 `energyStep`（成片秒数，大于 0） | 用户定（默认做法，可改） |
+| 3 | `VideoCutPart.section` 取什么值，`label` 是否必有 | 中文名；英文枚举 | `intro`、`verse`、`chorus`、`outro`；`label` 必有，服务端取不到内容词时给“段落 N” | 用户定（默认做法，可改） |
+| 4 | `bars` 的范围 | — | 整数 1–2，必有；分镜面板的“N 拍”改为“N 小节” | 用户定（默认做法，可改） |
+| 5a | 助手回复“不支持”的类别 | PRD M8-6 的四类；另加“地点或人物”“整个作品” | 只用 PRD M8-6 的四类：`overall`、`merge`、`effect`、`quality`。地点、人物、整个作品这类问题先归兜底 | 待产品确认 |
+| 5b | “初版不支持{字幕}”的词由谁给 | 服务端给中文词；给枚举、网页查文案 | 另设字段 `effect`，枚举 `subtitle`、`transition`、`color`、`filter`、`voiceover`，网页查文案。`filter`（滤镜）照原型加，PRD 没有 | 待产品确认 |
+| 5c | “指路”的类别 | — | `delete`、`in_point`、`reorder`、`undo`、`add_footage`，与 PRD M8-6 一致；与“不支持”共用 `category` 字段 | 按 PRD |
+| 6 | 素材问答 `answer` 带哪些字段 | — | `slot`（必有）、`takenAt`、`sourceDuration`、`width`、`height`、`description`（选填）；横竖由网页按宽高算 | 用户定（默认做法，可改） |
+| 7 | 候选组的形状，命中帧 `at` 放哪里 | 只在助手的候选组里；放在候选上，选填 | 组有 `title`（关键词，数量由网页按张数写）、可选 `slot`、1–6 张；`at` 作为 `VideoCutCandidate` 的选填字段 | 用户定（默认做法，可改） |
+| 8a | 点踩原因的取值 | — | `irrelevant`、`not_found`、`misunderstood`、`too_slow`、`other`，与原型一致；赞踩回 204，示例作品也能赞踩 | 按原型与 PRD |
+| 8b | 点踩文字的上限 | — | 先定 200 字 | 待产品确认 |
+| 9 | `tag` 何时有、取不到给什么；`exportProgress` 何时有；替身怎么演 | — | `tag` 生成完成后才有，取不到用“海”（PRD M8-1 原文）；`exportProgress` 只在导出中有，`percent` 0–100，`remainingSeconds` 选填；替身导出时每读一次项目前进一半，助手按关键词归类 | 按 PRD；替身的演法用户定（默认做法，可改） |
+
 ## 关联
 
+- 契约：`api/components/videocut.yaml`、`api/paths/videocut.yaml`；替身 `web/src/videocut/mocks/fake.ts` 与 `handlers.test.ts`（#842）
 - 规格：[Venus 成片页](../specs/venus-cut.md)（不一致表第 10 条、“待定”下的“已定”）、[Venus](../specs/venus.md)（窗口大小、示例作品，随成片页方案合入后改）
 - 技术设计：[Venus 成片页](../architecture/venus-cut.md)（实施顺序第 2 步改骨架的窗口下限）
 - 被部分取代：[2026-11-27 的决定](2026-11-27-venus-prd-gaps.md)第 3 条
-- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)
+- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)
