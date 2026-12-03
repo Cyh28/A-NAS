@@ -5,12 +5,12 @@ Runtime, NumPy and Pillow are installed (docs/development/LOCAL_ENVIRONMENT.md);
 the manifest comes from deploy/models.
 """
 
-import concurrent.futures
 import gc
 import io
 import os
 import socket
 import tempfile
+import threading
 import time
 import unittest
 import weakref
@@ -94,13 +94,27 @@ class RealDetectorTest(unittest.TestCase):
                 session = weakref.ref(detector._session)  # pylint: disable=protected-access
                 image.seek(0)
                 ours, theirs = socket.socketpair()
-                with ours, theirs, concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                    # Observe worker exceptions in the test thread, too: an
-                    # outdated call must fail rather than silently pass join().
-                    detection = executor.submit(worker.detected, detector, image.fileno(), theirs, "boxes")
+                # The detection runs in a daemon thread that hands back what
+                # it raised: an outdated call must fail the test rather than
+                # pass join() silently, and one that never ends must fail it
+                # rather than hold the test run.
+                raised = []
+
+                def detect(conn=theirs, raised=raised):
+                    try:
+                        worker.detected(detector, image.fileno(), conn, "boxes")
+                    except BaseException as error:  # noqa: BLE001 - re-raised below
+                        raised.append(error)
+
+                with ours, theirs:
+                    detection = threading.Thread(target=detect, daemon=True)
+                    detection.start()
                     time.sleep(0.1)
                     ours.close()
-                    detection.result(timeout=30)
+                    detection.join(timeout=30)
+                self.assertFalse(detection.is_alive(), "the detection went on after the caller hung up")
+                if raised:
+                    raise raised[0]
                 detector.release()
                 self.assertIsNone(session())
 
