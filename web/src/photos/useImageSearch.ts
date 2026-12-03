@@ -19,13 +19,13 @@ export function useImageSearch({ caller, placeRef, setPlace, setImageOver, endDr
   // The images searched by stay viewable while their places can come back.
   const imageURLs = useRef<string[]>([]);
   const request = useRef(0);
-  // A file picker can answer after the window closed.
+  // A search still decoding, or a file picker answering, after the window
+  // closed shows nothing.
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      ++request.current;
       for (const url of imageURLs.current) URL.revokeObjectURL(url);
       imageURLs.current = [];
     };
