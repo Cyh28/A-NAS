@@ -72,7 +72,9 @@ print("  of the queued, being read now:", running)
 failures = collections.Counter((job[1] or "-", job[2]) for k, job in jobs.items() if job[0] == "failed" and k in photos)
 for (error, attempts), count in failures.most_common():
     print(f"  failed: error_class={error} attempts={attempts}: {count}")
-backlog = dict(q("SELECT derivation, COUNT(*) FROM jobs WHERE derivation <> ? AND state <> 'failed' GROUP BY derivation", (OCR,)))
+backlog = dict(
+    q("SELECT derivation, COUNT(*) FROM jobs WHERE derivation <> ? AND state <> 'failed' GROUP BY derivation", (OCR,))
+)
 print("  other unfinished jobs by derivation:", backlog or "none")
 
 print("\n== which photos were sent (by media type; screenshots by file name)")
