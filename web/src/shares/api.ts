@@ -8,6 +8,7 @@ export type {
   MemberShareMessage as Message,
   MemberShareNotification as ShareNotification,
   MemberShareRecipient as Recipient,
+  MemberShareUnread as Unread,
 } from "../api.generated";
 
 type Direction = NonNullable<NonNullable<operations["listMemberShares"]["parameters"]["query"]>["direction"]>;
@@ -17,6 +18,7 @@ const share = (shareId: string) => ({ params: { path: { shareId } } });
 export const listMembers = async () => (await call(client.GET("/api/v1/shares/members"))).items;
 export const listShares = (direction: Direction, offset = 0, signal?: AbortSignal) =>
   call(client.GET("/api/v1/shares", { params: { query: { direction, offset, limit: 100 } }, signal }));
+export const countUnread = (signal?: AbortSignal) => call(client.GET("/api/v1/shares/unread", { signal }));
 export const getShare = (shareId: string, signal?: AbortSignal) =>
   call(client.GET("/api/v1/shares/{shareId}", { ...share(shareId), signal }));
 export const viewShare = (shareId: string) => call(client.POST("/api/v1/shares/{shareId}/view", share(shareId)));

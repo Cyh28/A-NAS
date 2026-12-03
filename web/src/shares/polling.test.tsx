@@ -138,9 +138,9 @@ it("stops mounted share-window requests when minimized and refreshes on restore"
   await tick();
   requests.length = 0;
   await tick(60_000);
-  // Desktop notifications remain available even while the window is closed.
-  expect(requests.filter((url) => !url.includes("/notifications") && !url.includes("direction="))).toEqual([]);
-  expect(requests.filter((url) => url.includes("direction="))).toHaveLength(4);
+  // Desktop notifications and the rail's count remain available while the window is closed.
+  expect(requests.filter((url) => !url.includes("/notifications") && !url.endsWith("/unread"))).toEqual([]);
+  expect(requests.filter((url) => url.endsWith("/unread"))).toHaveLength(2);
   rerender(panel(true));
   await tick();
   expect(requests.some((url) => url.endsWith("/s1"))).toBe(true);
@@ -181,34 +181,9 @@ it("refreshes desktop unread counts with the share window closed and no new noti
   let reads = 0;
   server.use(...sharesHandlers());
   server.use(
-    http.get("/api/v1/shares", ({ query, response }) => {
+    http.get("/api/v1/shares/unread", ({ response }) => {
       reads++;
-      return response(200).json({
-        items:
-          unread && query.get("direction") === "received"
-            ? [
-                {
-                  id: "s1",
-                  status: "published",
-                  createdAt: "2026-10-20T00:00:00Z",
-                  expiresAt: "2099-01-01T00:00:00Z",
-                  preparedBytes: 0,
-                  sender: { id: "alice", username: "Alice" },
-                  recipients: [
-                    {
-                      userId: "bob",
-                      readThrough: 0,
-                      senderReadThrough: 0,
-                      lastMessage: 1,
-                      saved: false,
-                      savedFiles: 0,
-                    },
-                  ],
-                  entries: [],
-                },
-              ]
-            : [],
-      });
+      return response(200).json({ received: unread ? 1 : 0, sent: 0 });
     }),
   );
   function Badge() {

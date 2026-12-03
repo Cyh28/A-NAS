@@ -17,9 +17,17 @@ import { ErrorBoundary } from "react-error-boundary";
 import type { FileEntry } from "../api.generated";
 import { usePeople } from "../people/people";
 import { CodeMissing, lazyCode } from "../ui/lazyCode";
-import { getShare, listMessages, listShareNotifications, listShares, type Share, type ShareNotification } from "./api";
+import {
+  countUnread,
+  getShare,
+  listMessages,
+  listShareNotifications,
+  type Share,
+  type ShareNotification,
+  type Unread,
+} from "./api";
 import { Avatar, nameOf } from "./avatars";
-import { errorText, isUnread, shareTitle } from "./format";
+import { errorText, shareTitle } from "./format";
 import palette from "./palette.module.css";
 import { noticesKey, sharesDetailKey, sharesListKey, sharesQueryClient, unreadKey } from "./queries";
 import styles from "./toasts.module.css";
@@ -31,10 +39,6 @@ const ShareComposer = lazyCode(() => import("./ShareComposer").then((module) => 
 interface Focus {
   id: string;
   recipientId?: string;
-}
-export interface Unread {
-  received: number;
-  sent: number;
 }
 interface SharesContext {
   userId: string;
@@ -93,8 +97,6 @@ interface Notices {
   cursor: number;
   fresh: ShareNotification[];
 }
-const countUnread = (items: Share[] | null | undefined, userId: string) =>
-  (items ?? []).filter((share) => isUnread(share, userId)).length;
 const noUnread: Unread = { received: 0, sent: 0 };
 
 function Provider({
@@ -144,10 +146,11 @@ function Provider({
     }
   });
   // The notices after the cursor are read every five seconds while the page
-  // shows, with the window closed too, page by page until none are left. The first read catches up
-  // on the backlog without a toast for each notice: the summary below says
-  // what is unread. Later reads bring the notices to toast, less those of the
-  // conversation the member has in front.
+  // shows, with the window closed too, page by page until none are left. The
+  // first read catches up on the backlog without a toast for each notice: the
+  // summary below says what is unread. Later reads bring the notices to
+  // toast, less those of the conversation the member has in front. A page
+  // that fails ends the read; the next one starts again from the cursor.
   const notices = useQuery(
     {
       queryKey: noticesKey,
@@ -198,23 +201,12 @@ function Provider({
   const pollError = notices.error && notices.error !== closedError ? errorText(notices.error) : "";
   // The rail and the list's tabs count unread shares, with the window closed
   // too; a notice or local read reloads them, and a slow poll covers another
-  // device. A failed read keeps the last counts; the notice poll reports
-  // connection trouble.
+  // device. The server counts all of a member's shares, which the list reads
+  // a page at a time. A failed read keeps the last counts; the notice poll
+  // reports connection trouble.
   const unread =
-    useQuery(
-      {
-        queryKey: unreadKey,
-        queryFn: async ({ signal }) => {
-          const [received, sent] = await Promise.all([
-            listShares("received", 0, signal),
-            listShares("sent", 0, signal),
-          ]);
-          return { received: countUnread(received?.items, userId), sent: countUnread(sent?.items, userId) };
-        },
-        refetchInterval: 30_000,
-      },
-      queries,
-    ).data ?? noUnread;
+    useQuery({ queryKey: unreadKey, queryFn: ({ signal }) => countUnread(signal), refetchInterval: 30_000 }, queries)
+      .data ?? noUnread;
   // What was unread when the desktop opened is summarised once instead of
   // replaying every notice since this browser last looked.
   const [summary, setSummary] = useState<Unread>();
