@@ -148,7 +148,15 @@ func Run[S io.Closer](parent context.Context, config Config[S]) error {
 	}()
 	defer func() {
 		cancel()
-		<-supervised
+		// The store closes after its last request. A request that does not
+		// follow its context and was cut off when stopping can hold it for
+		// good, so the process waits for it for one grace more, then leaves
+		// with the store open; the database stays as its last commit left it.
+		select {
+		case <-supervised:
+		case <-time.After(shutdownGrace):
+			config.Logger.Warn("left with the " + config.Name + " store still in use by a request that was cut off")
+		}
 	}()
 	select {
 	case <-parent.Done():

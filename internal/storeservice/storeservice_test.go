@@ -278,7 +278,8 @@ func TestStoppingEndsRequestsThatWaitOnTheirContext(t *testing.T) {
 
 // A request that does not follow its context is cut off once the grace
 // ends, and stopping still succeeds, as the Product Service's does: a
-// warning shows it, not a failed unit.
+// warning shows it, not a failed unit. Its handler can hold the store for
+// good, so stopping leaves without closing it after one grace more.
 func TestStoppingCutsOffARequestThatOutlastsTheGrace(t *testing.T) {
 	t.Cleanup(storeservice.SetShutdownGrace(100 * time.Millisecond))
 	s := start(t, false)
@@ -294,13 +295,24 @@ func TestStoppingCutsOffARequestThatOutlastsTheGrace(t *testing.T) {
 	if err := <-cut; err == nil {
 		t.Fatal("a request past the grace was answered")
 	}
-	// The store closes only after its last request, cut off or not.
-	close(s.release)
-	if err := <-stopped; err != nil {
-		t.Fatalf("stopping after a cut-off: %v", err)
+	// The handler goes on holding the store; stopping does not wait for it
+	// for good.
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("stopping after a cut-off: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stopping waited for the request that was cut off")
 	}
-	if !strings.Contains(s.logs.String(), "requests still open when stopping were cut off") {
-		t.Fatalf("no warning of the cut-off:\n%s", s.logs.String())
+	close(s.release)
+	for _, warning := range []string{
+		"requests still open when stopping were cut off",
+		"left with the test store still in use by a request that was cut off",
+	} {
+		if !strings.Contains(s.logs.String(), warning) {
+			t.Fatalf("no warning %q:\n%s", warning, s.logs.String())
+		}
 	}
 }
 
