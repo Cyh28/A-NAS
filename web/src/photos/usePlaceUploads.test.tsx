@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Caller } from "./model";
-import { readingGivesUpAfter, usePlaceUploads } from "./usePlaceUploads";
+import { pickerWatchedFor, readingGivesUpAfter, usePlaceUploads } from "./usePlaceUploads";
 
 vi.mock("./api", () => ({ uploadPhoto: () => new Promise(() => {}), addToAlbum: () => Promise.resolve() }));
 
@@ -64,6 +64,25 @@ describe("reading the files a phone's picker hands over", () => {
     // Coming back again does not start it over.
     back();
     expect(result.current.reading).toBe(false);
+  });
+
+  it("stops watching for the page's return once the picker has been open too long", () => {
+    // An iPad below 16.4 puts its popover away without a cancel, a blur or a
+    // hide; coming back from another app later must not show the tray reading.
+    const { result } = setup();
+    act(() => result.current.pickFiles());
+    act(() => vi.advanceTimersByTime(pickerWatchedFor - 1));
+    back();
+    expect(result.current.reading).toBe(true);
+
+    act(() => result.current.stopReading());
+    act(() => result.current.pickFiles());
+    act(() => vi.advanceTimersByTime(pickerWatchedFor));
+    back();
+    expect(result.current.reading).toBe(false);
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(result.current.reading).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("does not wait on a computer, which hands files over at once", () => {

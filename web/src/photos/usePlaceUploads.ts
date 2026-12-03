@@ -12,6 +12,12 @@ import { type UploadSummary, type UploadTarget, useUploads } from "./uploads";
 // until the files are ready, so they follow at once, and a browser without the
 // cancel event never says the pick was cancelled.
 export const readingGivesUpAfter = 10_000;
+// How long after the picker opens a return to the page still counts as coming
+// back from it. A browser without the cancel event, with a popover put away
+// without the page losing focus or hiding (an iPad below iPadOS 16.4), never
+// says the pick is over; the next return from another app would otherwise show
+// the tray reading for nothing.
+export const pickerWatchedFor = 2 * 60_000;
 
 interface Options {
   place?: Place;
@@ -100,7 +106,13 @@ export function usePlaceUploads({ place, caller, mine, viewingLibrary, toast, se
       const watch = new AbortController();
       watching.current = watch;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      watch.signal.addEventListener("abort", () => clearTimeout(timer));
+      const giveUp = setTimeout(() => {
+        if (watching.current === watch && !timer) stopReading();
+      }, pickerWatchedFor);
+      watch.signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        clearTimeout(giveUp);
+      });
       const back = () => {
         if (document.visibilityState === "hidden" || timer) return;
         setReading(true);

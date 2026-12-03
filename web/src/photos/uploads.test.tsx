@@ -63,6 +63,19 @@ describe("the upload tray", () => {
     expect(screen.getByText("正在上传 1/2 项")).toBeTruthy();
   });
 
+  it("counts photos in 张 under way though a video from before is still listed", () => {
+    // A video failed earlier and was not retried; three photos follow.
+    const video = new File(["x"], "v.mov", { type: "video/quicktime" });
+    const items = [
+      item("v", { name: "v.mov", file: video, video: true, state: "failed", error: "网络中断" }),
+      item("a", { state: "uploading", progress: 0 }),
+      item("b"),
+      item("c"),
+    ];
+    render(<UploadTray items={items} run={{ total: 3, done: 0 }} onRetry={() => {}} onClear={() => {}} />);
+    expect(screen.getByText("正在上传 0/3 张")).toBeTruthy();
+  });
+
   it("shows files still on their way from the phone beside an upload under way", () => {
     document.documentElement.setAttribute("data-touch", "");
     const items = [item("a", { state: "uploading", progress: 0.5 }), item("b")];

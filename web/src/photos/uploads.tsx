@@ -316,15 +316,18 @@ export function UploadTray({
   // files a view has dropped from the list.
   const moving = items.reduce((sum, item) => sum + (item.state === "uploading" ? item.progress : 0), 0);
   const progress = run.total ? Math.min(1, (run.done + moving) / run.total) : 0;
-  // Photos count in 张; with videos among them, items count in 项.
-  const unit = run.video || items.some((item) => item.video) ? "项" : "张";
+  // Photos count in 张; with videos among them, items count in 项. The count
+  // under way is the run's, so only the run's videos say 项: a video left over
+  // from before, failed or refused, does not make three photos 0/3 项.
+  const runUnit = run.video ? "项" : "张";
+  const listUnit = items.some((item) => item.video) ? "项" : "张";
   const title = busy
-    ? `正在上传 ${run.done}/${run.total} ${unit}`
+    ? `正在上传 ${run.done}/${run.total} ${runUnit}`
     : reading
       ? "正在读取所选的照片和视频…"
       : failed
-        ? `${failed} ${unit}未能上传`
-        : `已上传 ${done} ${unit}`;
+        ? `${failed} ${listUnit}未能上传`
+        : `已上传 ${done} ${listUnit}`;
   // More files chosen while some upload: the upload keeps the title and the
   // bar, the files still on their way from the phone get a line of their own.
   const readingMore = reading && busy > 0;
