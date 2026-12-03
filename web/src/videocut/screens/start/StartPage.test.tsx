@@ -91,13 +91,29 @@ describe("the start page", () => {
     expect(within(panel).getByText("2段")).toBeInTheDocument();
 
     await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
-    await screen.findByRole("region", { name: "M3-3" });
+    await screen.findByRole("region", { name: "按天概览" });
     await userEvent.click(screen.getByRole("button", { name: "返回" }));
     const back = await screen.findByRole("region", { name: "导入" });
     const remove = within(back).getByRole("button", { name: "去掉 b.mov" });
     await waitFor(() => expect(remove).toBeEnabled());
+    // × asks once while its answer is on the way: a second ask would find
+    // the file gone and say it could not remove it.
+    let removals = 0;
+    let answer = () => {};
+    const answered = new Promise<void>((go) => (answer = go));
+    server.use(
+      http.delete("/api/v1/videocut/projects/{projectId}/files/{fileId}", async ({ params, response }) => {
+        removals += 1;
+        await answered;
+        return response(200).json(fake.removeFile(params.projectId, params.fileId));
+      }),
+    );
     await userEvent.click(remove);
+    await userEvent.click(remove);
+    answer();
     await waitFor(() => expect(within(back).getByText("1段")).toBeInTheDocument());
+    expect(removals).toBe(1);
+    expect(screen.queryByText("没能去掉这段，请重试")).not.toBeInTheDocument();
     expect(fake.list().items[0]).toMatchObject({ fileCount: 1 });
 
     // 继续选择 adds to the project, not to a new list.
@@ -114,7 +130,7 @@ describe("the start page", () => {
     const panel = screen.getByRole("region", { name: "导入" });
     await waitFor(() => expect(within(panel).getAllByText("已导入")).toHaveLength(2));
     await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
-    await screen.findByRole("region", { name: "M3-3" });
+    await screen.findByRole("region", { name: "按天概览" });
     await userEvent.click(screen.getByRole("button", { name: "返回" }));
     const back = await screen.findByRole("region", { name: "导入" });
     server.use(
@@ -136,18 +152,22 @@ describe("the start page", () => {
     const panel = screen.getByRole("region", { name: "导入" });
     await waitFor(() => expect(within(panel).getByText("1段已就绪")).toBeInTheDocument());
     await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
-    await screen.findByRole("region", { name: "M3-3" });
+    await screen.findByRole("region", { name: "按天概览" });
     const [made] = fake.list().items;
     await userEvent.click(screen.getByRole("button", { name: "返回" }));
     const back = await screen.findByRole("region", { name: "导入" });
 
-    // A read that fails may succeed the next time: the list stays.
+    // A read that fails may succeed the next time: the list stays. The
+    // third failed read comes after the query has given up once (its one
+    // retry), so the panel has seen the error by then.
+    let failed = 0;
     server.use(
-      http.get("/api/v1/videocut/projects/{projectId}", ({ response }) =>
-        response(503).json({ error: { code: "videocut_unavailable", message: "x" } }),
-      ),
+      http.get("/api/v1/videocut/projects/{projectId}", ({ response }) => {
+        failed += 1;
+        return response(503).json({ error: { code: "videocut_unavailable", message: "x" } });
+      }),
     );
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await waitFor(() => expect(failed).toBeGreaterThanOrEqual(3), { timeout: 5_000 });
     expect(within(back).getByText("1段")).toBeInTheDocument();
     server.resetHandlers();
     server.use(...videocutHandlers(fake, http));

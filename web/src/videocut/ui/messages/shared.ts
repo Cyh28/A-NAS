@@ -18,7 +18,8 @@ export const shared = {
   tooManyRetries: "多次失败，请联系我们",
   uploadInterrupted: "上传中断，重新选择文件继续",
   queued: "排队中 · 上一条完成后自动开始",
-  // The days of a trip (lib/days.ts), as the server names projects.
+  // The days of a trip (lib/days.ts, the prepare page's days). The server
+  // names projects in the same words (domain.VenusName): change both.
   unknownDay: "未知日期",
   dayCount: (n: number) => `${n}天`,
   dayRange: (first: string, last: string) => `${first}至${last}`,

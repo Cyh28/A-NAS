@@ -21,7 +21,6 @@ export const prepare = {
   portrait: (n: number) => `竖拍${n}`,
   dayFiles: (n: number) => `${n}段`,
   dayExcluded: (n: number) => `已排除·${n}段`,
-  unknownDay: "未知日期",
   selectDay: (day: string) => `勾选 ${day} 全天`,
   selectFile: (name: string) => `勾选 ${name}`,
   starFile: (name: string) => `星标 ${name}`,

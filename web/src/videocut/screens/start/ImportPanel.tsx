@@ -149,7 +149,7 @@ function FileList({
         {entries.map((entry) => {
           const fileId = fileIdOf(entry.key);
           // In the project, × waits until the server lists the file.
-          const onRemove = local.project && !fileId ? undefined : () => void remove(entry.key, fileId);
+          const onRemove = local.project && !fileId ? undefined : () => remove(entry.key, fileId);
           return <FileRow key={entry.key} entry={entry} onRetry={() => local.retry(entry.key)} onRemove={onRemove} />;
         })}
       </ul>
@@ -170,8 +170,23 @@ function FileList({
 
 const SHARE: Record<LocalEntry["state"], number> = { waiting: 0, reading: 50, read: 100, failed: 100 };
 
-function FileRow({ entry, onRetry, onRemove }: { entry: LocalEntry; onRetry: () => void; onRemove?: () => void }) {
+function FileRow({
+  entry,
+  onRetry,
+  onRemove,
+}: {
+  entry: LocalEntry;
+  onRetry: () => void;
+  onRemove?: () => Promise<unknown>;
+}) {
   const failed = entry.state === "failed";
+  // One × at a time: a second click would ask to remove a file already gone.
+  const [removing, setRemoving] = useState(false);
+  const remove = () => {
+    if (!onRemove) return;
+    setRemoving(true);
+    void onRemove().finally(() => setRemoving(false));
+  };
   return (
     <li className={styles.file} data-state={entry.state}>
       <span className={styles.name}>{entry.file.name}</span>
@@ -194,8 +209,8 @@ function FileRow({ entry, onRetry, onRemove }: { entry: LocalEntry; onRetry: () 
         type="button"
         className={styles.remove}
         aria-label={messages.removeFile(entry.file.name)}
-        disabled={!onRemove}
-        onClick={onRemove}
+        disabled={!onRemove || removing}
+        onClick={remove}
       >
         ×
       </button>
