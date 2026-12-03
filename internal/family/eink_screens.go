@@ -279,7 +279,7 @@ func (s *Store) ScreenByToken(ctx context.Context, token string) (Screen, error)
 }
 
 // RecordAsk keeps what a screen said and what it was told: the picture it
-// now shows, when it asked, when to ask again and its report. A field the
+// said it shows, when it asked, when to ask again and its report. A field the
 // screen did not report keeps its last value, except the history of wakes,
 // which is only what this question carried: firmware that stops sending it
 // leaves none behind. A screen removed meanwhile is not brought back.

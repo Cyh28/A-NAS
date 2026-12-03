@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Image, Pencil, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { errorText } from "../api/errorMessages";
 import {
@@ -20,7 +20,7 @@ import {
   roles,
 } from "../eink/api";
 import { copyText } from "../lib/clipboard";
-import { relativeTime } from "../lib/time";
+import { calendarMoment, relativeTime } from "../lib/time";
 import { Banner, Field, Group, Modal, PageHeader, Pill, Row, RowMenu, useSettingsKit } from "./parts";
 import styles from "./settings.module.css";
 
@@ -42,6 +42,7 @@ function Screens() {
   const cache = useQueryClient();
   const { toast } = useSettingsKit();
   const screens = useQuery({ queryKey, queryFn: ({ signal }) => listScreens(signal), refetchInterval: 60_000 });
+  const now = useNow();
   const [adding, setAdding] = useState(false);
   const [changing, setChanging] = useState<EinkScreen>();
   const [looking, setLooking] = useState<{ screen: EinkScreen; at: number; failed?: boolean }>();
@@ -70,11 +71,11 @@ function Screens() {
       <Group title="已配对的屏" anchor="eink-screens">
         {screens.data?.length === 0 && <div className={styles.setRow}>还没有配对的墨水屏</div>}
         {screens.data?.map((screen) => (
-          <Row key={screen.id} label={screen.name} detail={describe(screen)}>
-            {lapsed(screen) ? (
+          <Row key={screen.id} label={screen.name} detail={describe(screen, now)}>
+            {lapsed(screen, now) ? (
               <Pill tone="danger">超过 {idleDays} 天没来，请移除后重新添加</Pill>
             ) : (
-              overdue(screen) && <Pill tone="warning">该来没来</Pill>
+              overdue(screen, now) && <Pill tone="warning">该来没来</Pill>
             )}
             {(screen.report?.battery ?? 100) <= lowBattery && <Pill tone="danger">该充电了</Pill>}
             <RowMenu
@@ -145,13 +146,29 @@ function Screens() {
   );
 }
 
-// describe says when the screen last asked and what it reported.
-function describe(screen: EinkScreen): string {
+// useNow is the time the page reads its warnings by, kept moving while it
+// stays open: a screen that goes quiet answers the list the same way each
+// poll, so nothing else would make the page look at the clock again.
+function useNow(every = 30_000): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), every);
+    return () => window.clearInterval(timer);
+  }, [every]);
+  return now;
+}
+
+// describe says what the screen shows, when it last asked, when it was told
+// to ask again (at night that is 07:00 the next morning, whatever its
+// daytime interval) and what it reported.
+function describe(screen: EinkScreen, now: number): string {
   const role = roles.find((item) => item.role === screen.role);
   const shows = role && role.role !== "todo" ? [`放${role.name}`] : [];
   const every = screen.pollMinutes === 15 ? [] : [`白天每 ${screen.pollMinutes} 分钟来问`];
   if (!screen.seenAt) return [...shows, "还没来过", ...every].join(" · ");
-  const parts = [...shows, `${relativeTime(screen.seenAt)}来过`, ...every];
+  const parts = [...shows, `${relativeTime(screen.seenAt, now)}来过`];
+  if (screen.nextAt) parts.push(`说好${calendarMoment(screen.nextAt, now)} 再来`);
+  parts.push(...every);
   const report = screen.report;
   if (report?.battery !== undefined) parts.push(`电量 ${report.battery}%${report.charging ? "（充电中）" : ""}`);
   if (report?.firmware) parts.push(`固件 ${report.firmware}`);
@@ -162,11 +179,13 @@ function describe(screen: EinkScreen): string {
 
 // lapsed tells a screen whose token no longer works: away more than idleDays
 // since it last asked, or since it was added if it never did.
-function lapsed(screen: EinkScreen, now = Date.now()): boolean {
+function lapsed(screen: EinkScreen, now: number): boolean {
   return now - Date.parse(screen.seenAt ?? screen.createdAt) > idleDays * 24 * 60 * 60 * 1000;
 }
 
-function overdue(screen: EinkScreen, now = Date.now()): boolean {
+// overdue is “该来没来”: past the time the screen was told, by more than
+// overdueAfterMs.
+function overdue(screen: EinkScreen, now: number): boolean {
   return !!screen.nextAt && Date.parse(screen.nextAt) + overdueAfterMs < now;
 }
 
