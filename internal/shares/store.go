@@ -64,7 +64,8 @@ type Store struct {
 	streams         map[string]*contentReader
 	nextEvent       int64
 	wg              sync.WaitGroup
-	stopMaintenance context.CancelFunc
+	life            context.Context // Ends when the store stops.
+	stop            context.CancelFunc
 	closed          bool
 	interruptReason string
 	fenced          map[string]bool // Acknowledgements belong only to this bridge/store generation.
@@ -101,6 +102,28 @@ func Open(dbPath, contentDir string, options Options) (*Store, error) {
 	}
 	s := &Store{db: db, dir: contentDir, options: options, records: map[string]*record{}, running: map[string]running{}, streams: map[string]*contentReader{}}
 	s.fenced = map[string]bool{}
+	s.life, s.stop = context.WithCancel(context.Background())
+	// The store asks the account service while it holds mu. Those questions end
+	// when the store stops, so Close and Interrupt never wait on that service.
+	s.options.Active = func(ctx context.Context, id string) (bool, error) {
+		ctx, done := s.whileOpen(ctx)
+		defer done()
+		return options.Active(ctx, id)
+	}
+	if lookup := options.ActiveAccounts; lookup != nil {
+		s.options.ActiveAccounts = func(ctx context.Context) (map[string]bool, error) {
+			ctx, done := s.whileOpen(ctx)
+			defer done()
+			return lookup(ctx)
+		}
+	}
+	if authorize := options.Authorize; authorize != nil {
+		s.options.Authorize = func(ctx context.Context, u User) error {
+			ctx, done := s.whileOpen(ctx)
+			defer done()
+			return authorize(ctx, u)
+		}
+	}
 	if err = sqlitedb.Migrate(context.Background(), db, databaseSchema); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -175,25 +198,34 @@ func Open(dbPath, contentDir string, options Options) (*Store, error) {
 			}
 		}
 	}
-	maintenance, stop := context.WithCancel(context.Background())
-	s.stopMaintenance = stop
 	s.wg.Go(func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-maintenance.Done():
+			case <-s.life.Done():
 				return
 			case <-ticker.C:
-				_ = s.Maintain(maintenance)
+				_ = s.Maintain(s.life)
 			}
 		}
 	})
 	return s, nil
 }
+
+// whileOpen is ctx, ended also when the store stops.
+func (s *Store) whileOpen(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.life, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (s *Store) Close() error {
-	// A maintenance lookup can be waiting on another service while it holds mu.
-	s.stopMaintenance()
+	// First end what holds mu while it waits on another service.
+	s.stop()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -214,8 +246,8 @@ func (s *Store) Close() error {
 // Interrupt stops this store generation without restarting or expanding any
 // accepted task. A fresh store/bridge handshake is required before new work.
 func (s *Store) Interrupt(reason string) error {
-	// As in Close, before mu: a maintenance lookup can hold it while it waits.
-	s.stopMaintenance()
+	// As in Close, before mu: what holds it may be waiting on another service.
+	s.stop()
 	s.mu.Lock()
 	if !s.closed {
 		s.interruptReason = reason
@@ -677,7 +709,9 @@ func (s *Store) fence(ctx context.Context, shareID string) error {
 	if backend, ok := s.options.Backend.(interface {
 		Fence(context.Context, string) error
 	}); ok {
-		bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+		open, done := s.whileOpen(ctx)
+		defer done()
+		bounded, cancel := context.WithTimeout(open, 10*time.Second)
 		defer cancel()
 		if err := backend.Fence(bounded, shareID); err != nil {
 			return err

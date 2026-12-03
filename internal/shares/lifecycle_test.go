@@ -61,6 +61,63 @@ func TestStoppingCancelsPendingMaintenance(t *testing.T) {
 	}
 }
 
+// So do they a request's lookup that holds the lock.
+func TestStoppingCancelsARequestsLookup(t *testing.T) {
+	for name, stop := range map[string]func(*Store) error{
+		"close":     (*Store).Close,
+		"interrupt": func(s *Store) error { return s.Interrupt("bridge failed") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			started := make(chan struct{})
+			markStarted := sync.OnceFunc(func() { close(started) })
+			release := make(chan struct{})
+			defer close(release)
+			s, err := Open(filepath.Join(dir, "db"), filepath.Join(dir, "content"), Options{
+				Backend: &testBackend{},
+				Active: func(ctx context.Context, id string) (bool, error) {
+					if id != "alice" {
+						return true, nil
+					}
+					markStarted()
+					select {
+					case <-ctx.Done():
+						return false, ctx.Err()
+					case <-release:
+						return true, nil
+					}
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := make(chan error, 1)
+			go func() {
+				_, err := s.List(context.Background(), User{ID: "alice", Username: "alice"}, "received")
+				listed <- err
+			}()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the request did not look the account up")
+			}
+			done := make(chan error, 1)
+			go func() { done <- stop(s) }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("%s waited on the account lookup", name)
+			}
+			if err := <-listed; err == nil {
+				t.Fatal("the stopped request succeeded")
+			}
+		})
+	}
+}
+
 type fencedBackend struct {
 	testBackend
 	fenceErr error
