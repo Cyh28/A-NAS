@@ -191,6 +191,38 @@ func TestAProjectDeletedWhileSearchingKeepsNothing(t *testing.T) {
 	}
 }
 
+// The sweep gives a project generating its estimate, without changing
+// updatedAt; a job held up past 1.5 times its first estimate is 比预计慢
+// (M5-1); a project queued has none (G8, 决策 7).
+func TestAProjectHeldUpPastItsEstimateIsSlow(t *testing.T) {
+	e := newVenusJobEnv(t)
+	project := e.generating("k1", "a.mov", "b.mov")
+	queued := e.generating("k2", "c.mov")
+	e.sweepAfter(time.Second)
+	got := e.project("user:alice", project.ID)
+	if got.Progress.RemainingSeconds == nil || *got.Progress.RemainingSeconds <= 0 || got.Progress.Slow || !got.Updated.Equal(project.Updated) {
+		t.Fatalf("generating: %+v, updated %v was %v", got.Progress, got.Updated, project.Updated)
+	}
+	if q := e.project("user:alice", queued.ID); q.Progress.RemainingSeconds != nil || q.Progress.Slow {
+		t.Fatalf("queued: %+v", q.Progress)
+	}
+	first := *got.Progress.RemainingSeconds
+	// Ten seconds on, it counts down without being worked out again.
+	e.clock.advance(10 * time.Second)
+	if later := e.project("user:alice", project.ID); *later.Progress.RemainingSeconds != max(first-10, 0) {
+		t.Fatalf("10 s on: %d, first %d", *later.Progress.RemainingSeconds, first)
+	}
+	// The job held up: half as long again as estimated has passed.
+	e.sweepAfter(time.Duration(float64(max(first, 60))*1.5)*time.Second + time.Second)
+	if slow := e.project("user:alice", project.ID); !slow.Progress.Slow || *slow.Progress.RemainingSeconds != 0 {
+		t.Fatalf("held up: %+v", slow.Progress)
+	}
+	// Made, it shows no estimate.
+	if made := e.runVenus(project.ID); made.Progress.RemainingSeconds != nil || made.Progress.Slow {
+		t.Fatalf("made: %+v", made.Progress)
+	}
+}
+
 // Clips lasting less than half the film fail it as too_few_assets (PRD 3.1).
 func TestTooFewClipsFailAsTooFewAssets(t *testing.T) {
 	e := newVenusJobEnv(t)

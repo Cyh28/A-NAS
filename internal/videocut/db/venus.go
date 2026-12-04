@@ -37,6 +37,19 @@ type VenusProjectRow struct {
 	FilledSlots, TotalSlots *int
 	FewAssets               bool
 	StarredLeftOut          int
+	// UploadStarted is when it began uploading; Estimate the estimate the
+	// sweep last kept, nil for none (G8, 决策 7). The server writes them.
+	UploadStarted *time.Time
+	Estimate      *VenusEstimateRow
+}
+
+// VenusEstimateRow is an estimate as kept: the seconds last given and when,
+// and the first and when.
+type VenusEstimateRow struct {
+	Seconds int
+	At      time.Time
+	First   int
+	Started time.Time
 }
 
 // VenusFileRow is a file of a project's list as kept. TakenAt keeps the
@@ -75,17 +88,24 @@ type VenusSummaryRow struct {
 }
 
 const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id, queued_at, " +
-	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out"
+	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out, " +
+	"upload_started_at, estimate_seconds, estimate_at, estimate_first, estimate_started_at"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
 	var reported, created, updated string
-	var queued, failing sql.NullString
-	var filled, slots sql.NullInt64
+	var queued, failing, uploadStarted, estimateAt, estimateStarted sql.NullString
+	var filled, slots, estimate, estimateFirst sql.NullInt64
 	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID,
-		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut}, extra...)
+		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut,
+		&uploadStarted, &estimate, &estimateAt, &estimateFirst, &estimateStarted}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
+	}
+	row.UploadStarted = timeOrNil(uploadStarted)
+	if estimate.Valid && estimateFirst.Valid && estimateAt.Valid && estimateStarted.Valid {
+		row.Estimate = &VenusEstimateRow{Seconds: int(estimate.Int64), At: timeOrZero(estimateAt.String), First: int(estimateFirst.Int64),
+			Started: timeOrZero(estimateStarted.String)}
 	}
 	if filled.Valid && slots.Valid {
 		f, s := int(filled.Int64), int(slots.Int64)

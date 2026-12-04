@@ -131,10 +131,11 @@ func (tx *Tx) FailVenus(ctx context.Context, id, step, reason string) (retries i
 }
 
 // CountVenusRetry counts one more retry of Venus project id and forgets why
-// it failed: it no longer is.
+// it failed: it no longer is. Its estimate starts afresh (G8).
 func (tx *Tx) CountVenusRetry(ctx context.Context, id string) error {
 	_, err := tx.tx.ExecContext(ctx, `UPDATE venus_projects SET failure_retries = failure_retries + 1, failure_step = '', failure_reason = '',
-		filled_slots = NULL, total_slots = NULL WHERE id = ?`, id)
+		filled_slots = NULL, total_slots = NULL, estimate_seconds = NULL, estimate_at = NULL, estimate_first = NULL, estimate_started_at = NULL
+		WHERE id = ?`, id)
 	return err
 }
 

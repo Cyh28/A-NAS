@@ -612,5 +612,21 @@ ALTER TABLE venus_projects DROP COLUMN total_slots;
 ALTER TABLE venus_projects DROP COLUMN filled_slots;
 DROP TABLE venus_timelines;
 `},
+		// How long a Venus project still takes (#852, G8, 决策 7): when it
+		// began uploading, and the estimate the sweep last gave and when, with
+		// the first and when, which 比预计慢 is judged against.
+		{Up: `
+ALTER TABLE venus_projects ADD COLUMN upload_started_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN estimate_seconds INTEGER;
+ALTER TABLE venus_projects ADD COLUMN estimate_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN estimate_first INTEGER;
+ALTER TABLE venus_projects ADD COLUMN estimate_started_at TEXT;
+`, Down: `
+ALTER TABLE venus_projects DROP COLUMN estimate_started_at;
+ALTER TABLE venus_projects DROP COLUMN estimate_first;
+ALTER TABLE venus_projects DROP COLUMN estimate_at;
+ALTER TABLE venus_projects DROP COLUMN estimate_seconds;
+ALTER TABLE venus_projects DROP COLUMN upload_started_at;
+`},
 	},
 }
