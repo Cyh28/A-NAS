@@ -157,7 +157,8 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
                 event.preventDefault();
                 void editor
                   .replace(shot.slot, dropped.beat, dropped.at)
-                  .then((made) => made && trackPick(workId, dropped.beat, shot.slot));
+                  // Only a search result dropped is a result taken.
+                  .then((made) => made && dropped.from === "search" && trackPick(workId, dropped.beat, shot.slot));
               }}
               aria-label={messages.shot(shot.slot)}
               aria-pressed={selected === shot.slot}

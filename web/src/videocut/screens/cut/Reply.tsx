@@ -136,7 +136,9 @@ function Results({ workId, group }: { workId: string; group: Group }) {
             onDragStart={(event) =>
               dragCandidate(
                 event.dataTransfer,
-                item.at === undefined ? { beat: item.beat } : { beat: item.beat, at: item.at },
+                item.at === undefined
+                  ? { beat: item.beat, from: "search" }
+                  : { beat: item.beat, at: item.at, from: "search" },
               )
             }
             onClick={() => {

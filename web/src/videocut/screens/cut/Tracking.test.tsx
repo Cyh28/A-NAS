@@ -30,6 +30,9 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
+// What a dragged candidate is carried as (app/drag.ts).
+const TYPE = "application/x-venus-candidate";
+
 // A drag as jsdom can carry it: the data set at dragstart, read at drop.
 function dataTransfer() {
   const data = new Map<string, string>();
@@ -204,6 +207,32 @@ describe("埋点 (PRD 3.6): the film page's user side", () => {
     expect(failed.data).toMatchObject({ seconds: expect.any(Number), reason: "render_failed", retries: 0 });
     for (const event of [start, done, failed]) expect(event.data).not.toHaveProperty("nth");
   }, 30_000);
+
+  it("counts a drop as a result taken only when it is a search result (review round 1)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
+    await screen.findByRole("button", { name: messages.shot(1) });
+    await say("找一段有鲸鱼的");
+    const group = await within(log()).findByRole("region", { name: chat.group("鲸鱼", 6) });
+
+    // A result dragged onto shot 1: taken, the third.
+    const carried = dataTransfer();
+    fireEvent.dragStart(resultsIn(group)[2], { dataTransfer: carried });
+    await changes(() => fireEvent.drop(button(messages.shot(1)), { dataTransfer: carried }));
+    // A drag of a beat the results showed, but not saying it is a search
+    // result (as a candidate's would be): a replace, not a result taken.
+    const probe = dataTransfer();
+    fireEvent.dragStart(resultsIn(group)[4], { dataTransfer: probe });
+    const { beat } = JSON.parse(probe.getData(TYPE)) as { beat: string };
+    const plain = dataTransfer();
+    plain.setData(TYPE, JSON.stringify({ beat }));
+    await changes(() => fireEvent.drop(button(messages.shot(1)), { dataTransfer: plain }));
+
+    await userEvent.click(button(messages.back));
+    await waitFor(() => expect(named("page.leave")).toHaveLength(1));
+    expect(named("shot.replace")).toHaveLength(2);
+    expect(named("search.pick").map((event) => event.data)).toEqual([expect.objectContaining({ rank: 3, slot: 1 })]);
+  });
 
   it("keeps 刷新 only once the timeline was read again (review round 1)", async () => {
     render(<VideoCutPanel poll={30} />);
