@@ -5,7 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { server } from "../../test/server";
 import type { Edit, PageEvent, Project } from "../api/client";
 import { VenusFake } from "../mocks/fake";
-import { HEARTBEAT_EVERY, KEEP_AT_MOST, SEND_AT, SEND_WITHIN, trackShot, useTracking } from "./track";
+import {
+  HEARTBEAT_EVERY,
+  KEEP_AT_MOST,
+  LEAVING_BUDGET,
+  SEND_AT,
+  SEND_WITHIN,
+  trackShot,
+  useTracking,
+} from "./track";
 
 // How the film page's events are sent (app/track.ts; the user's decisions
 // of 12-05): when, in what batches, and what is sent again.
@@ -141,6 +149,28 @@ describe("sending the film page's events", () => {
     });
     for (const event of sent[1].events) about(event, 5);
     expect(keepalive()).toEqual([false, true]);
+  });
+
+  it("leaving, sends only the newest 60 KiB with keepalive, and the rest when the page opens again", async () => {
+    const { work, view } = open();
+    // 45 events of 500 characters each, about 70 KiB, all waiting as the page closes.
+    const long = (slot: number) => ({ kind: "remove", slot, note: "长".repeat(500) }) as unknown as Edit;
+    for (let slot = 1; slot <= 45; slot++) trackShot(work.id, long(slot));
+    view.unmount();
+    await sending(1);
+    const closing = [...sent];
+    expect(keepalive().every(Boolean)).toBe(true);
+    const size = closing.reduce((sum, batch) => sum + new TextEncoder().encode(JSON.stringify(batch)).length, 0);
+    expect(size).toBeLessThanOrEqual(LEAVING_BUDGET);
+    // The newest go first: the leave is among them.
+    expect(closing.flatMap((batch) => batch.events.map((e) => e.name))).toContain("page.leave");
+
+    renderHook(() => useTracking(work));
+    await wait(SEND_WITHIN);
+    await vi.waitFor(() => {
+      const slots = sent.flatMap((batch) => batch.events.map((e) => e.data?.slot)).filter((s) => s !== undefined);
+      expect([...slots].sort((a, b) => Number(a) - Number(b))).toEqual(Array.from({ length: 45 }, (_, i) => i + 1));
+    });
   });
 
   it("leaves with the tab (pagehide), and comes back with it from the browser's cache (pageshow)", async () => {

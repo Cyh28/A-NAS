@@ -17,7 +17,8 @@
 // seconds, at once when 50 wait, a heartbeat with the next batch. Hidden or
 // left, the page sends what is left with keepalive, as workspace/PageView
 // does, so a closing tab does not wait for the answer (sendBeacon cannot
-// carry the CSRF header). A batch that failed for the network or a busy
+// carry the CSRF header): only the newest 60 KiB, what browsers take, and
+// the rest the next time the page sends in this tab. A batch that failed for the network or a busy
 // server is sent again with its key on the next send, at most 500 events
 // kept, the oldest dropped first; one the server refuses, or does not take
 // yet (501), is dropped, unsaid.
@@ -37,6 +38,13 @@ export const KEEP_AT_MOST = 500;
 const BATCH = 100;
 const FIELDS = 20;
 const TEXT = 500;
+// LEAVING_BUDGET is how many bytes a page closing sends with keepalive:
+// browsers take about 64 KiB of keepalive bodies in flight in all, and
+// refuse the rest. A batch is never bigger, so one always fits.
+export const LEAVING_BUDGET = 60 * 1024;
+
+const encoder = new TextEncoder();
+const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
 
 const page: Page = "cut";
 
@@ -46,6 +54,7 @@ interface Batch {
   key: string;
   events: PageEvent[];
   made: number; // the order batches were made in: failed ones come back in any order
+  size: number; // the request's body, in bytes
 }
 
 // again is whether a batch that failed may be taken the next time: the
@@ -75,19 +84,34 @@ class Outbox {
     else if (soon) this.timer ??= setTimeout(() => this.send(), SEND_WITHIN);
   }
 
+  // send sends what waits and what failed. leaving, the page is closing: it
+  // sends the newest batches within LEAVING_BUDGET with keepalive, and keeps
+  // the rest for the next time the page sends in this tab.
   send(leaving = false) {
     clearTimeout(this.timer);
     this.timer = undefined;
     const batches = this.failed.splice(0);
     try {
-      while (this.waiting.length > 0) {
-        batches.push({ key: requestKey(), events: this.waiting.splice(0, BATCH), made: this.made++ });
-      }
+      while (this.waiting.length > 0) batches.push(this.batch());
     } catch {
       // No key can be made (requestKey): nothing can be sent.
       this.waiting = [];
     }
-    for (const batch of batches) {
+    let now = batches;
+    if (leaving) {
+      now = [];
+      let budget = LEAVING_BUDGET;
+      for (const batch of batches.sort((a, b) => b.made - a.made)) {
+        if (batch.size > budget) {
+          this.failed.push(batch);
+          continue;
+        }
+        now.push(batch);
+        budget -= batch.size;
+      }
+      this.failed.sort((a, b) => a.made - b.made);
+    }
+    for (const batch of now) {
       void reportEvents(this.workId, batch.key, batch.events, leaving).catch((error: unknown) => {
         if (!again(error)) return;
         this.failed.push(batch);
@@ -95,6 +119,21 @@ class Outbox {
         this.trim();
       });
     }
+  }
+
+  // batch takes the oldest events waiting into one request: at most BATCH,
+  // and no more than LEAVING_BUDGET bytes (one event always goes).
+  private batch(): Batch {
+    const key = requestKey();
+    const events: PageEvent[] = [];
+    let size = bytes({ requestKey: key, events });
+    while (this.waiting.length > 0 && events.length < BATCH) {
+      const more = bytes(this.waiting[0]) + 1;
+      if (events.length > 0 && size + more > LEAVING_BUDGET) break;
+      events.push(this.waiting.shift() as PageEvent);
+      size += more;
+    }
+    return { key, events, made: this.made++, size };
   }
 
   // trim keeps at most KEEP_AT_MOST events, dropping the oldest: whole
