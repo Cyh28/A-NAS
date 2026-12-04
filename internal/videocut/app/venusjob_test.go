@@ -3,7 +3,10 @@ package app_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -314,6 +317,49 @@ func TestFaultsFailAsBusyAfterTheLastAttempt(t *testing.T) {
 		t.Fatalf("attempts %d", n)
 	}
 }
+
+// From the third failure on, the server logs a warning with the project,
+// the step, the reason and the job's last error (PRD M5-3, 并记日志).
+func TestTheThirdFailureIsLoggedAsAWarning(t *testing.T) {
+	var logs strings.Builder
+	var mu sync.Mutex
+	e := newVenusJobEnvWith(t, &planner{}, &compute{})
+	e.store.SetLogger(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return logs.Write(p)
+	}), nil)))
+	project := e.generating("k", "a.mov")
+	e.sweepAfter(time.Second)
+	e.lib.setDown(true)
+	warned := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Contains(logs.String(), "failed again after two retries")
+	}
+	for try := range 3 {
+		if try > 0 {
+			if _, err := e.store.RetryVenus(t.Context(), "user:alice", project.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if failed := e.runVenus(project.ID); failed.State != domain.VenusFailed {
+			t.Fatalf("try %d: %s", try, failed.State)
+		}
+		if got := warned(); got != (try == 2) {
+			t.Fatalf("after failure %d, warned %v", try+1, got)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "photo grant socket") {
+		t.Fatalf("the warning: %s", logs.String())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // Tried again while another project generates, a failed project queues
 // behind it, its job left failed until its turn, when the same job goes on.

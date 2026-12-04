@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"testing"
 	"time"
 )
@@ -30,6 +31,9 @@ func (s *Store) Claim(ctx context.Context) string {
 	job, _, _ := s.claim(ctx)
 	return job.id
 }
+
+// SetLogger makes the store log to logger.
+func (s *Store) SetLogger(logger *slog.Logger) { s.logger = logger }
 
 // SetRoom makes the store see room, or none, for what it writes.
 func (s *Store) SetRoom(room bool) {
