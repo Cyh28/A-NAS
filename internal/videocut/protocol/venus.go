@@ -154,6 +154,16 @@ func (h *handler) addVenusAsset(w http.ResponseWriter, r *http.Request, user acc
 	httpjson.Write(w, http.StatusOK, asset)
 }
 
+// retryVenus is 重试 for a failed project (#852): the planning grant the
+// Product Service registered is noted first, as generating will need it.
+func (h *handler) retryVenus(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	if !h.notePlanGrant(w, r, user) {
+		return
+	}
+	project, err := h.store.RetryVenus(r.Context(), user.ID, r.PathValue("projectID"))
+	h.answerVenus(w, r, project, err)
+}
+
 func (h *handler) resumeVenus(w http.ResponseWriter, r *http.Request, user accounts.User) {
 	if !h.notePlanGrant(w, r, user) {
 		return

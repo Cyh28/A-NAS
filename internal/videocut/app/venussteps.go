@@ -1,0 +1,208 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/zhongwater123/A-NAS/internal/photos"
+	"github.com/zhongwater123/A-NAS/internal/videocut/db"
+)
+
+// A Venus job's steps (docs/architecture/venus-generate.md, 决策 1): the
+// analysis and the catalog as the first release has them, but skipping what
+// the first release stopped for; the song, the planning and the arranging
+// follow (G2–G4).
+
+// venusSteps are a Venus job's steps, in order.
+func (s *Store) venusSteps() []step {
+	return []step{
+		{name: "analysis", key: s.venusAnalysisKey, do: s.analyse,
+			load: func(run *jobRun, b []byte) error { return json.Unmarshal(b, &run.analysis) }},
+		{name: "catalog", key: func(_ context.Context, run *jobRun) (string, error) {
+			return digest(run.keys["analysis"], catalogVersion), nil
+		}, do: s.makeCatalog, load: func(run *jobRun, b []byte) error { return json.Unmarshal(b, &run.catalog) }},
+	}
+}
+
+// venusFiles are the analysis of a Venus job's project's videos as its list
+// keeps them, by video: running while any file given it runs, else done
+// while any is done, else skipped.
+func (s *Store) venusFiles(ctx context.Context, job claimed) (map[string]string, error) {
+	_, files, err := s.db.VenusProject(ctx, job.owner, job.venusProjectID)
+	if err != nil {
+		return nil, err
+	}
+	rank := map[string]int{venusAnalysisSkipped: 0, venusAnalysisDone: 1, venusAnalysisNone: 2, venusAnalysisRunning: 3}
+	analysis := map[string]string{}
+	for _, file := range files {
+		if file.AssetID == "" {
+			continue
+		}
+		if was, ok := analysis[file.AssetID]; !ok || rank[file.Analysis] > rank[was] {
+			analysis[file.AssetID] = file.Analysis
+		}
+	}
+	return analysis, nil
+}
+
+// skipVenusVideo skips every file of the job's project given assetID: the
+// video can no longer be used (素材在相册被删、进回收站, 不停下等成员).
+func (s *Store) skipVenusVideo(ctx context.Context, job claimed, assetID string) error {
+	_, files, err := s.db.VenusProject(ctx, job.owner, job.venusProjectID)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if file.AssetID == assetID && file.Analysis != venusAnalysisSkipped {
+			if err := s.db.SkipVenusFile(ctx, job.venusProjectID, file.ID, s.now()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// gone reports whether a job's video can no longer be used, as the lookup
+// found it: not there, in the trash, of other content, or never named by
+// its content (J1: an old video the photo library said was gone).
+func gone(asset db.JobAsset, looked photos.GrantedAsset, found bool) bool {
+	return !found || looked.Status != photos.GrantAvailable || asset.ObjectID == "" || looked.ObjectID != asset.ObjectID
+}
+
+// checkVenusAssets looks up a Venus job's videos, before each step and
+// every lifecycleCheck while one runs: one gone, in the trash or changed is
+// skipped, and the job goes on (决策 1). What is left the steps after it
+// read; too little of it fails the project there.
+func (s *Store) checkVenusAssets(ctx context.Context, job claimed) error {
+	grantID, _, err := s.jobGrant(ctx, job.id)
+	if err != nil {
+		return err
+	}
+	assets, err := s.db.JobAssets(ctx, job.id)
+	if err != nil {
+		return err
+	}
+	analysis, err := s.venusFiles(ctx, job)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, asset := range assets {
+		if analysis[asset.AssetID] != venusAnalysisSkipped {
+			ids = append(ids, asset.AssetID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	looked, err := s.lookupAssets(ctx, grantID, ids)
+	if err != nil {
+		return jobGrantError(err, ids)
+	}
+	about := make(map[string]photos.GrantedAsset, len(looked))
+	for _, asset := range looked {
+		about[asset.AssetID] = asset
+	}
+	for _, asset := range assets {
+		if !slices.Contains(ids, asset.AssetID) {
+			continue
+		}
+		if found, ok := about[asset.AssetID]; gone(asset, found, ok) {
+			if err := s.skipVenusVideo(ctx, job, asset.AssetID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// venusAnalysisKey reads the analysis of a Venus job's videos the list does
+// not skip (决策 1, J2): the sweep moves each one's analysis on, so the step
+// only waits while any still runs. A video gone, in the trash or changed is
+// skipped; one whose analysis failed was skipped by the sweep, after asking
+// once again. With nothing left the project fails: as a corrupt file when
+// every video's analysis failed (P2), else as too few videos. A missing
+// local model fails it as service_down.
+func (s *Store) venusAnalysisKey(ctx context.Context, run *jobRun) (string, error) {
+	analysis, err := s.venusFiles(ctx, run.claimed)
+	if err != nil {
+		return "", err
+	}
+	ids := make([]string, len(run.assets))
+	for i, asset := range run.assets {
+		ids[i] = asset.AssetID
+	}
+	looked, err := s.lookupAssets(ctx, run.grantID, ids)
+	if err != nil {
+		return "", jobGrantError(err, ids)
+	}
+	about := map[string]photos.GrantedAsset{}
+	for _, asset := range looked {
+		about[asset.AssetID] = asset
+	}
+	usable := map[string]bool{}
+	var unasked []string
+	failed, lost, pending := 0, 0, false
+	for _, asset := range run.assets {
+		found, ok := about[asset.AssetID]
+		if gone(asset, found, ok) {
+			lost++
+			if analysis[asset.AssetID] != venusAnalysisSkipped {
+				if err := s.skipVenusVideo(ctx, run.claimed, asset.AssetID); err != nil {
+					return "", err
+				}
+			}
+			continue
+		}
+		states := allStages(found)
+		switch {
+		case analysis[asset.AssetID] == venusAnalysisSkipped:
+			// There, yet skipped: its analysis failed twice (J2).
+			failed++
+		case slices.Contains(states, photos.AnalysisUnavailable):
+			return "", failVenusAs(VenusStepGenerate, VenusServiceDown, "素材分析所需的本地模型不可用")
+		case analysis[asset.AssetID] == venusAnalysisRunning:
+			// The sweep says when it ends, asking again once if it fails.
+			pending = true
+		case allDone(states...):
+			usable[asset.AssetID] = true
+		case slices.Contains(states, photos.AnalysisFailed):
+			// Done once, failed since: as the sweep would after asking again.
+			failed++
+			if err := s.skipVenusVideo(ctx, run.claimed, asset.AssetID); err != nil {
+				return "", err
+			}
+		default:
+			// Done once and being made again, as for a new model.
+			pending = true
+			unasked = append(unasked, asset.AssetID)
+		}
+	}
+	if len(unasked) > 0 {
+		if err := s.analyzeAssets(ctx, run.grantID, unasked, false); err != nil {
+			return "", jobGrantError(err, unasked)
+		}
+	}
+	if pending {
+		return "", &stepWait{reason: WaitAnalysis, delay: waitPoll}
+	}
+	if len(usable) == 0 {
+		if failed > 0 && lost == 0 {
+			return "", failVenusAs(VenusStepAnalysis, VenusCorruptFile, "勾选的素材全部分析失败")
+		}
+		return "", failVenusAs(VenusStepGenerate, VenusTooFewAssets, "没有可用的素材")
+	}
+	result, err := s.readAnalyses(ctx, run, about, func(assetID string) bool { return usable[assetID] })
+	var needs *stepNeeds
+	if errors.As(err, &needs) {
+		// Its content changed since the lookup: the next lookup skips it.
+		return "", &stepWait{reason: WaitAnalysis, delay: waitPoll}
+	}
+	if err != nil {
+		return "", err
+	}
+	run.analysis = result
+	return digestJSON(result), nil
+}

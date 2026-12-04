@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 )
@@ -49,6 +50,16 @@ func (s *Store) Count(t testing.TB, query string, args ...any) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// Text is the text a query of one row and one column answers, "" for NULL.
+func (s *Store) Text(t testing.TB, query string, args ...any) string {
+	t.Helper()
+	var text sql.NullString
+	if err := s.db.SQLForTests().QueryRowContext(t.Context(), query, args...).Scan(&text); err != nil {
+		t.Fatal(err)
+	}
+	return text.String
 }
 
 // Exec changes the database as no request does, for the states only a crash

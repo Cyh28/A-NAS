@@ -130,8 +130,11 @@ func planKey(pickKey string, plan int) string {
 // says the order: what a job shows (Job) and which steps a new input makes
 // stale (startStep) read it.
 func (s *Store) steps(kind string, plans int) []step {
-	if kind == KindEdit {
+	switch kind {
+	case KindEdit:
 		return s.editSteps()
+	case KindVenus:
+		return s.venusSteps()
 	}
 	steps := []step{
 		{name: "analysis", key: s.analysisKey, do: s.analyse,
@@ -481,6 +484,10 @@ func jobGrantError(err error, ids []string) error {
 // checkAssets looks up the job's videos: a video in the trash makes the job
 // wait, one gone or changed makes it need the member.
 func (s *Store) checkAssets(ctx context.Context, job claimed) error {
+	if job.kind == KindVenus {
+		// A Venus job skips them instead (#852, 不停下等成员).
+		return s.checkVenusAssets(ctx, job)
+	}
 	grantID, ids, err := s.jobGrant(ctx, job.id)
 	if err != nil {
 		return err
@@ -651,14 +658,30 @@ func (s *Store) analysisKey(ctx context.Context, run *jobRun) (string, error) {
 	if err := s.analysisReady(ctx, run.grantID, available, allStages); err != nil {
 		return "", err
 	}
+	result, err := s.readAnalyses(ctx, run, about, nil)
+	if err != nil {
+		return "", err
+	}
+	run.analysis = result
+	return digestJSON(result), nil
+}
+
+// readAnalyses reads the photo library's analysis of the job's videos that
+// include takes (every one when nil), each looked up as about has it: a
+// card is named by its video's place among all the job's videos, so that
+// leaving one out does not rename the others' cards.
+func (s *Store) readAnalyses(ctx context.Context, run *jobRun, about map[string]photos.GrantedAsset, include func(assetID string) bool) (analysisResult, error) {
 	result := analysisResult{}
 	for n, asset := range run.assets {
+		if include != nil && !include(asset.AssetID) {
+			continue
+		}
 		analysis, _, err := s.grants.Analysis(ctx, run.grantID, asset.AssetID)
 		if err != nil {
-			return "", jobGrantError(err, []string{asset.AssetID})
+			return analysisResult{}, jobGrantError(err, []string{asset.AssetID})
 		}
 		if analysis.ObjectID != asset.ObjectID {
-			return "", &stepNeeds{reason: NeedMissing, missing: []string{asset.AssetID}}
+			return analysisResult{}, &stepNeeds{reason: NeedMissing, missing: []string{asset.AssetID}}
 		}
 		// The analysis may have gone stale since the lookup, as when the
 		// windows are made again for a new model: the library then answers
@@ -668,7 +691,7 @@ func (s *Store) analysisKey(ctx context.Context, run *jobRun) (string, error) {
 		if !allDone(analysis.Windows, analysis.Cards, analysis.Quality, analysis.Described) {
 			s.logger.InfoContext(ctx, "a video's analysis changed after it was looked up; waiting for it again", "asset", asset.AssetID,
 				"windows", analysis.Windows, "cards", analysis.Cards, "quality", analysis.Quality, "descriptions", analysis.Described)
-			return "", &stepWait{reason: WaitAnalysis, delay: waitPoll}
+			return analysisResult{}, &stepWait{reason: WaitAnalysis, delay: waitPoll}
 		}
 		video := analysedVideo{AssetID: asset.AssetID, ObjectID: asset.ObjectID, Identity: analysis.Identity, Dimensions: analysis.Dimensions,
 			CardsIdentity: analysis.CardsIdentity, QualityIdentity: analysis.QualityIdentity, DescriptionsIdentity: analysis.DescriptionsIdentity,
@@ -701,15 +724,14 @@ func (s *Store) analysisKey(ctx context.Context, run *jobRun) (string, error) {
 			if card.Quality != nil {
 				measured, err := json.Marshal(card.Quality)
 				if err != nil {
-					return "", err
+					return analysisResult{}, err
 				}
 				video.Measures[id] = measured
 			}
 		}
 		result.Videos = append(result.Videos, video)
 	}
-	run.analysis = result
-	return digestJSON(result), nil
+	return result, nil
 }
 
 // beatTimes are the instants a description's beats were seen at, one a beat:

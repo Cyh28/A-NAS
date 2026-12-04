@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"reflect"
 	"time"
 
@@ -19,6 +21,16 @@ type VenusProjectRow struct {
 	// GrantID is the photo grant its videos are reached by, "" before the
 	// first arrives.
 	GrantID string
+	// QueuedAt is when it last became queued, which the queue goes by; nil
+	// before it ever was (#852).
+	QueuedAt *time.Time
+	// Why it failed and how often it was tried again (VideoCutFailure);
+	// the server writes them alone, PutVenusProject never does.
+	FailureStep, FailureReason string
+	FailureRetries             int
+	// BackfillFailingSince is since when the photo library could not be
+	// asked for its old videos' content, while generating waits for it (J1).
+	BackfillFailingSince *time.Time
 }
 
 // VenusFileRow is a file of a project's list as kept. TakenAt keeps the
@@ -56,16 +68,20 @@ type VenusSummaryRow struct {
 	VenusCounts
 }
 
-const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id"
+const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id, queued_at, " +
+	"failure_step, failure_reason, failure_retries, backfill_failing_since"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
 	var reported, created, updated string
-	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID}, extra...)
+	var queued, failing sql.NullString
+	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID,
+		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
 	}
 	row.Reported, row.Created, row.Updated = timeOrZero(reported), timeOrZero(created), timeOrZero(updated)
+	row.QueuedAt, row.BackfillFailingSince = timeOrNil(queued), timeOrNil(failing)
 	return row, nil
 }
 
@@ -78,6 +94,12 @@ func (c *conn) VenusProject(ctx context.Context, owner, id string) (VenusProject
 	}
 	files, err := c.venusFiles(ctx, id)
 	return row, files, err
+}
+
+// VenusProjectByID is project id, whoever's it is, without its files: what
+// the server's own work reads; ErrNotFound when there is none.
+func (c *conn) VenusProjectByID(ctx context.Context, id string) (VenusProjectRow, error) {
+	return scanVenusProject(queryRow(ctx, c.q, "SELECT "+venusProjectColumns+" FROM venus_projects WHERE id = ?", id).Scan)
 }
 
 func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow, error) {
@@ -156,11 +178,17 @@ func (c *conn) VenusNames(ctx context.Context, owner, except, base string, lapse
 // project). Only the files that changed, came or went are written, as one
 // file is read, given or chosen at a time.
 func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, kept, files []VenusFileRow) error {
-	_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_projects(`+venusProjectColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+	var queued any
+	if row.QueuedAt != nil {
+		queued = sqlitedb.FormatTime(*row.QueuedAt)
+	}
+	// The failure and the backfill's time are the server's alone to write.
+	_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_projects(id, owner_user_id, name, state, settings_json, reported_at, created_at,
+			updated_at, grant_id, queued_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, state = excluded.state, settings_json = excluded.settings_json,
-			reported_at = excluded.reported_at, updated_at = excluded.updated_at, grant_id = excluded.grant_id`,
+			reported_at = excluded.reported_at, updated_at = excluded.updated_at, grant_id = excluded.grant_id, queued_at = excluded.queued_at`,
 		row.ID, row.Owner, row.Name, row.State, row.Settings, sqlitedb.FormatTime(row.Reported), sqlitedb.FormatTime(row.Created),
-		sqlitedb.FormatTime(row.Updated), row.GrantID)
+		sqlitedb.FormatTime(row.Updated), row.GrantID, queued)
 	if err != nil {
 		return err
 	}
@@ -326,16 +354,22 @@ func (c *conn) VenusGenerating(ctx context.Context, except string) (bool, error)
 
 // StartQueuedVenus is 让位: once no project is generating, the one queued
 // longest, whoever's it is, is (轮到; 上一条完成后自动开始): the NAS makes
-// one film at a time. Queued projects wait in the order they were asked to
-// generate, which last changed them. A generating project that is deleted
-// calls it now, one that fails or is made once generating does those (M5),
-// and the sweep too, so a place left some other way is not kept forever.
-func (tx *Tx) StartQueuedVenus(ctx context.Context) error {
-	_, err := tx.tx.ExecContext(ctx, `UPDATE venus_projects SET state = 'generating' WHERE id = (
+// one film at a time. Queued projects wait in the order they were queued
+// (queued_at; one from before it was kept by when it last changed, which
+// the step that added it copied). It says which project it started, ""
+// for none: app builds that one's job in the same transaction
+// (docs/architecture/venus-generate.md, 决策 1). updatedAt stays: the
+// server's progress is not the member's change.
+func (tx *Tx) StartQueuedVenus(ctx context.Context) (string, error) {
+	var started string
+	err := queryRow(ctx, tx.tx, `UPDATE venus_projects SET state = 'generating' WHERE id = (
 		SELECT id FROM venus_projects WHERE state = 'queued'
 			AND NOT EXISTS (SELECT 1 FROM venus_projects WHERE state = 'generating')
-		ORDER BY updated_at, id LIMIT 1)`)
-	return err
+		ORDER BY IFNULL(queued_at, updated_at), id LIMIT 1) RETURNING id`).Scan(&started)
+	if errors.Is(err, ErrNotFound) {
+		return "", nil
+	}
+	return started, err
 }
 
 // SetVenusGrant records grantID as Venus project id's grant.

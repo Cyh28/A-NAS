@@ -58,7 +58,7 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		"POST /projects/{projectID}/heartbeat":                    h.reportVenus,
 		"POST /projects/{projectID}/generate":                     h.generateVenus,
 		"POST /projects/{projectID}/resume":                       h.resumeVenus,
-		"POST /projects/{projectID}/retry":                        h.planningNotImplemented,
+		"POST /projects/{projectID}/retry":                        h.retryVenus,
 		"GET /projects/{projectID}/assets":                        notImplemented,
 		"POST /projects/{projectID}/assets":                       h.addVenusAsset,
 		"GET /projects/{projectID}/assets/{assetID}/proxy":        notImplemented,
