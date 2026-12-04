@@ -6,11 +6,11 @@
 import { chooseFiles } from "../../../lib/pickedFiles";
 import type { Project } from "../../api/client";
 import { useProjectFiles, useUpload } from "../../app/features";
+import { ACCEPT } from "../../lib/localRead";
+import { editable as isEditable } from "../../lib/pages";
 import { messages } from "../../ui/messages";
 import { useToast } from "../../ui/Toast";
 import styles from "./prepare.module.css";
-
-export const ACCEPT = "video/mp4,video/quicktime,.mp4,.mov,.m4v";
 
 export function ImportStatus({ work }: { work: Project }) {
   const files = useProjectFiles(work);
@@ -24,7 +24,7 @@ export function ImportStatus({ work }: { work: Project }) {
   const retryable = failed.filter((file) => files.entryOf(file)?.state === "failed");
   const missing = files.missing;
   const noneHere = files.noneHere;
-  const editable = work.state === "importing" || work.state === "pending";
+  const editable = isEditable(work.state);
   // A failed file this tab does not have is chosen again here, unless a
   // line below asks for the files already.
   const chooseFailed = !noneHere && missing.length === 0 && failed.some((file) => !files.entryOf(file));

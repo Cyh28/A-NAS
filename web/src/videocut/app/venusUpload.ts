@@ -13,7 +13,7 @@
 // part (Album) is album.ts, on #779's endpoints; the tests set a stand-in.
 import { APIError } from "../../api/client";
 import { requestKey } from "../../api/requestKey";
-import { getProject, giveVideo, type Project, report, resumeUpload } from "../api/client";
+import { getProject, giveVideo, isPastImport, type Project, report, resumeUpload } from "../api/client";
 import { type LocalEntry, localFileOf, localImport } from "./localImport";
 
 const REPORT_EVERY = 30_000;
@@ -252,7 +252,7 @@ export function createVenusUpload({
       // Resumed meanwhile by the member, another tab or a second check: it
       // is no longer interrupted, which says nothing of it having gone on.
       // Where it stands now decides, as the next give does.
-      if (!(error instanceof APIError && error.status === 409 && error.code === "project_state")) throw error;
+      if (!isPastImport(error)) throw error;
       job.project = await api.get(job.project.id);
     }
   }

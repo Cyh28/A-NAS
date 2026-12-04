@@ -99,6 +99,23 @@ function songSettled(client: QueryClient, workId: string) {
 }
 
 /**
+ * say runs a request the page fires and forgets: a refusal is said here, in
+ * api/errorMessages.ts's words, never thrown at the page, which hears
+ * undefined for it. The same function while the page is.
+ */
+function useSay() {
+  const toast = useToast();
+  return useCallback(
+    <T>(run: Promise<T>): Promise<T | undefined> =>
+      run.catch((error: unknown) => {
+        toast(errorText(error, "videocut"));
+        return undefined;
+      }),
+    [toast],
+  );
+}
+
+/**
  * 勾选 and 星标 (M3-3), saved as they change. The page shows a change at
  * once, and keeps showing it while it is saved (works.ts adds the changes
  * not answered yet to whatever the server answers), so a second click
@@ -107,7 +124,7 @@ function songSettled(client: QueryClient, workId: string) {
  * project again for what the server has.
  */
 export function useSelection(workId: string) {
-  const toast = useToast();
+  const say = useSay();
   const client = useQueryClient();
   const setWork = useSetWork();
   const mutationKey = selectionKey(workId);
@@ -139,11 +156,7 @@ export function useSelection(workId: string) {
     star: (fileId: string, starred: boolean) => mutation.mutateAsync([{ fileId, starred }]),
     // Several at once, all or none: a whole day, or a star that selects too.
     // A refusal, as a sixth star, is said here, never thrown at the page.
-    change: (files: SelectionChange[]) =>
-      mutation.mutateAsync(files).then(
-        () => undefined,
-        (error: unknown) => toast(errorText(error, "videocut")),
-      ),
+    change: (files: SelectionChange[]) => say(mutation.mutateAsync(files)).then(() => undefined),
     saving: mutation.isPending,
   };
 }
@@ -154,25 +167,16 @@ export function useSelection(workId: string) {
  * song file of the browser as the project's song.
  */
 export function useSettings(workId: string) {
-  const toast = useToast();
+  const say = useSay();
   const mutation = useWorkMutation((change: SettingsChange) => updateSettings(workId, change), settingsScope(workId));
   const chosen = useWorkMutation((change: SettingsChange) => updateSettings(workId, change), songScope(workId));
   const imported = useWorkMutation((file: File) => importSong(workId, file), songScope(workId));
   const { mutateAsync: change } = mutation;
   const { mutateAsync: choose } = chosen;
   const { mutateAsync: send } = imported;
-  // The same functions while the page is: an effect may name them.
-  const said = useCallback(
-    (run: Promise<unknown>) =>
-      run.then(
-        () => true,
-        (error: unknown) => {
-          toast(errorText(error, "videocut"));
-          return false;
-        },
-      ),
-    [toast],
-  );
+  // Whether the server took it. The same functions while the page is: an
+  // effect may name them.
+  const said = useCallback((run: Promise<unknown>) => say(run.then(() => true)).then(Boolean), [say]);
   // A song of the catalog queues with the songs imported.
   const set = useCallback(
     (to: SettingsChange) => said(to.builtinSong === undefined ? change(to) : choose(to)),
@@ -184,7 +188,7 @@ export function useSettings(workId: string) {
 
 /** 开始生成 (M4-5) and retrying a failed project (M5-3). */
 export function useGenerate(workId: string) {
-  const toast = useToast();
+  const say = useSay();
   // Once generating was asked for, the desktop's Venus upload takes the
   // selected files to the photo library (#780).
   const client = useQueryClient();
@@ -197,15 +201,10 @@ export function useGenerate(workId: string) {
   );
   // A failure in the upload step is retried by uploading again (失败 · 上传).
   const again = useWorkMutation(() => retry(workId).then(uploadAfter));
-  // The page fires these and forgets them: a refusal is said here, never thrown at it.
-  const said = (call: () => Promise<unknown>) => () =>
-    call().then(
-      () => undefined,
-      (error: unknown) => toast(errorText(error, "videocut")),
-    );
+  // The page fires these and forgets them.
   return {
-    start: said(() => start.mutateAsync()),
-    retry: said(() => again.mutateAsync()),
+    start: () => say(start.mutateAsync()).then(() => undefined),
+    retry: () => say(again.mutateAsync()).then(() => undefined),
     starting: start.isPending || again.isPending,
   };
 }
@@ -264,28 +263,28 @@ export function useUploadStall(workId: string): string | undefined {
  * 重新选择文件继续), and the upload with it, with the files this tab has.
  */
 export function useUpload(workId: string) {
-  const toast = useToast();
+  const say = useSay();
   const uploads = useSyncExternalStore(venusUpload.subscribe, venusUpload.getSnapshot);
   const resume = useWorkMutation(() => resumeUpload(workId).then(uploadAfter));
   return {
     state: uploads[workId],
-    // A refusal is said here, never thrown at the page.
-    resume: () =>
-      resume.mutateAsync().then(
-        () => undefined,
-        (error: unknown) => toast(errorText(error, "videocut")),
-      ),
+    resume: () => say(resume.mutateAsync()).then(() => undefined),
     resuming: resume.isPending,
   };
 }
 
 /** The files of the start page's list and of projects, as they are read in this tab (localImport.ts). */
 export function useLocalFiles(store: LocalImport = localImport) {
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}
+
+/**
+ * What the server answers this tab's reading of files goes to this
+ * window's cache while it is open. The window mounts it once.
+ */
+export function useLocalAnswers(store: LocalImport = localImport) {
   const setWork = useSetWork();
-  // What the server answers goes to this window's cache while it is open.
   useEffect(() => store.onProject(setWork), [store, setWork]);
-  return snapshot;
 }
 
 /**
@@ -306,7 +305,6 @@ export function useLocalImport() {
   });
   const listed = entries.filter((entry) => entry.projectId === panel);
   return {
-    files: listed.map((entry) => entry.file),
     entries: listed,
     project: panel,
     // The project's count as last read: another tab may have added to it.
@@ -331,10 +329,11 @@ export function useLocalImport() {
         await client.invalidateQueries({ queryKey: keys.work(panel) });
       }
     },
-    // Generated, the project is no longer the list's: the panel is empty again.
-    leave: (workId: string) => localImport.leavePanel(workId),
   };
 }
+
+/** Generated, a project is no longer the start page's list: the panel is empty again. */
+export const leavePanel = (workId: string) => localImport.leavePanel(workId);
 
 /**
  * What 跳过 answered goes to the window's cache. Skipping the last file
@@ -372,17 +371,9 @@ export function useNoneHere(work: Project, store: LocalImport = localImport) {
 export function useProjectFiles(work: Project) {
   const { entries, minutesLeft } = useLocalFiles();
   const afterSkip = useAfterSkip();
-  const toast = useToast();
+  const said = useSay();
   const entryOf = useEntryOf(entries, work.id);
-  // A refusal is said here, never thrown at the page: it hears undefined.
-  const said = <T>(run: Promise<T>): Promise<T | undefined> =>
-    run.catch((error: unknown) => {
-      toast(errorText(error, "videocut"));
-      return undefined;
-    });
-  const own = entries.filter((entry) => entry.projectId === work.id);
   return {
-    entries: own,
     // This tab has none of the files to upload, as after a reload: they are
     // wanted again (重新选择文件继续).
     noneHere: noneHere(work, entries),

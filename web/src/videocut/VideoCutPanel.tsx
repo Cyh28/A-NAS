@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { use, useMemo, useRef, useState } from "react";
 
 import { useUploadStallBanner, useWorkEvents } from "./app/events";
-import { useUploadingHere } from "./app/features";
+import { useLocalAnswers, useUploadingHere } from "./app/features";
 import { NavContext, type Route } from "./app/nav";
 import { ShownProvider, useWindowShown } from "./app/shown";
 import { isGone, Poll, useWork } from "./app/works";
@@ -47,6 +47,7 @@ export function VideoCutPanel({ poll = 5_000 }: { poll?: number }) {
   const shown = useWindowShown(root);
   return (
     <QueryClientProvider client={client}>
+      <LocalAnswers />
       <ShownProvider value={shown}>
         <Poll.Provider value={poll}>
           <NavContext.Provider value={nav}>
@@ -67,6 +68,13 @@ export function VideoCutPanel({ poll = 5_000 }: { poll?: number }) {
       </ShownProvider>
     </QueryClientProvider>
   );
+}
+
+// LocalAnswers puts what the server answers this tab's reading of files
+// into the window's cache, once for the window.
+function LocalAnswers() {
+  useLocalAnswers();
+  return null;
 }
 
 function WorkRoute({ workId }: { workId: string }) {

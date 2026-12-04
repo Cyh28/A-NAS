@@ -10,6 +10,7 @@ import { useCatalog, useSettings } from "../../app/features";
 import { lastSongOf, rememberSong } from "../../app/lastSong";
 import { projectSongURL, songAudioURL } from "../../app/media";
 import { usePreview } from "../../app/resources";
+import { editable } from "../../lib/pages";
 import { clock } from "../../lib/time";
 import { messages } from "../../ui/messages";
 import { useToast } from "../../ui/Toast";
@@ -21,8 +22,6 @@ type Song = Catalog["songs"][number];
 
 const SONG_FORMATS = /\.(mp3|m4a|wav)$/i;
 const HIGHLIGHT_SECONDS = 15;
-
-const editable = (work: Project) => work.state === "importing" || work.state === "pending";
 
 // songChangeTime says whether the project is where the snapshot's song may
 // change after generating was asked for (#781): uploading, queued or
@@ -118,7 +117,7 @@ export function MusicPicker({ work }: { work: Project }) {
   const song = work.settings.song;
   // Before generating every setting changes; after, only an unusable song,
   // which is not put back on its own: the member chooses (#781).
-  const before = editable(work);
+  const before = editable(work.state);
   const open = before || songChangeable(work);
   // The last catalog song the project had ready, kept on this device
   // (app/lastSong.ts), so a reload or a window opened again keeps it: an
@@ -364,7 +363,7 @@ export function AspectPicker({ work }: { work: Project }) {
             type="button"
             role="radio"
             aria-checked={aspect === item.id}
-            disabled={!editable(work)}
+            disabled={!editable(work.state)}
             onClick={() => void settings.set({ aspect: item.id })}
           >
             <span className={styles.shape} data-portrait={item.id === "9:16" || undefined} />
@@ -428,7 +427,7 @@ export function StylePicker({ work }: { work: Project }) {
     });
   }, [set]);
   useEffect(() => save, [save]);
-  const open = editable(work);
+  const open = editable(work.state);
   const write = (value: string) => {
     setText(value);
     unsaved.current = value;

@@ -5,15 +5,16 @@
 import { chooseFiles } from "../../../lib/pickedFiles";
 import type { Project } from "../../api/client";
 import { useProjectFiles } from "../../app/features";
+import { ACCEPT } from "../../lib/localRead";
+import { editable } from "../../lib/pages";
 import { messages } from "../../ui/messages";
 import { useToast } from "../../ui/Toast";
-import { ACCEPT } from "./ImportStatus";
 import styles from "./prepare.module.css";
 
 export function AddFiles({ work }: { work: Project }) {
   const files = useProjectFiles(work);
   const toast = useToast();
-  if (work.state !== "importing" && work.state !== "pending") return null;
+  if (!editable(work.state)) return null;
   // A refusal is said by useProjectFiles.
   const add = (chosen: File[]) =>
     files.add(chosen).then((added) => {

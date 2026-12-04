@@ -6,7 +6,7 @@
 // read, or failed, is told to the server at once once its project exists,
 // and the project is reported (报到) every 30 seconds while some of its
 // files are still waiting to be read.
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 
 import {
   addFiles,
@@ -78,7 +78,8 @@ export interface ImportAPI {
 export const keyOf = (file: { name: string; size: number }, modified: number) =>
   `${file.name}\u0000${file.size}\u0000${modified}`;
 const fileKey = (file: File) => keyOf(file, file.lastModified);
-const projectFileKey = (file: Project["files"][number]) => keyOf(file, Date.parse(file.modifiedAt));
+/** A project's file's key, as keyOf makes a local file's. */
+export const projectFileKey = (file: Project["files"][number]) => keyOf(file, Date.parse(file.modifiedAt));
 
 interface Entry extends LocalEntry {
   // Its own for as long as it lives: a project made of the start page's
@@ -606,11 +607,15 @@ export function localFileOf(entries: readonly LocalEntry[], projectId: string, f
   return entries.find((entry) => entry.projectId === projectId && entry.key === key)?.file;
 }
 
-/** The local entry of a project's file, for its frame and its state here. */
+/**
+ * The local entry of a project's file, for its frame and its state here:
+ * the project's entries by key, made once as they change, not searched for
+ * each file a page draws.
+ */
 export function useEntryOf(entries: readonly LocalEntry[], projectId: string) {
-  return useCallback(
-    (file: Project["files"][number]) =>
-      entries.find((entry) => entry.projectId === projectId && entry.key === projectFileKey(file)),
+  const byKey = useMemo(
+    () => new Map(entries.filter((entry) => entry.projectId === projectId).map((entry) => [entry.key, entry])),
     [entries, projectId],
   );
+  return useCallback((file: Project["files"][number]) => byKey.get(projectFileKey(file)), [byKey]);
 }

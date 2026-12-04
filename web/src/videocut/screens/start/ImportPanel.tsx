@@ -2,21 +2,21 @@
 // read in the browser, nothing is uploaded; the list shows each one as it
 // is read, and once one is read 下一步 makes the project and opens it. The
 // list stays the project's (继续选择 adds to it) until it is generated.
-import { type DragEvent, useEffect, useState } from "react";
+import { type DragEvent, useEffect, useMemo, useState } from "react";
 
 import { carriesFiles, chooseFiles, pickedFromDrop } from "../../../lib/pickedFiles";
 import type { Project } from "../../api/client";
-import { useLocalImport } from "../../app/features";
-import { type Added, keyOf, ListEmptied, type LocalEntry } from "../../app/localImport";
+import { leavePanel, useLocalImport } from "../../app/features";
+import { type Added, ListEmptied, type LocalEntry, projectFileKey } from "../../app/localImport";
 import { useNav } from "../../app/nav";
 import { isGone, limitText, useWork } from "../../app/works";
 import { daysName } from "../../lib/days";
+import { ACCEPT } from "../../lib/localRead";
+import { editable } from "../../lib/pages";
 import { clock } from "../../lib/time";
 import { messages } from "../../ui/messages";
 import { useToast } from "../../ui/Toast";
 import styles from "./start.module.css";
-
-const ACCEPT = "video/mp4,video/quicktime,.mp4,.mov,.m4v";
 
 // told is what add left, in the panel's words; nothing when it took all.
 function told(added: Added, given: number): string[] {
@@ -97,13 +97,12 @@ function ProjectList({
   onChoose: () => void;
 }) {
   const work = useWork(workId);
-  const { leave } = useLocalImport();
   const state = work.data?.state;
   // Gone only by the server's not_found: a failed read may succeed the next time.
   const gone = isGone(work.error);
   useEffect(() => {
-    if (gone || (state && state !== "importing" && state !== "pending")) leave(workId);
-  }, [gone, state, leave, workId]);
+    if (gone || (state && !editable(state))) leavePanel(workId);
+  }, [gone, state, workId]);
   return <FileList entries={entries} onChoose={onChoose} project={work.data} />;
 }
 
@@ -123,7 +122,9 @@ function FileList({
   const ready = entries.filter((entry) => entry.state === "read").length;
   const length = entries.reduce((sum, entry) => sum + (entry.metadata?.duration ?? 0), 0);
   const days = daysName(entries.map((entry) => entry.metadata?.takenAt));
-  const fileIdOf = (key: string) => project?.files.find((file) => keyOf(file, Date.parse(file.modifiedAt)) === key)?.id;
+  // Each entry's file in the project, by its key: one map, not a search a row.
+  const fileIds = useMemo(() => new Map(project?.files.map((file) => [projectFileKey(file), file.id])), [project]);
+  const fileIdOf = (key: string) => fileIds.get(key);
   const next = () => {
     if (local.project) return nav.openWork(local.project);
     local.create().then(

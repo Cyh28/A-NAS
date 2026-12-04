@@ -9,7 +9,9 @@ import type { Project } from "../../api/client";
 import { useProjectFiles, useSelection } from "../../app/features";
 import type { LocalEntry } from "../../app/localImport";
 import { useObjectURL, usePreview } from "../../app/resources";
+import type { SelectionChange } from "../../app/works";
 import { dayOf } from "../../lib/days";
+import { editable as isEditable } from "../../lib/pages";
 import { clock } from "../../lib/time";
 import { messages } from "../../ui/messages";
 import { useToast } from "../../ui/Toast";
@@ -46,7 +48,9 @@ export function DayOverview({ work }: { work: Project }) {
   const files = useProjectFiles(work);
   const toast = useToast();
   const [first, setFirst] = useState<Orientation>();
-  const editable = work.state === "importing" || work.state === "pending";
+  const editable = isEditable(work.state);
+  // The files not found here, once a draw rather than searched for each thumbnail.
+  const notHere = new Set(files.missing);
   const usable = work.files.filter((file) => !file.readFailed);
   const length = usable.reduce((sum, file) => sum + (file.duration ?? 0), 0);
   const groups = days(work.files);
@@ -57,7 +61,7 @@ export function DayOverview({ work }: { work: Project }) {
   }
   const stars = work.files.filter((file) => file.starred).length;
 
-  const save = (changes: { fileId: string; selected?: boolean; starred?: boolean }[]) => selection.change(changes);
+  const save = (changes: SelectionChange[]) => selection.change(changes);
   const star = (file: ProjectFile) => {
     if (!file.starred && stars >= MAX_STARS) return toast(messages.tooManyStars);
     // The server selects a file it stars, and unstars one left out (星标自动勾选).
@@ -103,7 +107,7 @@ export function DayOverview({ work }: { work: Project }) {
                   key={file.id}
                   file={file}
                   entry={files.entryOf(file)}
-                  missing={files.missing.includes(file)}
+                  missing={notHere.has(file)}
                   dimmed={first !== undefined && orientationOf(file) !== first}
                   editable={editable}
                   onSelect={() => void save([{ fileId: file.id, selected: !file.selected }])}

@@ -42,3 +42,7 @@ export const hasFilm = (state: VideoCutProjectState) => modes[state] === "ready"
 // The film page's status (顶栏的状态标签), which ui/messages words; none
 // while the film can be edited.
 export const statusOf = (mode: CutMode): Exclude<CutMode, "ready"> | undefined => (mode === "ready" ? undefined : mode);
+
+// editable is whether the project's list and settings still change: before
+// generating is asked for.
+export const editable = (state: VideoCutProjectState) => state === "importing" || state === "pending";

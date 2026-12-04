@@ -3,7 +3,7 @@
 // answer it from ../mocks.
 import { APIError, call, client, rawBody } from "../../api/client";
 import { requestKey } from "../../api/requestKey";
-import type { components } from "../../api.generated";
+import type { components, operations } from "../../api.generated";
 
 type Schemas = components["schemas"];
 export type VideoCutNotice = Schemas["VideoCutNotice"];
@@ -60,18 +60,13 @@ export const removeFile = async (projectId: string, fileId: string): Promise<Pro
 export const deleteProject = (projectId: string) =>
   call(client.DELETE("/api/v1/videocut/projects/{projectId}", project(projectId)));
 
-export const updateSelection = (
-  projectId: string,
-  files: { fileId: string; selected?: boolean; starred?: boolean }[],
-) => call(client.PATCH("/api/v1/videocut/projects/{projectId}/selection", { ...project(projectId), body: { files } }));
+// The bodies of PATCH .../selection and .../settings, as the contract has them.
+export type SelectionChange =
+  operations["updateVideoCutSelection"]["requestBody"]["content"]["application/json"]["files"][number];
+export type SettingsChange = operations["updateVideoCutSettings"]["requestBody"]["content"]["application/json"];
 
-export type SettingsChange = {
-  aspect?: string;
-  aspectMode?: "auto" | "manual";
-  style?: string;
-  styleText?: string;
-  builtinSong?: string;
-};
+export const updateSelection = (projectId: string, files: SelectionChange[]) =>
+  call(client.PATCH("/api/v1/videocut/projects/{projectId}/selection", { ...project(projectId), body: { files } }));
 
 // importSong sends a song file from the browser as the project's song (M4-1 导入).
 export const importSong = (projectId: string, file: File) =>

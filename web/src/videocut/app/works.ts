@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect } from "react";
 
 import { APIError } from "../../api/client";
 import { errorCodeText } from "../../api/errorMessages";
-import { deleteProject, getProject, isGone, listProjects, type Project } from "../api/client";
+import { deleteProject, getProject, isGone, listProjects, type Project, type SelectionChange } from "../api/client";
 import { localImport } from "./localImport";
 import { useShown } from "./shown";
 import { venusUpload } from "./venusUpload";
@@ -26,7 +26,7 @@ export const keys = {
   catalog: ["videocut", "catalog"] as const,
 };
 
-export type SelectionChange = { fileId: string; selected?: boolean; starred?: boolean };
+export type { SelectionChange };
 
 // The 勾选 and 星标 changes of a project not answered yet (useSelection).
 export const selectionKey = (workId: string) => ["videocut", "selection", workId] as const;
