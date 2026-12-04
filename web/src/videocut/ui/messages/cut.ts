@@ -12,6 +12,8 @@ export const cut = {
   previewTag: "预览",
   fullScreen: "全屏",
   pictureLoading: "加载中",
+  // A toast: the song could not be played, and the film paused (the user's default of 12-04).
+  songFailed: "音乐播放失败",
   playingShot: (part: string, slot: number) => `${part} · 镜头 ${slot}`,
   // The shot track (M6-2) and the music track (M6-4).
   shotTrack: "镜头轨",

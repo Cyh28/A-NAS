@@ -15,6 +15,8 @@
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 
 import type { Shot } from "../api/client";
+import { messages } from "../ui/messages";
+import { useToast } from "../ui/Toast";
 import { type CutState, type CutStore, useCut, useCutStore } from "./cutStore";
 import { useSongStructure, useTimeline } from "./features";
 import { projectSongURL, proxyURL } from "./media";
@@ -82,13 +84,17 @@ const halt = (element: HTMLMediaElement) => {
 
 // begin asks an element to play; a refusal is told to refused. jsdom's
 // play() answers nothing, a browser's a promise.
-const begin = (element: HTMLMediaElement, refused: () => void = () => undefined) => {
+const begin = (element: HTMLMediaElement, refused: (error: unknown) => void = () => undefined) => {
   void Promise.resolve(element.play()).catch(refused);
 };
+
+// An AbortError is a play() cut short by a pause or a new source, not a failure.
+const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 
 export class FilmPlayer {
   private view: PlayerView = { playing: false, front: 0, picture: false };
   private readonly listeners = new Set<() => void>();
+  private readonly songFailures = new Set<() => void>();
   private audio: HTMLAudioElement | null = null;
   private pictures: Picture[] = [];
   private film: Film | null = null;
@@ -110,6 +116,20 @@ export class FilmPlayer {
 
   readonly getView = () => this.view;
 
+  /** Told each time the song fails to play: the play pressed, or the song breaking off as it plays. */
+  readonly onSongFailed = (listener: () => void) => {
+    this.songFailures.add(listener);
+    return () => {
+      this.songFailures.delete(listener);
+    };
+  };
+
+  // songFailed pauses, and tells it.
+  private songFailed() {
+    this.pause();
+    for (const listener of this.songFailures) listener();
+  }
+
   private setView(change: Partial<PlayerView>) {
     const keys = Object.keys(change) as (keyof PlayerView)[];
     if (keys.every((key) => this.view[key] === change[key])) return;
@@ -128,6 +148,11 @@ export class FilmPlayer {
     };
     on(audio, "timeupdate", () => this.tick());
     on(audio, "ended", () => this.finish());
+    // A song that cannot be loaded while paused is told when play is pressed
+    // (its play() is refused); one that breaks off as it plays, now.
+    on(audio, "error", () => {
+      if (this.view.playing) this.songFailed();
+    });
     for (const picture of this.pictures) {
       on(picture.element, "error", () => {
         picture.failed = true;
@@ -181,8 +206,10 @@ export class FilmPlayer {
     if (this.written >= film.duration - SAME) this.seek(0);
     const attempt = ++this.attempt;
     this.setView({ playing: true });
-    begin(audio, () => {
-      if (attempt === this.attempt) this.pause();
+    begin(audio, (error) => {
+      if (attempt !== this.attempt) return;
+      if (aborted(error)) this.pause();
+      else this.songFailed();
     });
     this.show(this.written, true);
     const loop = () => {
@@ -393,12 +420,15 @@ export function usePlayerMedia(workId: string) {
   const second = useRef<HTMLVideoElement>(null);
   const timeline = useTimeline(workId, false).data;
   const song = useSongStructure(workId);
+  const toast = useToast();
   // A song structure that cannot be read leaves the film at the song's start.
   const songFrom = song.isPending ? undefined : (song.data?.from ?? 0);
   useEffect(() => {
     if (!audio.current || !first.current || !second.current) return;
     return player.attach(audio.current, first.current, second.current);
   }, [player]);
+  // A song that fails to play pauses, and says so (the user's default of 12-04).
+  useEffect(() => player.onSongFailed(() => toast(messages.songFailed)), [player, toast]);
   useEffect(() => {
     if (!timeline || songFrom === undefined) return;
     player.setFilm({ workId, shots: timeline.shots, duration: timeline.duration, songFrom });

@@ -229,6 +229,48 @@ describe("the player (M6-1)", () => {
     expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
   });
 
+  it("says 音乐播放失败 and pauses when the song cannot be played, or breaks off as it plays", async () => {
+    await openFilm();
+    const player = screen.getByRole("region", { name: messages.player });
+    // The song refused: play pressed, the film stays paused and says why.
+    const refuse = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockImplementation(() => Promise.reject(new DOMException("no source", "NotSupportedError")));
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(await screen.findByText(messages.songFailed)).toBeInTheDocument();
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
+
+    // Playing, then the song breaks off.
+    refuse.mockImplementation(function (this: HTMLMediaElement) {
+      playing.add(this);
+      return Promise.resolve();
+    });
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(playing.has(song())).toBe(true);
+    act(() => {
+      song().dispatchEvent(new Event("error"));
+    });
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
+    expect(playing.has(song())).toBe(false);
+    await waitFor(() => expect(screen.getAllByText(messages.songFailed)).toHaveLength(2));
+  });
+
+  it("says nothing when a play is cut short by a pause", async () => {
+    await openFilm();
+    const player = screen.getByRole("region", { name: messages.player });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() =>
+      Promise.reject(new DOMException("interrupted", "AbortError")),
+    );
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText(messages.songFailed)).toBeNull();
+    // A song that errors while paused says nothing until play is pressed.
+    act(() => {
+      song().dispatchEvent(new Event("error"));
+    });
+    expect(screen.queryByText(messages.songFailed)).toBeNull();
+  });
+
   it("turns to the next shot waiting at its in point without a seek, and puts a picture that drifts back", async () => {
     await openFilm();
     for (const picture of pictures()) load(picture);
