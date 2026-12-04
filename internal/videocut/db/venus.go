@@ -36,6 +36,13 @@ type VenusFileRow struct {
 	AssetID, Analysis string
 	// AssetAdded is when the video was given to the project.
 	AssetAdded time.Time
+	// ObjectID is the content the photo library gave the video, "" for a
+	// video given before it was kept (J1: the sweep fills it in).
+	ObjectID string
+	// Analysed is when its analysis ended, done or skipped; zero before.
+	Analysed time.Time
+	// AnalysisRetried says a failed analysis was asked for again (J2).
+	AnalysisRetried bool
 }
 
 // VenusCounts are what the list shows of a project's files.
@@ -75,7 +82,8 @@ func (c *conn) VenusProject(ctx context.Context, owner, id string) (VenusProject
 
 func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow, error) {
 	rows, err := c.q.QueryContext(ctx, `SELECT id, name, size, modified_at, read, read_failed, duration, width, height,
-			taken_at, selected, starred, asset_id, analysis, asset_added_at FROM venus_files WHERE project_id = ? ORDER BY position`, projectID)
+			taken_at, selected, starred, asset_id, analysis, asset_added_at, object_id, analysed_at, analysis_retried
+			FROM venus_files WHERE project_id = ? ORDER BY position`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,12 +91,13 @@ func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow
 	files := []VenusFileRow{}
 	for rows.Next() {
 		var file VenusFileRow
-		var modified, added string
+		var modified, added, analysed string
 		if err := rows.Scan(&file.ID, &file.Name, &file.Size, &modified, &file.Read, &file.ReadFailed, &file.Duration,
-			&file.Width, &file.Height, &file.TakenAt, &file.Selected, &file.Starred, &file.AssetID, &file.Analysis, &added); err != nil {
+			&file.Width, &file.Height, &file.TakenAt, &file.Selected, &file.Starred, &file.AssetID, &file.Analysis, &added,
+			&file.ObjectID, &analysed, &file.AnalysisRetried); err != nil {
 			return nil, err
 		}
-		file.AssetAdded = timeOrZero(added)
+		file.AssetAdded, file.Analysed = timeOrZero(added), timeOrZero(analysed)
 		if file.ModifiedAt, err = time.Parse(time.RFC3339Nano, modified); err != nil {
 			return nil, err
 		}
@@ -181,14 +190,16 @@ func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, kept, fi
 			continue
 		}
 		_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_files(project_id, id, position, name, size, modified_at, read, read_failed,
-				duration, width, height, taken_at, selected, starred, asset_id, analysis, asset_added_at)
-				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				duration, width, height, taken_at, selected, starred, asset_id, analysis, asset_added_at, object_id, analysed_at, analysis_retried)
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(project_id, id) DO UPDATE SET position = excluded.position, read = excluded.read,
 				read_failed = excluded.read_failed, duration = excluded.duration, width = excluded.width, height = excluded.height,
 				taken_at = excluded.taken_at, selected = excluded.selected, starred = excluded.starred, asset_id = excluded.asset_id,
-				analysis = excluded.analysis, asset_added_at = excluded.asset_added_at`,
+				analysis = excluded.analysis, asset_added_at = excluded.asset_added_at, object_id = excluded.object_id,
+				analysed_at = excluded.analysed_at, analysis_retried = excluded.analysis_retried`,
 			row.ID, file.ID, i, file.Name, file.Size, sqlitedb.FormatTime(file.ModifiedAt), file.Read, file.ReadFailed,
-			file.Duration, file.Width, file.Height, file.TakenAt, file.Selected, file.Starred, file.AssetID, file.Analysis, addedAt(file.AssetAdded))
+			file.Duration, file.Width, file.Height, file.TakenAt, file.Selected, file.Starred, file.AssetID, file.Analysis, addedAt(file.AssetAdded),
+			file.ObjectID, addedAt(file.Analysed), file.AnalysisRetried)
 		if err != nil {
 			return err
 		}
@@ -330,6 +341,56 @@ func (tx *Tx) StartQueuedVenus(ctx context.Context) error {
 // SetVenusGrant records grantID as Venus project id's grant.
 func (d *DB) SetVenusGrant(ctx context.Context, id, grantID string) error {
 	_, err := d.db.ExecContext(ctx, "UPDATE venus_projects SET grant_id = ? WHERE id = ?", grantID, id)
+	return err
+}
+
+// VenusAnalysingFile is a video whose analysis the sweep reads (J2): the
+// project it was given to, the project's grant and the file.
+type VenusAnalysingFile struct {
+	ProjectID, GrantID, FileID, AssetID string
+	// ObjectID is "" for a video given before it was kept (J1).
+	ObjectID string
+	// Retried says its failed analysis was asked for again already.
+	Retried bool
+}
+
+// VenusAnalysing are the videos, given to projects uploading, interrupted,
+// queued or generating, whose analysis has not ended, project by project.
+func (c *conn) VenusAnalysing(ctx context.Context) ([]VenusAnalysingFile, error) {
+	rows, err := c.q.QueryContext(ctx, `SELECT p.id, p.grant_id, f.id, f.asset_id, f.object_id, f.analysis_retried
+		FROM venus_files f JOIN venus_projects p ON p.id = f.project_id
+		WHERE p.state IN ('uploading', 'upload_interrupted', 'queued', 'generating') AND p.grant_id <> ''
+			AND f.analysis = 'running' AND f.asset_id <> ''
+		ORDER BY p.id, f.position`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VenusAnalysingFile
+	for rows.Next() {
+		var file VenusAnalysingFile
+		if err := rows.Scan(&file.ProjectID, &file.GrantID, &file.FileID, &file.AssetID, &file.ObjectID, &file.Retried); err != nil {
+			return nil, err
+		}
+		out = append(out, file)
+	}
+	return out, rows.Err()
+}
+
+// EndVenusAnalysis ends the analysis of projectID's file fileID as analysis,
+// done or skipped, at at, while it runs: one that ended meanwhile stays as
+// it ended. The project's updatedAt stays: the server's progress is not the
+// member's change.
+func (c *conn) EndVenusAnalysis(ctx context.Context, projectID, fileID, analysis string, at time.Time) error {
+	_, err := c.q.ExecContext(ctx, "UPDATE venus_files SET analysis = ?, analysed_at = ? WHERE project_id = ? AND id = ? AND analysis = 'running'",
+		analysis, sqlitedb.FormatTime(at), projectID, fileID)
+	return err
+}
+
+// MarkVenusAnalysisRetried notes that the failed analysis of projectID's file
+// fileID was asked for again.
+func (c *conn) MarkVenusAnalysisRetried(ctx context.Context, projectID, fileID string) error {
+	_, err := c.q.ExecContext(ctx, "UPDATE venus_files SET analysis_retried = 1 WHERE project_id = ? AND id = ?", projectID, fileID)
 	return err
 }
 

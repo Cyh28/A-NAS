@@ -94,8 +94,9 @@ func TestGoingBackBeforeTheHiddenSampleListsItAgain(t *testing.T) {
 	if hidden, err := d.VenusSampleHidden(ctx, "user:alice"); err != nil || !hidden {
 		t.Fatalf("hidden = %v, %v", hidden, err)
 	}
+	// The hidden sample is step 12: the steps after it go back with it.
 	before := schema
-	before.Steps = schema.Steps[:len(schema.Steps)-1]
+	before.Steps = schema.Steps[:11]
 	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), before); err != nil {
 		t.Fatalf("going back: %v", err)
 	}

@@ -747,6 +747,9 @@ func (s *Store) SweepVenus(ctx context.Context) error {
 		}
 	}
 	errs = append(errs, s.replaceUnusableSongs(ctx))
+	// The analysis of the videos given so far moves on as the photo library
+	// reports it (J2).
+	errs = append(errs, s.advanceVenusAnalysis(ctx))
 	return errors.Join(errs...)
 }
 

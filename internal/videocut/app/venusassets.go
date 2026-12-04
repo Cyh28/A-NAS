@@ -113,8 +113,9 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 		if err != nil {
 			return err
 		}
-		file.AssetID, file.AssetAdded, file.Analysis = assetID, now, venusAnalysisRunning
 		asset := looked[0]
+		// The content it was given as: a job's snapshot names it by it (J1).
+		file.AssetID, file.ObjectID, file.AssetAdded, file.Analysis = assetID, asset.ObjectID, now, venusAnalysisRunning
 		if asset.Duration > 0 {
 			file.Duration = &asset.Duration
 		}

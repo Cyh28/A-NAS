@@ -451,5 +451,20 @@ CREATE TABLE venus_hidden_samples (
     hidden_at TEXT NOT NULL
 );
 `, Down: "DROP TABLE venus_hidden_samples"},
+		// Venus's videos as generating takes them (#852, docs/architecture/
+		// venus-generate.md, J1 and J2): the content the photo library gave
+		// each, which a job's snapshot names it by; when its analysis ended,
+		// as the sweep reads it from the library; and whether a failed
+		// analysis was asked for again, once. A release from before keeps
+		// the files and forgets these.
+		{Up: `
+ALTER TABLE venus_files ADD COLUMN object_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_files ADD COLUMN analysed_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_files ADD COLUMN analysis_retried INTEGER NOT NULL DEFAULT 0;
+`, Down: `
+ALTER TABLE venus_files DROP COLUMN analysis_retried;
+ALTER TABLE venus_files DROP COLUMN analysed_at;
+ALTER TABLE venus_files DROP COLUMN object_id;
+`},
 	},
 }
