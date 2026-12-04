@@ -146,6 +146,16 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg file
           fi
 
+      # E-ink screens draw with Noto Sans CJK, which the a-nas-host package
+      # depends on; internal/eink's tests fail without it.
+      - name: Install the e-ink screens' font
+        if: ${{ needs.scope.outputs.docs-only != 'true' }}
+        run: |
+          if [ ! -f /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
+
       # No npm cache: with none, npm ci in web/ took 6–9 seconds against 6
       # with one (2026-12-02), while every pull request that changed a lockfile
       # saved its own 106 MB copy that nothing else could restore.
@@ -215,6 +225,7 @@ jobs:
         if: ${{ needs.scope.outputs.docs-only != 'true' }}
         env:
           ANAS_QDRANT_REQUIRED: "1"
+          ANAS_EINK_FONTS_REQUIRED: "1"
           ANAS_MONTAGE_PYTHON: python3
           GH_TOKEN: ${{ github.token }}
         run: make check CHECK_FLAGS=
@@ -284,11 +295,19 @@ jobs:
       - name: Fetch the pinned Qdrant server
         run: scripts/fetch-qdrant.sh
 
+      - name: Install the e-ink screens' font
+        run: |
+          if [ ! -f /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
+
       # No Node.js: make race-test leaves out internal/webui, the one package
       # that needs the built Web assets.
       - name: Run the Go tests with the race detector
         env:
           ANAS_QDRANT_REQUIRED: "1"
+          ANAS_EINK_FONTS_REQUIRED: "1"
           ANAS_MONTAGE_PYTHON: python3
         run: make race-test
 

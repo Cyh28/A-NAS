@@ -4,6 +4,7 @@
 
 ## 索引
 
+- [2026-12-02：伙伴的透明视频盖住毛玻璃时出现亮带](2026-12-02-companion-light-band-over-blur.md)
 - [2026-12-01：agent 开着的 MCP 监听流让共享工作区服务停止时等满 15 秒，并以失败退出](2026-12-01-workspace-stop-held-by-mcp-listen-streams.md)
 - [2026-11-30：smbd 没起来时 Host Agent 也起不来：沙箱要的 /run/samba 由 smbd 创建](2026-11-30-host-agent-needs-run-samba-before-smbd.md)
 - [2026-11-30：问题反馈面板晚到时，测试在焦点移入之前断言](2026-11-30-feedback-focus-after-lazy-panel.md)
