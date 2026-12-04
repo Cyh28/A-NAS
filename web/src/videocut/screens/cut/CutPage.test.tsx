@@ -97,12 +97,19 @@ describe("the inspector's tabs (M8-1)", () => {
     expect(inspector()).toHaveAttribute("data-open", "true");
     expect(shotIcon).toHaveAttribute("aria-pressed", "true");
     expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
-    // The open tab's icon closes it, and opens it again.
-    await userEvent.click(shotIcon);
-    expect(inspector()).toHaveAttribute("data-open", "false");
+    // The open tab's icon keeps it open (the prototype's railOpen); the other
+    // icon turns the open panel to its tab; only 收起 closes it.
     await userEvent.click(shotIcon);
     expect(inspector()).toHaveAttribute("data-open", "true");
     expect(within(shotPanel()).getByText(messages.shot(2))).toBeInTheDocument();
+    await userEvent.click(assistantIcon);
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    expect(assistantIcon).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    await userEvent.click(assistantIcon);
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    await userEvent.click(screen.getByText(messages.collapse));
+    expect(inspector()).toHaveAttribute("data-open", "false");
   });
 
   it("opens the folded panel on every shot card clicked, from 助手 or closed", async () => {
