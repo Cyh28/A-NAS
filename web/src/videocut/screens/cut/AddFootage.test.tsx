@@ -328,6 +328,27 @@ describe("添加素材 · 本机文件 (M7-4, #880)", () => {
     expect(card(3)).not.toHaveTextContent(messages.shotUploading);
   });
 
+  it("says the project's refusal when an export began before the video was given (review 1, M1)", async () => {
+    const edits = sentEdits();
+    const panel = await openShot(3);
+    const before = fake.timeline(workId).shots.find((s) => s.slot === 3);
+    await chooseLocal(panel);
+    await waitFor(() => expect(album.uploads).toHaveLength(1));
+    // Another tab exports, then the upload ends: POST .../assets is refused (project_state).
+    act(() => {
+      fake.options.advanceOnRead = false;
+      fake.export(workId, "e");
+    });
+    act(() => album.uploads[0].resolve("photo:new"));
+    expect(await screen.findByText("作品的状态已经变化，页面已刷新")).toBeInTheDocument();
+    expect(screen.queryByText(messages.footageInterrupted)).toBeNull();
+    expect(card(3)).not.toHaveTextContent(messages.shotUploading);
+    expect(card(3)).not.toHaveTextContent(messages.shotAnalysing);
+    expect(fake.assetsOf(workId).some((asset) => asset.assetId === "photo:new")).toBe(false);
+    expect(fake.timeline(workId).shots.find((s) => s.slot === 3)).toEqual(before);
+    expect(edits).toHaveLength(0);
+  });
+
   it("gives up on the card's ×, saying nothing", async () => {
     const edits = sentEdits();
     const panel = await openShot(3);

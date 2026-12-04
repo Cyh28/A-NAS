@@ -14,7 +14,8 @@
 // as it is and the member is told (each 待产品确认, build/pr-880-section.md):
 // - the upload stops (the queue fails or cancels it, the network goes
 //   down while it uploads, or the page is left): 素材上传中断，已恢复原镜头
-//   (PRD A.3); the upload is canceled;
+//   (PRD A.3); the upload is canceled. Uploaded but refused by the project
+//   (an export begun meanwhile): the API's words for the refusal;
 // - the slot is changed meanwhile: not put in, the video stays in 已导入素材,
 //   and the member is told once (venus.md, 默认做法);
 // - its analysis is skipped: 1 段无法分析，已跳过 (M5-1's line);
@@ -23,6 +24,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 
+import { errorText } from "../../api/errorMessages";
 import { requestKey } from "../../api/requestKey";
 import { addFootage, listImported, type Timeline } from "../api/client";
 import { messages } from "../ui/messages";
@@ -155,10 +157,19 @@ function createFootage(store: CutStore) {
     let assetId: string;
     try {
       assetId = await upload(job.file);
-      if (job.ended || !host) return;
-      await addFootage(host.workId, assetId, requestKey());
     } catch {
       return interrupt([job]);
+    }
+    if (job.ended || !host) return;
+    // The upload is done: a refusal to give the video to the project (an
+    // export begun meanwhile, the network) is not an upload interrupted, and
+    // is said in the API's words. The slot stays as it was.
+    try {
+      await addFootage(host.workId, assetId, requestKey());
+    } catch (error) {
+      if (job.ended) return;
+      end(job);
+      return host?.toast(errorText(error, "videocut"));
     }
     if (job.ended) return;
     // Given: the upload is done, and nothing is left to cancel.
