@@ -465,6 +465,53 @@ describe("the shot track (M6-2)", () => {
     expect(within(shotTrack()).getByText("前奏")).toBeInTheDocument();
   });
 
+  it("scrolls the next card into sight as the film plays on to it, and only then", async () => {
+    // jsdom lays nothing out: the row shows 250 px, its cards are 100 px
+    // wide side by side, moved by how far the row is scrolled.
+    const scrolled = new WeakMap<Element, number>();
+    vi.spyOn(Element.prototype, "scrollLeft", "get").mockImplementation(function (this: Element) {
+      return scrolled.get(this) ?? 0;
+    });
+    vi.spyOn(Element.prototype, "scrollLeft", "set").mockImplementation(function (this: Element, left: number) {
+      scrolled.set(this, left);
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const parent = this.parentElement;
+      let left = 0;
+      let width = 0;
+      if (this.dataset.slot && parent) {
+        left = Array.from(parent.children).indexOf(this) * 100 - (scrolled.get(parent) ?? 0);
+        width = 100;
+      } else if (this.querySelector(":scope > [data-slot]")) width = 250;
+      return { left, right: left + width, width, x: left, top: 0, bottom: 96, height: 96, y: 0 } as DOMRect;
+    });
+    await openFilm();
+    const player = screen.getByRole("region", { name: messages.player });
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    const row = () => found(card(3).parentElement?.parentElement, "row");
+
+    // 主歌 (slots 3–7): 3 and 4 are in sight; 5 is past the row's right edge.
+    songAt(4.1);
+    songAt(6.1);
+    expect(row().scrollLeft).toBe(0);
+    songAt(8.1);
+    expect(row().scrollLeft).toBe(200);
+
+    // A jump while it plays (a card clicked) is not the next card: no scroll.
+    act(() => {
+      row().scrollLeft = 0;
+    });
+    await userEvent.click(card(7));
+    expect(row().scrollLeft).toBe(0);
+
+    // Paused, the playhead moved on to the next card (6, then 7) scrolls nothing either.
+    await userEvent.click(within(player).getByRole("button", { name: messages.pause }));
+    await userEvent.click(card(6));
+    await userEvent.click(card(7));
+    expect(playhead()).toHaveTextContent(/^0:12\.0$/);
+    expect(row().scrollLeft).toBe(0);
+  });
+
   it("ends a drag the track cannot finish: when it goes, or when the film starts exporting", () => {
     const client = new QueryClient();
     client.setQueryData(keys.timeline(workId), fake.timeline(workId));

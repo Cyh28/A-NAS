@@ -3,7 +3,8 @@
 // the orange playhead, which the member drags. A click on a card selects
 // it (the player follows the selection to its start); the card again, or
 // the blank between, takes the selection away. While the film plays into
-// another part, the player turns the track to it (app/player.ts).
+// another part, the player turns the track to it (app/player.ts), and the
+// card playing is kept in sight (useFollowPlaying).
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef } from "react";
 
@@ -11,6 +12,7 @@ import type { Shot } from "../../api/client";
 import { select, useCut, useCutStore } from "../../app/cutStore";
 import { useTimeline } from "../../app/features";
 import { frameURL } from "../../app/media";
+import { shotAt, usePlayerView } from "../../app/player";
 import { clock, duration } from "../../lib/time";
 import { messages } from "../../ui/messages";
 import styles from "./tracks.module.css";
@@ -39,7 +41,7 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
   const exporting = useCut((state) => state.mode === "exporting");
   const busy = useCut((state) => state.busy);
   const locked = exporting || busy;
-  const row = useRef<HTMLDivElement>(null);
+  const row = useFollowPlaying(timeline?.shots);
   // The drag going on, ended when the track goes (the film made again) or the
   // film starts exporting under it: neither lets go of the pointer, and
   // dragging left true would keep the next drag from pausing the film.
@@ -151,6 +153,33 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
       </div>
     </section>
   );
+}
+
+// useFollowPlaying keeps the card playing in sight (the product manager's
+// decision of 12-04; the rule is the user's default): while the film plays
+// on into the next card, and that card is not wholly in the row's view, the
+// row scrolls it to its left edge. A pause, a drag (it pauses), a card or a
+// part clicked (a jump, not the next card) scroll nothing. It answers the
+// row of cards to put the ref on.
+function useFollowPlaying(shots: readonly Shot[] | undefined) {
+  const row = useRef<HTMLDivElement>(null);
+  const playing = usePlayerView().playing;
+  const current = useCut((state) => shotAt(shots, state.playhead)?.slot);
+  const before = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const last = before.current;
+    before.current = current;
+    if (!playing || !shots || last === undefined || current === undefined) return;
+    if (shots[shots.findIndex((shot) => shot.slot === last) + 1]?.slot !== current) return;
+    const view = row.current;
+    const column = view?.querySelector<HTMLElement>(`[data-slot="${current}"]`);
+    if (!view || !column) return;
+    const shown = view.getBoundingClientRect();
+    const box = column.getBoundingClientRect();
+    if (box.left >= shown.left && box.right <= shown.right) return;
+    view.scrollLeft += box.left - shown.left;
+  }, [shots, playing, current]);
+  return row;
 }
 
 // Playhead is the orange line in the shot it is in: only that column
