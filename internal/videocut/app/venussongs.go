@@ -189,20 +189,15 @@ func (s *Store) SetVenusSettings(ctx context.Context, owner, id string, change V
 	}
 	released := false
 	project, err := s.changeVenus(ctx, owner, id, false, func(_ *db.Tx, project *venusProject) error {
+		settings := &project.settings
 		if project.songChangeable() {
 			// The snapshot's song alone, while it is unusable (#781).
 			if change.BuiltinSong == nil || change.Aspect != nil || change.AspectMode != nil || change.Style != nil || change.StyleText != nil {
 				return domain.ErrProjectState
 			}
-			released = project.settings.Song.Source == domain.VenusSongImported
-			song, _ := s.catalog.Song(*change.BuiltinSong)
-			builtin(&project.settings, song)
-			return nil
-		}
-		if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
+		} else if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
 			return err
 		}
-		settings := &project.settings
 		if change.Aspect != nil {
 			settings.Aspect, settings.AspectMode = *change.Aspect, venusAspectManual
 		}

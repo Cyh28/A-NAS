@@ -30,11 +30,13 @@ func (h *handler) catalogSong(w http.ResponseWriter, r *http.Request, _ accounts
 	}
 	// A catalog replaced may keep a song's id for another file, so the
 	// browser asks again each time; the ETag answers 304 while it is the same.
-	h.serveAudio(w, r, audio, "private, no-cache")
+	h.serveAudio(w, r, audio)
 }
 
-// serveAudio sends a song's file, which it closes, with Range support.
-func (h *handler) serveAudio(w http.ResponseWriter, r *http.Request, audio app.CatalogAudio, cache string) {
+// serveAudio sends a song's file, which it closes, with Range support. Both
+// a catalog song and a project's may be another file under the same
+// address later, so the browser asks again each time.
+func (h *handler) serveAudio(w http.ResponseWriter, r *http.Request, audio app.CatalogAudio) {
 	defer func() { _ = audio.File.Close() }()
 	info, err := audio.File.Stat()
 	if err != nil {
@@ -42,7 +44,7 @@ func (h *handler) serveAudio(w http.ResponseWriter, r *http.Request, audio app.C
 		return
 	}
 	w.Header().Set("Content-Type", audio.ContentType)
-	w.Header().Set("Cache-Control", cache)
+	w.Header().Set("Cache-Control", "private, no-cache")
 	// The project's song changes under one address, and a song kept before
 	// may be older than the one it replaces: a modification time alone
 	// would answer 304 for the song before.
@@ -75,5 +77,5 @@ func (h *handler) venusSong(w http.ResponseWriter, r *http.Request, user account
 		return
 	}
 	// The project's song changes under the same URL as the member chooses.
-	h.serveAudio(w, r, audio, "private, no-cache")
+	h.serveAudio(w, r, audio)
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
@@ -44,16 +43,14 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 		return domain.VenusAsset{}, err
 	}
 	request := "asset:" + fileID + ":" + assetID
-	switch made, projectID, err := s.db.VenusRequest(ctx, owner, requestKey); {
-	case err == nil && made == request && projectID == id:
-		if file, err := project.file(fileID); err == nil && file.AssetID == assetID {
+	// The same video for the same file again answers it, for this project only.
+	if made, err := requestMade(ctx, s.db, owner, requestKey, request); err != nil {
+		return domain.VenusAsset{}, err
+	} else if made != "" {
+		if file, err := project.file(fileID); made == id && err == nil && file.AssetID == assetID {
 			return venusAsset(*file), nil
 		}
 		return domain.VenusAsset{}, domain.ErrConflict
-	case err == nil:
-		return domain.VenusAsset{}, domain.ErrConflict
-	case !errors.Is(err, db.ErrNotFound):
-		return domain.VenusAsset{}, err
 	}
 	if err := project.in(domain.VenusUploading, domain.VenusUploadInterrupted); err != nil {
 		return domain.VenusAsset{}, err
@@ -186,16 +183,6 @@ func (s *Store) arrived(ctx context.Context, tx *db.Tx, project *venusProject) e
 		project.row.State = string(domain.VenusQueued)
 	}
 	return nil
-}
-
-// startQueued is 让位: once no project is generating, the one queued
-// longest, any member's, is (上一条完成后自动开始). A generating project
-// that is deleted calls it now; one that fails or is made calls it once
-// generating does those (M5). The sweep calls it too, so a place left
-// some other way is not kept forever.
-func startQueued(ctx context.Context, tx *db.Tx) error {
-	_, err := tx.StartQueuedVenus(ctx)
-	return err
 }
 
 // holds reports whether one of the project's files was given assetID.

@@ -6,8 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
@@ -28,7 +26,7 @@ import (
 // without audio ErrNotAudio. The song before goes unless something else
 // uses it.
 func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, body io.Reader) (domain.VenusProject, error) {
-	if name == "" || utf8.RuneCountInString(name) > domain.MaxVenusFileName || !utf8.ValidString(name) || strings.ContainsRune(name, 0) {
+	if name == "" || !validText(name, domain.MaxVenusFileName) {
 		return domain.VenusProject{}, domain.ErrInvalid
 	}
 	if id == VenusSampleID {

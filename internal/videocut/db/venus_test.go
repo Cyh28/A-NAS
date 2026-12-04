@@ -23,7 +23,7 @@ func TestOnlyProjectsWaitingForAReportAreUnreported(t *testing.T) {
 				Read: done, Analysis: "none"})
 		}
 		row := VenusProjectRow{ID: id, Owner: "user:alice", Name: id, State: state, Settings: "{}", Reported: at, Created: at, Updated: at}
-		if err := d.Update(t.Context(), func(tx *Tx) error { return tx.PutVenusProject(t.Context(), row, files) }); err != nil {
+		if err := d.Update(t.Context(), func(tx *Tx) error { return tx.PutVenusProject(t.Context(), row, nil, files) }); err != nil {
 			t.Fatal(err)
 		}
 	}

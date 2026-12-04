@@ -798,7 +798,7 @@ func (s *Store) RemoveAccount(ctx context.Context, userID string) error {
 			return err
 		}
 		// A project of theirs that was generating leaves its place (让位).
-		if err := startQueued(ctx, tx); err != nil {
+		if err := tx.StartQueuedVenus(ctx); err != nil {
 			return err
 		}
 		// Their planning grant goes too: the name may be another member's later.

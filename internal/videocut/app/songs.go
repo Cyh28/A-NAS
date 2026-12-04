@@ -32,16 +32,17 @@ import (
 // Worker's music operation picks the excerpt and its slots from them
 // (MusicComputer).
 
-// Limits of a song (docs/specs/videocut-center.md, 本稿补充的默认规则).
+// Limits of a song (docs/specs/videocut-center.md, 本稿补充的默认规则): the
+// same for one imported and one of Venus's catalog, so the domain's.
 const (
-	MaxSongBytes   = 100 << 20
-	MinSongSeconds = 30.0
-	MaxSongSeconds = 8 * 60.0
+	MaxSongBytes   = domain.VenusMaxSongBytes
+	MinSongSeconds = domain.VenusMinSongSeconds
+	MaxSongSeconds = domain.VenusMaxSongSeconds
 	// SongTarget is how long the film aims to be, as in the eighth version
 	// (domain.options.Case.target); the excerpt follows the music from it.
 	SongTarget = 90.0
 	// maxTitleRunes bounds a song's title as the music library reports it.
-	maxTitleRunes = 200
+	maxTitleRunes = domain.VenusMaxSongTitle
 )
 
 // Where the copies live under the store's root: songs/<sha256>/audio, and

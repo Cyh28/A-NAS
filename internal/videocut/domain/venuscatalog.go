@@ -200,7 +200,7 @@ func builtinSong(entry VenusCatalogEntry) (VenusBuiltinSong, error) {
 	switch {
 	case !venusSongID.MatchString(entry.ID):
 		return invalid("needs an id of lowercase letters, digits and dashes")
-	case strings.TrimSpace(entry.Title) == "" || utf8.RuneCountInString(entry.Title) > maxSongTitle:
+	case strings.TrimSpace(entry.Title) == "" || utf8.RuneCountInString(entry.Title) > VenusMaxSongTitle:
 		return invalid("needs a title of at most 200 characters")
 	case entry.File != filepath.Base(entry.File) || strings.HasPrefix(entry.File, ".") ||
 		!slices.Contains(venusSongFormats, strings.ToLower(filepath.Ext(entry.File))):
@@ -263,10 +263,12 @@ func VenusStyle(style string) bool {
 }
 
 // Limits of a song, built in or imported (docs/specs/venus-start-prepare.md,
-// 配乐; the reasons in docs/architecture/videocut-music.md).
+// 配乐; the reasons in docs/architecture/videocut-music.md). An imported
+// song is held to them through app's MaxSongBytes, MinSongSeconds,
+// MaxSongSeconds and SongTitle, which are these.
 const (
 	VenusMaxSongBytes   = 100 << 20
 	VenusMinSongSeconds = 30.0
 	VenusMaxSongSeconds = 8 * 60.0
-	maxSongTitle        = 200
+	VenusMaxSongTitle   = 200
 )

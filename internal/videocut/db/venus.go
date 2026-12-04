@@ -2,7 +2,7 @@ package db
 
 import (
 	"context"
-	"errors"
+	"reflect"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb"
@@ -100,14 +100,17 @@ func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow
 // VenusProjects are owner's projects, the most recently changed first, at
 // most limit of them.
 func (c *conn) VenusProjects(ctx context.Context, owner string, limit int) ([]VenusSummaryRow, error) {
-	rows, err := c.q.QueryContext(ctx, `SELECT `+venusProjectColumns+`,
-			(SELECT COUNT(*) FROM venus_files f WHERE f.project_id = p.id),
-			(SELECT COUNT(*) FROM venus_files f WHERE f.project_id = p.id AND f.read),
-			(SELECT COUNT(*) FROM venus_files f WHERE f.project_id = p.id AND f.selected),
-			(SELECT COUNT(*) FROM venus_files f WHERE f.project_id = p.id AND f.selected AND f.asset_id <> ''),
-			(SELECT COUNT(*) FROM venus_files f WHERE f.project_id = p.id AND f.selected AND f.analysis IN ('done', 'skipped')),
-			(SELECT COUNT(*) FROM venus_files f WHERE f.project_id = p.id AND f.selected AND f.analysis = 'skipped')
-		FROM venus_projects p WHERE owner_user_id = ? ORDER BY updated_at DESC, id LIMIT ?`, owner, limit)
+	// The counts in one pass over owner's files, as countFile counts them.
+	rows, err := c.q.QueryContext(ctx, `SELECT `+venusProjectColumns+`, COALESCE(c.files, 0), COALESCE(c.read_count, 0),
+			COALESCE(c.selected_count, 0), COALESCE(c.uploaded, 0), COALESCE(c.analysed, 0), COALESCE(c.skipped, 0)
+		FROM venus_projects p LEFT JOIN (
+			SELECT project_id, COUNT(*) AS files, SUM(read) AS read_count, SUM(selected) AS selected_count,
+				SUM(selected AND asset_id <> '') AS uploaded, SUM(selected AND analysis IN ('done', 'skipped')) AS analysed,
+				SUM(selected AND analysis = 'skipped') AS skipped
+			FROM venus_files WHERE project_id IN (SELECT id FROM venus_projects WHERE owner_user_id = ?)
+			GROUP BY project_id
+		) c ON c.project_id = p.id
+		WHERE p.owner_user_id = ? ORDER BY p.updated_at DESC, p.id LIMIT ?`, owner, owner, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -126,14 +129,23 @@ func (c *conn) VenusProjects(ctx context.Context, owner string, limit int) ([]Ve
 	return out, rows.Err()
 }
 
-// VenusNames are the names of owner's projects but except.
-func (c *conn) VenusNames(ctx context.Context, owner, except string) (map[string]bool, error) {
-	return set(column[string](ctx, c.q, "SELECT name FROM venus_projects WHERE owner_user_id = ? AND id <> ?", owner, except))
+// notLapsed leaves out an importing project whose last 报到 was at the
+// time given or before: it is dropped, though the sweep has not come yet.
+const notLapsed = "NOT (state = 'importing' AND reported_at <= ?)"
+
+// VenusNames are the names of owner's projects but except that are base
+// or base with a number after it (UniqueVenusName), but those lapsed.
+func (c *conn) VenusNames(ctx context.Context, owner, except, base string, lapsed time.Time) (map[string]bool, error) {
+	return set(column[string](ctx, c.q, `SELECT name FROM venus_projects WHERE owner_user_id = ? AND id <> ?
+		AND (name = ? OR substr(name, 1, length(?) + 1) = ? || '（') AND `+notLapsed,
+		owner, except, base, base, base, sqlitedb.FormatTime(lapsed)))
 }
 
 // PutVenusProject keeps row and its files, in their order, in place of
-// what was kept of it.
-func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, files []VenusFileRow) error {
+// what was kept of it, kept: the files as they were read (nil for a new
+// project). Only the files that changed, came or went are written, as one
+// file is read, given or chosen at a time.
+func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, kept, files []VenusFileRow) error {
 	_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_projects(`+venusProjectColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, state = excluded.state, settings_json = excluded.settings_json,
 			reported_at = excluded.reported_at, updated_at = excluded.updated_at, grant_id = excluded.grant_id`,
@@ -142,13 +154,38 @@ func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, files []
 	if err != nil {
 		return err
 	}
-	if _, err := tx.tx.ExecContext(ctx, "DELETE FROM venus_files WHERE project_id = ?", row.ID); err != nil {
-		return err
+	type was struct {
+		at   int
+		file VenusFileRow
+	}
+	before := make(map[string]was, len(kept))
+	for i, file := range kept {
+		before[file.ID] = was{i, file}
+	}
+	now := make(map[string]bool, len(files))
+	for _, file := range files {
+		now[file.ID] = true
+	}
+	// Those gone first: one of the same name, size and time may come back.
+	for _, file := range kept {
+		if !now[file.ID] {
+			if _, err := tx.tx.ExecContext(ctx, "DELETE FROM venus_files WHERE project_id = ? AND id = ?", row.ID, file.ID); err != nil {
+				return err
+			}
+		}
 	}
 	for i, file := range files {
+		old, known := before[file.ID]
+		if known && old.at == i && reflect.DeepEqual(old.file, file) {
+			continue
+		}
 		_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_files(project_id, id, position, name, size, modified_at, read, read_failed,
 				duration, width, height, taken_at, selected, starred, asset_id, analysis, asset_added_at)
-				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(project_id, id) DO UPDATE SET position = excluded.position, read = excluded.read,
+				read_failed = excluded.read_failed, duration = excluded.duration, width = excluded.width, height = excluded.height,
+				taken_at = excluded.taken_at, selected = excluded.selected, starred = excluded.starred, asset_id = excluded.asset_id,
+				analysis = excluded.analysis, asset_added_at = excluded.asset_added_at`,
 			row.ID, file.ID, i, file.Name, file.Size, sqlitedb.FormatTime(file.ModifiedAt), file.Read, file.ReadFailed,
 			file.Duration, file.Width, file.Height, file.TakenAt, file.Selected, file.Starred, file.AssetID, file.Analysis, addedAt(file.AssetAdded))
 		if err != nil {
@@ -163,8 +200,7 @@ func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, files []
 // at lapsed or before: such a one is dropped, and a late 报到 does not
 // bring it back.
 func (c *conn) ReportVenus(ctx context.Context, owner, id string, at, lapsed time.Time) error {
-	result, err := c.q.ExecContext(ctx, `UPDATE venus_projects SET reported_at = ? WHERE id = ? AND owner_user_id = ?
-		AND NOT (state = 'importing' AND reported_at <= ?)`,
+	result, err := c.q.ExecContext(ctx, "UPDATE venus_projects SET reported_at = ? WHERE id = ? AND owner_user_id = ? AND "+notLapsed,
 		sqlitedb.FormatTime(at), id, owner, sqlitedb.FormatTime(lapsed))
 	if err != nil {
 		return err
@@ -177,10 +213,11 @@ func (c *conn) ReportVenus(ctx context.Context, owner, id string, at, lapsed tim
 	return nil
 }
 
-// VenusProjectCount is how many projects owner has.
-func (c *conn) VenusProjectCount(ctx context.Context, owner string) (int, error) {
+// VenusProjectCount is how many projects owner has, but those lapsed.
+func (c *conn) VenusProjectCount(ctx context.Context, owner string, lapsed time.Time) (int, error) {
 	var count int
-	err := queryRow(ctx, c.q, "SELECT COUNT(*) FROM venus_projects WHERE owner_user_id = ?", owner).Scan(&count)
+	err := queryRow(ctx, c.q, "SELECT COUNT(*) FROM venus_projects WHERE owner_user_id = ? AND "+notLapsed,
+		owner, sqlitedb.FormatTime(lapsed)).Scan(&count)
 	return count, err
 }
 
@@ -253,23 +290,18 @@ func (c *conn) VenusGenerating(ctx context.Context, except string) (bool, error)
 	return found, err
 }
 
-// StartQueuedVenus moves the project queued longest, whoever's it is, on to
-// generating when none is generating (轮到): the NAS makes one film at a
-// time. Queued projects wait in the order they were asked to generate,
-// which last changed them. It answers the project started, "" when none.
-func (tx *Tx) StartQueuedVenus(ctx context.Context) (string, error) {
-	var id string
-	err := queryRow(ctx, tx.q, `SELECT id FROM venus_projects WHERE state = 'queued'
-		AND NOT EXISTS (SELECT 1 FROM venus_projects WHERE state = 'generating')
-		ORDER BY updated_at, id LIMIT 1`).Scan(&id)
-	if errors.Is(err, ErrNotFound) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	_, err = tx.tx.ExecContext(ctx, "UPDATE venus_projects SET state = 'generating' WHERE id = ?", id)
-	return id, err
+// StartQueuedVenus is 让位: once no project is generating, the one queued
+// longest, whoever's it is, is (轮到; 上一条完成后自动开始): the NAS makes
+// one film at a time. Queued projects wait in the order they were asked to
+// generate, which last changed them. A generating project that is deleted
+// calls it now, one that fails or is made once generating does those (M5),
+// and the sweep too, so a place left some other way is not kept forever.
+func (tx *Tx) StartQueuedVenus(ctx context.Context) error {
+	_, err := tx.tx.ExecContext(ctx, `UPDATE venus_projects SET state = 'generating' WHERE id = (
+		SELECT id FROM venus_projects WHERE state = 'queued'
+			AND NOT EXISTS (SELECT 1 FROM venus_projects WHERE state = 'generating')
+		ORDER BY updated_at, id LIMIT 1)`)
+	return err
 }
 
 // SetVenusGrant records grantID as Venus project id's grant.

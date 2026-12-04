@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
@@ -63,6 +64,9 @@ type venusProject struct {
 	row      db.VenusProjectRow
 	settings domain.VenusSettings
 	files    []db.VenusFileRow
+	// kept is the files as they were read, so that keeping the project
+	// writes only those that changed; nil for a new project.
+	kept []db.VenusFileRow
 }
 
 func (p *venusProject) state() domain.VenusState { return domain.VenusState(p.row.State) }
@@ -184,8 +188,12 @@ func (s *Store) VenusProject(ctx context.Context, owner, id string) (domain.Venu
 // before the sweep comes for it, and nothing brings it back
 // (docs/specs/venus.md#网页报到; api/paths/videocut.yaml, GET).
 func (s *Store) lapsed(row db.VenusProjectRow) bool {
-	return row.State == string(domain.VenusImporting) && !row.Reported.After(s.now().Add(-VenusReportTimeout))
+	return row.State == string(domain.VenusImporting) && !row.Reported.After(s.reportCutoff())
 }
+
+// reportCutoff is when a project's last 报到 must have come after not to be
+// due: VenusReportTimeout ago.
+func (s *Store) reportCutoff() time.Time { return s.now().Add(-VenusReportTimeout) }
 
 // venusQueryer is the database or a transaction in it.
 type venusQueryer interface {
@@ -201,7 +209,7 @@ func (s *Store) readVenus(ctx context.Context, q venusQueryer, owner, id string)
 	if err != nil {
 		return nil, err
 	}
-	project := &venusProject{row: row, files: files}
+	project := &venusProject{row: row, files: files, kept: slices.Clone(files)}
 	if err := json.Unmarshal([]byte(row.Settings), &project.settings); err != nil {
 		return nil, fmt.Errorf("project %s settings: %w", id, err)
 	}
@@ -276,10 +284,6 @@ func (s *Store) changeVenus(ctx context.Context, owner, id string, reported bool
 // pending: generating fixes both.
 func (s *Store) keepVenus(ctx context.Context, tx *db.Tx, project *venusProject) error {
 	if state := project.state(); state == domain.VenusImporting || state == domain.VenusPending {
-		taken, err := tx.VenusNames(ctx, project.row.Owner, project.row.ID)
-		if err != nil {
-			return err
-		}
 		var days []string
 		var sides [][2]int
 		for _, file := range project.files {
@@ -293,7 +297,14 @@ func (s *Store) keepVenus(ctx context.Context, tx *db.Tx, project *venusProject)
 				sides = append(sides, [2]int{*file.Width, *file.Height})
 			}
 		}
-		project.row.Name = domain.UniqueVenusName(domain.VenusName(days), func(name string) bool { return taken[name] })
+		// Only names that could be taken by this one are read: the base and
+		// the base numbered.
+		base := domain.VenusName(days)
+		taken, err := tx.VenusNames(ctx, project.row.Owner, project.row.ID, base, s.reportCutoff())
+		if err != nil {
+			return err
+		}
+		project.row.Name = domain.UniqueVenusName(base, func(name string) bool { return taken[name] })
 		// While automatic, the aspect follows the selection (M4-2).
 		if project.settings.AspectMode == domain.VenusAspectAuto && len(sides) > 0 {
 			project.settings.Aspect = domain.VenusAspect(sides)
@@ -304,7 +315,11 @@ func (s *Store) keepVenus(ctx context.Context, tx *db.Tx, project *venusProject)
 		return err
 	}
 	project.row.Settings = string(settings)
-	return tx.PutVenusProject(ctx, project.row, project.files)
+	if err := tx.PutVenusProject(ctx, project.row, project.kept, project.files); err != nil {
+		return err
+	}
+	project.kept = slices.Clone(project.files)
+	return nil
 }
 
 // venusRequest is what a create asks for, by its files as the browser
@@ -315,6 +330,27 @@ func venusRequest(files []domain.VenusLocalFile) string {
 		_, _ = fmt.Fprintf(digest, "%q %d %d\n", file.Name, file.Size, file.ModifiedAt.UnixNano())
 	}
 	return "create:" + hex.EncodeToString(digest.Sum(nil))
+}
+
+// venusRequests are the request keys kept, in the database or a transaction.
+type venusRequests interface {
+	VenusRequest(ctx context.Context, owner, requestKey string) (request, projectID string, err error)
+}
+
+// requestMade is the project owner's requestKey made or changed when it
+// asked for request before, "" when the key is new; a key used for another
+// request is ErrConflict.
+func requestMade(ctx context.Context, q venusRequests, owner, requestKey, request string) (string, error) {
+	made, projectID, err := q.VenusRequest(ctx, owner, requestKey)
+	switch {
+	case errors.Is(err, db.ErrNotFound):
+		return "", nil
+	case err != nil:
+		return "", err
+	case made != request:
+		return "", domain.ErrConflict
+	}
+	return projectID, nil
 }
 
 // checkVenusFiles checks the files a request tells: a file too large is
@@ -358,23 +394,19 @@ func (s *Store) CreateVenusProject(ctx context.Context, owner, requestKey string
 	var answer domain.VenusProject
 	created := false
 	err = s.db.Update(ctx, func(tx *db.Tx) error {
-		made, projectID, err := tx.VenusRequest(ctx, owner, requestKey)
-		switch {
-		case err == nil && made == request:
-			project, err := s.readVenus(ctx, tx, owner, projectID)
+		if made, err := requestMade(ctx, tx, owner, requestKey, request); err != nil {
+			return err
+		} else if made != "" {
+			project, err := s.readVenus(ctx, tx, owner, made)
 			if err != nil {
 				return err
 			}
 			answer = project.answer()
 			return nil
-		case err == nil:
-			return domain.ErrConflict
-		case !errors.Is(err, db.ErrNotFound):
-			return err
 		}
 		// A member keeps at most MaxVenusProjects; past that, the page asks
 		// them to delete some (2026-12-02 user decision).
-		count, err := tx.VenusProjectCount(ctx, owner)
+		count, err := tx.VenusProjectCount(ctx, owner, s.reportCutoff())
 		if err != nil {
 			return err
 		}
@@ -449,10 +481,15 @@ func (p *venusProject) put(files []domain.VenusLocalFile) error {
 			known.Selected, known.Starred = false, false
 		}
 	}
+	p.settle()
+	return nil
+}
+
+// settle makes an importing project whose files are all read pending.
+func (p *venusProject) settle() {
 	if p.state() == domain.VenusImporting && p.allRead() {
 		p.row.State = string(domain.VenusPending)
 	}
-	return nil
 }
 
 // RemoveVenusFile takes a file out of owner's project id (跳过). Taking
@@ -494,16 +531,8 @@ func dropIfEmpty(ctx context.Context, tx *db.Tx, project *venusProject) error {
 // dropFiles takes the files drop names out of the list; an importing
 // project whose files left are all read is pending.
 func (p *venusProject) dropFiles(drop func(db.VenusFileRow) bool) {
-	kept := p.files[:0]
-	for _, file := range p.files {
-		if !drop(file) {
-			kept = append(kept, file)
-		}
-	}
-	p.files = kept
-	if p.state() == domain.VenusImporting && p.allRead() {
-		p.row.State = string(domain.VenusPending)
-	}
+	p.files = slices.DeleteFunc(p.files, drop)
+	p.settle()
 }
 
 // SelectVenusFiles changes 勾选 and 星标 (M3-3), all or none. A file whose
@@ -588,14 +617,11 @@ func (s *Store) GenerateVenus(ctx context.Context, owner, id, requestKey string)
 	}
 	request := "generate:" + id
 	return s.changeVenus(ctx, owner, id, true, func(tx *db.Tx, project *venusProject) error {
-		made, projectID, err := tx.VenusRequest(ctx, owner, requestKey)
-		switch {
-		case err == nil && made == request && projectID == id:
-			return errVenusUnchanged
-		case err == nil:
-			return domain.ErrConflict
-		case !errors.Is(err, db.ErrNotFound):
+		// The request names the project: made again, it answers it as it is.
+		if made, err := requestMade(ctx, tx, owner, requestKey, request); err != nil {
 			return err
+		} else if made != "" {
+			return errVenusUnchanged
 		}
 		if err := project.in(domain.VenusPending); err != nil {
 			return err
@@ -652,7 +678,7 @@ func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error 
 			return err
 		}
 		// Generating, it leaves its place to the project queued longest.
-		return startQueued(ctx, tx)
+		return tx.StartQueuedVenus(ctx)
 	})
 	if err == nil && grantID != "" {
 		s.revokeSoon(grantID)
@@ -673,10 +699,10 @@ func (s *Store) SweepVenus(ctx context.Context) error {
 	// A queued project goes on whenever none is generating, also when the
 	// one that was went away without leaving its place (an account
 	// removed, a store from before 让位).
-	if err := s.db.Update(ctx, func(tx *db.Tx) error { return startQueued(ctx, tx) }); err != nil {
+	if err := s.db.Update(ctx, func(tx *db.Tx) error { return tx.StartQueuedVenus(ctx) }); err != nil {
 		return err
 	}
-	cutoff := s.now().Add(-VenusReportTimeout)
+	cutoff := s.reportCutoff()
 	due, err := s.db.VenusUnreported(ctx, cutoff)
 	if err != nil {
 		return err

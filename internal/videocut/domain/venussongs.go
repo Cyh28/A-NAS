@@ -44,18 +44,18 @@ func VenusFilmSpan(structure videocutcompute.Structure) (VenusSpan, bool) {
 	if chorus >= 0 {
 		start := downbeats[0]
 		if verse := slices.IndexFunc(sections[:chorus], func(s videocutcompute.Section) bool { return s.Label == "verse" }); verse >= 0 {
-			start = nearest(downbeats, sections[verse].Start)
+			start = Nearest(downbeats, sections[verse].Start)
 		}
 		last := chorus
 		for last+1 < len(sections) && sections[last+1].Label == "chorus" {
 			last++
 		}
-		if end := nearest(downbeats, sections[last].End); end > start {
+		if end := Nearest(downbeats, sections[last].End); end > start {
 			return VenusSpan{Start: start, End: end}, true
 		}
 	}
 	start := downbeats[0]
-	end := nearest(downbeats, start+venusNoSectionsSeconds)
+	end := Nearest(downbeats, start+venusNoSectionsSeconds)
 	if end <= start {
 		end = downbeats[len(downbeats)-1]
 	}
@@ -72,9 +72,9 @@ func VenusHighlight(structure videocutcompute.Structure, duration float64) float
 	}
 	at := beats[0]
 	if i := slices.IndexFunc(structure.Segments, func(s videocutcompute.Section) bool { return s.Label == "chorus" }); i >= 0 {
-		at = nearest(beats, structure.Segments[i].Start)
+		at = Nearest(beats, structure.Segments[i].Start)
 	} else if span, ok := VenusFilmSpan(structure); ok {
-		at = nearest(beats, span.Start)
+		at = Nearest(beats, span.Start)
 	}
 	return VenusHighlightAt(beats, at, duration)
 }
@@ -105,19 +105,4 @@ func sortedPositive(times []float64) []float64 {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-// nearest is the time of times, sorted, nearest to at.
-func nearest(times []float64, at float64) float64 {
-	i, _ := slices.BinarySearch(times, at)
-	switch {
-	case i == 0:
-		return times[0]
-	case i == len(times):
-		return times[i-1]
-	case at-times[i-1] <= times[i]-at:
-		return times[i-1]
-	default:
-		return times[i]
-	}
 }
