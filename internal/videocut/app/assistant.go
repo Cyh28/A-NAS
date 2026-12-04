@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
@@ -113,7 +111,7 @@ type assistantOutcome struct {
 	intent      string
 	query       string
 	title       string
-	count       sql.NullInt64
+	count       *int
 	problem     string
 	unavailable string
 }
@@ -213,9 +211,7 @@ func (s *Store) RegisterRound(ctx context.Context, owner, id, text string, slot 
 	round := AssistantRound{Token: newToken(), MessageID: newID("message"), ExpiresAt: now.Add(AssistantRoundTimeout)}
 	row := db.AssistantMessageRow{ID: round.MessageID, ProjectID: id, Owner: owner, Text: text, TokenHash: hashToken(round.Token),
 		Expires: round.ExpiresAt, Created: now, Versions: string(encoded)}
-	if slot != nil {
-		row.Slot = sql.NullInt64{Int64: int64(*slot), Valid: true}
-	}
+	row.Slot = slot
 	if err := s.db.InsertAssistantMessage(ctx, row); err != nil {
 		return AssistantRound{}, err
 	}
@@ -343,8 +339,12 @@ func (s *Store) reject(ctx context.Context, round db.AssistantRoundRow, name str
 }
 
 func (s *Store) toolResult(status string, final bool, outcome assistantOutcome) domain.AssistantToolResult {
-	return domain.AssistantToolResult{Status: status, Message: s.assistant.Statuses[status], Final: final, Reasons: outcome.reasons,
-		Count: int(outcome.count.Int64), Title: outcome.title}
+	result := domain.AssistantToolResult{Status: status, Message: s.assistant.Statuses[status], Final: final, Reasons: outcome.reasons,
+		Title: outcome.title}
+	if outcome.count != nil {
+		result.Count = *outcome.count
+	}
+	return result
 }
 
 // endRound ends round with outcome, and reports whether it did.
@@ -363,12 +363,12 @@ func (s *Store) endRound(ctx context.Context, round db.AssistantRoundRow, outcom
 }
 
 // findShots is 找片段 (决策 3). The words are the model's, checked as the
-// photo library takes them; searching itself comes with 12c, so until then
+// photo library takes them (searchable); searching itself comes with 12c, so until then
 // every search answers that it does not work now.
 func findShots(_ context.Context, _ *Store, round db.AssistantRoundRow, arguments map[string]any) assistantOutcome {
-	query, ok := photos.QueryText(fmt.Sprint(arguments["query"]))
-	if !ok {
-		return assistantOutcome{status: domain.ToolStatusRejected, reasons: []string{fmt.Sprintf("query 要有 1 到 %d 个字：取短一点", photos.MaxQueryRunes)}}
+	query := strings.TrimSpace(fmt.Sprint(arguments["query"]))
+	if !searchable(query) {
+		return assistantOutcome{status: domain.ToolStatusRejected, reasons: []string{"query 是空的或太长：取出画面内容，短一点"}}
 	}
 	return assistantOutcome{status: domain.ToolStatusUnavailable, intent: "search", query: query,
 		reply: domain.AssistantReply{Kind: domain.AssistantSearchUnavailable}, problem: "searching comes with 12c"}
@@ -378,7 +378,7 @@ func findShots(_ context.Context, _ *Store, round db.AssistantRoundRow, argument
 // Without one there is no shot to ask about, and trying again changes
 // nothing: fallback, final. Reading the shot's facts comes with 12b.
 func shotInfo(_ context.Context, _ *Store, round db.AssistantRoundRow, _ map[string]any) assistantOutcome {
-	if !round.Slot.Valid {
+	if round.Slot == nil {
 		return assistantOutcome{status: domain.ToolStatusUnavailable, intent: domain.AssistantFallback,
 			reply: domain.AssistantReply{Kind: domain.AssistantFallback}, problem: "no slot"}
 	}
@@ -436,9 +436,9 @@ func (s *Store) EndAssistantRound(ctx context.Context, owner, token string, fini
 
 func endedOf(round db.AssistantRoundRow) (AssistantEnded, error) {
 	ended := AssistantEnded{MessageID: round.ID}
-	if round.Reply.Valid {
+	if round.Reply != nil {
 		ended.Reply = &domain.AssistantReply{}
-		if err := json.Unmarshal([]byte(round.Reply.String), ended.Reply); err != nil {
+		if err := json.Unmarshal([]byte(*round.Reply), ended.Reply); err != nil {
 			return AssistantEnded{}, fmt.Errorf("message %s reply: %w", round.ID, err)
 		}
 	}
@@ -534,7 +534,7 @@ func (s *Store) RateAssistantReply(ctx context.Context, owner, id, messageID str
 		return domain.ErrInvalid
 	}
 	message, err := s.db.AssistantMessage(ctx, messageID)
-	if errors.Is(err, db.ErrNotFound) || err == nil && (message.ProjectID != id || message.Owner != owner || !message.Reply.Valid) {
+	if errors.Is(err, db.ErrNotFound) || err == nil && (message.ProjectID != id || message.Owner != owner || message.Reply == nil) {
 		return domain.ErrNotFound
 	}
 	if err != nil {

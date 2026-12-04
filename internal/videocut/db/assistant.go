@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb"
@@ -16,7 +15,7 @@ import (
 // its hash, and until when the round may end.
 type AssistantMessageRow struct {
 	ID, ProjectID, Owner, Text string
-	Slot                       sql.NullInt64
+	Slot                       *int
 	TokenHash                  string
 	Expires, Created           time.Time
 	Versions                   string
@@ -34,11 +33,11 @@ func (c *conn) InsertAssistantMessage(ctx context.Context, row AssistantMessageR
 // with the reply it ended with, if any.
 type AssistantRoundRow struct {
 	ID, ProjectID, Owner string
-	Slot                 sql.NullInt64
+	Slot                 *int
 	Expires, Created     time.Time
 	Rejections           int
 	Ended                bool
-	Reply                sql.NullString
+	Reply                *string
 }
 
 const assistantRoundColumns = `id, project_id, owner_user_id, slot, expires_at, created_at, rejections, ended_at IS NOT NULL, reply_json`
@@ -81,7 +80,7 @@ func (c *conn) CountAssistantRejection(ctx context.Context, id string) (int, err
 // used, and how long the round took.
 type AssistantEnd struct {
 	Intent, Reply, Query, Error, Unavailable string
-	ResultCount                              sql.NullInt64
+	ResultCount                              *int
 	Ended                                    time.Time
 	Took                                     time.Duration
 }
@@ -89,7 +88,10 @@ type AssistantEnd struct {
 // EndAssistantRound ends the open round id as end says, and reports whether
 // it did: false when it had already ended.
 func (c *conn) EndAssistantRound(ctx context.Context, id string, end AssistantEnd) (bool, error) {
-	reply := sql.NullString{String: end.Reply, Valid: end.Reply != ""}
+	var reply *string
+	if end.Reply != "" {
+		reply = &end.Reply
+	}
 	result, err := c.q.ExecContext(ctx, `UPDATE assistant_messages SET ended_at = ?, intent = ?, reply_json = ?, query = ?, result_count = ?,
 		error = ?, unavailable_reason = ?, duration_ms = ? WHERE id = ? AND ended_at IS NULL`, sqlitedb.FormatTime(end.Ended), end.Intent, reply,
 		end.Query, end.ResultCount, end.Error, end.Unavailable, max(end.Took, 0).Milliseconds(), id)
@@ -147,13 +149,13 @@ func (c *conn) AssistantRating(ctx context.Context, messageID string) (Assistant
 // said it is not.
 type AssistantRecord struct {
 	ID, ProjectID, Created, Text string
-	Slot                         sql.NullInt64
+	Slot                         *int64
 	Intent                       string
-	Reply                        sql.NullString
+	Reply                        *string
 	Query                        string
-	ResultCount                  sql.NullInt64
+	ResultCount                  *int64
 	Error, Unavailable, Versions string
-	DurationMS                   sql.NullInt64
+	DurationMS                   *int64
 }
 
 // EachAssistantRecord calls each with the ended sentences, the earliest

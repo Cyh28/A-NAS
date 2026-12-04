@@ -23,7 +23,7 @@ const videoCutExportCommand = "videocut-export"
 
 func runVideoCutExport(args []string, stdout, stderr io.Writer) error {
 	if len(args) != 1 {
-		fmt.Fprint(stderr, videoCutExportUsage())
+		_, _ = fmt.Fprint(stderr, videoCutExportUsage())
 		return errors.New("name one table to export")
 	}
 	config, err := loadVideoCutServiceConfig(envconfig.Environment())
@@ -33,7 +33,7 @@ func runVideoCutExport(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := app.WriteCSV(ctx, config.Root, args[0], stdout); err != nil {
-		fmt.Fprint(stderr, videoCutExportUsage())
+		_, _ = fmt.Fprint(stderr, videoCutExportUsage())
 		return err
 	}
 	return nil

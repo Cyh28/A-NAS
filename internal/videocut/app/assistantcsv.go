@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"strconv"
@@ -15,11 +14,11 @@ import (
 // ended, and the ratings, joined to them by message_id. Who said it is not
 // written (PRD M8-7: 不记用户，只记作品).
 
-func nullInt(value sql.NullInt64) string {
-	if !value.Valid {
+func nullInt(value *int64) string {
+	if value == nil {
 		return ""
 	}
-	return strconv.FormatInt(value.Int64, 10)
+	return strconv.FormatInt(*value, 10)
 }
 
 func writeAssistantMessagesCSV(ctx context.Context, database *db.DB, out *csv.Writer) error {
@@ -28,17 +27,18 @@ func writeAssistantMessagesCSV(ctx context.Context, database *db.DB, out *csv.Wr
 		return err
 	}
 	return database.EachAssistantRecord(ctx, func(r db.AssistantRecord) error {
-		kind := ""
-		if r.Reply.Valid {
-			var reply struct {
+		kind, reply := "", ""
+		if r.Reply != nil {
+			reply = *r.Reply
+			var parsed struct {
 				Kind string `json:"kind"`
 			}
-			if err := json.Unmarshal([]byte(r.Reply.String), &reply); err != nil {
+			if err := json.Unmarshal([]byte(reply), &parsed); err != nil {
 				return err
 			}
-			kind = reply.Kind
+			kind = parsed.Kind
 		}
-		return out.Write([]string{r.ID, r.ProjectID, r.Created, r.Text, nullInt(r.Slot), r.Intent, kind, r.Reply.String, r.Query,
+		return out.Write([]string{r.ID, r.ProjectID, r.Created, r.Text, nullInt(r.Slot), r.Intent, kind, reply, r.Query,
 			nullInt(r.ResultCount), r.Error, r.Unavailable, r.Versions, nullInt(r.DurationMS)})
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,9 +72,7 @@ func TestTheToolTableIsWhole(t *testing.T) {
 		}
 		for _, example := range tool.Examples {
 			arguments := map[string]any{"token": "0123456789abcdef0123456789abcdef"}
-			for key, value := range example.Arguments {
-				arguments[key] = value
-			}
+			maps.Copy(arguments, example.Arguments)
 			if err := valid(t, schema, arguments); err != nil {
 				t.Errorf("%s example %q: %v", tool.Name, example.Text, err)
 			}
@@ -112,7 +111,7 @@ func TestTheLabelledSentencesAreCallsTheTableTakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	rows, err := csv.NewReader(file).ReadAll()
 	if err != nil {
 		t.Fatal(err)

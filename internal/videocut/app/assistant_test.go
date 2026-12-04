@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -97,8 +98,6 @@ func (e *assistantEnv) archived(messageID string) map[string]string {
 	return record
 }
 
-func slotOf(n int) *int { return &n }
-
 // standIn stands in for the member's Hermes and its model: it calls the
 // tools in calls with the round's token, then answers err.
 type standIn struct {
@@ -124,9 +123,7 @@ func (m *standIn) Ask(ctx context.Context, prompt app.AssistantPrompt, call app.
 	defer m.mu.Unlock()
 	for _, c := range m.calls {
 		arguments := map[string]any{"token": prompt.Token}
-		for key, value := range c.arguments {
-			arguments[key] = value
-		}
+		maps.Copy(arguments, c.arguments)
 		encoded, err := json.Marshal(arguments)
 		if err != nil {
 			return err
@@ -266,12 +263,12 @@ func TestRegisteringARoundChecksTheProjectAndTheSlot(t *testing.T) {
 		slot            *int
 		want            error
 	}{
-		{"user:alice", ready, "这段是哪天拍的", slotOf(3), nil},
+		{"user:alice", ready, "这段是哪天拍的", new(3), nil},
 		{"user:alice", ready, "这段是哪天拍的", nil, nil},
-		{"user:alice", exported, "撤销", slotOf(2), nil},
-		{"user:alice", app.VenusSampleID, "这段是哪天拍的", slotOf(99), nil},
-		{"user:alice", ready, "这段是哪天拍的", slotOf(4), domain.ErrInvalid},
-		{"user:alice", ready, "这段是哪天拍的", slotOf(0), domain.ErrInvalid},
+		{"user:alice", exported, "撤销", new(2), nil},
+		{"user:alice", app.VenusSampleID, "这段是哪天拍的", new(99), nil},
+		{"user:alice", ready, "这段是哪天拍的", new(4), domain.ErrInvalid},
+		{"user:alice", ready, "这段是哪天拍的", new(0), domain.ErrInvalid},
 		{"user:alice", ready, "", nil, domain.ErrInvalid},
 		{"user:alice", ready, strings.Repeat("海", 501), nil, domain.ErrInvalid},
 		{"user:alice", exporting, "撤销", nil, domain.ErrProjectState},
@@ -338,7 +335,7 @@ func TestSearchingAndAskingAboutAShotWaitForTheirSteps(t *testing.T) {
 		record["reply_json"] != `{"id":"`+search.MessageID+`","kind":"search_unavailable"}` || record["error"] == "" {
 		t.Fatalf("search kept %+v", record)
 	}
-	ask := e.register("user:alice", app.VenusSampleID, "这段是哪天拍的", slotOf(2))
+	ask := e.register("user:alice", app.VenusSampleID, "这段是哪天拍的", new(2))
 	if got := e.call("user:alice", "shot_info", map[string]any{"token": ask.Token}); got.Status != domain.ToolStatusUnavailable || !got.Final {
 		t.Fatalf("shot_info: %+v", got)
 	}
@@ -589,7 +586,7 @@ func TestTheAssistantsCSVsAreTheSentencesAndTheRatings(t *testing.T) {
 	e := newAssistantEnv(t, true)
 	ctx := t.Context()
 	e.model.script(nil, standInCall{"reply", map[string]any{"kind": "unsupported", "category": "effect", "effect": "subtitle"}})
-	reply, err := e.store.AskAssistant(ctx, "user:alice", app.VenusSampleID, "加字幕, \"好看\"的", slotOf(2))
+	reply, err := e.store.AskAssistant(ctx, "user:alice", app.VenusSampleID, "加字幕, \"好看\"的", new(2))
 	if err != nil {
 		t.Fatal(err)
 	}
