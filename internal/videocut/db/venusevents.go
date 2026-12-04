@@ -123,5 +123,5 @@ func OpenReadOnly(root string) (*DB, error) {
 	if err := database.Ping(); err != nil {
 		return nil, errors.Join(err, database.Close())
 	}
-	return &DB{conn: conn{q: database}, db: database}, nil
+	return &DB{q: database, db: database}, nil
 }

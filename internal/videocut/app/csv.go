@@ -16,7 +16,7 @@ import (
 // The records VideoCut keeps for the product, exported as CSV by a command
 // rather than a page (docs/specs/venus.md#埋点, T4): `anas-api videocut-export
 // <table>` writes one table to its standard output
-// (docs/architecture/venus-cut.md#埋点与存档的-csv).
+// (docs/architecture/venus-cut.md#7-埋点与存档的-csv).
 
 // CSVTable is one table the export writes.
 type CSVTable struct {
