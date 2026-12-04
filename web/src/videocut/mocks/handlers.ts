@@ -53,6 +53,10 @@ export const partlyServed = new Set([
   // A project's own candidates and videos (#884); the sample's, made with the sample (#852 G7), are 501.
   "GET /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates",
   "GET /api/v1/videocut/projects/{projectId}/assets",
+  // A project's own videos (#885); the sample's, made with the sample (#852 G7), are 501.
+  // Until proxies are made (step 10a) every proxy is proxy_not_ready: the shot shows 加载中.
+  "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/frame",
+  "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy",
 ]);
 
 // served are the operations VideoCut serves, as "METHOD path": the Fake
