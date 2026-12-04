@@ -13,8 +13,9 @@
 // export.start, export.done and export.fail.
 //
 // Sending (the user's decisions of 12-05): while the page shows, a heartbeat
-// every 30 seconds with the seconds it was seen; an event is sent within 2
-// seconds, at once when 50 wait, a heartbeat with the next batch. Hidden or
+// every 30 seconds with the seconds it was seen, sent as it comes, with
+// whatever waits; an event is sent within 2 seconds, at once when 50 wait.
+// Hidden or
 // left, the page sends what is left with keepalive, as workspace/PageView
 // does, so a closing tab does not wait for the answer (sendBeacon cannot
 // carry the CSRF header): only the newest 60 KiB, what browsers take, and
