@@ -331,6 +331,10 @@ func TestALapsedImportingProjectIsGoneBeforeItIsSwept(t *testing.T) {
 	if err := e.store.ReportVenus(t.Context(), "user:alice", importing.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("a late 报到 = %v, want not found", err)
 	}
+	// Its create again is no different (#719 review, 12-04).
+	if _, _, err := e.store.CreateVenusProject(t.Context(), "user:alice", "k", []domain.VenusLocalFile{localFile("a.mov", 0)}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("its create again = %v, want not found", err)
+	}
 	// The sweep removes it as it would have.
 	e.sweepAfter(0)
 	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", importing.ID); !errors.Is(err, domain.ErrNotFound) {
@@ -589,6 +593,28 @@ func TestAMemberKeepsAtMost999Projects(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.create("user:alice", "more", more...)
+}
+
+// A lapsed project counts against neither the limit nor the list: with
+// 998 projects and a lapsed one newer than them, a 999th is made and all
+// 999 are listed (#719 review, 12-04).
+func TestALapsedProjectTakesNoPlaceInTheList(t *testing.T) {
+	e := newVenusEnv(t)
+	for i := range domain.MaxVenusProjects - 1 {
+		e.create("user:alice", fmt.Sprintf("k%d", i), localFile("a.mov", 2))
+	}
+	e.clock.advance(time.Second)
+	e.create("user:alice", "importing", localFile("b.mov", 0))
+	e.clock.advance(app.VenusReportTimeout)
+	e.create("user:alice", "last", localFile("c.mov", 2))
+	items, err := e.store.VenusProjects(t.Context(), "user:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sample comes after them.
+	if got := len(items) - 1; got != domain.MaxVenusProjects {
+		t.Fatalf("%d projects listed, want %d", got, domain.MaxVenusProjects)
+	}
 }
 
 func TestAStarredFileIsAlwaysSelected(t *testing.T) {

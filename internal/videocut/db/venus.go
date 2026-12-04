@@ -97,9 +97,9 @@ func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow
 	return files, rows.Err()
 }
 
-// VenusProjects are owner's projects, the most recently changed first, at
-// most limit of them.
-func (c *conn) VenusProjects(ctx context.Context, owner string, limit int) ([]VenusSummaryRow, error) {
+// VenusProjects are owner's projects but those lapsed, the most recently
+// changed first, at most limit of them.
+func (c *conn) VenusProjects(ctx context.Context, owner string, limit int, lapsed time.Time) ([]VenusSummaryRow, error) {
 	// The counts in one pass over owner's files, as countFile counts them.
 	rows, err := c.q.QueryContext(ctx, `SELECT `+venusProjectColumns+`, COALESCE(c.files, 0), COALESCE(c.read_count, 0),
 			COALESCE(c.selected_count, 0), COALESCE(c.uploaded, 0), COALESCE(c.analysed, 0), COALESCE(c.skipped, 0)
@@ -110,7 +110,8 @@ func (c *conn) VenusProjects(ctx context.Context, owner string, limit int) ([]Ve
 			FROM venus_files WHERE project_id IN (SELECT id FROM venus_projects WHERE owner_user_id = ?)
 			GROUP BY project_id
 		) c ON c.project_id = p.id
-		WHERE p.owner_user_id = ? ORDER BY p.updated_at DESC, p.id LIMIT ?`, owner, owner, limit)
+		WHERE p.owner_user_id = ? AND `+notLapsed+` ORDER BY p.updated_at DESC, p.id LIMIT ?`,
+		owner, owner, sqlitedb.FormatTime(lapsed), limit)
 	if err != nil {
 		return nil, err
 	}

@@ -164,7 +164,9 @@ func venusFile(file db.VenusFileRow) domain.VenusFile {
 // VenusProjects are owner's projects, the most recently changed first,
 // then the sample unless they deleted it.
 func (s *Store) VenusProjects(ctx context.Context, owner string) ([]domain.VenusSummary, error) {
-	rows, err := s.db.VenusProjects(ctx, owner, domain.MaxVenusProjects)
+	// Lapsed ones are left out before the limit, as they are not counted
+	// against it (CreateVenusProject).
+	rows, err := s.db.VenusProjects(ctx, owner, domain.MaxVenusProjects, s.reportCutoff())
 	if err != nil {
 		return nil, err
 	}
@@ -174,9 +176,6 @@ func (s *Store) VenusProjects(ctx context.Context, owner string) ([]domain.Venus
 	}
 	out := make([]domain.VenusSummary, 0, len(rows)+1)
 	for _, row := range rows {
-		if s.lapsed(row.VenusProjectRow) {
-			continue
-		}
 		out = append(out, venusSummary(row.VenusProjectRow, row.VenusCounts))
 	}
 	if hidden {
@@ -192,12 +191,9 @@ func (s *Store) VenusProject(ctx context.Context, owner, id string) (domain.Venu
 	if id == VenusSampleID {
 		return venusSample(), nil
 	}
-	project, err := s.readVenus(ctx, s.db, owner, id)
+	project, err := s.liveVenus(ctx, s.db, owner, id)
 	if err != nil {
 		return domain.VenusProject{}, err
-	}
-	if s.lapsed(project.row) {
-		return domain.VenusProject{}, domain.ErrNotFound
 	}
 	return project.answer(), nil
 }
@@ -208,6 +204,19 @@ func (s *Store) VenusProject(ctx context.Context, owner, id string) (domain.Venu
 // (docs/specs/venus.md#网页报到; api/paths/videocut.yaml, GET).
 func (s *Store) lapsed(row db.VenusProjectRow) bool {
 	return row.State == string(domain.VenusImporting) && !row.Reported.After(s.reportCutoff())
+}
+
+// liveVenus is readVenus of a project not lapsed: a lapsed one is
+// ErrNotFound, to every request on it, until the sweep deletes it.
+func (s *Store) liveVenus(ctx context.Context, q venusQueryer, owner, id string) (*venusProject, error) {
+	project, err := s.readVenus(ctx, q, owner, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.lapsed(project.row) {
+		return nil, domain.ErrNotFound
+	}
+	return project, nil
 }
 
 // reportCutoff is when a project's last 报到 must have come after not to be
@@ -267,12 +276,9 @@ func (s *Store) changeVenus(ctx context.Context, owner, id string, reported bool
 	var answer domain.VenusProject
 	dropped := false
 	err = s.db.Update(ctx, func(tx *db.Tx) error {
-		project, err := s.readVenus(ctx, tx, owner, id)
+		project, err := s.liveVenus(ctx, tx, owner, id)
 		if err != nil {
 			return err
-		}
-		if s.lapsed(project.row) {
-			return domain.ErrNotFound
 		}
 		if err := change(tx, project); errors.Is(err, errVenusUnchanged) {
 			answer = project.answer()
@@ -419,7 +425,8 @@ func (s *Store) CreateVenusProject(ctx context.Context, owner, requestKey string
 		if made, err := requestMade(ctx, tx, owner, requestKey, request); err != nil {
 			return err
 		} else if made != "" {
-			project, err := s.readVenus(ctx, tx, owner, made)
+			// One lapsed since is gone, as to every request on it.
+			project, err := s.liveVenus(ctx, tx, owner, made)
 			if err != nil {
 				return err
 			}

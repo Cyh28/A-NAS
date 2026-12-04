@@ -34,7 +34,7 @@ func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, bod
 		return domain.VenusProject{}, domain.ErrSampleReadOnly
 	}
 	// Refused before the song streams in where the state does not allow it.
-	project, err := s.readVenus(ctx, s.db, owner, id)
+	project, err := s.liveVenus(ctx, s.db, owner, id)
 	if err != nil {
 		return domain.VenusProject{}, err
 	}
@@ -69,7 +69,7 @@ func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, bod
 	}
 	var answer domain.VenusProject
 	err = s.db.Update(ctx, func(tx *db.Tx) error {
-		project, err := s.readVenus(ctx, tx, owner, id)
+		project, err := s.liveVenus(ctx, tx, owner, id)
 		if err != nil {
 			return err
 		}
@@ -188,7 +188,7 @@ func (s *Store) OpenVenusSong(ctx context.Context, owner, id string) (CatalogAud
 	if id == VenusSampleID {
 		settings = venusSample().Settings
 	} else {
-		project, err := s.readVenus(ctx, s.db, owner, id)
+		project, err := s.liveVenus(ctx, s.db, owner, id)
 		if err != nil {
 			return CatalogAudio{}, err
 		}

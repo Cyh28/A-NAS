@@ -93,6 +93,23 @@ func TestASongRefusedAfterItArrivedLeavesNoCopy(t *testing.T) {
 	}
 }
 
+// A project lapsed without a 报到 takes no song and plays none, though the
+// sweep has not deleted it yet (#719 review, 12-04).
+func TestALapsedProjectTakesNoSong(t *testing.T) {
+	e := newImportEnv(t)
+	project := e.create("user:alice", "k", localFile("a.mov", 0))
+	e.clock.advance(app.VenusReportTimeout)
+	if _, err := e.put(project.ID, "我的歌.mp3", songBytes(200, "mine")); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("import = %v, want not found", err)
+	}
+	if n := e.copies(); n != 0 {
+		t.Fatalf("%d song copies stay behind", n)
+	}
+	if _, err := e.store.OpenVenusSong(t.Context(), "user:alice", project.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("open = %v, want not found", err)
+	}
+}
+
 func TestAnImportedSongIsReadyOnceAllin1FoundItsVerseAndChorus(t *testing.T) {
 	e := newImportEnv(t)
 	project := e.create("user:alice", "k", localFile("a.mov", 2))
