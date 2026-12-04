@@ -136,3 +136,127 @@ describe("从外部打开问题反馈", () => {
     expect(openFeedback()).toBe(false);
   });
 });
+
+// A 反馈 button that says what it is about, as Venus's 作品卡 and 成片页 do.
+function AboutButton({ name, text, source }: { name: string; text: string; source: string }) {
+  return (
+    <button type="button" onClick={() => openFeedback({ text, source })}>
+      {name}
+    </button>
+  );
+}
+
+function DesktopWithWorks() {
+  return (
+    <>
+      <AboutButton name="反馈：海边" text="海边" source="列表" />
+      <AboutButton name="反馈：生日" text="生日" source="成片页" />
+      <FeedbackChannel />
+    </>
+  );
+}
+
+describe("从外部打开问题反馈并预填", () => {
+  it("starts the description with what it is about and where it was opened from, which the member can change", async () => {
+    const posts: Request[] = [];
+    server.use(
+      ...feedbackHandlers(() => [heic]),
+      http.post("/api/v1/feedback", ({ request, response }) => {
+        posts.push(request);
+        return response(201).json(feedbackItem("feedback:new", { text: "海边·列表\n封面没出来" }));
+      }),
+    );
+    const user = userEvent.setup();
+    render(<DesktopWithWorks />);
+
+    await user.click(screen.getByRole("button", { name: "反馈：海边" }));
+    const panel = await screen.findByRole("dialog", { name: "问题反馈" });
+    const text = within(panel).getByLabelText<HTMLTextAreaElement>("新反馈内容");
+    expect(text.value).toBe("海边·列表\n");
+    // The cursor waits on the line below.
+    await waitFor(() => expect(document.activeElement).toBe(text));
+    expect(text.selectionStart).toBe(text.value.length);
+
+    await user.type(text, "封面没出来");
+    await user.click(within(panel).getByRole("button", { name: "提交" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(formOf(posts[0]).get("text")).toBe("海边·列表\n封面没出来");
+  });
+
+  it("lets the member clear what was filled in", async () => {
+    server.use(...feedbackHandlers(() => [heic]));
+    const user = userEvent.setup();
+    render(<DesktopWithWorks />);
+
+    await user.click(screen.getByRole("button", { name: "反馈：生日" }));
+    const panel = await screen.findByRole("dialog", { name: "问题反馈" });
+    const text = within(panel).getByLabelText<HTMLTextAreaElement>("新反馈内容");
+    expect(text.value).toBe("生日·成片页\n");
+    await user.clear(text);
+    expect(text.value).toBe("");
+    expect(within(panel).getByRole<HTMLButtonElement>("button", { name: "提交" }).disabled).toBe(true);
+  });
+
+  it("fills in only what is given", async () => {
+    server.use(...feedbackHandlers(() => [heic]));
+    render(<FeedbackChannel />);
+
+    act(() => expect(openFeedback({ source: "成片页", text: "  " })).toBe(true));
+    const panel = await screen.findByRole("dialog", { name: "问题反馈" });
+    expect(within(panel).getByLabelText<HTMLTextAreaElement>("新反馈内容").value).toBe("成片页\n");
+  });
+
+  it("replaces what it filled in when asked about something else, until the member writes", async () => {
+    server.use(...feedbackHandlers(() => [heic]));
+    const user = userEvent.setup();
+    render(<DesktopWithWorks />);
+
+    await user.click(screen.getByRole("button", { name: "反馈：海边" }));
+    const panel = await screen.findByRole("dialog", { name: "问题反馈" });
+    const text = within(panel).getByLabelText<HTMLTextAreaElement>("新反馈内容");
+    expect(text.value).toBe("海边·列表\n");
+
+    // Open, untouched: the other 作品 takes its place.
+    await user.click(screen.getByRole("button", { name: "反馈：生日" }));
+    expect(screen.getByRole("dialog", { name: "问题反馈" })).toBe(panel);
+    expect(text.value).toBe("生日·成片页\n");
+
+    // Closed with the fill still untouched, then asked about another.
+    await user.click(within(panel).getByRole("button", { name: "关闭问题反馈" }));
+    await user.click(screen.getByRole("button", { name: "反馈：海边" }));
+    const reopened = await screen.findByRole("dialog", { name: "问题反馈" });
+    const again = within(reopened).getByLabelText<HTMLTextAreaElement>("新反馈内容");
+    expect(again.value).toBe("海边·列表\n");
+
+    // Once the member has written, nothing is overwritten, open or closed.
+    await user.type(again, "封面没出来");
+    await user.click(screen.getByRole("button", { name: "反馈：生日" }));
+    expect(again.value).toBe("海边·列表\n封面没出来");
+    await user.click(within(reopened).getByRole("button", { name: "关闭问题反馈" }));
+    await user.click(screen.getByRole("button", { name: "反馈：生日" }));
+    const third = await screen.findByRole("dialog", { name: "问题反馈" });
+    expect(within(third).getByLabelText<HTMLTextAreaElement>("新反馈内容").value).toBe("海边·列表\n封面没出来");
+  });
+
+  it("keeps a draft the member wrote before it was asked about a 作品", async () => {
+    server.use(...feedbackHandlers(() => [heic]));
+    const user = userEvent.setup();
+    render(<DesktopWithWorks />);
+
+    await user.click(await screen.findByRole("button", { name: "问题反馈，1 条待处理" }));
+    const panel = await screen.findByRole("dialog", { name: "问题反馈" });
+    const text = within(panel).getByLabelText<HTMLTextAreaElement>("新反馈内容");
+    await user.type(text, "相册很慢");
+    await user.click(screen.getByRole("button", { name: "反馈：海边" }));
+    expect(text.value).toBe("相册很慢");
+  });
+
+  it("opens without filling anything in when called without what it is about", async () => {
+    server.use(...feedbackHandlers(() => [heic]));
+    render(<FeedbackChannel />);
+
+    act(() => expect(openFeedback({})).toBe(true));
+    const panel = await screen.findByRole("dialog", { name: "问题反馈" });
+    expect(within(panel).getByLabelText<HTMLTextAreaElement>("新反馈内容").value).toBe("");
+  });
+});

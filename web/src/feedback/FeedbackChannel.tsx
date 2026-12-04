@@ -44,6 +44,9 @@ export function FeedbackChannel() {
   const wasOpen = useRef(false);
   // What opened the panel from elsewhere, focused again when it closes.
   const returnTo = useRef<HTMLElement>(undefined);
+  // The description asked for by the last openFeedback that had one; a new
+  // object each time, so asking twice for the same text still counts.
+  const [prefill, setPrefill] = useState<{ text: string }>();
 
   const refresh = useCallback(
     () =>
@@ -80,7 +83,8 @@ export function FeedbackChannel() {
     setStarted(true);
   };
   const close = () => setOpen(false);
-  useFeedbackOpener((from) => {
+  useFeedbackOpener((from, text) => {
+    if (text !== undefined) setPrefill({ text });
     if (open) return;
     returnTo.current = from;
     show();
@@ -111,6 +115,7 @@ export function FeedbackChannel() {
               id={panelID}
               open={open}
               items={items}
+              prefill={prefill}
               loadError={loadError}
               onItems={setItems}
               onRefresh={refresh}

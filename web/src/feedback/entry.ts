@@ -1,12 +1,21 @@
 // 问题反馈 opened from elsewhere on the page, such as a 反馈 button in an app's
 // window (Venus's 作品卡 and 成片页): the same panel as the desktop's edge
-// button, with nothing filled in for the member. The desktop's FeedbackChannel
-// answers; with none on the page there is nothing to open, and callers hide
-// their button.
+// button, optionally with the description started for the member, such as
+// "作品名·成片页". The desktop's FeedbackChannel answers; with none on the
+// page there is nothing to open, and callers hide their button.
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
-// opener shows the panel; from is what to focus again when it closes.
-type Opener = (from: HTMLElement | undefined) => void;
+/** What a feedback opened from elsewhere is about; both parts are optional. */
+export interface FeedbackAbout {
+  /** The start of the description, such as a 作品's name. */
+  text?: string;
+  /** Where it was opened from, such as 列表 or 成片页. */
+  source?: string;
+}
+
+// opener shows the panel; from is what to focus again when it closes, and
+// prefill the description to start with, if any.
+type Opener = (from: HTMLElement | undefined, prefill: string | undefined) => void;
 
 let opener: Opener | undefined;
 const listeners = new Set<() => void>();
@@ -24,14 +33,25 @@ function subscribe(listener: () => void) {
 
 const available = () => opener !== undefined;
 
+// The feedback API keeps only text, so where it was opened from goes into
+// the text: "作品名·成片页" and a new line for the member to write on.
+function prefillOf(about: FeedbackAbout | undefined) {
+  const parts = [about?.text, about?.source].map((part) => part?.trim()).filter(Boolean);
+  return parts.length ? `${parts.join("·")}\n` : undefined;
+}
+
 /**
  * Opens 问题反馈 and says whether it could: false when no desktop is on the
  * page. The element that had focus gets it back when the panel closes.
+ *
+ * With about, the description starts as "text·source" on its own line. That
+ * replaces an empty draft or one still exactly as an earlier call filled it
+ * in, and leaves anything the member wrote; an open panel stays open.
  */
-export function openFeedback(): boolean {
+export function openFeedback(about?: FeedbackAbout): boolean {
   if (!opener) return false;
   const focused = document.activeElement;
-  opener(focused instanceof HTMLElement && focused !== document.body ? focused : undefined);
+  opener(focused instanceof HTMLElement && focused !== document.body ? focused : undefined, prefillOf(about));
   return true;
 }
 
@@ -42,7 +62,7 @@ export const useFeedbackAvailable = () => useSyncExternalStore(subscribe, availa
 export function useFeedbackOpener(open: Opener) {
   const answer = useEffectEvent(open);
   useEffect(() => {
-    const mine: Opener = (from) => answer(from);
+    const mine: Opener = (from, prefill) => answer(from, prefill);
     opener = mine;
     changed();
     return () => {
