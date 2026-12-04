@@ -5,35 +5,40 @@
 #
 #   scripts/check-system-test-env.sh [--image TAG] [--runtime FILE]
 #
-# The image inputs must match, or the check fails. A different ISO week only
-# warns: the weekly rebuild brings Debian's updates in, but it must not block
-# everyone between Monday 00:00 UTC and the rebuild.
+# The runtime defaults to ANAS_SYSTEM_TEST_ASSISTANT_RUNTIME, as the system
+# test takes it. The image inputs must match, or the check fails. A different
+# ISO week only warns: the weekly rebuild brings Debian's updates in, but it
+# must not block everyone between Monday 00:00 UTC and the rebuild.
 #
-# Exit: 0 match, 1 mismatch, 2 cannot check (missing image, jq, ...).
+# Exit: 0 match, 1 mismatch, 2 cannot check (no image, Docker, jq, ...).
 # ANAS_SYSTEM_TEST_ALLOW_ENV_MISMATCH=1 downgrades the mismatch to a warning.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 image=anas-systemd:trixie
-runtime=
+runtime=${ANAS_SYSTEM_TEST_ASSISTANT_RUNTIME:-}
 while (($#)); do
   case "$1" in
     --image) image=${2:?--image needs a tag}; shift 2 ;;
     --runtime) runtime=${2:?--runtime needs a file}; shift 2 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set /{/^#/p}' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-expected_inputs=$(bash "$repo/scripts/system-test-image-key.sh" --inputs)
-expected_week=$(bash "$repo/scripts/system-test-image-key.sh" --week)
+# <week>-<inputs>; the week has a hyphen of its own, the inputs none.
+key=$(bash "$repo/scripts/system-test-image-key.sh")
+expected_week=${key%-*}
+expected_inputs=${key##*-}
 fail=0
 
 # One inspect reads all three labels; an image without them gives empty fields.
 if ! labels=$(docker image inspect --format \
   '{{ index .Config.Labels "anas.image.inputs" }}|{{ index .Config.Labels "anas.image.week" }}|{{ index .Config.Labels "anas.image.commit" }}' \
-  "$image" 2>/dev/null); then
-  echo "image not found: $image" >&2
-  echo "build it: scripts/build-system-test-image.sh $image" >&2
+  "$image" 2>&1); then
+  echo "cannot read image $image: $labels" >&2
+  if [[ "$labels" == *"No such image"* ]]; then
+    echo "build it: scripts/build-system-test-image.sh $image" >&2
+  fi
   exit 2
 fi
 IFS='|' read -r label_inputs label_week label_commit <<<"$labels"
@@ -59,16 +64,12 @@ if [[ -n "$runtime" ]]; then
   fi
   # shellcheck source=scripts/lib/content.sh
   . "$repo/scripts/lib/content.sh"
-  pin="$repo/ai/assistant/runtime.json"
-  expected=$(pin_field "$pin" sha256)
-  expected_size=$(pin_field "$pin" sizeBytes)
-  actual=$(sha256sum "$runtime" | awk '{print $1}')
-  actual_size=$(stat -c %s "$runtime")
-  if [[ "$actual" != "$expected" || "$actual_size" != "$expected_size" ]]; then
-    echo "runtime $runtime is $actual_size bytes, sha256 $actual; ai/assistant/runtime.json pins $expected_size bytes, $expected" >&2
-    fail=1
-  else
+  pin=$repo/ai/assistant/runtime.json
+  if file_matches_pin "$runtime" "$pin"; then
     echo "assistant runtime matches"
+  else
+    echo "runtime $runtime is missing or not the one ai/assistant/runtime.json pins ($(pin_field "$pin" sizeBytes) bytes, sha256 $(pin_field "$pin" sha256))" >&2
+    fail=1
   fi
 fi
 
