@@ -677,6 +677,7 @@ ALTER TABLE venus_timelines ADD COLUMN redo_json TEXT;
 `, Down: `
 ALTER TABLE venus_timelines DROP COLUMN redo_json;
 ALTER TABLE venus_timelines DROP COLUMN undo_json;
+`},
 		// The film page's events (#877, docs/specs/venus.md#埋点): each as
 		// the page sent it, in a batch kept once by its request key. Which of
 		// the work's exports an export's events are is counted as they are
@@ -703,6 +704,7 @@ END;
 `, Down: `
 DROP TRIGGER venus_events_go_with_their_project;
 DROP TABLE venus_events;
+`},
 		// The film page's assistant (#887, docs/architecture/venus-assistant.md,
 		// 决策 5): a row a sentence, registered as its round starts and kept
 		// with its reply, why the model could not be used and the versions it
