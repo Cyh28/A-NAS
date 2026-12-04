@@ -143,14 +143,15 @@ describe("the inspector's tabs (M8-1)", () => {
     fake.step(project.id);
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
-    expect(await screen.findByRole("region", { name: "M5-2" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: messages.makingInspector })).toBeInTheDocument();
     // The parts say their lengths (PRD A.2 生成中态), and the top bar no film length yet.
     const intro = await within(screen.getByRole("region", { name: "段落" })).findByRole("button", { name: /^前奏/ });
     expect(within(intro).getByText("0:04")).toBeInTheDocument();
     expect(screen.getByText(messages.status.generating)).toBeInTheDocument();
-    expect(screen.queryByText(/^· \d+:\d\d$/)).toBeNull();
+    expect(within(screen.getByRole("banner")).queryByText(/^· \d+:\d\d$/)).toBeNull();
     // The head is there for under 1200 wide: the title and 收起; wider the stylesheet hides it.
-    const title = within(inspector()).getByText(messages.makingInspector);
+    // The head's title, not M5-2's own line (shown 1200 wide and more).
+    const title = within(inspector()).getByText(messages.makingInspector, { selector: "span" });
     // jsdom takes the base rules only: the head is hidden, as at 1200 wide and more.
     expect(getComputedStyle(title.parentElement as HTMLElement).display).toBe("none");
     const icon = screen.getByRole("button", { name: messages.inspector, hidden: true });
