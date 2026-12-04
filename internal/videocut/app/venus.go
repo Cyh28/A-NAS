@@ -67,6 +67,16 @@ type venusProject struct {
 	// kept is the files as they were read, so that keeping the project
 	// writes only those that changed; nil for a new project.
 	kept []db.VenusFileRow
+	// before is the catalog's song chosen before the song was imported,
+	// "" while the song is not imported (replaceUnusable).
+	before string
+}
+
+// venusSettingsKept are the settings as kept: the contract's, and the song
+// before, which the page is not told.
+type venusSettingsKept struct {
+	domain.VenusSettings
+	Before string `json:"before,omitempty"`
 }
 
 func (p *venusProject) state() domain.VenusState { return domain.VenusState(p.row.State) }
@@ -210,9 +220,11 @@ func (s *Store) readVenus(ctx context.Context, q venusQueryer, owner, id string)
 		return nil, err
 	}
 	project := &venusProject{row: row, files: files, kept: slices.Clone(files)}
-	if err := json.Unmarshal([]byte(row.Settings), &project.settings); err != nil {
+	var kept venusSettingsKept
+	if err := json.Unmarshal([]byte(row.Settings), &kept); err != nil {
 		return nil, fmt.Errorf("project %s settings: %w", id, err)
 	}
+	project.settings, project.before = kept.VenusSettings, kept.Before
 	// An imported song is read as its analysis stands now, a song of the
 	// catalog as the catalog installed now has it.
 	if err := s.importedSong(ctx, q, project); err != nil {
@@ -311,7 +323,7 @@ func (s *Store) keepVenus(ctx context.Context, tx *db.Tx, project *venusProject)
 			project.settings.Aspect = domain.VenusAspect(sides)
 		}
 	}
-	settings, err := json.Marshal(project.settings)
+	settings, err := json.Marshal(venusSettingsKept{VenusSettings: project.settings, Before: project.before})
 	if err != nil {
 		return err
 	}
@@ -694,8 +706,10 @@ func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error 
 // SweepVenus does what two minutes without a 报到 means
 // (docs/specs/venus.md#网页报到): an importing project is dropped, a
 // pending one loses the files not read yet and keeps the rest, or is
-// dropped when none is left, and an uploading one is interrupted. None of
-// it is the member's doing, so updatedAt stays as it was.
+// dropped when none is left, and an uploading one is interrupted. It also
+// puts the song before in place of any imported song found unusable after
+// generating that is still there (replaceUnusableSongs). None of it is the
+// member's doing, so updatedAt stays as it was.
 func (s *Store) SweepVenus(ctx context.Context) error {
 	// A queued project goes on whenever none is generating, also when the
 	// one that was went away without leaving its place (an account
@@ -714,6 +728,7 @@ func (s *Store) SweepVenus(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("project %s: %w", pair[1], err))
 		}
 	}
+	errs = append(errs, s.replaceUnusableSongs(ctx))
 	return errors.Join(errs...)
 }
 

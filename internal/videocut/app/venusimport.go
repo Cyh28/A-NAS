@@ -20,11 +20,12 @@ import (
 // excerpt, which the first version's films follow, plays no part.
 
 // ImportVenusSong makes body, a file named name, owner's project id's song
-// while it is importing or pending, or the snapshot's song while that one
-// is unusable after generating was asked for (songChangeable, #781). A file over 100 MiB is ErrSongTooLarge,
+// while it is importing or pending. A file over 100 MiB is ErrSongTooLarge,
 // one shorter than 30 seconds or longer than 8 minutes ErrSongLength, one
-// without audio ErrNotAudio. The song before goes unless something else
-// uses it.
+// without audio ErrNotAudio. The imported song before goes unless
+// something else uses it; the catalog's song chosen before is remembered
+// (venusProject.before), for when this one is found unusable after
+// generating was asked for (replaceUnusable).
 func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, body io.Reader) (domain.VenusProject, error) {
 	if name == "" || !validText(name, domain.MaxVenusFileName) {
 		return domain.VenusProject{}, domain.ErrInvalid
@@ -37,7 +38,7 @@ func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, bod
 	if err != nil {
 		return domain.VenusProject{}, err
 	}
-	if err := project.songMayChange(); err != nil {
+	if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
 		return domain.VenusProject{}, err
 	}
 	file, sha, err := s.receive(body)
@@ -72,12 +73,19 @@ func (s *Store) ImportVenusSong(ctx context.Context, owner, id, name string, bod
 		if err != nil {
 			return err
 		}
-		if err := project.songMayChange(); err != nil {
+		if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
 			return err
 		}
 		songID, err := s.songRowFor(ctx, tx, owner, sha, title, contentType, duration)
 		if err != nil {
 			return err
+		}
+		// The catalog's song before, kept over imports one after another;
+		// the catalog's first when there was none.
+		if before := project.settings.Song; before != nil && before.Source == domain.VenusSongBuiltin {
+			project.before = before.ID
+		} else if project.before == "" && s.catalog != nil {
+			project.before = s.catalog.Initial().ID
 		}
 		length := duration
 		project.settings.Song = &domain.VenusSong{Source: domain.VenusSongImported, ID: songID, Title: title,
@@ -153,9 +161,9 @@ func (s *Store) importedSong(ctx context.Context, q venusQueryer, project *venus
 // catalogSong brings a song of the catalog up to the catalog installed now
 // (2026-12-02 user decision). One it no longer has, as when the catalog
 // is replaced, is unusable: before generating the page chooses the
-// catalog's default instead and says so; after, the member changes it
-// (songChangeable). Without a catalog the song is left as it is: a catalog
-// that failed to load says nothing of its songs.
+// catalog's default instead and says so. Without a catalog the song is
+// left as it is: a catalog that failed to load says nothing of its songs.
+// A song put in place of an unusable import keeps saying so.
 func (s *Store) catalogSong(project *venusProject) {
 	song := project.settings.Song
 	if song == nil || song.Source != domain.VenusSongBuiltin || s.catalog == nil {
@@ -168,7 +176,9 @@ func (s *Store) catalogSong(project *venusProject) {
 	}
 	// The same id may name another file, as when the licensed song takes
 	// the test song's place: its span, and the film's length, go with it.
+	replaced := song.Replaced
 	builtin(&project.settings, found)
+	project.settings.Song.Replaced = replaced
 }
 
 // OpenVenusSong opens owner's project id's song to listen to: a song of the
@@ -204,13 +214,4 @@ func (s *Store) OpenVenusSong(ctx context.Context, owner, id string) (CatalogAud
 		contentType = audioType(filepath.Ext(row.Title))
 	}
 	return CatalogAudio{File: file, ContentType: contentType, Tag: "song-" + row.Sha}, nil
-}
-
-// songMayChange is nil where the project's song may change: before
-// generating, or after while it is unusable.
-func (p *venusProject) songMayChange() error {
-	if p.songChangeable() {
-		return nil
-	}
-	return p.in(domain.VenusImporting, domain.VenusPending)
 }

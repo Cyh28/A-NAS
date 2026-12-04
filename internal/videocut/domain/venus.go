@@ -139,6 +139,16 @@ type VenusSong struct {
 	// is ready: the catalog's, or for an imported song by the same rule
 	// (VenusHighlight).
 	HighlightStart *float64 `json:"highlightStart,omitempty"`
+	// Replaced is the imported song this one took the place of, when it
+	// was found unusable after generating was asked for (PRD v0.5 3.4,
+	// M4-1): the page says 导入的歌识别不到节拍，已改用「」 with this
+	// song's title.
+	Replaced *VenusReplacedSong `json:"replaced,omitempty"`
+}
+
+// VenusReplacedSong is an imported song another took the place of.
+type VenusReplacedSong struct {
+	Title string `json:"title"`
 }
 
 // VenusSettings are a project's settings (VideoCutSettings): from

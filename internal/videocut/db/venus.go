@@ -309,3 +309,27 @@ func (d *DB) SetVenusGrant(ctx context.Context, id, grantID string) error {
 	_, err := d.db.ExecContext(ctx, "UPDATE venus_projects SET grant_id = ? WHERE id = ?", grantID, id)
 	return err
 }
+
+// VenusImportedAfterGenerating are the projects, as owner and id, that
+// asked to generate with an imported song and have no film yet: uploading,
+// interrupted, queued, generating or failed. Whether the song is usable
+// is the analysis's to say, read with the project.
+func (c *conn) VenusImportedAfterGenerating(ctx context.Context) ([][2]string, error) {
+	rows, err := c.q.QueryContext(ctx, `SELECT owner_user_id, id FROM venus_projects
+		WHERE state IN ('uploading', 'upload_interrupted', 'queued', 'generating', 'failed')
+			AND json_extract(settings_json, '$.song.source') = 'imported'
+		ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][2]string
+	for rows.Next() {
+		var pair [2]string
+		if err := rows.Scan(&pair[0], &pair[1]); err != nil {
+			return nil, err
+		}
+		out = append(out, pair)
+	}
+	return out, rows.Err()
+}

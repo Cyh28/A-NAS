@@ -180,24 +180,19 @@ const venusAspectManual = "manual"
 // SetVenusSettings changes owner's project id's settings while it is
 // importing or pending, saved as they change (M4). Choosing an aspect makes
 // it manual; making it automatic again sets it by the selection. From
-// uploading on the settings are the snapshot generating took, and only its
-// song changes, to one of the catalog, while it is unusable
-// (songChangeable).
+// uploading on the settings are the snapshot generating took, and nothing
+// changes them but the server, which puts the song before in place of an
+// imported song found unusable (replaceUnusable; PRD v0.5 3.4).
 func (s *Store) SetVenusSettings(ctx context.Context, owner, id string, change VenusSettingsChange) (domain.VenusProject, error) {
 	if err := change.check(s.catalog); err != nil {
 		return domain.VenusProject{}, err
 	}
 	released := false
 	project, err := s.changeVenus(ctx, owner, id, false, func(_ *db.Tx, project *venusProject) error {
-		settings := &project.settings
-		if project.songChangeable() {
-			// The snapshot's song alone, while it is unusable (#781).
-			if change.BuiltinSong == nil || change.Aspect != nil || change.AspectMode != nil || change.Style != nil || change.StyleText != nil {
-				return domain.ErrProjectState
-			}
-		} else if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
+		if err := project.in(domain.VenusImporting, domain.VenusPending); err != nil {
 			return err
 		}
+		settings := &project.settings
 		if change.Aspect != nil {
 			settings.Aspect, settings.AspectMode = *change.Aspect, venusAspectManual
 		}
@@ -214,6 +209,8 @@ func (s *Store) SetVenusSettings(ctx context.Context, owner, id string, change V
 			released = settings.Song != nil && settings.Song.Source == domain.VenusSongImported
 			song, _ := s.catalog.Song(*change.BuiltinSong)
 			builtin(settings, song)
+			// The song before matters only while one is imported.
+			project.before = ""
 		}
 		return nil
 	})
@@ -224,20 +221,79 @@ func (s *Store) SetVenusSettings(ctx context.Context, owner, id string, change V
 	return project, err
 }
 
-// songChangeable reports whether the snapshot's song may change after
-// generating was asked for (#781; docs/specs/venus-start-prepare.md, 导入的歌):
-// while it is unusable and the project is uploading, queued, or generating
-// before the film is arranged. Interrupted, it waits to be uploading again.
-// Venus does not arrange films yet, so generating counts as before; failing
-// for song_unusable, which allows it too, comes with arranging.
-func (p *venusProject) songChangeable() bool {
-	if song := p.settings.Song; song == nil || song.Status != domain.VenusSongUnusable {
+// venusSongReplaceable are the states the server puts the song before in
+// place of an imported song found unusable in: from asking to generate until the film is made, failed
+// included, so that a retry goes on with a song it can use. A film made, or
+// being exported, keeps the song it was made with.
+var venusSongReplaceable = []domain.VenusState{domain.VenusUploading, domain.VenusUploadInterrupted, domain.VenusQueued,
+	domain.VenusGenerating, domain.VenusFailed}
+
+// replaceUnusable puts the catalog's song chosen before the import in place
+// of an imported song found unusable after generating was asked for (PRD
+// v0.5 3.4 and M4-1: 导入的歌识别不到节拍，已改用「」), the catalog's first
+// when the catalog no longer has it. The project goes on in its state and
+// the song says which it replaced. Without a catalog the song stays as it
+// is, and arranging the film will have to say what then. It reports
+// whether the song changed; the caller keeps the project.
+func (s *Store) replaceUnusable(project *venusProject) bool {
+	song := project.settings.Song
+	if song == nil || song.Source != domain.VenusSongImported || song.Status != domain.VenusSongUnusable ||
+		project.in(venusSongReplaceable...) != nil || s.catalog == nil {
 		return false
 	}
-	switch p.state() {
-	case domain.VenusUploading, domain.VenusQueued, domain.VenusGenerating:
-		return true
-	default:
-		return false
+	found, ok := s.catalog.Song(project.before)
+	if !ok {
+		found = s.catalog.Initial()
 	}
+	imported := song.Title
+	builtin(&project.settings, found)
+	project.settings.Song.Replaced = &domain.VenusReplacedSong{Title: imported}
+	project.before = ""
+	return true
+}
+
+// replaceUnusableSongs puts the song before in place of every imported song
+// found unusable after generating was asked for (replaceUnusable). It runs
+// when a song's analysis is recorded, which is when one is found unusable,
+// and with every sweep, for what a restart in between or a catalog
+// installed since leaves.
+func (s *Store) replaceUnusableSongs(ctx context.Context) error {
+	due, err := s.db.VenusImportedAfterGenerating(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, pair := range due {
+		if err := s.replaceUnusableSong(ctx, pair[0], pair[1]); err != nil {
+			errs = append(errs, fmt.Errorf("project %s: %w", pair[1], err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Store) replaceUnusableSong(ctx context.Context, owner, id string) error {
+	unlock, err := s.members.Lock(ctx, owner)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	replaced := false
+	err = s.db.Update(ctx, func(tx *db.Tx) error {
+		project, err := s.readVenus(ctx, tx, owner, id)
+		if errors.Is(err, domain.ErrNotFound) {
+			// Deleted since it was listed.
+			return nil
+		}
+		if err != nil || !s.replaceUnusable(project) {
+			return err
+		}
+		replaced = true
+		// The server's doing, not the member's: updatedAt stays.
+		return s.keepVenus(ctx, tx, project)
+	})
+	if err == nil && replaced {
+		// The imported song goes unless something else uses it.
+		s.releaseSong(ctx, owner)
+	}
+	return err
 }
