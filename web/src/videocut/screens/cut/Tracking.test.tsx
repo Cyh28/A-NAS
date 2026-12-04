@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http as anyRequest, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
@@ -201,6 +202,28 @@ describe("埋点 (PRD 3.6): the film page's user side", () => {
     expect(done.data).toHaveProperty("bytes", fake.project(workId).film?.size);
     expect(failed.data).toMatchObject({ nth: 2, seconds: expect.any(Number), reason: "render_failed", retries: 0 });
   }, 30_000);
+
+  it("keeps 刷新 only once the timeline was read again (review round 1)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
+    await screen.findByRole("button", { name: messages.shot(1) });
+    // The timeline cannot be read: the read and its one retry fail.
+    let failed = 0;
+    server.use(
+      anyRequest.get(`${window.location.origin}/api/v1/videocut/projects/:projectId/timeline`, () => {
+        failed += 1;
+        return HttpResponse.json({ error: { code: "busy", message: "busy" } }, { status: 503 });
+      }),
+    );
+    await userEvent.click(button(messages.refresh));
+    await waitFor(() => expect(failed).toBe(2), { timeout: 5_000 });
+    // The refresh has given up by now.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.queryByText(messages.refreshed)).toBeNull();
+    await userEvent.click(button(messages.back));
+    await waitFor(() => expect(named("page.leave")).toHaveLength(1));
+    expect(named("shot.refresh")).toHaveLength(0);
+  });
 
   it("keeps an export's start before its end, even when the next read finds it done (review round 1)", async () => {
     // Every read moves the export on: the read after starting may find it done.

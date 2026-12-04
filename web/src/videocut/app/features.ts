@@ -531,7 +531,6 @@ export function useRefresh(workId: string) {
   const refresh = useCallback(async () => {
     const { reloads } = store.get();
     store.set({ history: noHistory, reloads: reloads + 1 });
-    trackShot(workId, "refresh");
     await Promise.all([
       client.invalidateQueries({ queryKey: keys.work(workId), exact: true }),
       client.invalidateQueries({ queryKey: keys.timeline(workId), exact: true }),
@@ -540,7 +539,10 @@ export function useRefresh(workId: string) {
       // 已导入素材 (M7-4) and each video's proxy state.
       client.invalidateQueries({ queryKey: keys.imported(workId) }),
     ]);
-    if (client.getQueryState(keys.timeline(workId))?.status === "success") toast(messages.refreshed);
+    // Done once the timeline is read again: only then is it said, and kept (app/track.ts).
+    if (client.getQueryState(keys.timeline(workId))?.status !== "success") return;
+    toast(messages.refreshed);
+    trackShot(workId, "refresh");
   }, [client, store, toast, workId]);
   return { refresh: () => void refresh() };
 }
