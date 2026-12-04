@@ -83,26 +83,24 @@
   object-fit: cover;
 }
 
-/* The number and the length are plain text over the frame (PRD v0.1: no
-   block behind what cannot be clicked); a shadow keeps them readable on a
-   light frame, as the prototype's .ix and .du. */
+/* The number and the length are plain white text over the frame, no block
+   behind them and no shadow, as the prototype's .ix and .du (PRD v0.1: no
+   block behind what cannot be clicked). */
 .index,
 .length {
   position: absolute;
-  color: rgba(255, 255, 255, 0.85);
-  text-shadow:
-    0 0 2px rgba(0, 0, 0, 0.9),
-    0 1px 3px rgba(0, 0, 0, 0.7);
 }
 
 .index {
   top: 2px;
   left: 2px;
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .length {
   right: 2px;
   bottom: 2px;
+  color: rgba(255, 255, 255, 0.75);
 }
 
 /* A card held at 48 px shows its number only. */

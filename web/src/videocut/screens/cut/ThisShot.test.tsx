@@ -145,14 +145,19 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
     expect(within(panel).queryByText(messages.sampleReadOnly)).toBeNull();
   });
 
-  it("says so when the shot has no candidate left, in PRD A.3's words", async () => {
+  it("says so when the shot has no candidate left, as the prototype: 搜索 turns to 助手", async () => {
     server.use(
       http.get("/api/v1/videocut/projects/{projectId}/slots/{slot}/candidates", ({ params, response }) =>
         response(200).json({ slot: Number(params.slot), items: [] }),
       ),
     );
     const panel = await openShot(4);
-    expect(await within(panel).findByText("没有更多候选，试试搜索或添加素材")).toBeInTheDocument();
+    const search = await within(panel).findByRole("button", { name: messages.noCandidates.search });
+    expect(search.parentElement).toHaveTextContent(/^没有更多候选，试试搜索或添加素材$/);
+    await userEvent.click(search);
+    // 助手 shows; the shot stays selected.
+    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "镜头 4" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("sends nothing on Ctrl+Z with nothing to undo, or while a dialog is open", async () => {
@@ -246,6 +251,6 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
     expect(await within(panel).findByText("没能读取候选片段", {}, { timeout: 5_000 })).toBeInTheDocument();
     fail = false;
     await userEvent.click(within(panel).getByRole("button", { name: "重试" }));
-    expect(await within(panel).findByText(messages.noCandidates)).toBeInTheDocument();
+    expect(await within(panel).findByRole("button", { name: messages.noCandidates.search })).toBeInTheDocument();
   });
 });

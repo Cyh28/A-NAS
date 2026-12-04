@@ -79,9 +79,10 @@ function Film({ work }: { work: Project }) {
   // The top bar keeps its place while the film exports (M9-2: no banner).
   // What comes and goes is left of the spacer's right end, so it takes the
   // spacer's room and moves nothing: the status label after undo (生成中,
-  // 生成失败; 导出中 is the button's alone), and in M9-1 下载 and the 导出中
-  // line left of 导出 (an ActionButton, whose minimum width keeps 导出 and
-  // 导出中 the same). 反馈 comes before them, as the prototype orders it.
+  // 生成失败; 导出中 is the button's alone), the 导出中 line (M9-2), and in
+  // M9-1 下载 left of 导出 (an ActionButton, whose minimum width keeps 导出
+  // and 导出中 the same). The prototype's order: 小字 · 反馈 · 下载 · 导出, so
+  // the line has a slot of its own before 反馈 (M9-3).
   // The film's length follows its name once it is made, 1024 wide and more
   // (M6-6). The 2 px line under the bar is drawn over its border, and the
   // line saying the network is down hangs under the bar, over the page, so
@@ -100,6 +101,7 @@ function Film({ work }: { work: Project }) {
           <UndoButton workId={work.id} />
           {label && <span className={styles.status}>{label}</span>}
           <span className={styles.spacer} />
+          <Slot id="M9-2" />
           <Slot id="M9-3" />
           <Slot id="M9-1" />
           {mode === "exporting" && <ExportLine />}

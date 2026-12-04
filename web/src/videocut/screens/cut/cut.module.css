@@ -43,6 +43,23 @@
   gap: var(--space-2);
 }
 
+/* No candidate left: one sentence, its 搜索 a link in the brand orange
+   (the prototype's .sec with a .lnk). */
+.noCandidates {
+  margin: 0;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vn-brand);
+  font: inherit;
+  cursor: pointer;
+}
+
 .candidateGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

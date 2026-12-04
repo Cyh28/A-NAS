@@ -2,6 +2,7 @@
 // the shot's other operations. M7-1 is the sample the other operations
 // follow: read through a capability (useCandidates), change through
 // useEditor, and leave the lock, the replay and the toast to them.
+import { useCutStore } from "../../app/cutStore";
 import { useEditor } from "../../app/editor";
 import { useCandidates, useTimeline } from "../../app/features";
 import { frameURL } from "../../app/media";
@@ -54,7 +55,7 @@ function Candidates({ workId, slot }: { workId: string; slot: number }) {
           }
         />
       )}
-      {items?.length === 0 && <Empty text={messages.noCandidates} />}
+      {items?.length === 0 && <NoCandidates />}
       <div className={styles.candidateGrid}>
         {items?.map((candidate, i) => (
           <ActionButton
@@ -69,5 +70,22 @@ function Candidates({ workId, slot }: { workId: string; slot: number }) {
         ))}
       </div>
     </section>
+  );
+}
+
+// NoCandidates: no candidate left, in the prototype's words, its 搜索 a
+// link to 助手 (the selection stays). Putting focus in 助手's input is
+// M8's, once it is there.
+function NoCandidates() {
+  const store = useCutStore();
+  const { before, search, after } = messages.noCandidates;
+  return (
+    <p className={styles.noCandidates}>
+      {before}
+      <button type="button" className={styles.link} onClick={() => store.set({ inspectorTab: "assistant" })}>
+        {search}
+      </button>
+      {after}
+    </p>
   );
 }

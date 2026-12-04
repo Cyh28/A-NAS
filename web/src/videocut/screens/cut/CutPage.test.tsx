@@ -201,7 +201,8 @@ describe("exporting, in the top bar only (M9-2)", () => {
     expect(await screen.findByRole("progressbar", { name: messages.exportProgress })).toBeInTheDocument();
     // No status label: 导出中 is the export button's alone (M9-1's, not here yet).
     expect(screen.queryByText("导出中")).toBeNull();
-    expect(screen.queryByRole("region", { name: "M9-2" })).toBeNull();
+    // M9-2 is the 导出中 line's slot in the top bar, not an overlay.
+    expect(screen.getByRole("region", { name: "M9-2" }).closest("header")).not.toBeNull();
     // The export takes the selection away (the prototype's startExport): 助手 shows.
     await waitFor(() => expect(card(2)).toHaveAttribute("aria-pressed", "false"));
     expect(screen.queryByRole("region", { name: messages.thisShot })).toBeNull();
@@ -253,10 +254,11 @@ describe("the top bar (M6-6, M9, PRD A.2)", () => {
     expect(length).toHaveClass(layout.wideOnly);
     expect(length.previousElementSibling?.tagName).toBe("H1");
     expect(screen.queryByText(messages.status.generating)).toBeNull();
-    // 反馈 (M9-3) before 下载 and 导出 (M9-1), as the prototype orders them.
-    const feedback = screen.getByRole("region", { name: "M9-3" });
-    const exportSlot = screen.getByRole("region", { name: "M9-1" });
-    expect(feedback.compareDocumentPosition(exportSlot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 小字 (M9-2), 反馈 (M9-3), then 下载 and 导出 (M9-1), as the prototype orders them.
+    const order = ["M9-2", "M9-3", "M9-1"].map((id) => screen.getByRole("region", { name: id }));
+    for (const [i, slot] of order.slice(1).entries()) {
+      expect(order[i].compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 
   it("while the network is down, says so under the top bar once, with 重试", async () => {

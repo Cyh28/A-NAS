@@ -43,7 +43,8 @@ export const cut = {
   thisShot: "分镜",
   candidates: "候选片段",
   candidate: (n: number) => `候选 ${n}`,
-  noCandidates: "没有更多候选，试试搜索或添加素材",
+  // No candidate left, as the prototype writes it: 搜索 is a link to 助手.
+  noCandidates: { before: "没有更多候选，试试", search: "搜索", after: "或添加素材" },
   candidatesFailed: "没能读取候选片段",
   bars: (n: number) => `${n} 小节`,
   // The inspector's tabs (M8-1); 分镜 is thisShot. Under 1200 wide its head
