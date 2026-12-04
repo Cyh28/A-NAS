@@ -72,8 +72,8 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		"GET /assistant":                                          notImplemented,
 		"POST /projects/{projectID}/assistant":                    notImplemented,
 		"POST /projects/{projectID}/assistant/{messageID}/rating": notImplemented,
-		"POST /projects/{projectID}/export":                       notImplemented,
-		"GET /projects/{projectID}/film":                          notImplemented,
+		"POST /projects/{projectID}/export":                       h.exportVenus,
+		"GET /projects/{projectID}/film":                          h.venusFilm,
 		"GET /notices":                                            h.notices,
 	}
 	for pattern, serve := range routes {

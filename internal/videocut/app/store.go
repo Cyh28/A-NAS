@@ -50,8 +50,10 @@ type Store struct {
 	// jobWake tells RunJobs a job is due; running holds the running job's
 	// cancel.
 	jobWake chan struct{}
-	runMu   sync.Mutex
-	running map[string]context.CancelCauseFunc
+	// exportWake tells RunVenusExports an export was asked for (#886).
+	exportWake chan struct{}
+	runMu      sync.Mutex
+	running    map[string]context.CancelCauseFunc
 	// beat is how often a running job's lease is renewed (heartbeat).
 	beat time.Duration
 	// admits is capacity.Admits, which tests replace.
@@ -144,8 +146,8 @@ func Open(ctx context.Context, root string, options Options) (*Store, error) {
 	store := &Store{db: database, root: root, grants: options.Grants, media: options.Media, music: options.Music, compute: options.Compute,
 		now: options.Now, logger: options.Logger, wake: make(chan struct{}, 1),
 		jobCompute: options.JobCompute, editing: options.Editing, planner: options.Planner, search: options.WindowSearch, thumbnails: make(chan struct{}, MaxThumbnails),
-		jobWake: make(chan struct{}, 1), running: map[string]context.CancelCauseFunc{}, beat: heartbeat, admits: capacity.Admits,
-		markers: options.Markers, plans: options.Plans}
+		jobWake: make(chan struct{}, 1), exportWake: make(chan struct{}, 1), running: map[string]context.CancelCauseFunc{}, beat: heartbeat,
+		admits: capacity.Admits, markers: options.Markers, plans: options.Plans}
 	if store.plans == 0 {
 		store.plans = DefaultPlans
 	}
@@ -182,9 +184,17 @@ func (s *Store) StartWorkers(ctx context.Context) error {
 	if err := s.ReclaimSongs(ctx); err != nil {
 		return err
 	}
+	// The Venus exports rendering when the service stopped render again
+	// from their first shot (#886).
+	if err := s.restartVenusExports(ctx); err != nil {
+		return err
+	}
 	s.soon(s.AnalyzeSongs)
 	s.soon(s.RunJobs)
 	s.soon(s.sweepVenusEvery)
+	if s.editing != nil {
+		s.soon(s.RunVenusExports)
+	}
 	return nil
 }
 

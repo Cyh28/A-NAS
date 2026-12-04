@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -70,6 +71,11 @@ type venusProject struct {
 	// before is the catalog's song chosen before the song was imported,
 	// "" while the song is not imported (replaceUnusable).
 	before string
+	// exportQueued says its export waits for another project's to render
+	// (#886, 排队中); read is when it was read, which the export's estimate
+	// counts from.
+	exportQueued bool
+	read         time.Time
 }
 
 // venusSettingsKept are the settings as kept: the contract's, and the song
@@ -117,7 +123,43 @@ func (p *venusProject) answer() domain.VenusProject {
 		files = append(files, venusFile(file))
 		countFile(&counts, file)
 	}
-	return domain.VenusProject{VenusSummary: venusSummary(p.row, counts), Settings: p.settings, Files: files}
+	answer := domain.VenusProject{VenusSummary: venusSummary(p.row, counts), Settings: p.settings, Files: files}
+	answer.ExportProgress, answer.ExportFailure = p.exportProgress(), p.exportFailure()
+	return answer
+}
+
+// exportProgress is how far its export is, while it exports (#886, M9-2):
+// by the shots rendered, held at 99 until the film is made of them and
+// checked; queued, at 0, while another project's renders. The estimate is
+// the time the shots rendered took, spread over those left; there is none
+// before the first is rendered.
+func (p *venusProject) exportProgress() *domain.VenusExportProgress {
+	row := p.row
+	if p.state() != domain.VenusExporting {
+		return nil
+	}
+	progress := &domain.VenusExportProgress{Queued: p.exportQueued && row.ExportStarted == nil}
+	if row.ExportStarted == nil || row.ExportTotal <= 0 {
+		return progress
+	}
+	done := min(max(row.ExportDone, 0), row.ExportTotal)
+	progress.Percent = min(done*100/row.ExportTotal, 99)
+	if done > 0 && done < row.ExportTotal {
+		took := max(p.read.Sub(*row.ExportStarted), 0)
+		left := int(math.Ceil(took.Seconds() * float64(row.ExportTotal-done) / float64(done)))
+		progress.RemainingSeconds = &left
+	}
+	return progress
+}
+
+// exportFailure is why its last export failed, while it is not exporting
+// again (#886, M9-4).
+func (p *venusProject) exportFailure() *domain.VenusExportFailure {
+	row := p.row
+	if p.state() == domain.VenusExporting || row.ExportFailureReason == "" || row.ExportFailed == nil {
+		return nil
+	}
+	return &domain.VenusExportFailure{Reason: row.ExportFailureReason, Retries: max(row.ExportFailures-1, 0), At: *row.ExportFailed}
 }
 
 func countFile(counts *db.VenusCounts, file db.VenusFileRow) {
@@ -158,6 +200,10 @@ func venusSummary(row db.VenusProjectRow, counts db.VenusCounts) domain.VenusSum
 	// Why it failed, while it is failed (#852).
 	if summary.State == domain.VenusFailed && row.FailureReason != "" {
 		summary.Failure = &domain.VenusFailure{Step: row.FailureStep, Reason: row.FailureReason, Retries: row.FailureRetries}
+	}
+	// The film the last export made, to download (#886, M9-1).
+	if row.Exported != nil && row.FilmDuration != nil {
+		summary.Film = &domain.VenusFilm{Duration: *row.FilmDuration, ExportedAt: row.Exported, Size: row.FilmSize}
 	}
 	return summary
 }
@@ -241,6 +287,7 @@ func (s *Store) reportCutoff() time.Time { return s.now().Add(-VenusReportTimeou
 type venusQueryer interface {
 	VenusProject(ctx context.Context, owner, id string) (db.VenusProjectRow, []db.VenusFileRow, error)
 	Song(ctx context.Context, id string) (db.SongRow, error)
+	VenusExportRendering(ctx context.Context, except string) (bool, error)
 }
 
 func (s *Store) readVenus(ctx context.Context, q venusQueryer, owner, id string) (*venusProject, error) {
@@ -251,7 +298,13 @@ func (s *Store) readVenus(ctx context.Context, q venusQueryer, owner, id string)
 	if err != nil {
 		return nil, err
 	}
-	project := &venusProject{row: row, files: files, kept: slices.Clone(files)}
+	project := &venusProject{row: row, files: files, kept: slices.Clone(files), read: s.now()}
+	// Waiting its turn, its export is queued while another one renders.
+	if project.state() == domain.VenusExporting && row.ExportStarted == nil {
+		if project.exportQueued, err = q.VenusExportRendering(ctx, id); err != nil {
+			return nil, err
+		}
+	}
 	var kept venusSettingsKept
 	if err := json.Unmarshal([]byte(row.Settings), &kept); err != nil {
 		return nil, fmt.Errorf("project %s settings: %w", id, err)
@@ -753,6 +806,8 @@ func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error 
 			s.cancelRunning(job)
 			s.removeJobFiles(job)
 		}
+		// Its film goes; an export rendering stops at its next shot (#886).
+		s.removeVenusFilm(id)
 		s.syncMarkers(ctx)
 		s.wakeJobs()
 		// Its imported song goes unless something else uses it.
@@ -798,6 +853,8 @@ func (s *Store) SweepVenus(ctx context.Context) error {
 	// the same sweep.
 	errs = append(errs, s.backfillVenusObjects(ctx))
 	errs = append(errs, s.buildMissedVenusJobs(ctx))
+	// The films of projects gone with their account (#886).
+	errs = append(errs, s.removeOrphanFilms(ctx))
 	return errors.Join(errs...)
 }
 

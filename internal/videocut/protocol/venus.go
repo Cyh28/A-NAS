@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"mime"
 	"net/http"
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
@@ -180,6 +181,55 @@ func (h *handler) venusTimeline(w http.ResponseWriter, r *http.Request, user acc
 		return
 	}
 	httpjson.Write(w, http.StatusOK, timeline)
+}
+
+// exportVenus is 导出 (#886). The sample's film, rendered in advance, is
+// not made yet (#852, G7): its export answers 501, so the Fake preview's
+// stand-in is not taken for a film the sample does not have.
+func (h *handler) exportVenus(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	id := r.PathValue("projectID")
+	if id == app.VenusSampleID {
+		notImplemented(w, r, user)
+		return
+	}
+	var request struct {
+		RequestKey string `json:"requestKey"`
+	}
+	if !httpjson.Read(w, r, maxVenusBytes, &request) {
+		return
+	}
+	project, err := h.store.ExportVenus(r.Context(), user.ID, id, request.RequestKey)
+	h.answerVenus(w, r, project, err)
+}
+
+// venusFilm is the film the last export made, to download as 作品名.mp4
+// (#886, M9-1), with Range support. The sample's is not made yet (#852,
+// G7): 501, as its export.
+func (h *handler) venusFilm(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	id := r.PathValue("projectID")
+	if id == app.VenusSampleID {
+		notImplemented(w, r, user)
+		return
+	}
+	film, err := h.store.OpenVenusFilm(r.Context(), user.ID, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	defer func() { _ = film.File.Close() }()
+	info, err := film.File.Stat()
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp4")
+	// The name may be Chinese: FormatMediaType gives it as filename* (RFC
+	// 2231), which browsers read.
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": film.Name + ".mp4"}))
+	// Another export puts another film under the same address.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, "", info.ModTime(), film.File)
 }
 
 // retryVenus is 重试 for a failed project (#852): the planning grant the
