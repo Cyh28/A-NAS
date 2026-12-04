@@ -143,7 +143,22 @@ function Inspector({ mode, workId, close }: { mode: CutMode; workId: string; clo
   const selected = useCut((state) => state.selectedSlot);
   const shown = useCut((state) => shownTab(state.inspectorTab, state.selectedSlot));
   const id = useId();
-  if (isMaking(mode)) return <Slot id="M5-2" />;
+  // While the film is made: the settings (M5-2). Under 1200 wide the head
+  // has a title and 收起, as once it is made (PRD M6-6; the user's decision
+  // of 12-04); wider, no head (CSS picks).
+  if (isMaking(mode)) {
+    return (
+      <div className={styles.inspectorBody} data-making>
+        <div className={styles.inspectorHead}>
+          <span className={styles.inspectorTitle}>{messages.makingInspector}</span>
+          <button type="button" className={styles.collapse} onClick={close}>
+            {messages.collapse}
+          </button>
+        </div>
+        <Slot id="M5-2" />
+      </div>
+    );
+  }
   const tab = (name: InspectorTab, text: string) => (
     <button
       type="button"
@@ -199,7 +214,8 @@ function Processing() {
 // Rail is the inspector folded under 1200 wide (M6-6): while the film is made,
 // one button opens the settings; once it is made, the two tabs as icons. One
 // opens its tab over the player; pressed again it stays open, and only the
-// panel's 收起 closes it (the prototype's railOpen and toggleInsp). 分镜 with no shot
+// panel's 收起 closes it (the prototype's railOpen and toggleInsp; while the
+// film is made too, the user's decision of 12-04). 分镜 with no shot
 // selected is greyed, and a click says to select one first. A shot card
 // opens the panel on 分镜, as the prototype's selectClip does; at 1200 wide
 // and more the open state shows nothing. While the film exports both icons
@@ -220,7 +236,7 @@ function Rail({ mode, open, setOpen }: { mode: CutMode; open: boolean; setOpen: 
         className={styles.back}
         title={messages.inspector}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => setOpen(true)}
       >
         <PanelRight size={18} />
       </button>

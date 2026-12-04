@@ -141,6 +141,16 @@
   min-height: 28px;
 }
 
+/* While the film is made the head has only the title and 收起, shown under
+   1200 wide: wider, the settings take the whole inspector. */
+.inspectorBody[data-making] {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.inspectorBody[data-making] > .inspectorHead {
+  display: none;
+}
+
 .inspectorPanel {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
@@ -353,6 +363,12 @@
   .inspectorTitle,
   .collapse {
     display: block;
+  }
+  .inspectorBody[data-making] {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .inspectorBody[data-making] > .inspectorHead {
+    display: flex;
   }
 }
 

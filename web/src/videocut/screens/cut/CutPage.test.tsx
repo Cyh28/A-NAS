@@ -132,6 +132,34 @@ describe("the inspector's tabs (M8-1)", () => {
     expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
   });
 
+  it("while the film is made, folds into one icon that only opens it, and 收起 closes it (PRD M6-6)", async () => {
+    const { project } = fake.create("m", [
+      { name: "b.mp4", size: 1000, modifiedAt: "2026-11-20T08:00:00Z", read: true, duration: 8 },
+    ]);
+    // One project only: both would have the day as their name.
+    fake.remove(workId);
+    fake.options.advanceOnRead = false;
+    fake.generate(project.id, "g");
+    fake.step(project.id);
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: project.name }));
+    expect(await screen.findByRole("region", { name: "M5-2" })).toBeInTheDocument();
+    // The head is there for under 1200 wide: the title and 收起; wider the stylesheet hides it.
+    const title = within(inspector()).getByText(messages.makingInspector);
+    // jsdom takes the base rules only: the head is hidden, as at 1200 wide and more.
+    expect(getComputedStyle(title.parentElement as HTMLElement).display).toBe("none");
+    const icon = screen.getByRole("button", { name: messages.inspector, hidden: true });
+    expect(inspector()).toHaveAttribute("data-open", "false");
+    await userEvent.click(icon);
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    expect(icon).toHaveAttribute("aria-expanded", "true");
+    // Pressed again it stays open; only 收起 closes it.
+    await userEvent.click(icon);
+    expect(inspector()).toHaveAttribute("data-open", "true");
+    await userEvent.click(within(inspector()).getByText(messages.collapse));
+    expect(inspector()).toHaveAttribute("data-open", "false");
+  });
+
   it("says 处理中 in its head once an edit has taken a second", async () => {
     let release = (): void => undefined;
     const held = new Promise<void>((resolve) => {

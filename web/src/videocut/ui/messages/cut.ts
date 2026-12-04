@@ -1,6 +1,9 @@
 // The film page (M5–M9).
 export const cut = {
   inspector: "检查器",
+  // The inspector's head while the film is made, under 1200 wide (PRD M6-6;
+  // PRD and the prototype call the panel M5-2 生成设置). Wider, M5-2 says it.
+  makingInspector: "生成设置",
   playhead: "播放头",
   shot: (slot: number) => `镜头 ${slot}`,
   shotsAfterGenerating: "生成完成后出现",
