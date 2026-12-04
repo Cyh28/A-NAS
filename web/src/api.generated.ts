@@ -9766,10 +9766,10 @@ export interface components {
             /** @enum {string} */
             analysis: "running" | "done" | "skipped";
             /**
-             * @description Its preview proxy (getVideoCutProxy): pending until it is made, ready once it can be played, failed when it could not be made. A shot whose video's proxy is not ready shows 加载中 (M6-1).
+             * @description Its preview proxy (getVideoCutProxy): pending until it is made, ready once it can be played, failed when it could not be made; a shot whose video's proxy is pending or failed shows 加载中 (M6-1). Absent while VideoCut makes no proxies yet (who converts them is still to be decided): the page then takes the proxy as made and fetches it, showing 加载中 only if that fails, and 这段画面加载失败 after 10 seconds (M6-1). Required again once proxies are made.
              * @enum {string}
              */
-            proxy: "pending" | "ready" | "failed";
+            proxy?: "pending" | "ready" | "failed";
             duration?: number;
             width?: number;
             height?: number;

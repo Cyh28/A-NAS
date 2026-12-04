@@ -857,15 +857,17 @@ export class VenusFake {
     const asset: VideoCutProjectAsset = {
       assetId,
       analysis,
-      // Made in advance (decision 1): a video uploaded from the list has its
-      // proxy by the time it is analysed; one added on the film page waits a look.
-      proxy: analysis === "done" ? "ready" : "pending",
       addedAt: this.now(),
       duration: 12,
       width: 1920,
       height: 1080,
     };
+    // A video uploaded from the list carries no proxy state, as VideoCut
+    // answers today: it makes no proxies yet, and the page takes the proxy as
+    // made. One added on the film page shows the states a made proxy goes
+    // through, pending until the next look.
     if (fileId) asset.fileId = fileId;
+    else asset.proxy = "pending";
     stored.assets.push(asset);
     // Until the film is made, the card shows the first video uploaded.
     if (fileId && stored.project.coverAssetId === undefined) {
@@ -1101,6 +1103,7 @@ export class VenusFake {
         // The shots moved to other slots. The server moves their candidates and
         // blacklists with them; the fake keeps none across a swap.
         stored.replaced = undefined;
+        stored.blacklist = undefined;
         break;
       }
     }

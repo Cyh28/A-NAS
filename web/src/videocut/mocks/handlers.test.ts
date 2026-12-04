@@ -391,6 +391,21 @@ describe("VenusFake for the film page", () => {
     expect(fake.step(SAMPLE_ID).tag).toBe(FAKE_TAG);
   });
 
+  it("keeps no blacklist across a swap, as it keeps no candidates", () => {
+    const { fake, id } = madeOne("s2c");
+    const put = fake.candidates(id, 3).items[0].beat;
+    const replaced = fake.edit(id, 1, { kind: "replace", slot: 3, beat: put });
+    const removed = fake.edit(id, replaced.revision, { kind: "remove", slot: 3 });
+    expect(fake.candidates(id, 3).items.map((c) => c.beat)).not.toContain(put);
+    // Slot 3 is the first of 主歌; swapped with 前奏, another shot is there
+    // now, and the beat deleted is no longer kept from it.
+    fake.edit(id, removed.revision, { kind: "reorder_parts", from: 1, to: 2 });
+    expect(fake.candidates(id, 3).items.map((c) => c.beat)).toContain(put);
+    // Undone, the slot's blacklist is back with its shot.
+    fake.undo(id, fake.timeline(id).revision);
+    expect(fake.candidates(id, 3).items.map((c) => c.beat)).not.toContain(put);
+  });
+
   it("keeps an anchor when a part with more shots goes to fewer slots", () => {
     const { fake, id } = madeOne("s3");
     const last = fake
@@ -477,9 +492,10 @@ describe("VenusFake for the film page", () => {
     server.use(...videocutHandlers(fake, http));
     const proxyOf = (assetId: string) =>
       fetch(`${window.location.origin}/api/v1/videocut/projects/${id}/assets/${encodeURIComponent(assetId)}/proxy`);
-    // Uploaded from the list: its proxy is made by the time it is analysed.
+    // Uploaded from the list: no proxy state, as VideoCut answers while it
+    // makes no proxies; the page takes it as made, and it plays.
     const [uploaded] = fake.assetsOf(id);
-    expect(uploaded.proxy).toBe("ready");
+    expect(uploaded.proxy).toBeUndefined();
     expect((await proxyOf(uploaded.assetId)).status).toBe(200);
     // Added on the film page: not yet, until the next look.
     expect(fake.addVideo(id, "a2", "asset:late").proxy).toBe("pending");

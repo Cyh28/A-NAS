@@ -35,7 +35,7 @@ M6-1 要求点镜头半秒内开播、连续播 10 条无黑场、音乐不断�
 **预览的画面从哪来**：所有素材都预先转成 720p、H.264、30 帧、无声的 MP4 代理片，照 PRD v0.4“代理片一律转 H.264”。依据是第 0 步（[#841](https://github.com/zhongwater123/A-NAS/issues/841)）的实测（调研记录 `docs/research/venus-cut-preview-proxy.md`，随 #841 合入），2026-12-04 用户（陈信）定“照 PRD 全部预转”（[决定](../decisions/2026-12-02-venus-cut-page.md#预览的代理片12-04)）。
 
 - **实测结论**：不预转达不到 M6-1 的“0.5 秒内出画面、连播不黑”。三套评测素材 103 分钟里约 71 分钟是 4K HEVC，Edge 解不了，直接播 29 段全部失败；走相册即时转码开播 1.8–2.8 秒，连播每段黑 0.4–1.4 秒；1080p H.264 原片直接播开播中位数 0.70 秒，连播仍有黑场。720p 代理片开播中位数约 0.13 秒，连播 10 段每段只黑 9–56 毫秒。
-- **做法**：代理片参数照 #841 的复现命令（libx264 veryfast，crf 23，最高 4 Mbps，每秒一个关键帧，`+faststart`），存剪辑服务的项目目录，删除作品时一起删。`getVideoCutProxy` 只回代理片；代理片还没转好时回 `proxy_not_ready`（409），转失败回 `proxy_failed`（409）。`<video>` 读不到失败原因，所以每段素材的代理片状态放在已导入素材列表（`VideoCutProjectAsset.proxy`：`pending`、`ready`、`failed`），网页据此把还没转好的镜头显示成灰块“加载中”。FFmpeg Worker 现在没有“转成文件存下来”的操作（`stream` 是边转边播，见 `internal/ffmpegworker/protocol.go`），要另提主干 PR（第 10a 步）。
+- **做法**：代理片参数照 #841 的复现命令（libx264 veryfast，crf 23，最高 4 Mbps，每秒一个关键帧，`+faststart`），存剪辑服务的项目目录，删除作品时一起删。`getVideoCutProxy` 只回代理片；代理片还没转好时回 `proxy_not_ready`（409），转失败回 `proxy_failed`（409）。`<video>` 读不到失败原因，所以每段素材的代理片状态放在已导入素材列表（`VideoCutProjectAsset.proxy`：`pending`、`ready`、`failed`），网页据此把还没转好的镜头显示成灰块“加载中”。剪辑服务还没做代理片时素材不带 `proxy`，网页当作已经转好、直接去拉，拉不到再按 M6-1 显示“加载中”，10 秒后显示“这段画面加载失败”（12-04 用户定）；转码做好后 `proxy` 改回必填。FFmpeg Worker 现在没有“转成文件存下来”的操作（`stream` 是边转边播，见 `internal/ffmpegworker/protocol.go`），要另提主干 PR（第 10a 步）。
 - **外部依赖与往后放的**（2026-12-04 用户定，见[决定](../decisions/2026-12-02-venus-cut-page.md#预览的代理片12-04)）：① **转码的实现不归成片页**：PRD 写的是上传阶段就转，属于预处理，负责人待定（由审核人与总负责人定）；成片页只负责契约（素材的 `proxy` 状态、没转好时回 409）与网页的灰块“加载中”。② **硬件转码的实测往后放**：按 #841 推算，每套素材在 NAS 上用 CPU 全部转完要 19–25 分钟，30 分钟素材约 24 分钟，还会和分析抢 CPU，“上传完到成片可看 ≤30 分钟”有风险；核显（Quick Sync）硬件转码以后再测。导出优先、代理片占不占剪辑中心那 1 个后台名额，由转码的负责人定。
 
 ### 2. 检查器改为“助手 / 分镜”两个页签（要改骨架）
@@ -122,7 +122,7 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | `exportVideoCutFilm` 对示例作品 | `sample_read_only`（403） | 成片预先渲染好，回示例本身、不进入导出中，网页直接下载 | PRD v0.5；12-04 决定第 4 条 |
 | `VideoCutEdit` 的 `remove`、`place` 的说明 | 只写补位、放进卡位 | remove 补位成为锚点、被删的片段进这个卡位的黑名单；place 从视频中间取段、成为锚点、换下的片段进候选第一位 | PRD 3.1；12-04 决定第 5 条 |
 | 新增 `POST /projects/{id}/events`、`VideoCutEvent` | 没有，11-27 定了埋点先不做 | 成片页用户侧埋点批量上报，事件名不写死，删除作品时一起删 | PRD 3.6；12-04 决定第 6 条 |
-| `VideoCutProjectAsset.proxy`、`getVideoCutProxy` 的说明 | 代理片没写何时有 | 全部预转：素材加 `proxy`（`pending`、`ready`、`failed`），没转好回 `proxy_not_ready`、转失败回 `proxy_failed`（409） | PRD M6-1；决策 1，#841 实测，12-04 决定 |
+| `VideoCutProjectAsset.proxy`、`getVideoCutProxy` 的说明 | 代理片没写何时有 | 全部预转：素材加可选的 `proxy`（`pending`、`ready`、`failed`；剪辑服务还没做代理片时不给，网页当作已转好），没转好回 `proxy_not_ready`、转失败回 `proxy_failed`（409） | PRD M6-1；决策 1，#841 实测，12-04 决定 |
 
 ## 数据流
 
