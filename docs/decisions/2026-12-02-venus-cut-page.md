@@ -139,6 +139,7 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 | 29 | 上报失败 | 断网与服务忙重发、其余丢掉；一律不重试 | 断网、服务忙（429、5xx）留着，下次用同一个去重键再发，最多攒 500 条，超了丢最早的；服务端拒收（4xx）或还没实现（501）直接丢，不提示 | 用户 12-05 |
 | 30 | 搜索的“查询词” | 原话和关键词都记；只记关键词；只记原话 | 都记：成员发的原话和服务端抽出的关键词（结果组标题），另记返回数、回复种类、没选就改写了几次；选中结果时另记一条“点了第几个”。“未点即改写”按“看到一组结果、一个没选就又发了一句”算 | 用户 12-05 |
 | 31 | 埋点改骨架文件 | 在 `app/editor.ts` 统一修改入口与 `app/features.ts` 加调用、新加 `app/track.ts`；或放在接口层 | 改骨架，每处只加一两行、不改签名，PR 里写明请骨架负责人审 | 用户 12-05 |
+| 32 | 导出的“第几次导出”按什么数（第 1 轮评审） | 按这次打开页面数；按作品累计 | 按作品累计。网页拿不到累计数，所以网页不发，由服务端存事件时按这个作品已有的导出补上 | 用户 12-05（“全部按评审的推荐改”，此条选按作品累计） |
 
 ## 关联
 
@@ -147,5 +148,5 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 - 技术设计：[Venus 成片页](../architecture/venus-cut.md)（实施顺序第 2 步改骨架的窗口下限）
 - 被部分取代：[2026-11-27 的决定](2026-11-27-venus-prd-gaps.md)第 3 条（窗口下限）、第 4 条（埋点，12-04）
 - Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#877](https://github.com/zhongwater123/A-NAS/issues/877)
-- 埋点（第 28–31 条）：[`app/track.ts`](../../web/src/videocut/app/track.ts)，测试 [`app/track.test.ts`](../../web/src/videocut/app/track.test.ts)、[`screens/cut/Tracking.test.tsx`](../../web/src/videocut/screens/cut/Tracking.test.tsx)
+- 埋点（第 28–32 条）：[`app/track.ts`](../../web/src/videocut/app/track.ts)，测试 [`app/track.test.ts`](../../web/src/videocut/app/track.test.ts)、[`screens/cut/Tracking.test.tsx`](../../web/src/videocut/screens/cut/Tracking.test.tsx)
 - 代码：预览的空格、结尾、配乐失败、加载失败与自动滚动在 [`app/player.ts`](../../web/src/videocut/app/player.ts)、[`app/shortcuts.ts`](../../web/src/videocut/app/shortcuts.ts)、[`screens/cut/ShotTrack.tsx`](../../web/src/videocut/screens/cut/ShotTrack.tsx)，测试在 [`screens/cut/Player.test.tsx`](../../web/src/videocut/screens/cut/Player.test.tsx)；断网的判断在 [`app/network.ts`](../../web/src/videocut/app/network.ts)；顶栏、窄窗口检查器与生成中的段落块在 [`screens/cut/CutPage.tsx`](../../web/src/videocut/screens/cut/CutPage.tsx)；文案在 [`ui/messages/cut.ts`](../../web/src/videocut/ui/messages/cut.ts)
