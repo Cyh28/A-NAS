@@ -99,7 +99,7 @@
 | 歌不可用（`music_invalid`） | 停下等成员 | 见决策 2 |
 | 等 VNAS：没有规划授权（`DetailVNASOff`）、授权过期、10 分钟没人接手、连不上（按 2、4、8 分钟退避，最多隔 15 分钟） | 一直等（`WaitVNAS`，不计次，没有上限） | 照样等，但累计满 15 分钟就失败 `service_down`（决定记录 U1） |
 
-**等 VNAS 的时限**（U1）：代码认不出“VNAS 没开”，没授权、过期、没人接、连不上都只是 `WaitVNAS`（`app/planning.go`）。所以 `venus` 种类按累计时间算：任务每次结束一段 `WaitVNAS` 等待（`settleJob` 写下一次等待、或规划轮次开始时），把这段的时长加进 `jobs.vnas_waited`；累计满 15 分钟，任务失败、作品失败 `generate`、`service_down`。累计而不是连续：VNAS 时好时坏也不会无限拖下去。计时口径（写代码时定，代码评审第 1 轮 S4 要求写明）：规划轮次进行中（`DetailPlanning`）不算等 VNAS；任务每次停下记一次状态，两次之间的时长按上一次的状态算（等着就加进累计，没等就不加），误差不超过一次轮询（1 分钟）。等相册的累计（见失败路径）同一个口径。15 分钟是默认规则，写在[成片页规格](../specs/venus-cut.md) M5-3；放得进 PRD 3.0 的 30 分钟预算。重试时 `vnas_waited` 清零。
+**等 VNAS 的时限**（U1）：代码认不出“VNAS 没开”，没授权、过期、没人接、连不上都只是 `WaitVNAS`（`app/planning.go`）。所以 `venus` 种类按累计时间算：任务每次结束一段 `WaitVNAS` 等待（`settleJob` 写下一次等待、或规划轮次开始时），把这段的时长加进 `jobs.vnas_waited`；累计满 15 分钟，任务失败、作品失败 `generate`、`service_down`。累计而不是连续：VNAS 时好时坏也不会无限拖下去。计时口径（只算真正在等的时间，用户 12-05 定，代码评审第 2 轮 N2）：任务停下等 VNAS 时开始计（`vnas_since`），下一次领到任务开始运行时收掉这一段，所以运行步骤的耗时不算；规划轮次进行中（`DetailPlanning`）不算等 VNAS；服务启动时把还开着的等待挪到启动时刻，关机、重启的时间不算。等相册的累计（`photos_*`，见失败路径）同一个口径。15 分钟是默认规则，写在[成片页规格](../specs/venus-cut.md) M5-3；放得进 PRD 3.0 的 30 分钟预算。重试时 `vnas_waited` 清零。
 
 跳过的段在 `venus_files` 上标 `analysis = 'skipped'`，读作品时现有的计数（`db/venus.go`）就会算进去，不另加列。
 

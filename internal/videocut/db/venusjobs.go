@@ -101,6 +101,16 @@ func (tx *Tx) SetVenusWaits(ctx context.Context, jobID string, vnas, photos Venu
 	return err
 }
 
+// ShiftVenusWaits moves the waits Venus jobs have open to start at at, as
+// the service starts: the time it was stopped was no waiting (round 2, N2).
+func (tx *Tx) ShiftVenusWaits(ctx context.Context, at time.Time) error {
+	now := sqlitedb.FormatTime(at)
+	_, err := tx.tx.ExecContext(ctx, `UPDATE jobs SET vnas_since = CASE WHEN vnas_since IS NULL THEN NULL ELSE ? END,
+		photos_since = CASE WHEN photos_since IS NULL THEN NULL ELSE ? END
+		WHERE kind = 'venus' AND (vnas_since IS NOT NULL OR photos_since IS NOT NULL)`, now, now)
+	return err
+}
+
 // JobError is jobID's last error, "" for none.
 func (tx *Tx) JobError(ctx context.Context, jobID string) (string, error) {
 	var message string

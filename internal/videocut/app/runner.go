@@ -105,6 +105,11 @@ func (s *Store) RecoverJobs(ctx context.Context) error {
 		if err := tx.CancelRequestedJobs(ctx, now); err != nil {
 			return err
 		}
+		// A Venus job's open wait goes on from now: the service being
+		// stopped was no waiting for VNAS or the photo library (round 2, N2).
+		if err := tx.ShiftVenusWaits(ctx, now); err != nil {
+			return err
+		}
 		return tx.RequeueRunningJobs(ctx, now)
 	}); err != nil {
 		return err
@@ -204,6 +209,13 @@ func (s *Store) claim(ctx context.Context) (claimed, bool, error) {
 			return tx.FailInvalidJob(ctx, job.id, "invalid job settings: "+err.Error(), now)
 		}
 		found = true
+		if job.kind == KindVenus {
+			// Its wait ends as it runs: the time its steps take is no
+			// waiting (round 2, N2).
+			if err := s.closeVenusWaits(ctx, tx, job.id, now); err != nil {
+				return err
+			}
+		}
 		return tx.RunJob(ctx, job.id, now.Add(jobLease), now)
 	})
 	return job, found, err

@@ -277,6 +277,22 @@ func (s *Store) settleVenus(ctx context.Context, tx *db.Tx, jobID string, err er
 	return end, tx.SetVenusWaits(ctx, jobID, vnas, photos)
 }
 
+// closeVenusWaits ends the waits jobID has open at now, their time added up:
+// the job runs again, and only the time between two runs is waiting.
+func (s *Store) closeVenusWaits(ctx context.Context, tx *db.Tx, jobID string, now time.Time) error {
+	vnas, photos, err := tx.VenusWaits(ctx, jobID)
+	if err != nil || vnas.Since == nil && photos.Since == nil {
+		return err
+	}
+	for _, w := range []*db.VenusWait{&vnas, &photos} {
+		if w.Since != nil {
+			w.Waited += max(now.Sub(*w.Since).Seconds(), 0)
+			w.Since = nil
+		}
+	}
+	return tx.SetVenusWaits(ctx, jobID, vnas, photos)
+}
+
 // photosUnreachable: the photo library could not be asked about a Venus
 // job's videos. The job waits and asks again; these waits add up to
 // venusWaitLimit before the project fails as service_down.

@@ -124,6 +124,69 @@ func TestWaitingForVNASFailsAfterFifteenMinutesInAll(t *testing.T) {
 	}
 }
 
+// slowCatalog stands in for a compute Worker whose catalog takes ten
+// minutes of the store's clock.
+type slowCatalog struct {
+	*compute
+	clock *clock
+}
+
+func (s slowCatalog) Catalog(ctx context.Context, request videocutcompute.CatalogRequest) ([]string, error) {
+	s.clock.advance(10 * time.Minute)
+	return s.compute.Catalog(ctx, request)
+}
+
+// Only the time between two runs is waiting: a wait ends as the job runs
+// again, so the ten minutes its steps then take are not counted as waiting
+// for the photo library (round 2, N2).
+func TestTheTimeStepsTakeIsNotWaiting(t *testing.T) {
+	v := &vnas{state: "off"}
+	worker := slowCatalog{compute: &compute{}}
+	e := newVenusJobEnvWith(t, v, &worker)
+	worker.clock = e.clock
+	project := e.generating("k", "a.mov")
+	e.sweepAfter(time.Second)
+	e.lib.setDown(true)
+	e.store.RunOnce(t.Context()) // waits for the photo library
+	job, _ := e.venusJob(project.ID)
+	e.clock.advance(time.Minute)
+	e.lib.setDown(false)
+	e.store.RunOnce(t.Context()) // the catalog takes 10 minutes, then it waits for VNAS
+	if got := e.store.Text(t, "SELECT wait_reason FROM jobs WHERE id = ?", job); got != app.WaitVNAS {
+		t.Fatalf("waits for %q", got)
+	}
+	if n := e.store.Count(t, "SELECT CAST(photos_waited AS INTEGER) FROM jobs WHERE id = ?", job); n != 60 {
+		t.Fatalf("waited %d s for the photo library, not the minute between the runs", n)
+	}
+}
+
+// The time the service was stopped is not waiting: at start, a wait still
+// open goes on from then (round 2, N2).
+func TestTheTimeTheServiceWasStoppedIsNotWaiting(t *testing.T) {
+	v := &vnas{state: "off"}
+	e := newVenusJobEnvWith(t, v, &compute{})
+	project := e.generating("k", "a.mov")
+	e.sweepAfter(time.Second)
+	e.store.RunOnce(t.Context()) // waits for VNAS
+	job, _ := e.venusJob(project.ID)
+	e.clock.advance(time.Hour) // stopped for an hour
+	if err := e.store.RecoverJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	since, err := time.Parse(time.RFC3339Nano, e.store.Text(t, "SELECT vnas_since FROM jobs WHERE id = ?", job))
+	if err != nil || !since.Equal(e.clock.now()) {
+		t.Fatalf("the wait goes on from %v, %v", since, err)
+	}
+	e.clock.advance(time.Minute)
+	e.store.RunOnce(t.Context())
+	if got := e.project("user:alice", project.ID); got.State != domain.VenusGenerating {
+		t.Fatalf("after an hour stopped and a minute: %s %+v", got.State, got.Failure)
+	}
+	if n := e.store.Count(t, "SELECT CAST(vnas_waited AS INTEGER) FROM jobs WHERE id = ?", job); n != 60 {
+		t.Fatalf("waited %d s", n)
+	}
+}
+
 // The planning's rounds ran out: the project fails as busy (决策 1).
 func TestPlanningThatFailsFailsTheProjectAsBusy(t *testing.T) {
 	v := &vnas{state: "failed"}
