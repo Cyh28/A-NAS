@@ -74,7 +74,7 @@ M8-6 要求提示句逐字固定、空由程序填、不让模型自由写；M8-
 
 ### 5. 赞踩与消息存在剪辑服务
 
-M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、时间）和每条消息的存档（原文、识别的意图、回复形态与内容、耗时），产品能导出 CSV。不走 A-NAS 反馈组件。放剪辑服务自己的库：新加两张表，迁移带 Down；删除作品时一起删。CSV 先给一条命令（`anas-videocut export-feedback` 之类），不做页面（规格待定 D4）。
+M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、时间）和每条消息的存档（原文、识别的意图、回复形态与内容、耗时），产品能导出 CSV。不走 A-NAS 反馈组件。放剪辑服务自己的库：新加两张表，迁移带 Down；删除作品时一起删。CSV 用[决策 7](#7-埋点与存档的-csv) 的命令导出，不做页面（规格待定 D4）。
 
 ### 6. 导出沿用首版的渲染流程，但 FFmpeg Worker 要先改（公共代码）
 
@@ -91,6 +91,30 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | 剪辑服务按 16:9 判断方向不符（`domain/timeline.go:27-28` 的 `Narrow`），`render.go:467` 据此设 `Blurred` | 按作品比例判断方向不符，方向不符的走居中裁切，不再设 `Blurred` | `internal/videocut/domain/timeline.go:27-28`、`internal/videocut/app/render.go:467` | 11 |
 
 `internal/ffmpegworker/` 不在剪辑中心的目录里，按[剪辑中心分支规则](../development/videocut-center-branch.md)属于“公共代码：改动”：从 `main` 拉分支、PR 提到 `main`，带自己的测试。`main` 上首版的出片（`internal/montage/render.go:548` 用 `SegmentRequest`、靠 `Blurred` 判断模糊填充，`:608` 按 1920×1080 校验）也在调用它，所以新加的字段（成片尺寸、居中裁切）都要可选，不填时保持横屏 1920×1080 加 `Blurred`，首版的行为不变；放慢上限放开后，首版传的倍数仍在原范围内，行为也不变。合入后同步进 `videocut-center`，第 11 步才用。`render.go` 与 `domain/` 是剪辑中心代码，在第 11 步改。代理片要加的新操作另开一个主干 PR（第 10a 步），11a 不等它。
+
+### 7. 埋点与存档的 CSV
+
+成片页的用户侧埋点（[#877](https://github.com/zhongwater123/A-NAS/issues/877)，规格[埋点](../specs/venus.md#埋点)）与助手的存档（第 12 步）都存剪辑服务自己的库，都用同一条命令导出 CSV，不做看板（T4）。
+
+**上报**：`POST /projects/{id}/events` 一批最多 100 条，整批按契约检查，有一条不合就整批回 400、一条不存；同一成员、同一作品的同一个 `requestKey` 再来回 204 不再存（网页断网重发用同一个键）。别人的作品、不存在的作品回 404；示例作品照收，按成员分开记。请求体上限用通用的 1 MiB，网页一次最多发 60 KiB。
+
+**存储**：表 `venus_events`，一条事件一行：成员、作品、批次键、批内序号、事件名、浏览器时间（统一存成 UTC）、`data` 原样存 JSON、服务端收到的时间，以及“第几次导出”。事件名与字段名不写死，新加的操作不改服务端。
+
+**第几次导出**（[成片页决定](../decisions/2026-12-02-venus-cut-page.md)第 32 条，随网页部分的 PR 合入）：按作品累计，网页不发，存事件时补。服务端只认网页 `track.ts` 定的导出事件名：`export.start` 记为这个作品（示例按成员）在它之前发生的 `export.start` 数加一；`export.done`、`export.fail` 等其他 `export.` 开头的事件取它之前最近一次开始的序号，之前没有开始就留空。按浏览器时间数，所以分几批、乱序到也数得对；更早的开始晚于后面的事件才到时，已存的序号不改。
+
+**删除**：作品的行一删，触发器带走它的埋点，删除作品、跳过最后一个文件、账号删除哪条路径都一样；示例没有作品行：成员删示例时删他自己在示例上的埋点，账号删除时删他全部的埋点。
+
+**导出命令**：`anas-api videocut-export <表名>`，把一张表写到标准输出，在 NAS 上以剪辑服务的身份运行，读 `ANAS_VIDEOCUT_ROOT`（默认 `/srv/a-nas/data/videocut`）下的库：
+
+```sh
+sudo -u a-nas-videocut /usr/lib/a-nas/anas-api videocut-export events > events.csv
+```
+
+- 只读打开库，不迁移、不写，服务开着也能导；不带表名或表名不认识时打印用法并列出所有表。
+- 文件开头带 UTF-8 的 BOM，Excel 直接打开中文不乱码；时间是 UTC 的 ISO 8601。
+- 表登记在 `internal/videocut/app/csv.go` 的 `CSVTables`：名字、一行说明、写表的函数（拿只读的 `*db.DB` 和 `*csv.Writer`）。`WriteCSV` 统一负责开库、BOM 与刷新，各表只写表头和行。
+- `events`：固定列 `project_id`、`user_id`、`request_key`、`position`、`name`、`at`、`received_at`、`export_number`，后面每个出现过的 `data` 字段一列（`data.<字段名>`），按字段名排序，事件没有的留空。行按作品、成员、发生时间排。
+- 助手存档（第 12 步）在 `CSVTables` 里加自己的两张表（名字由第 12 步定），不另起命令；谁后合入谁 rebase 解这一处冲突。
 
 ## 接口变更
 
