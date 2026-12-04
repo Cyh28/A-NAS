@@ -881,6 +881,9 @@ export class VenusFake {
     // through, pending until the next look.
     if (fileId) asset.fileId = fileId;
     else asset.proxy = "pending";
+    // When it was shot, as its file says: 已导入素材 lists the videos by day (M7-4).
+    const takenAt = fileId && stored.project.files.find((file) => file.id === fileId)?.takenAt;
+    if (takenAt) asset.takenAt = takenAt;
     stored.assets.push(asset);
     // Until the film is made, the card shows the first video uploaded.
     if (fileId && stored.project.coverAssetId === undefined) {

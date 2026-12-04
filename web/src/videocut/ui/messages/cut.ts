@@ -69,6 +69,19 @@ export const cut = {
   // No candidate left, as the prototype writes it: 搜索 is a link to 助手.
   noCandidates: { before: "没有更多候选，试试", search: "搜索", after: "或添加素材" },
   candidatesFailed: "没能读取候选片段",
+  // 添加素材 (M7-4): the button under the candidates and its dialog, in the
+  // prototype's words (#dlg-add, renderAddLib); 已导入素材 is its tab's name.
+  addFootage: "添加素材",
+  placeInto: (slot: number, part: string) => `放进镜头 ${slot} · ${part}`,
+  close: "关闭",
+  importedFootage: "已导入素材",
+  importedByDay: "这趟已导入的素材，按天",
+  importedFailed: "没能读取已导入素材",
+  footageCount: (n: number) => `${n} 段`,
+  footageItem: (day: string, n: number) => `${day} 第 ${n} 段`,
+  // A day's videos past the first five: the tile, and what a click on it shows.
+  footageMoreCount: (n: number) => `+${n}`,
+  footageMore: (day: string, n: number) => `${day} 还有 ${n} 段，展开`,
   bars: (n: number) => `${n} 小节`,
   // The inspector's tabs (M8-1); 分镜 is thisShot. Under 1200 wide its head
   // has the tab's name and 收起; 处理中 shows there after a second (M7).

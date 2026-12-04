@@ -1,5 +1,5 @@
 // 分镜 (M7): the selected shot, its in point (M7-2), its candidates (M7-1),
-// 添加素材's slot (M7-4) and 删除 (M7-3). M7-1 is the sample the other operations
+// 添加素材 (M7-4) and 删除 (M7-3). M7-1 is the sample the other operations
 // follow: read through a capability (useCandidates), change through
 // useEditor, and leave the lock, the replay and the toast to them.
 import { useCutStore } from "../../app/cutStore";
@@ -10,14 +10,16 @@ import { clock, duration } from "../../lib/time";
 import { ActionButton } from "../../ui/ActionButton";
 import { Empty } from "../../ui/Empty";
 import { messages } from "../../ui/messages";
-import { Slot } from "../../ui/Slot";
+import { AddFootage } from "./AddFootage";
 import styles from "./cut.module.css";
 import { DeleteShot } from "./DeleteShot";
 import { InPoint } from "./InPoint";
 
 export function ThisShot({ workId, slot }: { workId: string; slot: number }) {
-  const shot = useTimeline(workId, false).data?.shots.find((s) => s.slot === slot);
+  const timeline = useTimeline(workId, false).data;
+  const shot = timeline?.shots.find((s) => s.slot === slot);
   if (!shot) return null;
+  const part = timeline?.parts.find((p) => p.index === shot.part)?.label ?? "";
   return (
     <section className={styles.thisShot} aria-label={messages.thisShot}>
       <h2>{messages.shot(slot)}</h2>
@@ -30,7 +32,7 @@ export function ThisShot({ workId, slot }: { workId: string; slot: number }) {
       {/* The prototype's order: the in point, the candidates, 添加素材, 删除. */}
       <InPoint workId={workId} shot={shot} />
       <Candidates workId={workId} slot={slot} />
-      <Slot id="M7-4" />
+      <AddFootage workId={workId} slot={slot} part={part} />
       <DeleteShot workId={workId} slot={slot} />
     </section>
   );
