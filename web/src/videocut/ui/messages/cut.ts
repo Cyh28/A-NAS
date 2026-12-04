@@ -9,7 +9,7 @@ export const cut = {
   shotsAfterGenerating: "生成完成后出现",
   // The top bar: the film's length after its name, once it is made (M6-6),
   // and the line under it while the network is down (PRD A.2).
-  filmLength: (length: string) => `· ${length}`,
+  topBarLength: (length: string) => `· ${length}`,
   offline: "网络中断，请重试",
   // The player (M6-1): the transport row, the shot under the picture, and
   // a shot whose video has not loaded, or failed to in 10 seconds.

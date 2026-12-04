@@ -97,7 +97,7 @@ function Film({ work }: { work: Project }) {
           </button>
           <h1>{work.name}</h1>
           {made && length !== undefined && (
-            <span className={`${styles.filmLength} ${styles.wideOnly}`}>{messages.filmLength(clock(length))}</span>
+            <span className={`${styles.filmLength} ${styles.wideOnly}`}>{messages.topBarLength(clock(length))}</span>
           )}
           <UndoButton workId={work.id} />
           {label && <span className={styles.status}>{label}</span>}

@@ -130,7 +130,7 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    const panel = screen.getByRole("region", { name: "这一镜" });
+    const panel = screen.getByRole("region", { name: "分镜" });
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     expect(within(panel).queryByText(messages.readOnly)).toBeNull();
   });
@@ -156,7 +156,7 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
     expect(search.parentElement).toHaveTextContent(/^没有更多候选，试试搜索或添加素材$/);
     await userEvent.click(search);
     // 助手 shows; the shot stays selected.
-    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: messages.assistant })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "镜头 4" })).toHaveAttribute("aria-pressed", "true");
   });
 

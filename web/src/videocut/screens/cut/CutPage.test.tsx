@@ -105,7 +105,7 @@ describe("the inspector's tabs (M8-1)", () => {
     await userEvent.click(assistantIcon);
     expect(inspector()).toHaveAttribute("data-open", "true");
     expect(assistantIcon).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: messages.assistant })).toBeInTheDocument();
     await userEvent.click(assistantIcon);
     expect(inspector()).toHaveAttribute("data-open", "true");
     await userEvent.click(screen.getByText(messages.collapse));
@@ -129,7 +129,7 @@ describe("the inspector's tabs (M8-1)", () => {
     // Taking the selection away (the same card again) leaves the panel open, on 助手.
     await userEvent.click(card(2));
     expect(inspector()).toHaveAttribute("data-open", "true");
-    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: messages.assistant })).toBeInTheDocument();
   });
 
   it("while the film is made, folds into one icon that only opens it, and 收起 closes it (PRD M6-6)", async () => {
@@ -250,7 +250,7 @@ describe("exporting, in the top bar only (M9-2)", () => {
 describe("the top bar (M6-6, M9, PRD A.2)", () => {
   it("says the film's length after its name once made, from 1024 wide, and no status label", async () => {
     await openFilm();
-    const length = screen.getByText(messages.filmLength("0:30"));
+    const length = screen.getByText(messages.topBarLength("0:30"));
     expect(length).toHaveClass(layout.wideOnly);
     expect(length.previousElementSibling?.tagName).toBe("H1");
     expect(screen.queryByText(messages.status.generating)).toBeNull();
