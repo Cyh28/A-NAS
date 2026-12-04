@@ -175,7 +175,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 - 连续失败 3 次起（`failure_retries` ≥ 2 时再失败），服务端记一条警告日志，带作品、步骤、原因与任务的最后一个错误（PRD M5-3“并记日志”）；页面的“多次失败，请联系我们”照契约由 `retries` 判断。
 
 - 成员没有开启 VNAS 时，重试前要先开启；页面提示文案、以及“开始生成时就检查 VNAS”另问建树与产品（[决定记录](../decisions/2026-12-04-venus-generate.md)第 7 项）。
-- 上传不进失败：PRD 的状态表里失败只有“分析整体失败 / 生成失败”，上传重试不好时转上传中断（PRD 3.3 作品状态机）。[开始页与准备页技术设计](venus-start-prepare.md)已这样做，成员在传输中心取消一段也一样，#852 正文“开工时定”的那一问由此有了答案。所以 `failure.step` 只会是 `analysis` 或 `generate`，契约里的 `upload` 用不上，请建树确认后删。开始页卡片已按 `failure.reason` 显示原因（`screens/start/WorkCards.tsx`）。
+- 上传不进失败：PRD 的状态表里失败只有“分析整体失败 / 生成失败”，上传重试不好时转上传中断（PRD 3.3 作品状态机）。[开始页与准备页技术设计](venus-start-prepare.md)已这样做，成员在传输中心取消一段也一样，#852 正文“开工时定”的那一问由此有了答案。所以 `failure.step` 只会是 `analysis` 或 `generate`，契约里的 `upload` 用不上，连同别处的说法请建树确认后删（[J3](#j3-去掉上传失败)）。开始页卡片已按 `failure.reason` 显示原因（`screens/start/WorkCards.tsx`）。
 
 ### 7. 进度与估时照 PRD M5-1
 
@@ -245,7 +245,39 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | `ai/anas_videocut/prompts/plan-v4.md`、`algo/music.py`、`ops/brief.py` | 模板、不合并的开关、星标 |
 | `internal/videocut/domain/testdata/` | Go 与 Python 共读的样例 |
 
-`venus.go`、`venusassets.go`、`db/venus.go` 与开始页卡片是建树负责的代码，改动在 PR 里单列，请他审。
+`venus.go`、`venusassets.go`、`db/venus.go` 与开始页卡片是建树负责的代码，改动在 PR 里单列，请他审。下面 J1、J2 会让这份清单变长。
+
+## 请建树确认
+
+下面几条会改到建树（liangjianshu）负责的代码、规格或 issue 正文，由他定；本设计先按“建议”写，他不同意的按他的改。
+
+### J0 #852 的提交并进 #837
+
+- **改什么**：[#852](https://github.com/zhongwater123/A-NAS/issues/852) 正文“#719 与 #837 合入后从 `videocut-center` 拉分支”那句，改成“提交加在 `feat/venus-cut`，#837 描述写 `Closes #852`”。
+- **为什么**：#837 要等成片页整体做完才合，成片页的导出线（第 9a 步）又要先有 #852 的时间线，12-06 检查点要在真数据上跑通（[决定记录](../decisions/2026-12-04-venus-generate.md)第 1 项，用户选 A）。
+- **要说明的**：按[开发流程](../../CONTRIBUTING.md#提交与-pr)，一个功能一个分支一个 PR，子票是提交不是 PR；#852 是 #689 下的独立 issue，不是 #836 的子票。并进 #837 是例外，请建树确认可以这样做；不同意就按选项 B，从 `feat/venus-cut` 另拉分支、草稿 PR 叠在 #837 上。
+- 同时请确认决定记录第 7 项“开始生成时就检查 VNAS”：现在的做法是等 VNAS 累计 15 分钟后失败（U1）；开始生成时就检查要改开始页与 `POST /generate`，归开始页。
+
+### J1 `venus_files` 加 `object_id`
+
+- **改什么**：`internal/videocut/db/schema.go` 的 `venus_files` 加 `object_id TEXT NOT NULL DEFAULT ''`（新迁移，带 `Down`）；`app/venusassets.go` 的 `AddVenusAsset` 在已经查到的 `looked[0]` 里取 `ObjectID`，和 `asset_id`、`asset_added_at` 一起存；`db/venus.go` 读写这一列。[开始页与准备页技术设计](venus-start-prepare.md)的数据一节补一行。
+- **为什么**：任务的资产表 `job_assets.object_id` 是 `NOT NULL`（`db/schema.go`），分析步骤的 `analysisKey` 与 `checkAssets` 都按 `ObjectID` 比对（`app/steps.go`）。建任务在 `arrived` 的事务里，那时拿不到 `object_id`；临时去相册查又要在事务里发网络请求。`AddVenusAsset` 本来就查到了，只是没存。不改的话 G1 建不起任务。
+
+### J2 上传期间由谁推进分析状态
+
+- **改什么**：从上传中起，由清扫（`app/venus.go` 的 `sweepVenusEvery`，每 30 秒）给上传中、上传中断、排队中、生成中的作品查一次相册里 `analysis = 'running'` 的段的分析状态，写进 `venus_files.analysis`（`done` 或 `skipped`）与 `analysed_at`；单段失败时以 `retry=true` 请相册再分析一次，再失败标 `skipped`。涉及 `app/venus.go`、`app/venusassets.go`、`db/venus.go`；[Venus 规格“分析”](../specs/venus.md#分析)补一句“上传期间由服务端定时向相册取分析状态，单段失败重试一次”，[开始页与准备页技术设计](venus-start-prepare.md)补“谁推进分析状态”。
+- **为什么**：`AddVenusAsset` 每段交上来时标 `running`、请相册开始分析，之后没有代码再把它改成 `done` 或 `skipped`（只有 `app/venus.go` 读计数、`db/venus.go` 统计）。本设计的任务要到生成中才建，所以上传中和排队中“分析 N/M”一直是 0。PRD 3.2 要求每段上传完就分析，M5-1 的验收是“传 20 段 → 分析计数在最后一段传完前已经在变”，过不了；估时的分析一段也靠这些数据。
+- **本设计跟着改的**：同意后，任务的 `analysis` 步骤直接读 `venus_files` 的结果，只等还在 `running` 的段，不再自己请相册分析；被删、进回收站仍由 `checkAssets` 处理（决策 1）。不同意时维持现设计，M5-1 那条验收要另想办法。
+
+### J3 去掉“上传失败”
+
+- **改什么**：PRD 3.3 的失败只有“分析整体失败 / 生成失败”，上传重试不好转上传中断（第 199、219、225 行），[开始页与准备页技术设计](venus-start-prepare.md)第 186 行已经这样做。下面几处还写着上传失败，一起改：
+  - [Venus 规格](../specs/venus.md)第 49 行，失败的进入条件“上传整体失败、分析整体失败或生成失败”→“分析整体失败或生成失败”；
+  - [开始页与准备页技术设计](venus-start-prepare.md)第 74 行括号里“失败在上传步骤的作品重试后回到上传中”→ 删去，`POST /retry` 记报到的理由改为“重试后可能回到排队中或生成中，上次报到在失败之前”；
+  - 契约 `VideoCutFailure.step` 的 `upload`（`api/components/videocut.yaml`）→ 删去，只留 `analysis`、`generate`（契约归成片页，建树确认后由本方案改）；
+  - #852 正文第 3 节“上传整体失败…作品转‘失败’，步骤是上传”→ 删去；第 4 节“开始页卡片显示上传失败的原因”→“开始页卡片显示分析或生成失败的原因”；验收“上传、分析、生成各失败一次”→“分析、生成各失败一次，上传中断一次”；
+  - 建树 12-03 在 #852 的评论“失败在上传那一步的作品照常可以重试，回到上传中”→ 不再适用，请他在 #852 回一句。
+- **为什么**：PRD 3.3 的状态表没有上传失败；`failure.step` 只会是 `analysis` 或 `generate`（决策 6）。留着 `upload` 会让网页和测试去覆盖一个走不到的分支。
 
 ## 考虑过的替代方案
 
@@ -255,7 +287,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 ## 实施顺序
 
-提交都加在 `feat/venus-cut`（#837），描述写 `Closes #852`（[决定记录](../decisions/2026-12-04-venus-generate.md)第 1 项）。
+提交都加在 `feat/venus-cut`（#837），描述写 `Closes #852`（[决定记录](../decisions/2026-12-04-venus-generate.md)第 1 项，待建树确认，见 [J0](#j0-852-的提交并进-837)）。G1 依赖 J1；分析计数在上传期间涨依赖 J2。
 
 | 顺序 | 子票 | 依赖 |
 |---|---|---|
@@ -301,5 +333,5 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 - 技术设计：[成片页](venus-cut.md)、[开始页与准备页](venus-start-prepare.md)、[剪辑中心](videocut-center.md)、[规划会话](videocut-planning-session.md)
 - 决定记录：[2026-12-04 Venus 生成与编排](../decisions/2026-12-04-venus-generate.md)
 - ADR：[0038](../adr/0038-keep-montage-media-in-the-photo-library.md)、[0041](../adr/0041-edit-venus-films-on-one-timeline-per-project.md)
-- Issue：[#852](https://github.com/zhongwater123/A-NAS/issues/852)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#709](https://github.com/zhongwater123/A-NAS/issues/709)
+- Issue：[#852](https://github.com/zhongwater123/A-NAS/issues/852)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#845](https://github.com/zhongwater123/A-NAS/issues/845)、[#709](https://github.com/zhongwater123/A-NAS/issues/709)、PR [#837](https://github.com/zhongwater123/A-NAS/pull/837)
 - 代码：[`internal/videocut/`](../../internal/videocut/)、[`ai/anas_videocut/`](../../ai/anas_videocut/)
