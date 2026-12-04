@@ -55,7 +55,6 @@ func reason(err error) string {
 	return ""
 }
 
-
 // A replace puts the candidate in, an anchor; the beat taken out leads the
 // slot's candidates and keeps its in-point (M7-1).
 func TestVenusReplace(t *testing.T) {
