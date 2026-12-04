@@ -99,7 +99,7 @@
 
 跳过的段在 `venus_files` 上标 `analysis = 'skipped'`，读作品时现有的计数（`db/venus.go`）就会算进去，不另加列。
 
-**收尾**：Venus 没有 `save`，由 `arrange` 在同一个事务里写时间线、把任务标成 `done`、作品转已完成、经 `startQueuedVenus` 让位并给轮到的作品建任务。`settleJob` 正常返回时的 `releaseSong` 是首版的，Venus 种类跳过。任务转 `failed` 的地方（`settleJob` 的可重试故障用完、`StepFailed`）对 `venus` 种类在同一个事务里把作品写成失败、记下原因，再经 `startQueuedVenus` 让位并给轮到的作品建任务。
+**收尾**：Venus 没有 `save`，由 `arrange` 最后的一个短事务写时间线、把任务标成 `done`、作品转已完成、经 `startQueuedVenus` 让位并给轮到的作品建任务；相册请求都在这个事务之前做完（决策 4“`arrange` 的事务”）。`settleJob` 正常返回时的 `releaseSong` 是首版的，Venus 种类跳过。任务转 `failed` 的地方（`settleJob` 的可重试故障用完、`StepFailed`）对 `venus` 种类在同一个事务里把作品写成失败、记下原因，再经 `startQueuedVenus` 让位并给轮到的作品建任务。
 
 **任务结局翻译成作品状态**：
 
@@ -168,6 +168,11 @@ PRD 3.1 的模型和首版 `fill` 不同，不是改参数能对上的：
 - **素材不足**（PRD 3.1）：可用片段总时长不到成片时长的一半或为 0，任务失败 `too_few_assets`；可用片段数少于卡位数的一半，照常生成，完成时在作品上标“素材较少”（契约要加的字段见下）；卡位多于片段时允许同一原片的不同时刻。
 - **镜头字段**：`beat`（`domain.BeatID`）、`assetId`、`from`、`to`、`speed`（整段原片比卡位短时小于 1，否则为 1）、`fitted`、`sourceDuration`、`takenAt`、`bars`，与契约 `VideoCutShot` 一致；`anchor` 生成时都是 `false`。
 - **结构自检**：写时间线前查一遍，照首版的“checking the timeline”：每个镜头的起止在小节线上、镜头时长等于卡位、卡位首尾相接、总长等于成片区间、没有废片、同一片段只出现一次。不通过算生成失败（`busy`），记日志，不写残缺的时间线。
+- **`arrange` 的事务**：SQLite 只有一个写锁，网络请求不能放在写事务里。候选要调相册的 `searchWindows` 与 `beatVectors`（决策 5），所以 `arrange` 分两段：
+  1. **事务外算完**：读前面各步的结果（`venus-song`、`pick`、`shots`、`catalog`，只读），填卡位、取段（纯函数）、算候选（调相册），再做结构自检。每填完一个段落写一次 `filled_slots`，是一条单独的 `UPDATE`，自己一个事务，不跨相册请求。
+  2. **最后一个短事务落库**：只写库、不发请求。先核对任务还在跑、没被取消，作品还在且仍是生成中（照首版 `save` 的做法：取消的任务什么也不存，`app/render.go`）；对不上就什么也不写、照取消处理。对得上就写时间线（修订 1，含候选）、把这一步与任务标成 `done`、作品转已完成、经 `startQueuedVenus` 让位并建任务。
+  - 这一轮不做候选（G5，见[实施顺序](#实施顺序)），第 1 段里没有相册请求；照这个两段的写法先写好，G5 加候选时不用改事务的边界。
+  - 测试：用一个会阻塞的相册替身，`arrange` 算候选时另起一个写事务（比如写估时），断言它不被挡住；作品在第 1 段里被删，断言第 2 段什么也不写。
 - **契约要加的**（#842 的契约，归成片页，随 G4 改）：`VideoCutProgress` 加 `fewAssets`（布尔，“素材较少，成片可能重复”）与 `starredLeftOut`（整数，“N段星标素材无法使用”），成片页规格 M5“完成”要提示。
 - 首版 `fill` 与第八版黄金比对原样保留，首版任务照旧用。
 
