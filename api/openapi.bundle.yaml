@@ -5060,7 +5060,7 @@ paths:
           $ref: '#/components/responses/ProductError'
     delete:
       operationId: deleteVideoCutProject
-      summary: 'Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041)'
+      summary: 'Delete the project, stopping its work first: its film, timeline, candidates, anchors, imported song, assistant messages and ratings, and the events its page sent go with it; the videos uploaded stay in the photo library (ADR 0041)'
       description: 'The sample is every member''s and stays as it is: deleting it only takes it out of the caller''s list, other members keep it, and its id still reads it. Deleting it again answers 204 as well.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
@@ -5623,7 +5623,8 @@ paths:
   /api/v1/videocut/projects/{projectId}/timeline/undo:
     post:
       operationId: undoVideoCutTimeline
-      summary: Undo the last edit (M6-5), made on baseRevision; its anchors go with it. Nothing to undo is nothing_to_undo (409); conflicts and states as for an edit
+      summary: Undo the last edit (M6-5), made on baseRevision. Nothing to undo is nothing_to_undo (409); conflicts and states as for an edit
+      description: 'One step back: the timeline and everything the edit changed is as it was before it, so an undo is not an edit the other way. Of each kind: replace and place put the shot back with its anchor as it was, and the beat they took out leaves the head of the slot''s candidates, which are in their order before; remove puts the shot back, takes the removed beat off the slot''s blacklist and gives back the candidate that filled it, with the anchor as it was; set_in_point puts from and to back, with the anchor as it was; reorder_parts puts both parts'' shots, names, candidates, blacklists and anchors back, with the shots a part had to drop. The edit undone can then be redone (timeline/redo); a new edit drops it.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5643,6 +5644,42 @@ paths:
       responses:
         '200':
           description: The timeline after undoing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoCutTimeline'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '404':
+          $ref: '#/components/responses/ProductError'
+        '409':
+          $ref: '#/components/responses/ProductError'
+        '501':
+          $ref: '#/components/responses/ProductError'
+  /api/v1/videocut/projects/{projectId}/timeline/redo:
+    post:
+      operationId: redoVideoCutTimeline
+      summary: Redo the edit the last undo took back (M6-5), made on baseRevision. Nothing to redo is nothing_to_redo (409); conflicts and states as for an edit
+      description: 'One step forward again: the timeline and everything the edit changed is as it was right after the edit, which can then be undone again. Only the step the last undo took back: an edit since drops it.'
+      parameters:
+        - $ref: '#/components/parameters/VideoCutProjectID'
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - baseRevision
+              properties:
+                baseRevision:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: The timeline after redoing
           content:
             application/json:
               schema:
@@ -5764,10 +5801,49 @@ paths:
           $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
+  /api/v1/videocut/projects/{projectId}/events:
+    post:
+      operationId: reportVideoCutEvents
+      description: 'The film page''s events as its member did them (PRD 3.6, M10-2), a batch at a time: entering and leaving the page, each shot operation (replace, in point, delete, reorder, add footage, undo, redo, refresh), each search (which result was taken, or the words changed with none taken), export, and a heartbeat while the page is open. What the assistant did with a sentence is the server''s own record, not sent here. Names are not fixed by the contract, so a new one needs no change here; nothing of the videos'' pictures, faces or places is sent. Kept with the project, and deleted with it. The sample takes them too. Events of a batch already taken (the same requestKey) are not kept twice.'
+      parameters:
+        - $ref: '#/components/parameters/VideoCutProjectID'
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - requestKey
+                - events
+              properties:
+                requestKey:
+                  $ref: '#/components/schemas/VideoCutRequestKey'
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    $ref: '#/components/schemas/VideoCutEvent'
+      responses:
+        '204':
+          description: Kept.
+        '400':
+          $ref: '#/components/responses/ProductError'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '404':
+          $ref: '#/components/responses/ProductError'
+        '501':
+          $ref: '#/components/responses/ProductError'
+        '503':
+          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/export:
     post:
       operationId: exportVideoCutFilm
-      description: '导出 (M9-1): render the timeline as it is at 1080p; the project is exporting and reads only until it is exported, or ready again with exportFailure. The new file takes the place of the last one. Only while ready or exported (project_state, 409); the same requestKey again returns the project (200).'
+      description: '导出 (M9-1): render the timeline as it is at 1080p; the project is exporting and reads only until it is exported, or ready again with exportFailure. The new file takes the place of the last one. Only while ready or exported (project_state, 409); the same requestKey again returns the project (200). The sample''s film is rendered in advance: its export renders nothing, queues nothing and never makes it exporting; it answers the sample as it is, and the page downloads getVideoCutFilm at once.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5805,7 +5881,7 @@ paths:
   /api/v1/videocut/projects/{projectId}/film:
     get:
       operationId: getVideoCutFilm
-      summary: The exported film, to download, with Range support. Before the first export it is not_found
+      summary: The exported film, to download, with Range support. Before the first export it is not_found; the sample's is always there
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - name: Range
@@ -19743,7 +19819,6 @@ components:
         - uploaded
         - analysed
         - skipped
-        - percent
         - slow
       description: The three bars of 生成中 (M5-1).
       properties:
@@ -19770,7 +19845,7 @@ components:
           type: integer
           minimum: 0
           maximum: 100
-          description: How far the film's making is, once uploading and analysis are done.
+          description: How far arranging the film is; absent until arranging starts, and the page shows — then (M5-1).
         remainingSeconds:
           type: integer
           minimum: 0
@@ -20413,6 +20488,7 @@ components:
         - parts
         - shots
         - canUndo
+        - canRedo
       properties:
         revision:
           type: integer
@@ -20434,10 +20510,13 @@ components:
             $ref: '#/components/schemas/VideoCutShot'
         canUndo:
           type: boolean
-          description: One step back, in this opening of the project only.
+          description: 'Whether the server has a step to undo. Only an upper bound: whether this opening of the page may undo is the page''s own, which a refresh, a conflict or another project clears (M6-5), since the server cannot tell one opening, or tab, from another.'
+        canRedo:
+          type: boolean
+          description: Whether the server has the step the last undo took back, to redo. An upper bound, as canUndo.
         changedSlots:
           type: array
-          description: 'The slots the last edit or undo changed: the preview plays again from the first.'
+          description: 'The slots the last edit, undo or redo changed: the preview plays again from the first.'
           items:
             type: integer
             minimum: 1
@@ -20475,7 +20554,7 @@ components:
           required:
             - kind
             - slot
-          description: 'Delete the shot: its slot takes the next candidate (M7-3).'
+          description: 'Delete the shot (M7-3): its slot takes the next candidate and becomes an anchor, and the beat deleted goes on the slot''s blacklist, never offered to it again (PRD 3.1).'
           properties:
             kind:
               const: remove
@@ -20520,7 +20599,7 @@ components:
             - kind
             - slot
             - assetId
-          description: Put one of the project's analysed videos in the slot (M7-4).
+          description: Put one of the project's analysed videos in the slot (M7-4), played from the middle of the video (PRD 3.1); the slot becomes an anchor, and the beat taken out leads its candidates, as with replace.
           properties:
             kind:
               const: place
@@ -20733,6 +20812,33 @@ components:
           type: string
           maxLength: 200
           description: 说说你想要的, with down.
+    VideoCutEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - at
+      description: 'One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of the page''s choosing: the shot operation''s slot and the seconds since the last one, a search''s words, how many it found, which one was taken (from 1) and how many times the words were changed with none taken, an export''s seconds, bytes and which export it was. Nothing of the videos'' pictures, faces or places.'
+      properties:
+        name:
+          type: string
+          pattern: ^[a-z][a-z0-9_.]{0,63}$
+          description: 'What happened, such as page.enter, shot.replace, search, export.start or heartbeat: not fixed here.'
+        at:
+          type: string
+          format: date-time
+          description: When, by the browser's clock.
+        data:
+          type: object
+          maxProperties: 20
+          propertyNames:
+            pattern: ^[a-zA-Z][a-zA-Z0-9_]{0,31}$
+          additionalProperties:
+            oneOf:
+              - type: string
+                maxLength: 500
+              - type: number
+              - type: boolean
     VideoCutNotice:
       type: object
       additionalProperties: false

@@ -414,6 +414,112 @@ describe("VenusFake for the film page", () => {
     expect(late.shots[1]).toMatchObject({ from: 10, to: 12 });
   });
 
+  it("redoes the step an undo took back, once, and drops it on a new edit", () => {
+    const { fake, id } = madeOne("u1");
+    const before = fake.timeline(id);
+    const removed = fake.edit(id, before.revision, { kind: "remove", slot: 3 });
+    expect(removed).toMatchObject({ canUndo: true, canRedo: false });
+    const undone = fake.undo(id, removed.revision);
+    expect(undone).toMatchObject({ canUndo: false, canRedo: true, changedSlots: [3] });
+    expect(undone.shots[2]).toEqual(before.shots[2]);
+    const redone = fake.redo(id, undone.revision);
+    expect(redone).toMatchObject({ canUndo: true, canRedo: false, changedSlots: [3] });
+    expect(redone.shots[2]).toEqual(removed.shots[2]);
+    expect(redone.revision).toBe(undone.revision + 1);
+    expect(refused(() => fake.redo(id, redone.revision))).toEqual({ status: 409, code: "nothing_to_redo" });
+    // Undone again, then a new edit: nothing to redo any more.
+    const again = fake.undo(id, redone.revision);
+    const edited = fake.edit(id, again.revision, { kind: "set_in_point", slot: 1, from: 2 });
+    expect(edited.canRedo).toBe(false);
+    expect(refused(() => fake.redo(id, edited.revision))).toEqual({ status: 409, code: "nothing_to_redo" });
+    expect(refused(() => fake.redo(id, 1))).toEqual({ status: 409, code: "timeline_conflict" });
+  });
+
+  it("deletes a shot into an anchor, never offering the beat deleted to the slot again", () => {
+    const { fake, id } = madeOne("u2");
+    const original = fake.timeline(id).shots[2].beat;
+    const put = fake.candidates(id, 3).items[0].beat;
+    const replaced = fake.edit(id, 1, { kind: "replace", slot: 3, beat: put });
+    // Deleting it brings back the beat replace took out, and blacklists it.
+    const removed = fake.edit(id, replaced.revision, { kind: "remove", slot: 3 });
+    expect(removed.shots[2]).toMatchObject({ beat: original, anchor: true });
+    expect(fake.candidates(id, 3).items.map((c) => c.beat)).not.toContain(put);
+    // Only this slot's: another slot may still be offered it.
+    fake.edit(id, removed.revision, { kind: "set_in_point", slot: 1, from: 1 });
+    expect(fake.candidates(id, 3).items.map((c) => c.beat)).not.toContain(put);
+  });
+
+  it("undoes a delete off the blacklist, with the candidate that filled the slot offered again", () => {
+    const { fake, id } = madeOne("u4");
+    const { beat } = fake.timeline(id).shots[2];
+    const offered = fake.candidates(id, 3).items.map((c) => c.beat);
+    const removed = fake.edit(id, 1, { kind: "remove", slot: 3 });
+    const undone = fake.undo(id, removed.revision);
+    expect(undone.shots[2]).toMatchObject({ beat, anchor: false });
+    expect(fake.candidates(id, 3).items.map((c) => c.beat)).toEqual(offered);
+  });
+
+  it("places an analysed video from its middle, with the beat taken out leading the candidates", () => {
+    const fake = new VenusFake();
+    const { id } = fake.made("u5", [file("u5.mp4")]);
+    fake.addVideo(id, "a1", "asset:new");
+    fake.assetsOf(id);
+    const { beat } = fake.timeline(id).shots[0];
+    const placed = fake.edit(id, 1, { kind: "place", slot: 1, assetId: "asset:new" });
+    // A 12-second video, a 2-second slot: from 5 to 7.
+    expect(placed.shots[0]).toMatchObject({ assetId: "asset:new", from: 5, to: 7, anchor: true, sourceDuration: 12 });
+    expect(fake.candidates(id, 1).items[0].beat).toBe(beat);
+  });
+
+  it("downloads the sample's film at once: its export changes nothing", async () => {
+    server.use(...videocutHandlers(new VenusFake(), http));
+    const base = `${window.location.origin}/api/v1/videocut`;
+    const exported = await fetch(`${base}/projects/${SAMPLE_ID}/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requestKey: "s" }),
+    });
+    expect(exported.status).toBe(200);
+    expect(await exported.json()).toMatchObject({ id: SAMPLE_ID, state: "ready" });
+    expect((await fetch(`${base}/projects/${SAMPLE_ID}`).then((r) => r.json())).state).toBe("ready");
+    expect((await fetch(`${base}/projects/${SAMPLE_ID}/film`)).status).toBe(200);
+  });
+
+  it("keeps the page's events once a batch, and deletes them with the project", async () => {
+    const fake = new VenusFake();
+    const { id } = fake.made("u6", [file("u6.mp4")]);
+    server.use(...videocutHandlers(fake, http));
+    const send = (requestKey: string, events: unknown[]) =>
+      fetch(`${window.location.origin}/api/v1/videocut/projects/${id}/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestKey, events }),
+      });
+    const at = "2026-12-04T10:00:00Z";
+    const batch = [
+      { name: "page.enter", at },
+      { name: "search", at, data: { query: "海", results: 6, taken: 2, rewrites: 0 } },
+    ];
+    expect((await send("b1", batch)).status).toBe(204);
+    expect((await send("b1", batch)).status).toBe(204);
+    expect(fake.eventsOf(id)).toEqual(batch);
+    // Names are the page's: one the contract never heard of is kept too.
+    expect((await send("b2", [{ name: "shot.redo", at, data: { slot: 3, sinceLast: 4.5 } }])).status).toBe(204);
+    expect(fake.eventsOf(id)).toHaveLength(3);
+    fake.remove(id);
+    expect(refused(() => fake.eventsOf(id))).toEqual({ status: 404, code: "not_found" });
+  });
+
+  it("gives no percent while generating until arranging starts", () => {
+    const fake = new VenusFake({ advanceOnRead: false });
+    const { project } = fake.create("u7", [file("u7.mp4")]);
+    fake.generate(project.id, "g");
+    expect(fake.step(project.id).progress.percent).toBeUndefined();
+    let seen: number | undefined;
+    for (let i = 0; i < 5 && seen === undefined; i++) seen = fake.step(project.id).progress.percent;
+    expect(seen).toBe(50);
+  });
+
   it("retries a failed project as many times as asked", () => {
     const { fake, id } = madeOne("s5");
     for (let n = 0; n < 5; n++) {

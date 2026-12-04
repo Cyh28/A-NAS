@@ -13,6 +13,7 @@ import type {
   VideoCutCandidates,
   VideoCutCatalog,
   VideoCutEdit,
+  VideoCutEvent,
   VideoCutExportFailure,
   VideoCutFailure,
   VideoCutLocalFile,
@@ -144,16 +145,29 @@ const GUIDES: [RegExp, VideoCutAssistantReply["category"]][] = [
   [/添加素材/, "add_footage"],
 ];
 
+// Step is what an undo or a redo puts back: the timeline with each slot's
+// candidates and blacklist as they were.
+interface Step {
+  timeline: VideoCutTimeline;
+  replaced?: Map<number, VideoCutCandidate[]>;
+  blacklist?: Map<number, Set<string>>;
+}
+
 interface Stored {
   project: VideoCutProject;
   requestKeys: Map<string, string>;
   timeline?: VideoCutTimeline;
-  undo?: VideoCutTimeline;
+  // Before the last edit, for its undo; after it, once undone, for its redo.
+  undo?: Step;
+  redo?: Step;
   assets: VideoCutProjectAsset[];
-  // The beats replace took out of each slot, latest first: candidates again.
+  // The beats replace and place took out of each slot, latest first: candidates again.
   replaced?: Map<number, VideoCutCandidate[]>;
-  // replaced as it was before the last edit, for its undo.
-  undoReplaced?: Map<number, VideoCutCandidate[]>;
+  // The beats deleted from each slot, never offered to it again (PRD 3.1).
+  blacklist?: Map<number, Set<string>>;
+  // The page's events, in the order taken (PRD 3.6), and the batches taken.
+  events?: VideoCutEvent[];
+  eventBatches?: Set<string>;
   // Retries made since the project last failed, kept once the failure clears.
   retries?: number;
   // Exports failed in a row, for the next exportFailure.
@@ -258,7 +272,8 @@ export class VenusFake {
       fileCount: files.length,
       filesRead: files.length,
       progress: { files: 8, uploaded: 8, analysed: 8, skipped: 0, percent: 100, slow: false },
-      film: { duration: filmSeconds() },
+      // Rendered in advance, so 导出 downloads it at once; the sample stays 已完成.
+      film: { duration: filmSeconds(), exportedAt: at, size: 48_000_000 },
       tag: FAKE_TAG,
       coverAssetId: "sample-asset:1",
       coverAt: 0,
@@ -377,7 +392,7 @@ export class VenusFake {
         this.startMaking(stored);
         break;
       case "generating":
-        progress.percent = Math.min(100, progress.percent + 50);
+        progress.percent = Math.min(100, (progress.percent ?? 0) + 50);
         progress.remainingSeconds = progress.percent >= 100 ? undefined : 30;
         if (progress.percent >= 100) {
           stored.timeline = this.makeTimeline(stored);
@@ -419,8 +434,9 @@ export class VenusFake {
     const progress = project.progress;
     progress.uploaded = progress.files;
     progress.analysed = progress.files;
-    // Nothing of the film is arranged yet, whatever an earlier try got to.
-    progress.percent = 0;
+    // Nothing of the film is arranged yet, whatever an earlier try got to:
+    // no percent until arranging starts (the page shows —).
+    delete progress.percent;
     project.state = this.busy(stored) ? "queued" : "generating";
     progress.remainingSeconds = 60;
   }
@@ -486,7 +502,7 @@ export class VenusFake {
       updatedAt: at,
       fileCount: 0,
       filesRead: 0,
-      progress: { files: 0, uploaded: 0, analysed: 0, skipped: 0, percent: 0, slow: false },
+      progress: { files: 0, uploaded: 0, analysed: 0, skipped: 0, slow: false },
       settings: {
         song: this.builtinSong(catalog.defaults.song),
         aspect: catalog.defaults.aspect,
@@ -764,7 +780,7 @@ export class VenusFake {
     if (stored.project.settings.song?.status === "unusable") throw new FakeError(422, "song_unusable");
     stored.requestKeys.set(requestKey, request);
     stored.project.state = "uploading";
-    stored.project.progress = { files: chosen, uploaded: 0, analysed: 0, skipped: 0, percent: 0, slow: false };
+    stored.project.progress = { files: chosen, uploaded: 0, analysed: 0, skipped: 0, slow: false };
     this.report(stored);
     this.touch(stored);
     return stored.project;
@@ -929,7 +945,7 @@ export class VenusFake {
         };
       }),
     );
-    return { revision: 1, duration: filmSeconds(), parts, shots, canUndo: false };
+    return { revision: 1, duration: filmSeconds(), parts, shots, canUndo: false, canRedo: false };
   }
 
   timeline(id: string): VideoCutTimeline {
@@ -944,7 +960,8 @@ export class VenusFake {
     const timeline = this.timeline(id);
     const shot = timeline.shots.find((s) => s.slot === slot);
     if (!shot) throw new FakeError(404, "not_found");
-    const used = new Set(timeline.shots.map((s) => s.beat));
+    // In the film, or deleted from this slot: not offered.
+    const used = new Set([...timeline.shots.map((s) => s.beat), ...(this.find(id).blacklist?.get(slot) ?? [])]);
     // The beats taken out, latest first, then new ones: six at most, as the contract says.
     const items: VideoCutCandidate[] = (this.find(id).replaced?.get(slot) ?? [])
       .filter((c) => !used.has(c.beat))
@@ -969,7 +986,7 @@ export class VenusFake {
       if (!shot) throw new FakeError(422, "edit_refused");
       return shot;
     };
-    const replacedBefore = new Map(stored.replaced);
+    const stepBefore = this.stepOf(stored);
     let changed: number[];
     let parts = before.parts;
     let unfilled: number[] = [];
@@ -1011,8 +1028,13 @@ export class VenusFake {
         // was not wanted, so unlike replace's it is not put first.
         const next = this.candidates(id, edit.slot).items[0];
         if (!next) throw new FakeError(422, "edit_refused");
+        const shot = at(edit.slot);
+        // The beat deleted goes on the slot's blacklist, and the slot is an
+        // anchor (PRD 3.1).
+        stored.blacklist = new Map(stored.blacklist);
+        stored.blacklist.set(edit.slot, new Set([...(stored.blacklist.get(edit.slot) ?? []), shot.beat]));
         const { beat, assetId, from, to, fitted } = next;
-        Object.assign(at(edit.slot), { beat, assetId, from, to, fitted });
+        Object.assign(shot, { beat, assetId, from, to, fitted, anchor: true });
         changed = [edit.slot];
         break;
       }
@@ -1023,14 +1045,26 @@ export class VenusFake {
         break;
       }
       case "place": {
-        if (!stored.assets.some((a) => a.assetId === edit.assetId && a.analysis === "done")) {
-          throw new FakeError(422, "edit_refused");
-        }
-        Object.assign(at(edit.slot), {
+        const asset = stored.assets.find((a) => a.assetId === edit.assetId && a.analysis === "done");
+        if (!asset) throw new FakeError(422, "edit_refused");
+        const shot = at(edit.slot);
+        // The beat taken out leads the slot's candidates, as with replace (PRD 3.1).
+        const { beat, assetId, from, to, fitted } = shot;
+        stored.replaced = new Map(stored.replaced);
+        stored.replaced.set(edit.slot, [
+          { beat, assetId, from, to, fitted, duration: to - from },
+          ...(stored.replaced.get(edit.slot) ?? []).filter((c) => c.beat !== beat),
+        ]);
+        // From the middle of the video (PRD 3.1).
+        const length = shot.end - shot.start;
+        const start = Math.max(0, ((asset.duration ?? length) - length) / 2);
+        Object.assign(shot, {
           beat: `${edit.assetId}/placed`,
           assetId: edit.assetId,
-          from: 0,
-          to: SLOT_SECONDS,
+          sourceDuration: asset.duration ?? length,
+          from: start,
+          to: start + length,
+          fitted: false,
           anchor: true,
         });
         changed = [edit.slot];
@@ -1047,11 +1081,63 @@ export class VenusFake {
         break;
       }
     }
-    stored.undo = before;
-    stored.undoReplaced = replacedBefore;
-    stored.timeline = { ...before, parts, revision: before.revision + 1, shots, canUndo: true, changedSlots: changed };
+    // One step back is to before this edit; the step a last undo took back is gone.
+    stored.undo = stepBefore;
+    stored.redo = undefined;
+    stored.timeline = {
+      ...before,
+      parts,
+      revision: before.revision + 1,
+      shots,
+      canUndo: true,
+      canRedo: false,
+      changedSlots: changed,
+    };
     if (unfilled.length > 0) stored.timeline.unfilledSlots = unfilled;
     else delete stored.timeline.unfilledSlots;
+    if (stored.project.state === "exported") stored.project.state = "ready";
+    this.touch(stored);
+    return stored.timeline;
+  }
+
+  // stepOf is the project's timeline, candidates and blacklists as they are now.
+  private stepOf(stored: Stored): Step {
+    if (!stored.timeline) throw new FakeError(409, "project_state");
+    return {
+      timeline: stored.timeline,
+      replaced: stored.replaced && new Map(stored.replaced),
+      blacklist: stored.blacklist && new Map([...stored.blacklist].map(([slot, beats]) => [slot, new Set(beats)])),
+    };
+  }
+
+  // goTo puts a step back as the project's, a new revision, and keeps where
+  // it came from for the opposite move: undo keeps it to redo, redo to undo.
+  private goTo(stored: Stored, baseRevision: number, step: Step, back: boolean): VideoCutTimeline {
+    const now = this.timeline(stored.project.id);
+    if (baseRevision !== now.revision) throw new FakeError(409, "timeline_conflict");
+    const left = this.stepOf(stored);
+    // An undo replays from what the edit changed; a redo from what it changes again.
+    const changed = back ? now.changedSlots : step.timeline.changedSlots;
+    stored.timeline = {
+      ...step.timeline,
+      revision: now.revision + 1,
+      canUndo: !back,
+      canRedo: back,
+      changedSlots: changed,
+    };
+    // unfilledSlots tells of the swap just made: an undo answers none, even
+    // back to a timeline a swap made.
+    if (back) delete stored.timeline.unfilledSlots;
+    stored.replaced = step.replaced;
+    stored.blacklist = step.blacklist;
+    if (back) {
+      stored.undo = undefined;
+      stored.redo = left;
+    } else {
+      stored.redo = undefined;
+      stored.undo = left;
+    }
+    // Changed again after an export: 已完成, as an edit leaves it.
     if (stored.project.state === "exported") stored.project.state = "ready";
     this.touch(stored);
     return stored.timeline;
@@ -1060,21 +1146,32 @@ export class VenusFake {
   undo(id: string, baseRevision: number): VideoCutTimeline {
     const stored = this.writable(id);
     this.inState(stored, "ready", "exported");
-    const now = this.timeline(id);
-    if (baseRevision !== now.revision) throw new FakeError(409, "timeline_conflict");
+    if (baseRevision !== this.timeline(id).revision) throw new FakeError(409, "timeline_conflict");
     if (!stored.undo) throw new FakeError(409, "nothing_to_undo");
-    const changed = now.changedSlots;
-    stored.timeline = { ...stored.undo, revision: now.revision + 1, canUndo: false, changedSlots: changed };
-    // unfilledSlots tells of the swap just made: an undo answers none, even
-    // back to a timeline a swap made.
-    delete stored.timeline.unfilledSlots;
-    stored.undo = undefined;
-    stored.replaced = stored.undoReplaced;
-    stored.undoReplaced = undefined;
-    // Changed again after an export: 已完成, as an edit leaves it.
-    if (stored.project.state === "exported") stored.project.state = "ready";
-    this.touch(stored);
-    return stored.timeline;
+    return this.goTo(stored, baseRevision, stored.undo, true);
+  }
+
+  // redo puts back the step the last undo took back (M6-5); only that one.
+  redo(id: string, baseRevision: number): VideoCutTimeline {
+    const stored = this.writable(id);
+    this.inState(stored, "ready", "exported");
+    if (baseRevision !== this.timeline(id).revision) throw new FakeError(409, "timeline_conflict");
+    if (!stored.redo) throw new FakeError(409, "nothing_to_redo");
+    return this.goTo(stored, baseRevision, stored.redo, false);
+  }
+
+  // reportEvents keeps the page's events (PRD 3.6); the same batch again keeps nothing more.
+  reportEvents(id: string, requestKey: string, events: VideoCutEvent[]) {
+    const stored = this.find(id);
+    stored.eventBatches ??= new Set();
+    if (stored.eventBatches.has(requestKey)) return;
+    stored.eventBatches.add(requestKey);
+    stored.events = [...(stored.events ?? []), ...events];
+  }
+
+  // eventsOf is what reportEvents kept, for the tests.
+  eventsOf(id: string): VideoCutEvent[] {
+    return this.find(id).events ?? [];
   }
 
   // search says whether searching the member's videos works now (M8-1);
@@ -1140,6 +1237,9 @@ export class VenusFake {
   }
 
   export(id: string, requestKey: string): VideoCutProject {
+    // The sample's film is rendered in advance: nothing to render, queue or
+    // lock; the page downloads it at once.
+    if (id === SAMPLE_ID) return this.find(id).project;
     const stored = this.writable(id);
     const request = `export:${id}`;
     if (this.taken(requestKey, request)) return stored.project;

@@ -2842,7 +2842,7 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041)
+         * Delete the project, stopping its work first: its film, timeline, candidates, anchors, imported song, assistant messages and ratings, and the events its page sent go with it; the videos uploaded stay in the photo library (ADR 0041)
          * @description The sample is every member's and stays as it is: deleting it only takes it out of the caller's list, other members keep it, and its id still reads it. Deleting it again answers 204 as well.
          */
         delete: operations["deleteVideoCutProject"];
@@ -3145,8 +3145,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Undo the last edit (M6-5), made on baseRevision; its anchors go with it. Nothing to undo is nothing_to_undo (409); conflicts and states as for an edit */
+        /**
+         * Undo the last edit (M6-5), made on baseRevision. Nothing to undo is nothing_to_undo (409); conflicts and states as for an edit
+         * @description One step back: the timeline and everything the edit changed is as it was before it, so an undo is not an edit the other way. Of each kind: replace and place put the shot back with its anchor as it was, and the beat they took out leaves the head of the slot's candidates, which are in their order before; remove puts the shot back, takes the removed beat off the slot's blacklist and gives back the candidate that filled it, with the anchor as it was; set_in_point puts from and to back, with the anchor as it was; reorder_parts puts both parts' shots, names, candidates, blacklists and anchors back, with the shots a part had to drop. The edit undone can then be redone (timeline/redo); a new edit drops it.
+         */
         post: operations["undoVideoCutTimeline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/videocut/projects/{projectId}/timeline/redo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redo the edit the last undo took back (M6-5), made on baseRevision. Nothing to redo is nothing_to_redo (409); conflicts and states as for an edit
+         * @description One step forward again: the timeline and everything the edit changed is as it was right after the edit, which can then be undone again. Only the step the last undo took back: an edit since drops it.
+         */
+        post: operations["redoVideoCutTimeline"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3221,6 +3244,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/videocut/projects/{projectId}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The film page's events as its member did them (PRD 3.6, M10-2), a batch at a time: entering and leaving the page, each shot operation (replace, in point, delete, reorder, add footage, undo, redo, refresh), each search (which result was taken, or the words changed with none taken), export, and a heartbeat while the page is open. What the assistant did with a sentence is the server's own record, not sent here. Names are not fixed by the contract, so a new one needs no change here; nothing of the videos' pictures, faces or places is sent. Kept with the project, and deleted with it. The sample takes them too. Events of a batch already taken (the same requestKey) are not kept twice. */
+        post: operations["reportVideoCutEvents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/videocut/projects/{projectId}/export": {
         parameters: {
             query?: never;
@@ -3230,7 +3270,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description 导出 (M9-1): render the timeline as it is at 1080p; the project is exporting and reads only until it is exported, or ready again with exportFailure. The new file takes the place of the last one. Only while ready or exported (project_state, 409); the same requestKey again returns the project (200). */
+        /** @description 导出 (M9-1): render the timeline as it is at 1080p; the project is exporting and reads only until it is exported, or ready again with exportFailure. The new file takes the place of the last one. Only while ready or exported (project_state, 409); the same requestKey again returns the project (200). The sample's film is rendered in advance: its export renders nothing, queues nothing and never makes it exporting; it answers the sample as it is, and the page downloads getVideoCutFilm at once. */
         post: operations["exportVideoCutFilm"];
         delete?: never;
         options?: never;
@@ -3245,7 +3285,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The exported film, to download, with Range support. Before the first export it is not_found */
+        /** The exported film, to download, with Range support. Before the first export it is not_found; the sample's is always there */
         get: operations["getVideoCutFilm"];
         put?: never;
         post?: never;
@@ -9475,8 +9515,8 @@ export interface components {
             analysed: number;
             /** @description Files analysis could not read and left out: 'N 段无法分析，已跳过' once the film is made. */
             skipped: number;
-            /** @description How far the film's making is, once uploading and analysis are done. */
-            percent: number;
+            /** @description How far arranging the film is; absent until arranging starts, and the page shows — then (M5-1). */
+            percent?: number;
             /** @description The estimate, renewed every 30 seconds and never growing; absent while there is none. */
             remainingSeconds?: number;
             /** @description Past the estimate by half: 比预计慢，仍在处理. */
@@ -9766,9 +9806,11 @@ export interface components {
             parts: components["schemas"]["VideoCutPart"][];
             /** @description One a slot, in order. */
             shots: components["schemas"]["VideoCutShot"][];
-            /** @description One step back, in this opening of the project only. */
+            /** @description Whether the server has a step to undo. Only an upper bound: whether this opening of the page may undo is the page's own, which a refresh, a conflict or another project clears (M6-5), since the server cannot tell one opening, or tab, from another. */
             canUndo: boolean;
-            /** @description The slots the last edit or undo changed: the preview plays again from the first. */
+            /** @description Whether the server has the step the last undo took back, to redo. An upper bound, as canUndo. */
+            canRedo: boolean;
+            /** @description The slots the last edit, undo or redo changed: the preview plays again from the first. */
             changedSlots?: number[];
             /** @description After reorder_parts, the slots filled from another part of a video already in them, for want of a candidate: the page says so. */
             unfilledSlots?: number[];
@@ -9883,6 +9925,19 @@ export interface components {
             reasons?: ("irrelevant" | "not_found" | "misunderstood" | "too_slow" | "other")[];
             /** @description 说说你想要的, with down. */
             text?: string;
+        };
+        /** @description One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of the page's choosing: the shot operation's slot and the seconds since the last one, a search's words, how many it found, which one was taken (from 1) and how many times the words were changed with none taken, an export's seconds, bytes and which export it was. Nothing of the videos' pictures, faces or places. */
+        VideoCutEvent: {
+            /** @description What happened, such as page.enter, shot.replace, search, export.start or heartbeat: not fixed here. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When, by the browser's clock.
+             */
+            at: string;
+            data?: {
+                [key: string]: string | number | boolean;
+            };
         };
         VideoCutNotice: {
             /** @enum {string} */
@@ -10469,6 +10524,7 @@ export type VideoCutAssistantGuide = components['schemas']['VideoCutAssistantGui
 export type VideoCutAssistantEffect = components['schemas']['VideoCutAssistantEffect'];
 export type VideoCutAssistantReply = components['schemas']['VideoCutAssistantReply'];
 export type VideoCutAssistantRating = components['schemas']['VideoCutAssistantRating'];
+export type VideoCutEvent = components['schemas']['VideoCutEvent'];
 export type VideoCutNotice = components['schemas']['VideoCutNotice'];
 export type VideoCutNotices = components['schemas']['VideoCutNotices'];
 export type ScoringDimensionId = components['schemas']['ScoringDimensionID'];
@@ -16896,6 +16952,40 @@ export interface operations {
             501: components["responses"]["ProductError"];
         };
     };
+    redoVideoCutTimeline: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path: {
+                projectId: components["parameters"]["VideoCutProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    baseRevision: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The timeline after redoing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoCutTimeline"];
+                };
+            };
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            409: components["responses"]["ProductError"];
+            501: components["responses"]["ProductError"];
+        };
+    };
     listVideoCutCandidates: {
         parameters: {
             query?: never;
@@ -17001,6 +17091,40 @@ export interface operations {
         };
         responses: {
             /** @description Recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            501: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    reportVideoCutEvents: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path: {
+                projectId: components["parameters"]["VideoCutProjectID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    requestKey: components["schemas"]["VideoCutRequestKey"];
+                    events: components["schemas"]["VideoCutEvent"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Kept. */
             204: {
                 headers: {
                     [name: string]: unknown;

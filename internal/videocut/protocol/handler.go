@@ -65,6 +65,8 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		"GET /projects/{projectID}/assets/{assetID}/frame":        notImplemented,
 		"GET /projects/{projectID}/timeline":                      notImplemented,
 		"POST /projects/{projectID}/timeline/edits":               notImplemented,
+		"POST /projects/{projectID}/timeline/redo":                notImplemented,
+		"POST /projects/{projectID}/events":                       notImplemented,
 		"POST /projects/{projectID}/timeline/undo":                notImplemented,
 		"GET /projects/{projectID}/slots/{slot}/candidates":       notImplemented,
 		"GET /assistant":                                          notImplemented,

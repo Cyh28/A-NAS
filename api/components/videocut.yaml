@@ -51,14 +51,14 @@ schemas:
   VideoCutProgress:
     type: object
     additionalProperties: false
-    required: [files, uploaded, analysed, skipped, percent, slow]
+    required: [files, uploaded, analysed, skipped, slow]
     description: "The three bars of 生成中 (M5-1)."
     properties:
       files: { type: integer, minimum: 0, maximum: 200, description: "Files chosen to make the film from." }
       uploaded: { type: integer, minimum: 0, maximum: 200 }
       analysed: { type: integer, minimum: 0, maximum: 200, description: "Analysed or skipped; analysis starts as each file is uploaded." }
       skipped: { type: integer, minimum: 0, maximum: 200, description: "Files analysis could not read and left out: 'N 段无法分析，已跳过' once the film is made." }
-      percent: { type: integer, minimum: 0, maximum: 100, description: "How far the film's making is, once uploading and analysis are done." }
+      percent: { type: integer, minimum: 0, maximum: 100, description: "How far arranging the film is; absent until arranging starts, and the page shows — then (M5-1)." }
       remainingSeconds: { type: integer, minimum: 0, description: "The estimate, renewed every 30 seconds and never growing; absent while there is none." }
       slow: { type: boolean, description: "Past the estimate by half: 比预计慢，仍在处理." }
   VideoCutLocalFile:
@@ -332,14 +332,20 @@ schemas:
   VideoCutTimeline:
     type: object
     additionalProperties: false
-    required: [revision, duration, parts, shots, canUndo]
+    required: [revision, duration, parts, shots, canUndo, canRedo]
     properties:
       revision: { type: integer, minimum: 1, description: "Every edit names the revision it was made on." }
       duration: { type: number, minimum: 0 }
       parts: { type: array, minItems: 1, items: { $ref: "#/schemas/VideoCutPart" } }
       shots: { type: array, minItems: 1, description: "One a slot, in order.", items: { $ref: "#/schemas/VideoCutShot" } }
-      canUndo: { type: boolean, description: "One step back, in this opening of the project only." }
-      changedSlots: { type: array, description: "The slots the last edit or undo changed: the preview plays again from the first.", items: { type: integer, minimum: 1 } }
+      canUndo:
+        type: boolean
+        description: >-
+          Whether the server has a step to undo. Only an upper bound: whether this opening of the page may undo is the
+          page's own, which a refresh, a conflict or another project clears (M6-5), since the server cannot tell one
+          opening, or tab, from another.
+      canRedo: { type: boolean, description: "Whether the server has the step the last undo took back, to redo. An upper bound, as canUndo." }
+      changedSlots: { type: array, description: "The slots the last edit, undo or redo changed: the preview plays again from the first.", items: { type: integer, minimum: 1 } }
       unfilledSlots: { type: array, description: "After reorder_parts, the slots filled from another part of a video already in them, for want of a candidate: the page says so.", items: { type: integer, minimum: 1 } }
   VideoCutCandidate:
     type: object
@@ -383,7 +389,7 @@ schemas:
       - type: object
         additionalProperties: false
         required: [kind, slot]
-        description: "Delete the shot: its slot takes the next candidate (M7-3)."
+        description: "Delete the shot (M7-3): its slot takes the next candidate and becomes an anchor, and the beat deleted goes on the slot's blacklist, never offered to it again (PRD 3.1)."
         properties: { kind: { const: remove }, slot: { type: integer, minimum: 1 } }
       - type: object
         additionalProperties: false
@@ -403,7 +409,7 @@ schemas:
       - type: object
         additionalProperties: false
         required: [kind, slot, assetId]
-        description: "Put one of the project's analysed videos in the slot (M7-4)."
+        description: "Put one of the project's analysed videos in the slot (M7-4), played from the middle of the video (PRD 3.1); the slot becomes an anchor, and the beat taken out leads its candidates, as with replace."
         properties: { kind: { const: place }, slot: { type: integer, minimum: 1 }, assetId: { type: string, minLength: 1 } }
   VideoCutProjectAsset:
     type: object
@@ -500,6 +506,24 @@ schemas:
     required: [search]
     properties:
       search: { type: boolean, description: "Whether searching the member's videos works now. While it does not, the box stays on: searches answer search_unavailable, questions as ever." }
+  VideoCutEvent:
+    type: object
+    additionalProperties: false
+    required: [name, at]
+    description: >-
+      One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of
+      the page's choosing: the shot operation's slot and the seconds since the last one, a search's words, how many
+      it found, which one was taken (from 1) and how many times the words were changed with none taken, an export's
+      seconds, bytes and which export it was. Nothing of the videos' pictures, faces or places.
+    properties:
+      name: { type: string, pattern: "^[a-z][a-z0-9_.]{0,63}$", description: "What happened, such as page.enter, shot.replace, search, export.start or heartbeat: not fixed here." }
+      at: { type: string, format: date-time, description: "When, by the browser's clock." }
+      data:
+        type: object
+        maxProperties: 20
+        propertyNames: { pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,31}$" }
+        additionalProperties:
+          oneOf: [{ type: string, maxLength: 500 }, { type: number }, { type: boolean }]
   VideoCutNotice:
     type: object
     additionalProperties: false

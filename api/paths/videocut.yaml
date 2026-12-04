@@ -7,7 +7,8 @@
 # ANAS_VIDEOCUT_ENABLED is on; otherwise every path answers 404. A sample
 # project's id works on every read; anything that changes it is
 # sample_read_only (403), but deleting it, which only takes it out of the
-# caller's list.
+# caller's list. Its export changes nothing (exportVideoCutFilm), and its
+# assistant's replies take ratings and its page sends events.
 /api/v1/videocut:
   get:
     operationId: getVideoCut
@@ -88,7 +89,7 @@
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
   delete:
     operationId: deleteVideoCutProject
-    summary: "Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041)"
+    summary: "Delete the project, stopping its work first: its film, timeline, candidates, anchors, imported song, assistant messages and ratings, and the events its page sent go with it; the videos uploaded stay in the photo library (ADR 0041)"
     description: >-
       The sample is every member's and stays as it is: deleting it only takes it out of the caller's list, other members
       keep it, and its id still reads it. Deleting it again answers 204 as well.
@@ -440,7 +441,15 @@
 /api/v1/videocut/projects/{projectId}/timeline/undo:
   post:
     operationId: undoVideoCutTimeline
-    summary: "Undo the last edit (M6-5), made on baseRevision; its anchors go with it. Nothing to undo is nothing_to_undo (409); conflicts and states as for an edit"
+    summary: "Undo the last edit (M6-5), made on baseRevision. Nothing to undo is nothing_to_undo (409); conflicts and states as for an edit"
+    description: >-
+      One step back: the timeline and everything the edit changed is as it was before it, so an undo is not an edit
+      the other way. Of each kind: replace and place put the shot back with its anchor as it was, and the beat they
+      took out leaves the head of the slot's candidates, which are in their order before; remove puts the shot back,
+      takes the removed beat off the slot's blacklist and gives back the candidate that filled it, with the anchor as
+      it was; set_in_point puts from and to back, with the anchor as it was; reorder_parts puts both parts' shots,
+      names, candidates, blacklists and anchors back, with the shots a part had to drop. The edit undone can then be
+      redone (timeline/redo); a new edit drops it.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -454,6 +463,30 @@
               baseRevision: { type: integer, minimum: 1 }
     responses:
       "200": { description: The timeline after undoing, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutTimeline" } } } }
+      "403": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "404": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "409": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
+/api/v1/videocut/projects/{projectId}/timeline/redo:
+  post:
+    operationId: redoVideoCutTimeline
+    summary: "Redo the edit the last undo took back (M6-5), made on baseRevision. Nothing to redo is nothing_to_redo (409); conflicts and states as for an edit"
+    description: >-
+      One step forward again: the timeline and everything the edit changed is as it was right after the edit, which
+      can then be undone again. Only the step the last undo took back: an edit since drops it.
+    parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [baseRevision]
+            properties:
+              baseRevision: { type: integer, minimum: 1 }
+    responses:
+      "200": { description: The timeline after redoing, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutTimeline" } } } }
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
@@ -523,13 +556,45 @@
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
       "501": { $ref: "../components/common.yaml#/responses/ProductError" }
+/api/v1/videocut/projects/{projectId}/events:
+  post:
+    operationId: reportVideoCutEvents
+    description: >-
+      The film page's events as its member did them (PRD 3.6, M10-2), a batch at a time: entering and leaving the
+      page, each shot operation (replace, in point, delete, reorder, add footage, undo, redo, refresh), each search
+      (which result was taken, or the words changed with none taken), export, and a heartbeat while the page is open.
+      What the assistant did with a sentence is the server's own record, not sent here. Names are not fixed by the
+      contract, so a new one needs no change here; nothing of the videos' pictures, faces or places is sent. Kept
+      with the project, and deleted with it. The sample takes them too. Events of a batch already taken (the same
+      requestKey) are not kept twice.
+    parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [requestKey, events]
+            properties:
+              requestKey: { $ref: "../components/videocut.yaml#/schemas/VideoCutRequestKey" }
+              events: { type: array, minItems: 1, maxItems: 100, items: { $ref: "../components/videocut.yaml#/schemas/VideoCutEvent" } }
+    responses:
+      "204": { description: Kept. }
+      "400": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "403": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "404": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "503": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/export:
   post:
     operationId: exportVideoCutFilm
     description: >-
       导出 (M9-1): render the timeline as it is at 1080p; the project is exporting and reads only until it is
       exported, or ready again with exportFailure. The new file takes the place of the last one. Only while ready or
-      exported (project_state, 409); the same requestKey again returns the project (200).
+      exported (project_state, 409); the same requestKey again returns the project (200). The sample's film is
+      rendered in advance: its export renders nothing, queues nothing and never makes it exporting; it answers the
+      sample as it is, and the page downloads getVideoCutFilm at once.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -552,7 +617,7 @@
 /api/v1/videocut/projects/{projectId}/film:
   get:
     operationId: getVideoCutFilm
-    summary: "The exported film, to download, with Range support. Before the first export it is not_found"
+    summary: "The exported film, to download, with Range support. Before the first export it is not_found; the sample's is always there"
     parameters:
       - { $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }
       - { name: Range, in: header, schema: { type: string } }
