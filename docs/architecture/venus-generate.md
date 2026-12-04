@@ -1,7 +1,7 @@
 # Venus 生成与编排的技术设计
 
 状态：draft
-更新时间：2026-12-04
+更新时间：2026-12-05
 
 行为见 [Venus 规格](../specs/venus.md)（作品状态机、编辑模型、分析、排队）与 PRD 3.1 编排规则。本文写 [#852](https://github.com/zhongwater123/A-NAS/issues/852) 怎么做：开始生成之后，从素材交齐到成片页拿到时间线这一段，以及围绕它的状态推进、失败与重试。用户定下的做法见[决定记录](../decisions/2026-12-04-venus-generate.md)。成片页怎样读和改时间线见[成片页技术设计](venus-cut.md)，这里不重复。
 
@@ -54,7 +54,19 @@
 
 迁移带 `Down`：删掉 `venus` 任务及其步骤、轮次与规划，再还原表结构。未选：给每个 Venus 作品在 `projects` 里造一行，首版的列表会冒出这些行，删除也要两边同步。
 
-**什么时候建任务**：凡是把作品写成 `generating` 的地方，在同一个事务里建任务：素材交齐（`arrived`）、排队轮到（`StartQueuedVenus`）、重试回到生成（决策 6）。作品已经有任务（失败后重试）时不另建，把那个任务改回 `queued`，已完成的步骤得以复用。**例外**：素材不足后回准备页加了段、重新开始生成（J5）时，旧任务的快照里没有新加的段，复用会再一次素材不足。所以三处都调同一个函数（`app/venusjob.go` 的 `venusJobFor`，本方案的代码）：作品已有的任务是失败的、且它快照里的资产和作品现在勾选并已交上来的资产不同，就在同一个事务里删掉旧任务（步骤、轮次随外键级联）、建新任务；相同就改回 `queued` 复用。按快照比，不按失败原因比：`POST /generate` 会清掉 `failure`（J5），到 `arrived` 时已经看不到原因。已分析的段由相册按分析身份复用，新任务不重算。这样不会有“生成中却没有任务”的空档；启动时再核对一遍，补建漏掉的（服务在两步之间崩溃）。任务快照取作品的比例、成片长度、风格与勾选的、已交给作品的资产（含 `object_id`，见[请建树确认](#请建树确认) J1）。**歌不进任务快照**：开始生成后歌还可能被服务端换掉，`venus-song` 每次读作品当前的歌（决策 2）。
+**什么时候建任务**：凡是把作品写成 `generating` 的地方，在同一个事务里经同一个函数建任务（`app/venusjob.go` 的 `venusJobFor`，本方案的代码）。作品转成生成中只有两条路：
+
+- **素材交齐**（`arrived`，`app/venusassets.go`）：没有别的作品在生成时直接转生成中，`arrived` 所在的事务里调 `venusJobFor`。
+- **让位**（`StartQueuedVenus`，`db/venus.go`）：现在它只是一条把排队最久的作品改成 `generating` 的 SQL，不说启动了哪个。改成返回被启动的作品 id（没有就是空），并加一个本方案的包装 `startQueuedVenus(ctx, tx)`（`app/venusjob.go`）：调 `tx.StartQueuedVenus`，拿到 id 就在同一个事务里调 `venusJobFor`。所有让位的地方都改调这个包装，不再直接调 `tx.StartQueuedVenus`：
+  - 现有的三处：删作品（`app/venus.go` 的 `DeleteVenusProject`）、删账号（`app/projects.go` 的 `RemoveAccount`）、每次清扫（`app/venus.go` 的 `SweepVenus`）；
+  - 本方案新加的两处：完成（`arrange` 收尾，见下面“收尾”）、失败（任务转 `failed` 时，见下面“收尾”）。
+  - 重试时作品回生成中（决策 6）也经 `venusJobFor`；回排队中的，等轮到时由上面的包装建。
+
+作品已经有任务（失败后重试）时不另建，`venusJobFor` 把那个任务改回 `queued`（`attempts` 清零、开新的规划 epoch，决策 6），已完成的步骤得以复用。这一轮作品的素材从上传中起是快照、不会变（J5 不做），所以失败的任务一律复用；素材能变以后（J5）要加“快照对不上就删掉旧任务重建”，随 J5 另做（见 [J5](#j5-素材不足时回准备页再勾选p1-照-prd)）。
+
+**补建漏掉的任务**：上面都在同一个事务里，正常不会有“生成中却没有任务”。仍可能漏的是：本方案上线前就已经停在生成中的作品（实验 NAS、预览），和 J1 加列前已上传、`object_id` 为空的作品（见 [J1](#j1-venus_files-加-object_id)）。所以清扫（`sweepVenusEvery`，每 30 秒；服务启动时也先跑一次）在让位之后再查一遍：生成中、却没有未结束（`queued`、`running`、`waiting`）任务的作品，经 `venusJobFor` 补建，不只在启动时查。
+
+任务快照取作品的比例、成片长度、风格与勾选的、已交给作品的资产（含 `object_id`，见 [J1](#j1-venus_files-加-object_id)）。**歌不进任务快照**：开始生成后歌还可能被服务端换掉，`venus-song` 每次读作品当前的歌（决策 2）。
 
 **删除作品**：先按首版的取消停掉任务，再删作品，任务与步骤随外键级联删除。
 
@@ -74,7 +86,7 @@
 
 跳过的段在 `venus_files` 上标 `analysis = 'skipped'`，读作品时现有的计数（`db/venus.go`）就会算进去，不另加列。
 
-**收尾**：Venus 没有 `save`，由 `arrange` 在同一个事务里写时间线、把任务标成 `done`、作品转已完成、调 `StartQueuedVenus`。`settleJob` 正常返回时的 `releaseSong` 是首版的，Venus 种类跳过。任务转 `failed` 的地方（`settleJob` 的可重试故障用完、`StepFailed`）对 `venus` 种类在同一个事务里把作品写成失败、记下原因，再让位。
+**收尾**：Venus 没有 `save`，由 `arrange` 在同一个事务里写时间线、把任务标成 `done`、作品转已完成、经 `startQueuedVenus` 让位并给轮到的作品建任务。`settleJob` 正常返回时的 `releaseSong` 是首版的，Venus 种类跳过。任务转 `failed` 的地方（`settleJob` 的可重试故障用完、`StepFailed`）对 `venus` 种类在同一个事务里把作品写成失败、记下原因，再经 `startQueuedVenus` 让位并给轮到的作品建任务。
 
 **任务结局翻译成作品状态**：
 
@@ -91,10 +103,10 @@
 | 勾选的段全部分析失败 | 失败 | `analysis`，`corrupt_file` |
 | `arrange` 的结构自检不通过（决策 4） | 失败 | `generate`，`busy` |
 
-- 作品进入失败或已完成时让位：调 `StartQueuedVenus`。
+- 作品进入失败或已完成时让位：调 `startQueuedVenus`，轮到的作品在同一个事务里建好任务。
 - 失败原因与重试次数存在 `venus_projects`（新加 `failure_step`、`failure_reason`、`failure_retries`），读作品时给出。
 - 分析：Venus 按规格“单段失败自动重试，仍失败就跳过”。被删或进回收站的段同样跳过、计数，不像首版那样暂停等恢复；剩下的不够时按素材不足失败（[决定记录](../decisions/2026-12-04-venus-generate.md)第 10 项）。跳过的段留在任务快照里、标成跳过，重试时还能找回来（决策 6）。
-- 测试：上表每一行各一个，断言作品的状态与 `failure`，以及任务没有进 `needs_input`。另加：素材不足 → 回准备页加段 → 重新生成（直接生成与先排队两条路），断言旧任务已删、新任务的快照含新加的段；失败后重试，断言复用同一个任务。
+- 测试：上表每一行各一个，断言作品的状态与 `failure`，以及任务没有进 `needs_input`。另加：失败后重试，断言复用同一个任务；让位的五处（删作品、删账号、清扫、完成、失败）各一个，断言轮到的作品转生成中的同一个事务里有了 `queued` 的任务；清扫补建：造一个生成中却没有任务的作品，跑一次清扫，断言有了任务。
 
 **进度与估时**：见决策 7。
 
@@ -162,7 +174,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 ### 6. 失败与重试
 
-`POST /projects/{id}/retry`（现在 501）按 `failure.step` 回去，`failure_retries` 加一，不设上限。首版的 `Retry`、`RetryAnalysis` 只接 `needs_input`，`Replan` 只认规划失败、还查首版的 `songs` 表（见“现状”），都接不上，所以**新写 Venus 的重试，参照 `Replan` 的写法**：在一个事务里把失败的任务改回 `queued`、`attempts` 清零、开新的规划 epoch（规划的轮数重新计），作品回到生成中；别的作品正在生成时作品回到排队中，任务留在失败、等轮到时由 `StartQueuedVenus` 经 `venusJobFor` 照同样的写法改回 `queued`；快照和现在的素材不同（素材不足后加了段）时删掉重建（决策 1“什么时候建任务”）。同一个任务接着做，已完成的步骤按 `input_key` 复用，已完成的分析与规划不重做（PRD M5-3“重试不丢已分析结果，很快续上”）。
+`POST /projects/{id}/retry`（现在 501）按 `failure.step` 回去，`failure_retries` 加一，不设上限。首版的 `Retry`、`RetryAnalysis` 只接 `needs_input`，`Replan` 只认规划失败、还查首版的 `songs` 表（见“现状”），都接不上，所以**新写 Venus 的重试，参照 `Replan` 的写法**：在一个事务里把失败的任务改回 `queued`、`attempts` 清零、开新的规划 epoch（规划的轮数重新计），作品回到生成中；别的作品正在生成时作品回到排队中，任务留在失败、等轮到时由 `startQueuedVenus` 经 `venusJobFor` 照同样的写法改回 `queued`（决策 1“什么时候建任务”）。同一个任务接着做，已完成的步骤按 `input_key` 复用，已完成的分析与规划不重做（PRD M5-3“重试不丢已分析结果，很快续上”）。
 
 | 失败的步骤 | 重试另外做的 |
 |---|---|
@@ -230,7 +242,8 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | 规划 3 轮没有交回，或交回未知、不合格 | `pick`、`shots` | 每次按一轮计，自动重来；3 轮后失败 `busy` |
 | 结构自检不通过 | `arrange` | 失败 `busy`，记日志 |
 | 连续失败 3 次起 | 写失败时 | 记警告日志 |
-| 服务在两步之间重启 | 启动时 | 首版：从第一个没完成的步骤接着做；补建漏建的任务 |
+| 服务在两步之间重启 | 启动时 | 首版：从第一个没完成的步骤接着做 |
+| 作品生成中却没有任务（上线前的旧作品、`object_id` 刚补齐） | 每 30 秒的清扫（启动时也跑） | 经 `venusJobFor` 补建 |
 | 作品在生成中被删除 | 删除请求 | 先取消任务，再级联删除 |
 
 ## 代码架构
@@ -240,7 +253,8 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | `internal/videocut/db/schema.go`、`db/jobs.go`、`db/venus.go`、新 `db/venustimeline.go` | 迁移；任务挂 Venus 作品、领取按可空读；失败落库；时间线表 |
 | `internal/videocut/app/steps.go`、`runner.go` | `venus` 种类的步骤表；各步骤与 `checkAssets` 按种类不停下等成员；`settleJob` 对 `venus` 种类翻译失败、跳过 `releaseSong` |
 | `internal/videocut/app/planning.go`、`briefs.go` | `templateOf` 给 `venus` 种类 `plan-v4`；模板校验认它 |
-| 新 `internal/videocut/app/venusjob.go` | 建任务、收尾、结局翻译、让位、`POST /retry`（新写，参照 `Replan`） |
+| 新 `internal/videocut/app/venusjob.go` | 建任务（`venusJobFor`）、让位并建任务（`startQueuedVenus`）、清扫补建、收尾、结局翻译、`POST /retry`（新写，参照 `Replan`） |
+| `internal/videocut/db/venus.go` 的 `StartQueuedVenus`；`app/venus.go` 的 `DeleteVenusProject`、`SweepVenus`；`app/projects.go` 的 `RemoveAccount` | `StartQueuedVenus` 返回被启动的作品 id；三处调用改调 `startQueuedVenus`；清扫加补建 |
 | 新 `internal/videocut/app/venusmusic.go` | 歌的步骤与 `GET /song` |
 | 新 `internal/videocut/domain/venusfill.go`、`venuscandidates.go` | 填卡位、取段、候选（纯函数） |
 | 新 `internal/videocut/app/venusestimate.go`，`app/venus.go` 的 `venusSummary` | 生成百分比与估时，读作品时填进 `progress` |
