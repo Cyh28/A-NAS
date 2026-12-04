@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import { chooseFiles } from "../../../lib/pickedFiles";
 import type { Catalog, Project } from "../../api/client";
 import { useCatalog, useSettings } from "../../app/features";
+import { lastSongOf, rememberSong } from "../../app/lastSong";
 import { projectSongURL, songAudioURL } from "../../app/media";
 import { usePreview } from "../../app/resources";
 import { clock } from "../../lib/time";
@@ -119,10 +120,11 @@ export function MusicPicker({ work }: { work: Project }) {
   // which is not put back on its own: the member chooses (#781).
   const before = editable(work);
   const open = before || songChangeable(work);
-  // The last catalog song chosen: an imported song found unusable before
-  // generating goes back to it (这首歌识别不到节拍，换一首). A song gone from
-  // the catalog, as when it is replaced, goes to the catalog's default.
-  const lastGood = useRef<string>(undefined);
+  // The last catalog song the project had ready, kept on this device
+  // (app/lastSong.ts), so a reload or a window opened again keeps it: an
+  // imported song found unusable before generating goes back to it
+  // (这首歌识别不到节拍，换一首). A song gone from the catalog, as when it is
+  // replaced, goes to the catalog's default.
   // The unusable song said, and the change tried for it: one that fails,
   // as when the network is down, is tried again a while later.
   const told = useRef<string>(undefined);
@@ -132,7 +134,7 @@ export function MusicPicker({ work }: { work: Project }) {
   useEffect(() => () => clearTimeout(retryTimer.current), []);
   const { set } = settings;
   useEffect(() => {
-    if (song?.source === "builtin" && song.status === "ready") lastGood.current = song.id;
+    if (song?.source === "builtin" && song.status === "ready") rememberSong(work.id, song.id);
     if (song?.status !== "unusable" || !before || !catalog) return;
     const attempt = `${song.id}:${retry}`;
     if (tried.current === attempt) return;
@@ -143,12 +145,15 @@ export function MusicPicker({ work }: { work: Project }) {
       const fallback = catalog.songs.find((s) => s.id === catalog.defaults.song);
       toast(gone ? messages.songGone(fallback?.title ?? "") : messages.noBeats);
     }
-    void set({ builtinSong: gone ? catalog.defaults.song : (lastGood.current ?? catalog.defaults.song) }).then((ok) => {
+    // The last song kept may have left the catalog since: then its default.
+    const last = lastSongOf(work.id);
+    const back = last && catalog.songs.some((s) => s.id === last) ? last : catalog.defaults.song;
+    void set({ builtinSong: gone ? catalog.defaults.song : back }).then((ok) => {
       if (ok) return;
       clearTimeout(retryTimer.current);
       retryTimer.current = setTimeout(() => setRetry((n) => n + 1), RETRY_AFTER);
     });
-  }, [song?.id, song?.source, song?.status, before, catalog, toast, set, retry]);
+  }, [work.id, song?.id, song?.source, song?.status, before, catalog, toast, set, retry]);
 
   if (!catalog) return <section className={styles.setting} aria-label={messages.music} />;
   const pinned = catalog.songs.filter((s) => s.pinned);

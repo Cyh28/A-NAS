@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -162,6 +162,23 @@ describe("生成设置", () => {
     expect(await within(music).findByText("我的歌.mp3")).toBeInTheDocument();
     fake.songUnusable(workId);
     await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe("builtin:summer"));
+  });
+
+  it("goes back to the song chosen before even after the window was opened again (M4-1)", async () => {
+    let music = await open();
+    await userEvent.click(await within(music).findByRole("radio", { name: "回家" }));
+    await waitFor(() => expect(fake.project(workId).settings.song?.title).toBe("回家"));
+    const chosen = fake.project(workId).settings.song?.id;
+    picked.files = [new File(["x"], "我的歌.mp3")];
+    await userEvent.click(within(music).getByRole("button", { name: "导入音乐" }));
+    expect(await within(music).findByText("我的歌.mp3")).toBeInTheDocument();
+    // The window closed and opened again while the song was analysed.
+    cleanup();
+    music = await open();
+    expect(await within(music).findByText("我的歌.mp3")).toBeInTheDocument();
+    fake.songUnusable(workId);
+    expect(await screen.findByText("这首歌识别不到节拍，换一首")).toBeInTheDocument();
+    await waitFor(() => expect(fake.project(workId).settings.song?.id).toBe(chosen));
   });
 
   it("goes to the catalog's default from a song the catalog no longer has, and says so", async () => {
