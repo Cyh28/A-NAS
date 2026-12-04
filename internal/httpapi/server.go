@@ -58,20 +58,21 @@ func (h *handler) assess(state hoststate.State) systemHealth {
 }
 
 // needsAdministrator tells whether the observed system needs an
-// administrator to look at it (hoststate.NeedsAdministrator); a system that
-// cannot be read does not.
-func (h *handler) needsAdministrator(ctx context.Context) bool {
+// administrator to look at it (hoststate.NeedsAdministrator), or why it could
+// not be read. The read answers every screen for a while (recently), so the
+// screen that asked going away does not end it: it has a time of its own.
+func (h *handler) needsAdministrator(ctx context.Context) (bool, error) {
 	if h.reader == nil {
-		return false
+		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, attentionWait)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attentionWait)
 	defer cancel()
 	state, err := h.reader.Read(ctx)
 	if err != nil {
-		return false
+		return false, err
 	}
 	_, findings := hoststate.Assess(state, hoststate.Expectations{DataVolume: h.dataVolumeExpected != nil && h.dataVolumeExpected()})
-	return hoststate.NeedsAdministrator(findings)
+	return hoststate.NeedsAdministrator(findings), nil
 }
 
 // attentionWait bounds the read of the host's health for an e-ink screen,
@@ -83,8 +84,11 @@ const (
 )
 
 // recently answers ask from one call for fresh, so screens asking together
-// or a picture fetched right after its question share a read of the host.
-func recently(fresh time.Duration, now func() time.Time, ask func(context.Context) bool) func(context.Context) bool {
+// or a picture fetched right after its question share a read of the host. A
+// read that fails keeps the last answer for the while, so one slow read does
+// not take the health line off every screen only to put it back later; until
+// a read has succeeded the answer is no.
+func recently(fresh time.Duration, now func() time.Time, ask func(context.Context) (bool, error), logger *slog.Logger) func(context.Context) bool {
 	var mu sync.Mutex
 	var at time.Time
 	var answer bool
@@ -94,7 +98,13 @@ func recently(fresh time.Duration, now func() time.Time, ask func(context.Contex
 		if !at.IsZero() && now().Sub(at) < fresh {
 			return answer
 		}
-		answer, at = ask(ctx), now()
+		got, err := ask(ctx)
+		at = now()
+		if err != nil {
+			logger.Warn("reading the host's health for the e-ink screens failed; the last answer stands", "error", err, "needs_administrator", answer)
+			return answer
+		}
+		answer = got
 		return answer
 	}
 }

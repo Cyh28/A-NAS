@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -38,7 +39,7 @@ func TestDeviceRoutesTellWhenTheNASNeedsAnAdministrator(t *testing.T) {
 		state := newStateHandler(test.reader, DataSourceSimulated, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
 		route := apiroute.Route{Method: http.MethodGet, Pattern: "/api/v1/eink/next", Posture: apiroute.Device,
 			Handler: func(w http.ResponseWriter, r *http.Request, _ accounts.Session) { family.ServeHTTP(w, r) }}
-		guard := (&productHandler{Accounts: testAccounts(t, nil), attention: state.needsAdministrator}).guardDevice(route)
+		guard := (&productHandler{Accounts: testAccounts(t, nil), attention: recently(0, time.Now, state.needsAdministrator, quiet)}).guardDevice(route)
 		request := httptest.NewRequest(http.MethodGet, "http://nas.local/api/v1/eink/next", nil)
 		request.Header.Set("Authorization", "Bearer some-device-token")
 		request.Header.Set(serviceproxy.HostAttentionHeader, "1")
@@ -59,11 +60,14 @@ func TestDeviceRoutesTellWhenTheNASNeedsAnAdministrator(t *testing.T) {
 	}
 }
 
+// quiet takes the warnings of a test's failed reads.
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
 // One read of the host answers the screens' questions for a while.
 func TestHealthIsReadAtMostOnceInAWhile(t *testing.T) {
 	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
 	reads := 0
-	ask := recently(30*time.Second, func() time.Time { return now }, func(context.Context) bool { reads++; return reads == 1 })
+	ask := recently(30*time.Second, func() time.Time { return now }, func(context.Context) (bool, error) { reads++; return reads == 1, nil }, quiet)
 	first, second := ask(context.Background()), ask(context.Background())
 	if !first || !second || reads != 1 {
 		t.Fatalf("within the while: %d reads", reads)
@@ -71,6 +75,41 @@ func TestHealthIsReadAtMostOnceInAWhile(t *testing.T) {
 	now = now.Add(30 * time.Second)
 	if ask(context.Background()) || reads != 2 {
 		t.Fatalf("after the while: %d reads", reads)
+	}
+}
+
+// A read that fails keeps what the last one said: a NAS that needs an
+// administrator still does, and the screens are not redrawn without the line
+// only to be redrawn with it again. Until a read succeeds, the answer is no.
+func TestAFailedHealthReadKeepsTheLastAnswer(t *testing.T) {
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	answers := []struct {
+		needs bool
+		err   error
+	}{{false, errors.New("read timed out")}, {true, nil}, {false, errors.New("read timed out")}, {false, nil}}
+	reads := 0
+	ask := recently(30*time.Second, func() time.Time { return now }, func(context.Context) (bool, error) {
+		answer := answers[reads]
+		reads++
+		return answer.needs, answer.err
+	}, quiet)
+	for i, want := range []bool{false, true, true, false} {
+		if got := ask(context.Background()); got != want {
+			t.Fatalf("read %d: needs an administrator = %v, want %v", i+1, got, want)
+		}
+		now = now.Add(30 * time.Second)
+	}
+}
+
+// The screen whose question started the read going away does not end the
+// read the other screens share.
+func TestTheHealthReadOutlivesTheScreenThatAsked(t *testing.T) {
+	state := newStateHandler(fake.NewWarning(), DataSourceSimulated, "test", quiet)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	needs, err := state.needsAdministrator(ctx)
+	if err != nil || !needs {
+		t.Fatalf("needsAdministrator(canceled) = %v, %v; want true, nil", needs, err)
 	}
 }
 
