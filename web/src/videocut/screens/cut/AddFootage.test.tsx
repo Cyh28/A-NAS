@@ -212,11 +212,13 @@ describe("byDay", () => {
       video("none"),
       video("second", "2026-11-02T10:00:00+08:00"),
       video("first", "2026-11-02T08:00:00+08:00"),
+      // 09:30 there, 01:30 UTC: after first, before second, though its text sorts first.
+      video("between", "2026-11-02T01:30:00Z"),
       video("running", "2026-11-02T09:00:00+08:00", "running"),
       video("skipped", "2026-11-02T09:00:00+08:00", "skipped"),
     ]);
     expect(days.map(({ day, videos }) => [day, videos.map((v) => v.assetId)])).toEqual([
-      ["2026-11-02", ["first", "second"]],
+      ["2026-11-02", ["first", "between", "second"]],
       ["2026-11-03", ["late"]],
       [undefined, ["none"]],
     ]);

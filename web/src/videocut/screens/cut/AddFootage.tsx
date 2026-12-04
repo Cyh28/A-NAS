@@ -36,13 +36,16 @@ const weekday = new Intl.DateTimeFormat("zh-CN", { weekday: "short", timeZone: "
 const dayLabel = (day: string | undefined) =>
   day ? `${day.slice(5)} ${weekday.format(new Date(`${day}T00:00:00Z`))}` : messages.unknownDay;
 
+const shotAt = (video: Video) => (video.takenAt ? Date.parse(video.takenAt) : 0) || 0;
+
 // byDay groups the analysed videos by the day they were shot, in the order
 // they were shot, 未知日期 last, as the prepare page's 按天概览 does. A video
 // still analysed, or skipped, cannot be placed (the contract's place).
 export function byDay(videos: readonly Video[]): { day?: string; videos: Video[] }[] {
   const placeable = videos
     .filter((video) => video.analysis === "done")
-    .sort((a, b) => (a.takenAt ?? "").localeCompare(b.takenAt ?? "") || a.addedAt.localeCompare(b.addedAt));
+    // By the moment shot, whatever offset each was written in.
+    .sort((a, b) => shotAt(a) - shotAt(b) || Date.parse(a.addedAt) - Date.parse(b.addedAt));
   const days = new Map<string | undefined, Video[]>();
   for (const video of placeable) {
     const day = dayOf(video.takenAt);

@@ -70,7 +70,8 @@ export const cut = {
   noCandidates: { before: "没有更多候选，试试", search: "搜索", after: "或添加素材" },
   candidatesFailed: "没能读取候选片段",
   // 添加素材 (M7-4): the button under the candidates and its dialog, in the
-  // prototype's words (#dlg-add, renderAddLib); 已导入素材 is its tab's name.
+  // prototype's words (#dlg-add, renderAddLib); 已导入素材 names the list (no
+  // tabs: 本机文件 is left out for now).
   addFootage: "添加素材",
   placeInto: (slot: number, part: string) => `放进镜头 ${slot} · ${part}`,
   close: "关闭",
