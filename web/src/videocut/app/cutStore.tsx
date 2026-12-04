@@ -50,10 +50,14 @@ export interface CutState {
 // it cannot tell one opening or tab from another. An edit gives a step to
 // undo and none to redo; an undo the opposite; a redo as an edit. A refresh
 // or a conflict clears both, and another project, or the page opened again,
-// starts with none (the store is the page's).
+// starts with none (the store is the page's). Each holds only on the
+// revision it was written on: a timeline read again at another revision
+// (changed elsewhere, read after the network came back) holds another's
+// step, which this opening must not undo.
 export interface History {
   undo: boolean;
   redo: boolean;
+  revision?: number; // the timeline's revision when written
 }
 
 export const noHistory: History = { undo: false, redo: false };

@@ -17,13 +17,14 @@ import { APIError } from "../../api/client";
 import { type Edit, editTimeline, redoTimeline, type Timeline, undoTimeline } from "../api/client";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
-import { type History, noHistory, readOnly, useCut, useCutStore, useLocked } from "./cutStore";
+import { type History, noHistory, readOnly, refusal, useCut, useCutStore, useLocked } from "./cutStore";
 import { useTimeline } from "./features";
 import { keys } from "./works";
 
-// What each kind of change leaves this opening to undo and redo.
-const afterEdit: History = { undo: true, redo: false };
-const afterUndo: History = { undo: false, redo: true };
+// What each kind of change leaves this opening to undo and redo (the
+// revision is the answer's, written with it).
+const afterEdit = { undo: true, redo: false };
+const afterUndo = { undo: false, redo: true };
 
 export function useEditor(workId: string) {
   const store = useCutStore();
@@ -35,8 +36,12 @@ export function useEditor(workId: string) {
   const history = useCut((state) => state.history);
   // Watches the timeline the film page reads; it does not read it itself.
   const timeline = useTimeline(workId, false).data;
-  const mayUndo = history.undo && (timeline?.canUndo ?? false);
-  const mayRedo = history.redo && (timeline?.canRedo ?? false);
+  // This opening's step holds only on the revision it was written on: a
+  // timeline read again at another revision (changed elsewhere, read after
+  // the network came back) has a step that is not this opening's.
+  const ours = timeline !== undefined && timeline.revision === history.revision;
+  const mayUndo = ours && history.undo && timeline.canUndo;
+  const mayRedo = ours && history.redo && timeline.canRedo;
 
   // What a slot may take changes with the film: a beat taken out is a
   // candidate again, and the one put in is not. The lists are emptied at
@@ -49,7 +54,7 @@ export function useEditor(workId: string) {
   // after is what this opening may then undo and redo.
   const run = async (
     done: string | undefined,
-    after: History,
+    after: Omit<History, "revision">,
     call: (revision: number) => Promise<Timeline>,
     swapped = false,
   ): Promise<boolean> => {
@@ -64,7 +69,10 @@ export function useEditor(workId: string) {
         // from the first shot changed; the selection stays.
         const first = timeline.changedSlots?.[0];
         const shot = timeline.shots.find((s) => s.slot === first);
-        store.set({ history: after, ...(shot && { playhead: shot.start, activePart: shot.part }) });
+        store.set({
+          history: { ...after, revision: timeline.revision },
+          ...(shot && { playhead: shot.start, activePart: shot.part }),
+        });
         if (done) toast(done);
         // A swap of parts that found no new beat for some slots filled them
         // from another part of their videos: the member may replace them
@@ -112,10 +120,11 @@ export function useEditor(workId: string) {
     undo,
     redo,
     // The keys (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y) say when there is nothing
-    // to undo or redo, where the buttons are grey (PRD A.3); anything else,
-    // as an edit being made, the lock says.
-    undoByKey: () => (mayUndo ? void undo() : toast(messages.nothingToUndo)),
-    redoByKey: () => (mayRedo ? void redo() : toast(messages.nothingToRedo)),
+    // to undo or redo, where the buttons are grey (PRD A.3). Where the lock
+    // holds them back (an edit being made, an export, the sample), the
+    // lock's reason is said instead.
+    undoByKey: () => (mayUndo || refusal(store.get()) ? void undo() : toast(messages.nothingToUndo)),
+    redoByKey: () => (mayRedo || refusal(store.get()) ? void redo() : toast(messages.nothingToRedo)),
     canUndo: mayUndo && !held,
     canRedo: mayRedo && !held,
     busy,

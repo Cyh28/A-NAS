@@ -128,6 +128,54 @@ describe("撤销、重做与刷新 (M6-5)", () => {
     expect(await screen.findByText(messages.nothingToUndo)).toBeInTheDocument();
   });
 
+  it("does not undo another's edit once the timeline is read again at its revision (review round 1)", async () => {
+    let online = true;
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
+    try {
+      const panel = await openShot(5);
+      await userEvent.click(candidatesIn(panel)[0]);
+      expect(await screen.findByText(messages.done.replace(5))).toBeInTheDocument();
+      await waitFor(() => expect(button(messages.undo)).toBeEnabled());
+      const replaced = beatIn(5);
+      // Elsewhere, shot 8 is deleted; this tab is offline meanwhile, and
+      // reads the timeline again once back, without an edit of its own.
+      act(() => {
+        online = false;
+        window.dispatchEvent(new Event("offline"));
+      });
+      act(() => {
+        fake.edit(workId, fake.timeline(workId).revision, { kind: "remove", slot: 8 });
+      });
+      const revision = fake.timeline(workId).revision;
+      // Offline longer than the panel's staleTime (2 s): back up, the
+      // timeline is read again (TanStack's refetchOnReconnect).
+      await act(() => new Promise((resolve) => setTimeout(resolve, 2_100)));
+      act(() => {
+        online = true;
+        window.dispatchEvent(new Event("online"));
+      });
+      // The server could undo shot 8's delete; this opening's step was shot 5's.
+      await waitFor(() => expect(button(messages.undo)).toBeDisabled());
+      expect(fake.timeline(workId).canUndo).toBe(true);
+      await userEvent.keyboard("{Control>}z{/Control}");
+      expect(await screen.findByText(messages.nothingToUndo)).toBeInTheDocument();
+      expect(fake.timeline(workId).revision).toBe(revision);
+      expect(beatIn(5)).toBe(replaced);
+    } finally {
+      delete (window.navigator as { onLine?: boolean }).onLine;
+      window.dispatchEvent(new Event("online"));
+    }
+  }, 10_000);
+
+  it("says why on Ctrl+Z where the lock holds it back, as for the sample", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: "示例" }));
+    await screen.findByRole("button", { name: messages.shot(1) });
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(await screen.findByText(messages.sampleReadOnly)).toBeInTheDocument();
+    expect(screen.queryByText(messages.nothingToUndo)).toBeNull();
+  });
+
   it("does nothing while an export runs: all three grey", async () => {
     await openShot(1);
     act(() => {

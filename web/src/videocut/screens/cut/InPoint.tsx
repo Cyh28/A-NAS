@@ -39,9 +39,13 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
   const full = latest <= 0;
   const fixed = locked || full;
 
-  const commit = (to: number) => {
+  // The window stays where it was let go until the answer comes, then
+  // follows the timeline (as it moved, or back, if refused).
+  const commit = async (to: number) => {
+    if (to === shot.from) return setDraft(null);
+    setDraft(to);
+    await editor.setInPoint(shot.slot, to);
     setDraft(null);
-    if (to !== shot.from) void editor.setInPoint(shot.slot, to);
   };
 
   // The time in the video under a point of the bar.
@@ -68,7 +72,7 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
       element.removeEventListener("pointermove", move);
       element.removeEventListener("pointerup", end);
       element.removeEventListener("pointercancel", cancel);
-      commit(to);
+      void commit(to);
     };
     const cancel = () => {
       element.removeEventListener("pointermove", move);
@@ -93,7 +97,7 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
     }[event.key];
     if (to === undefined) return;
     event.preventDefault();
-    commit(within(to, latest));
+    void commit(within(to, latest));
   };
 
   const share = (seconds: number) => `${source > 0 ? (seconds / source) * 100 : 0}%`;

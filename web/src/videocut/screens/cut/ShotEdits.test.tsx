@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http as anyRequest } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { http, server } from "../../../test/server";
@@ -49,6 +50,27 @@ describe("调整入点 (M7-2)", () => {
     // It can be undone.
     await userEvent.click(screen.getByRole("button", { name: messages.undo }));
     await waitFor(() => expect(shotIn(2)?.from).toBe(1));
+  });
+
+  it("keeps the window where it was let go until the server answers (review round 1)", async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      anyRequest.post(`${window.location.origin}/api/v1/videocut/projects/:projectId/timeline/edits`, async () => {
+        await held;
+      }),
+    );
+    const panel = await openShot(2);
+    const slider = within(panel).getByRole("slider", { name: messages.inPoint });
+    slider.focus();
+    await userEvent.keyboard("{End}");
+    // While the edit is answered, the window stays at the end, not back at 0.
+    expect(slider).toHaveAttribute("aria-valuenow", "10");
+    release();
+    await waitFor(() => expect(shotIn(2)?.from).toBe(10));
+    expect(slider).toHaveAttribute("aria-valuenow", "10");
   });
 
   it("fills the bar and does not move for a video shorter than the slot (the spec's 原片太短)", async () => {
