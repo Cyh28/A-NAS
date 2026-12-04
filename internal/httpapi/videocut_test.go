@@ -233,7 +233,7 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	// The film page's timeline (#883): none while the film is not made; once
 	// it is, the one generating wrote, with nothing to undo yet. No job runs
 	// here, so the project is finished as generating finishes it. The
-	// sample's is not served yet (#852, G7).
+	// sample's is the one installed (#852 G7): none yet.
 	owner.do(http.MethodGet, path+"/timeline", "", nil, http.StatusConflict)
 	bob.do(http.MethodGet, path+"/timeline", "", nil, http.StatusNotFound)
 	finishVenus(t, filepath.Join(dir, "videocut"), project.ID)
@@ -249,7 +249,11 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 		t.Fatalf("timeline = %+v", timeline)
 	}
 	bob.do(http.MethodGet, path+"/timeline", "", nil, http.StatusNotFound)
-	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/timeline", "", nil, http.StatusNotImplemented)
+	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/timeline", "", nil, http.StatusNotFound)
+	if err := app.WriteDemoSample(filepath.Join(dir, "videocut", app.SampleDir)); err != nil {
+		t.Fatal(err)
+	}
+	bob.do(http.MethodGet, "/api/v1/videocut/projects/sample/timeline", "", nil, http.StatusOK)
 
 	// Editing it (#884): a slot's candidates, an edit on the revision read,
 	// one step of undo and redo; an edit on a revision gone is a conflict, and
@@ -295,7 +299,11 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 		t.Fatalf("timeline after editing = %+v", timeline)
 	}
 	owner.do(http.MethodPost, "/api/v1/videocut/projects/sample/timeline/undo", `{"baseRevision":1}`, nil, http.StatusForbidden)
-	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/slots/1/candidates", "", nil, http.StatusNotImplemented)
+	decode(t, owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/slots/1/candidates", "", nil, http.StatusOK).Body, &candidates)
+	if len(candidates.Items) != 3 {
+		t.Fatalf("the sample's candidates = %+v", candidates)
+	}
+	owner.do(http.MethodPost, "/api/v1/videocut/projects/sample/timeline/edits", `{"baseRevision":1,"edit":{"kind":"remove","slot":1}}`, nil, http.StatusForbidden)
 	var assets struct {
 		Items []struct {
 			AssetID string `json:"assetId"`
@@ -303,12 +311,16 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	}
 	decode(t, owner.do(http.MethodGet, path+"/assets", "", nil, http.StatusOK).Body, &assets)
 	bob.do(http.MethodGet, path+"/assets", "", nil, http.StatusNotFound)
+	decode(t, bob.do(http.MethodGet, "/api/v1/videocut/projects/sample/assets", "", nil, http.StatusOK).Body, &assets)
+	if len(assets.Items) != 6 {
+		t.Fatalf("the sample's videos = %+v", assets)
+	}
 
 	// The export (#886): nothing to download before the first; asked for,
 	// the project is exporting, at 0 until it renders (no export runs here),
 	// and the same key again answers it as it is; exporting, it cannot be
-	// exported again. The sample's, rendered in advance, is not made yet
-	// (#852, G7).
+	// exported again. The sample's is rendered in advance (#852 G7): its
+	// export changes nothing, and its film downloads at once.
 	owner.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
 	var exporting struct {
 		State          string `json:"state"`
@@ -324,8 +336,20 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	owner.do(http.MethodPost, path+"/export", `{"requestKey":"e1"}`, nil, http.StatusOK)
 	owner.do(http.MethodPost, path+"/export", `{"requestKey":"e2"}`, nil, http.StatusConflict)
 	bob.do(http.MethodPost, path+"/export", `{"requestKey":"e3"}`, nil, http.StatusNotFound)
-	owner.do(http.MethodPost, "/api/v1/videocut/projects/sample/export", `{"requestKey":"e4"}`, nil, http.StatusNotImplemented)
-	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/film", "", nil, http.StatusNotImplemented)
+	var sample struct {
+		State string `json:"state"`
+		Film  struct {
+			Size int64 `json:"size"`
+		} `json:"film"`
+	}
+	decode(t, owner.do(http.MethodPost, "/api/v1/videocut/projects/sample/export", `{"requestKey":"e4"}`, nil, http.StatusOK).Body, &sample)
+	if sample.State != "ready" || sample.Film.Size == 0 {
+		t.Fatalf("the sample exported: %+v", sample)
+	}
+	sampleFilm := owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/film", "", nil, http.StatusOK)
+	if int64(sampleFilm.Body.Len()) != sample.Film.Size || !strings.Contains(sampleFilm.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("the sample's film: %d bytes, %q", sampleFilm.Body.Len(), sampleFilm.Header().Get("Content-Disposition"))
+	}
 	// Failed, it is ready again with why, as the page tells it.
 	settleExport(t, filepath.Join(dir, "videocut"), project.ID, "")
 	var failedExport struct {

@@ -7,22 +7,17 @@ import (
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
 	"github.com/zhongwater123/A-NAS/internal/httpjson"
-	"github.com/zhongwater123/A-NAS/internal/videocut/app"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
 
 // Editing a Venus film on the cut page (#884): the slots' candidates, the
-// project's videos, the edits, undo and redo. The sample's timeline is not
-// served yet (#852, G7): its candidates and videos answer 501, as its
-// timeline does, and its edits sample_read_only (403).
+// project's videos, the edits, undo and redo. The sample's candidates and
+// videos are the ones installed with it (#852 G7), and its edits
+// sample_read_only (403).
 
 // venusCandidates is listVideoCutCandidates.
 func (h *handler) venusCandidates(w http.ResponseWriter, r *http.Request, user accounts.User) {
 	id := r.PathValue("projectID")
-	if id == app.VenusSampleID {
-		notImplemented(w, r, user)
-		return
-	}
 	slot, err := strconv.Atoi(r.PathValue("slot"))
 	if err != nil || slot < 1 {
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
@@ -42,12 +37,7 @@ type venusAssets struct {
 
 // venusProjectAssets is listVideoCutProjectAssets.
 func (h *handler) venusProjectAssets(w http.ResponseWriter, r *http.Request, user accounts.User) {
-	id := r.PathValue("projectID")
-	if id == app.VenusSampleID {
-		notImplemented(w, r, user)
-		return
-	}
-	items, err := h.store.VenusProjectAssets(r.Context(), user.ID, id)
+	items, err := h.store.VenusProjectAssets(r.Context(), user.ID, r.PathValue("projectID"))
 	if err != nil {
 		h.fail(w, r, err)
 		return

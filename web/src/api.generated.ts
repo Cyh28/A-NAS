@@ -3288,7 +3288,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The exported film, to download, with Range support. Before the first export it is not_found; the sample's is always there */
+        /** The exported film, to download, with Range support. Before the first export it is not_found; the sample's is there once installed */
         get: operations["getVideoCutFilm"];
         put?: never;
         post?: never;
@@ -16752,7 +16752,6 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -16892,7 +16891,6 @@ export interface operations {
             };
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     editVideoCutTimeline: {
@@ -17022,7 +17020,6 @@ export interface operations {
             };
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     getVideoCutAssistant: {
@@ -17182,7 +17179,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -17227,7 +17223,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            501: components["responses"]["ProductError"];
         };
     };
     listVideoCutNotices: {

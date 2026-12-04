@@ -8,7 +8,9 @@
 # project's id works on every read; anything that changes it is
 # sample_read_only (403), but deleting it, which only takes it out of the
 # caller's list. Its export changes nothing (exportVideoCutFilm), and its
-# assistant's replies take ratings and its page sends events.
+# assistant's replies take ratings and its page sends events. Its timeline,
+# candidates, videos and film are the ones installed on the NAS
+# (docs/runbooks/install-videocut-sample.md); without them they are not_found.
 /api/v1/videocut:
   get:
     operationId: getVideoCut
@@ -336,7 +338,6 @@
       "200": { description: The videos, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProjectAssets" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
   post:
     operationId: addVideoCutProjectAsset
     description: >-
@@ -415,7 +416,6 @@
       "200": { description: The timeline, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutTimeline" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/timeline/edits:
   post:
     operationId: editVideoCutTimeline
@@ -504,7 +504,6 @@
       "200": { description: The candidates, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutCandidates" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/assistant:
   get:
     operationId: getVideoCutAssistant
@@ -617,11 +616,10 @@
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/film:
   get:
     operationId: getVideoCutFilm
-    summary: "The exported film, to download, with Range support. Before the first export it is not_found; the sample's is always there"
+    summary: "The exported film, to download, with Range support. Before the first export it is not_found; the sample's is there once installed"
     parameters:
       - { $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }
       - { name: Range, in: header, schema: { type: string } }
@@ -633,7 +631,6 @@
       "206": { description: Part of the film, content: { video/mp4: { schema: { type: string, format: binary } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "416": { description: The range is outside the film. }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/notices:
   get:
     operationId: listVideoCutNotices
