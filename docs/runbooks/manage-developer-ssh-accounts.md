@@ -21,7 +21,7 @@
 | 项目 | 做法 |
 |---|---|
 | 登录 | 只认 root 名下 `/etc/ssh/authorized_keys/<账号>` 中的钥匙；账号自己的 `~/.ssh/authorized_keys` 不起作用，所以只有 root 能加、撤钥匙。没有可用的密码，sshd 对 `anas-devs` 只提供公钥认证 |
-| 转发 | 只允许本地端口转发（`ssh -L`）；不允许远程转发、代理转发、X11 与隧道 |
+| 转发 | 只允许本地端口转发（`ssh -L`），而且只能转发到 NAS 本机（`127.0.0.1` 或 `localhost` 的端口）；不允许远程转发、代理转发、X11 与隧道 |
 | 组 | `anas-devs`（sshd 规则）、`systemd-journal`（读全部系统日志）、`anas-eval`（读写 `/srv/eval`）；不进 `sudo`、`docker`、`adm` |
 | 数据 | 成员数据在 `/srv/a-nas`（其他用户 `---`），产品状态在 `/var/lib/a-nas`（`700`），开发者账号都读不到 |
 | UID | 1000–1999 中第一个空闲的号，账号私有组同号；不进 A-NAS 预留的 20000 以上区间（[ADR 0008](../adr/0008-use-unified-linux-identities-and-filesystem-acls.md)） |
@@ -134,7 +134,7 @@
 
 ## 回滚或恢复
 
-- 撤掉全部规则：规则一撤，开发者账号回到默认规则，认自己 `~/.ssh/authorized_keys` 中的钥匙，而开发者可以自己往那里放钥匙。所以先对 `list` 列出的每个开发者账号 `revoke`（账号到期，登录不了），再由 root 删除这些账号家目录里的 `.ssh/authorized_keys` 与 `.ssh/authorized_keys2`；然后删除 `/etc/ssh/sshd_config.d/90-a-nas-devs.conf`，`sshd -t` 通过后 `systemctl reload ssh`。
+- 撤掉全部规则：规则一撤，开发者账号回到默认规则，认自己 `~/.ssh/authorized_keys` 中的钥匙，而开发者可以自己往那里放钥匙。所以先对 `list` 列出的每个开发者账号 `revoke`：账号到期后 PAM 拒绝登录，不论有什么钥匙。然后删除 `/etc/ssh/sshd_config.d/90-a-nas-devs.conf`，`sshd -t` 通过后 `systemctl reload ssh`。不要以 root 按路径删除开发者家目录里的钥匙文件：那里的符号链接由开发者放置，root 会跟着它删掉别处的文件。
 - `setup` 改写已有规则时，旧文件留在同目录的 `90-a-nas-devs.conf.<时间>.bak`；`.bak` 不以 `.conf` 结尾，sshd 不读。
 - 某把钥匙疑似泄露：`revoke` 该账号，让开发者生成新钥匙，再 `add`。
 - 误撤销：`add` 同一账号与钥匙即恢复，它会清掉到期日。

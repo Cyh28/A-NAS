@@ -71,7 +71,7 @@ sshd_rules() {
   cat <<EOF
 # Developer accounts (scripts/nas-dev-account.sh). Only root adds or removes
 # their keys, in $key_dir/<user>; no passwords, no agent, X11
-# or remote forwarding, local port forwarding only.
+# or remote forwarding; local port forwarding to the NAS itself only.
 Match Group $dev_group
     AuthorizedKeysFile $key_dir/%u
     AuthenticationMethods publickey
@@ -79,6 +79,7 @@ Match Group $dev_group
     KbdInteractiveAuthentication no
     AllowAgentForwarding no
     AllowTcpForwarding local
+    PermitOpen 127.0.0.1:* localhost:*
     AllowStreamLocalForwarding no
     PermitTunnel no
     X11Forwarding no
@@ -89,7 +90,7 @@ EOF
 # The effective sshd settings for one user, as a login from the LAN would get.
 effective_sshd() {
   sshd -T -C "user=$1,host=dev.lan,addr=192.0.2.1" |
-    grep -E '^(authorizedkeysfile|authenticationmethods|passwordauthentication|allowagentforwarding|allowtcpforwarding|x11forwarding) '
+    grep -E '^(authorizedkeysfile|authenticationmethods|passwordauthentication|allowagentforwarding|allowtcpforwarding|permitopen|x11forwarding) '
 }
 
 cmd_setup() {
@@ -160,14 +161,36 @@ free_uid() {
   die "no free UID in $uid_first-$uid_last"
 }
 
+# Prints FILE as the first account other than root that owns an entry on its
+# path reads it, or as root when there is none: whoever can change the path,
+# such as anas-dev in its own folder, cannot make root read through a link
+# what they could not read themselves.
+read_as_path_owner() {
+  local file=$1 prefix="" part uid=0
+  local -a parts
+  [[ $file == /* ]] || file=$PWD/$file
+  IFS=/ read -ra parts <<<"${file#/}"
+  for part in "${parts[@]}"; do
+    [ -n "$part" ] || continue
+    prefix+=/$part
+    # stat looks at a link itself, not where it points.
+    uid=$(stat -c %u -- "$prefix") || return 1
+    [ "$uid" -eq 0 ] || break
+  done
+  if [ "$uid" -eq 0 ]; then
+    cat -- "$file"
+  else
+    setpriv --reuid="$uid" --regid="$(id -g -- "$uid")" --clear-groups -- cat -- "$file"
+  fi
+}
+
 # Prints the one key line of a .pub file, or stops.
 read_key() {
-  local file=$1 line info bits type
-  # The file sits in a folder another account owns: root reads a plain file
-  # there, never one a link points to.
+  local file=$1 content line info bits type
   [ ! -L "$file" ] || die "$file is a symbolic link; give the key file itself"
   [ -f "$file" ] || die "no such file: $file"
-  line=$(tr -d '\r' <"$file" | sed -e '/^[[:space:]]*$/d' -e '/^#/d')
+  content=$(read_as_path_owner "$file") || die "cannot read $file"
+  line=$(printf '%s\n' "$content" | tr -d '\r' | sed -e '/^[[:space:]]*$/d' -e '/^#/d')
   [ -n "$line" ] || die "$file holds no key"
   [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] || die "$file holds more than one line; give one key per file"
   case $line in

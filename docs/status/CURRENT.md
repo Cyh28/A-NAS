@@ -18,7 +18,7 @@
   - Caddy 2.11.9 来自 A-NAS 软件源，另装了 `wireguard-tools`；互联网入口关闭（`/etc/a-nas/internet.env` 不存在），第一版暂缓（[决定](../decisions/2026-11-09-home-network-first.md)）。
 - AI 助手 V1：2026-11-19 由 `a-nas` 接管试用（[手册](../runbooks/enable-ai-assistant.md#从试用接管)），成员都能用。
 - 剪辑中心由 drop-in `montage-demo.conf` 只在本机打开（[手册](../runbooks/demo-montage-center.md)）；配乐分析[手动装](../runbooks/enable-montage-music.md)，不随 release 发布。
-- 开发者 SSH 账号：2026-11-23 起 4 个（[手册](../runbooks/manage-developer-ssh-accounts.md)），开发者首次登录待核对。
+- 开发者 SSH 账号：2026-11-23 起 4 个（[手册](../runbooks/manage-developer-ssh-accounts.md)），开发者首次登录待核对。NAS 上的 sshd 规则还允许转发到任何地址：合并后按手册暂存新脚本、重跑 `setup`，改为只能转发到 NAS 本机。
 - 照片打分模块以脚本装在本机（11-13 安装，12-01 更新，打分库版本 6，[手册](../runbooks/install-and-remove-photo-scoring.md)）。
 - 美学打分模型只供内部验收，单独装包（[美学打分](../architecture/photo-ai.md#美学打分)）；相册还没有调用它。
 - 手机直连热点：装有 `a-nas-hotspot-radio`；热点证书来自 Let's Encrypt，每天检查续期（[手册](../runbooks/prepare-experimental-nas-hotspot-radio.md#热点证书)）。
