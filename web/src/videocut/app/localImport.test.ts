@@ -417,6 +417,25 @@ describe("reading files in the browser", () => {
     expect(store.getSnapshot().entries.map((e) => e.file.name)).toEqual(["a.mov"]);
   });
 
+  it("tells none of the files added one by one before the whole choice is answered, so a refused choice adds none", async () => {
+    const { store } = tab();
+    await store.addToPanel([video("a.mov")]);
+    await settled(store);
+    const { id } = await store.create();
+    // Another tab brought it to 195 since this tab read 1.
+    await tab().store.addToProject(
+      id,
+      Array.from({ length: 194 }, (_, i) => video(`other-${i}.mov`)),
+      1,
+    );
+    // Ten more: the whole choice is refused, though five would fit.
+    const added = Array.from({ length: 10 }, (_, i) => video(`late-${i}.mov`));
+    await expect(store.addToProject(id, added, 1)).rejects.toMatchObject({ code: "too_many_files" });
+    await new Promise((done) => setTimeout(done, 50));
+    expect((await getProject(id)).fileCount).toBe(195);
+    expect(store.getSnapshot().entries.map((e) => e.file.name)).toEqual(["a.mov"]);
+  });
+
   it("makes no project when every file is taken off while 下一步 makes it", async () => {
     const { store } = tab();
     await store.addToPanel([video("a.mov"), video("b.mov")]);

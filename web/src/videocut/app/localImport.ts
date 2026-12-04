@@ -144,6 +144,10 @@ export function createLocalImport({
   const sending = new Map<string, number>();
   // Each entry's telling under way (tell).
   const telling = new Map<number, Promise<void>>();
+  // Entries added to a project whose whole choice the server has not
+  // answered yet (addToProject): none is told alone until it answers, or
+  // a refused choice would leave the ones told before it in the project.
+  const holding = new Set<number>();
 
   const unread = (entry: Entry) => entry.state === "waiting" || entry.state === "reading";
   const estimate = () => {
@@ -235,7 +239,7 @@ export function createLocalImport({
   async function tellNow(id: number) {
     const entry = byId(id);
     const projectId = entry?.projectId;
-    if (!entry || !projectId || entry.told || unread(entry)) return;
+    if (!entry || !projectId || entry.told || unread(entry) || holding.has(id)) return;
     // What was told is the entry as it was: one changed meanwhile is told
     // again as it is now.
     const toldAs = () => {
@@ -434,6 +438,7 @@ export function createLocalImport({
       const kept = before && { ...before };
       const { added, taken } = take(files, projectId, Math.max(0, MAX_FILES - used));
       if (taken.length === 0) return added;
+      for (const entry of taken) holding.add(entry.id);
       sending.set(projectId, (sending.get(projectId) ?? 0) + taken.length);
       try {
         answered(
@@ -453,7 +458,10 @@ export function createLocalImport({
         const left = (sending.get(projectId) ?? 0) - taken.length;
         if (left > 0) sending.set(projectId, left);
         else sending.delete(projectId);
+        for (const entry of taken) holding.delete(entry.id);
       }
+      // The ones read while the choice was on its way are told now.
+      for (const entry of taken) if (!byId(entry.id)?.told) void tell(entry.id);
       return added;
     },
 
