@@ -106,7 +106,7 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | `VideoCutSongStructure` | 没有强度与拍点 | 加 `energy`（等间隔采样的强度，0–1）与 `beats`（拍点秒数） | M6-4 强度面积图；M6-2 上沿的拍点刻度 |
 | 候选的说明 | 排除方向不符、与相邻同一原片 | 方向不符的排后；同一原片的其他片段可以在；排除已在片中的同一片段与黑名单 | PRD M7-1 |
 | `VideoCutEdit` 的 `replace` | 只有 `beat` | 加可选 `at`（命中帧在原片里的秒数） | 搜索放入以命中帧为中心取段 |
-| `VideoCutFailure` | 原因含 `network`，`retries` 最大 3 | 生成失败原因：`busy`、`corrupt_file`、`too_few_assets`、`service_down`（没有配乐不可用：导入的歌被换回，作品带 `song.replaced`，PRD v0.5 3.4）；`retries` 不设上限 | PRD M5-3：重试不限次，3 次起提示 |
+| `VideoCutFailure` | 原因含 `network`，`retries` 最大 3 | 生成失败原因：`busy`、`corrupt_file`、`too_few_assets`、`service_down`（没有配乐不可用：开始生成后歌被换掉，导入的歌不可用或内置歌被移出曲库，作品带 `song.replaced`，`from` 区分两种，PRD v0.5 3.4）；`retries` 不设上限 | PRD M5-3：重试不限次，3 次起提示 |
 | `retryVideoCutProject` 的说明 | 第 4 次重试回 `too_many_retries`（409） | 去掉这一条，任何次数都能重试 | 同上 |
 | `VideoCutExportFailure` | 用生成失败的原因 | 自己的原因：`busy`、`no_space`、`render_failed`；`retries` 不设上限 | PRD M9-4 |
 | `VideoCutShot.fitted` 的说明 | 居中放、两侧模糊填充 | 居中裁切 | PRD M4-2 |
@@ -152,7 +152,7 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 
 | 插槽 | 组件 | 用到的 hook |
 |---|---|---|
-| M5-1、M5-3 | `Making.tsx`（三条进度、估时行、失败与重试；导入的歌被换回时挂 `SongReplaced`，读作品的 `song.replaced`） | `useWork`、`useGenerate` |
+| M5-1、M5-3 | `Making.tsx`（三条进度、估时行、失败与重试；开始生成后歌被换掉时挂 `SongReplaced`，读作品的 `song.replaced`，按 `replaced.from` 区分导入的歌不可用与内置歌被移出曲库，两句文案见规格 M5） | `useWork`、`useGenerate` |
 | M5-2 | `SettingsReadOnly.tsx` | `useWork`、`useCatalog` |
 | M6-1 | `Player.tsx` | `usePlayer`（补全） |
 | M6-2 | `ShotTrack.tsx`（镜头卡、拍点刻度、播放头拖动） | `useTimeline`、`useSongStructure`、`useCutStore` |
@@ -181,7 +181,7 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | 0 | 调研：在实验 NAS 上量代理片的转码耗时与体积，在 Windows 浏览器上量预览的开播时间与切镜黑场（决策 1 的“要先实测”）。#841 已完成，结论是全部预转 | 无 |
 | 1 | 契约与替身：上面“接口变更”整表，`VenusFake` 补导出进度、助手回复形态、赞踩 | #719 合入 |
 | 2 | 骨架调整：检查器两个页签、导出中只在顶栏、排队中与下载不走提示条、导出失败每次给重试、去掉 M8-3 入口、处理中头行、对话放进共享状态、拖放数据格式、`usePlayer` 去掉 `playhead` 返回值、窗口下限改为 900（`screens/layout.module.css`：现在 897 档里的顶栏收紧与镜头卡变窄并进 1021 档，按 PRD M6-6 补上隐藏总时长、比例标签和全屏；“请放大窗口”从 717 档改到 897 档。三个页面都受影响；`venus.md` 按规格不一致表第 10 条改，900–1023 宽的顶栏压缩与镜头轨横向滚动留下）（骨架负责人审） | 无 |
-| 3 | 网页 M5：生成中态、设置只读、失败与重试，导入的歌被换回时的 `SongReplaced` 提示 | 1；`song.replaced` 随 #719 合入；在替身上先做完，接真接口等 #852（失败落库与 `POST /retry`） |
+| 3 | 网页 M5：生成中态、设置只读、失败与重试，歌被换掉时的 `SongReplaced` 提示（按 `replaced.from` 分导入歌与内置歌） | 1；`song.replaced` 随 #719 合入；在替身上先做完，接真接口等 #852（失败落库与 `POST /retry`） |
 | 4 | 网页 M6-1、M6-2、M6-4：播放器、镜头轨、音乐轴 | 1 |
 | 5 | 网页 M6-3、M6-5、M7-2、M7-3：换序、撤销、入点、删除，M7-1 按 12-02 版补差 | 1、2、4 |
 | 6 | 网页 M7-4：添加素材到轨道 | 2、5；本机上传依赖 #780 |
