@@ -1,0 +1,212 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/db"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+)
+
+// Editing a Venus film on the cut page (#884, docs/architecture/venus-cut.md
+// 9b): the slots' candidates, the edits, and one step of undo and redo, all
+// on the timeline's revision (M6-5, 12-04 决定第 1 条). The rules are
+// domain's (venusedit.go); here they are read and kept. An edit, undo or redo
+// is kept only on the revision it was made on, in the member's lock; it takes
+// an exported project back to ready, its film no longer the timeline's
+// (M9-1).
+
+// VenusCandidates are slot's candidates in owner's project id, at most six
+// (M7-1). The sample has no timeline here (ErrNotFound), as VenusTimeline.
+func (s *Store) VenusCandidates(ctx context.Context, owner, id string, slot int) (domain.VenusCandidatesAnswer, error) {
+	kept, err := s.readVenusTimeline(ctx, s.db, owner, id, domain.VenusReady, domain.VenusExporting, domain.VenusExported)
+	if err != nil {
+		return domain.VenusCandidatesAnswer{}, err
+	}
+	return kept.timeline.CandidatesAnswer(slot)
+}
+
+// VenusProjectAssets are the videos given to owner's project id, in the
+// order of its list, and how their analysis stands (listVideoCutProjectAssets,
+// M7-4 已导入素材).
+func (s *Store) VenusProjectAssets(ctx context.Context, owner, id string) ([]domain.VenusAsset, error) {
+	if id == VenusSampleID {
+		return []domain.VenusAsset{}, nil
+	}
+	project, err := s.liveVenus(ctx, s.db, owner, id)
+	if err != nil {
+		return nil, err
+	}
+	assets := []domain.VenusAsset{}
+	for _, file := range project.files {
+		if file.AssetID != "" {
+			assets = append(assets, venusAsset(file))
+		}
+	}
+	return assets, nil
+}
+
+// EditVenusTimeline makes edit on revision base of owner's project id's
+// timeline (editVideoCutTimeline).
+func (s *Store) EditVenusTimeline(ctx context.Context, owner, id string, base int, edit domain.VenusEdit) (domain.VenusTimelineAnswer, error) {
+	sources, err := s.editSources(ctx, owner, id, edit)
+	if err != nil {
+		return domain.VenusTimelineAnswer{}, err
+	}
+	return s.stepVenusTimeline(ctx, owner, id, base, func(row db.VenusTimelineRow, timeline domain.VenusTimeline) (db.VenusTimelineRow, domain.VenusTimelineAnswer, error) {
+		edited, err := timeline.Edit(edit, sources)
+		if err != nil {
+			return row, domain.VenusTimelineAnswer{}, err
+		}
+		encoded, err := json.Marshal(edited.Timeline)
+		if err != nil {
+			return row, domain.VenusTimelineAnswer{}, err
+		}
+		// A new edit drops the step an undo took back.
+		next := db.VenusTimelineRow{Revision: edited.Timeline.Revision, Timeline: string(encoded), Undo: row.Timeline}
+		answer := edited.Timeline.Answer(true, false)
+		answer.ChangedSlots, answer.UnfilledSlots = edited.Changed, edited.Unfilled
+		return next, answer, nil
+	})
+}
+
+// UndoVenusTimeline takes the last edit back, on revision base: the timeline
+// is as it was before it, candidates, blacklists and anchors with it.
+func (s *Store) UndoVenusTimeline(ctx context.Context, owner, id string, base int) (domain.VenusTimelineAnswer, error) {
+	return s.stepVenusTimeline(ctx, owner, id, base, func(row db.VenusTimelineRow, timeline domain.VenusTimeline) (db.VenusTimelineRow, domain.VenusTimelineAnswer, error) {
+		if row.Undo == "" {
+			return row, domain.VenusTimelineAnswer{}, domain.ErrNothingToUndo
+		}
+		return turn(id, row, timeline, row.Undo, func(next *db.VenusTimelineRow, now string) { next.Redo = now })
+	})
+}
+
+// RedoVenusTimeline makes the edit the last undo took back again, on
+// revision base.
+func (s *Store) RedoVenusTimeline(ctx context.Context, owner, id string, base int) (domain.VenusTimelineAnswer, error) {
+	return s.stepVenusTimeline(ctx, owner, id, base, func(row db.VenusTimelineRow, timeline domain.VenusTimeline) (db.VenusTimelineRow, domain.VenusTimelineAnswer, error) {
+		if row.Redo == "" {
+			return row, domain.VenusTimelineAnswer{}, domain.ErrNothingToRedo
+		}
+		return turn(id, row, timeline, row.Redo, func(next *db.VenusTimelineRow, now string) { next.Undo = now })
+	})
+}
+
+// turn makes the timeline kept as to the next revision; keep keeps the
+// timeline as it is now on the other side, to go back to.
+func turn(id string, row db.VenusTimelineRow, now domain.VenusTimeline, to string, keep func(*db.VenusTimelineRow, string)) (db.VenusTimelineRow, domain.VenusTimelineAnswer, error) {
+	back, err := decodeVenusTimeline(id, to)
+	if err != nil {
+		return row, domain.VenusTimelineAnswer{}, err
+	}
+	back.Revision = row.Revision + 1
+	encoded, err := json.Marshal(back)
+	if err != nil {
+		return row, domain.VenusTimelineAnswer{}, err
+	}
+	next := db.VenusTimelineRow{Revision: back.Revision, Timeline: string(encoded)}
+	keep(&next, row.Timeline)
+	answer := back.Answer(next.Undo != "", next.Redo != "")
+	answer.ChangedSlots = domain.VenusChanged(now, back)
+	return next, answer, nil
+}
+
+// stepVenusTimeline makes one step of owner's project id's timeline on
+// revision base: step works out the row to keep and the answer from the row
+// and the timeline as kept.
+func (s *Store) stepVenusTimeline(ctx context.Context, owner, id string, base int,
+	step func(db.VenusTimelineRow, domain.VenusTimeline) (db.VenusTimelineRow, domain.VenusTimelineAnswer, error),
+) (domain.VenusTimelineAnswer, error) {
+	if base < 1 {
+		return domain.VenusTimelineAnswer{}, fmt.Errorf("%w: baseRevision %d", domain.ErrInvalid, base)
+	}
+	var answer domain.VenusTimelineAnswer
+	_, err := s.changeVenus(ctx, owner, id, false, func(tx *db.Tx, project *venusProject) error {
+		// Exporting reads only (M9-2).
+		if err := project.in(domain.VenusReady, domain.VenusExported); err != nil {
+			return err
+		}
+		row, err := tx.VenusTimelineRow(ctx, id)
+		if err != nil {
+			return err
+		}
+		if row.Revision != base {
+			return domain.ErrTimelineConflict
+		}
+		timeline, err := decodeVenusTimeline(id, row.Timeline)
+		if err != nil {
+			return err
+		}
+		timeline.Revision = row.Revision
+		next, stepped, err := step(row, timeline)
+		if err != nil {
+			return err
+		}
+		ok, err := tx.AdvanceVenusTimeline(ctx, id, base, next, s.now())
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return domain.ErrTimelineConflict
+		}
+		// Changed, the film exported is no longer the timeline's (M9-1).
+		project.row.State = string(domain.VenusReady)
+		answer = stepped
+		return nil
+	})
+	return answer, err
+}
+
+// editSources finds what edit names that the timeline does not hold: for a
+// place, or a replace with a beat not among the slot's candidates or taken
+// at a frame (a search's hit), what generating read of the project's videos
+// and their cards; nothing for the others, which need none.
+func (s *Store) editSources(ctx context.Context, owner, id string, edit domain.VenusEdit) (domain.VenusSources, error) {
+	switch edit.Kind {
+	case domain.VenusPlace:
+	case domain.VenusReplace:
+		if edit.At == nil {
+			kept, err := s.readVenusTimeline(ctx, s.db, owner, id, domain.VenusReady, domain.VenusExporting, domain.VenusExported)
+			if err != nil {
+				return domain.VenusSources{}, err
+			}
+			if i := edit.Slot - 1; i >= 0 && i < len(kept.timeline.Candidates) &&
+				slices.ContainsFunc(kept.timeline.Candidates[i], func(c domain.VenusShot) bool { return c.Beat == edit.Beat }) {
+				return domain.VenusSources{}, nil
+			}
+		}
+	default:
+		return domain.VenusSources{}, nil
+	}
+	project, err := s.liveVenus(ctx, s.db, owner, id)
+	if err != nil {
+		return domain.VenusSources{}, err
+	}
+	jobID, _, err := s.db.LatestVenusJob(ctx, id)
+	if errors.Is(err, db.ErrNotFound) {
+		return domain.VenusSources{}, nil
+	}
+	if err != nil {
+		return domain.VenusSources{}, err
+	}
+	results, err := s.db.DoneResults(ctx, jobID, []string{VenusStepAnalysis, "catalog"})
+	if err != nil {
+		return domain.VenusSources{}, err
+	}
+	var analysis struct {
+		Videos []videoHead `json:"videos"`
+	}
+	var catalog catalogResult
+	if len(results) != 2 || errors.Join(json.Unmarshal(results[VenusStepAnalysis], &analysis), json.Unmarshal(results["catalog"], &catalog)) != nil {
+		// What generating read is gone: nothing can be found.
+		return domain.VenusSources{}, nil
+	}
+	in := domain.VenusFillInput{Aspect: project.settings.Aspect, Cards: catalog.Cards, Catalog: catalog.Catalog, Videos: map[string]domain.VenusFillVideo{}}
+	for _, video := range analysis.Videos {
+		in.Videos[video.AssetID] = domain.VenusFillVideo{Duration: video.Duration, Width: video.Width, Height: video.Height, TakenAt: video.TakenAt}
+	}
+	return domain.SourcesOf(in), nil
+}
