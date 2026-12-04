@@ -69,6 +69,10 @@ type jobRun struct {
 	planned  json.RawMessage
 	timeline timelineResult
 	render   renderResult
+	// A Venus job's (#852): the song's structure its venus-song key read,
+	// and the step's result.
+	venusStructure *videocutcompute.Structure
+	venusSong      venusSongResult
 }
 
 // stepKey names a step's input for a run: a step whose key is the one its

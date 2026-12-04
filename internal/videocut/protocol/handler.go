@@ -52,7 +52,7 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		"DELETE /projects/{projectID}/files/{fileID}":             h.removeVenusFile,
 		"PATCH /projects/{projectID}/selection":                   h.selectVenusFiles,
 		"PATCH /projects/{projectID}/settings":                    h.setVenusSettings,
-		"GET /projects/{projectID}/song":                          notImplemented,
+		"GET /projects/{projectID}/song":                          h.venusSongStructure,
 		"POST /projects/{projectID}/song/import":                  h.importVenusSong,
 		"GET /projects/{projectID}/song/audio":                    h.venusSong,
 		"POST /projects/{projectID}/heartbeat":                    h.reportVenus,

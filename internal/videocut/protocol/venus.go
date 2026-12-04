@@ -154,6 +154,17 @@ func (h *handler) addVenusAsset(w http.ResponseWriter, r *http.Request, user acc
 	httpjson.Write(w, http.StatusOK, asset)
 }
 
+// venusSongStructure is the film's parts and slots as the song makes them
+// (#852): 生成中 draws its empty parts from them.
+func (h *handler) venusSongStructure(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	structure, err := h.store.VenusSongStructure(r.Context(), user.ID, r.PathValue("projectID"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, structure)
+}
+
 // retryVenus is 重试 for a failed project (#852): the planning grant the
 // Product Service registered is noted first, as generating will need it.
 func (h *handler) retryVenus(w http.ResponseWriter, r *http.Request, user accounts.User) {

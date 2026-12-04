@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,12 +12,17 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
 
-// newVenusJobEnv is an upload env whose store runs jobs (#852).
+// newVenusJobEnv is an upload env whose store runs jobs (#852), with the
+// demo catalog installed: a project starts with its default song.
 func newVenusJobEnv(t *testing.T) *uploadEnv {
 	t.Helper()
 	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	lib := newLibrary()
-	store, err := app.Open(context.Background(), t.TempDir(), app.Options{Grants: lib, JobCompute: &compute{}, Editing: &editing{},
+	root := t.TempDir()
+	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
+		t.Fatal(err)
+	}
+	store, err := app.Open(context.Background(), root, app.Options{Grants: lib, JobCompute: &compute{}, Editing: &editing{},
 		Planner: &planner{}, Now: c.now, Plans: 1})
 	if err != nil {
 		t.Fatal(err)

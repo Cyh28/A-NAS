@@ -12,8 +12,11 @@ import (
 
 // A Venus job's steps (docs/architecture/venus-generate.md, 决策 1): the
 // analysis and the catalog as the first release has them, but skipping what
-// the first release stopped for; the song, the planning and the arranging
-// follow (G2–G4).
+// the first release stopped for; the song, cut to the film's parts and
+// slots (决策 2); the planning and the arranging follow (G3, G4).
+
+// StepVenusSong is a Venus job's song step.
+const StepVenusSong = "venus-song"
 
 // venusSteps are a Venus job's steps, in order.
 func (s *Store) venusSteps() []step {
@@ -23,6 +26,8 @@ func (s *Store) venusSteps() []step {
 		{name: "catalog", key: func(_ context.Context, run *jobRun) (string, error) {
 			return digest(run.keys["analysis"], catalogVersion), nil
 		}, do: s.makeCatalog, load: func(run *jobRun, b []byte) error { return json.Unmarshal(b, &run.catalog) }},
+		{name: StepVenusSong, key: s.venusSongKey, do: s.venusSongStep,
+			load: func(run *jobRun, b []byte) error { return json.Unmarshal(b, &run.venusSong) }},
 	}
 }
 
