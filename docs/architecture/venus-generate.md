@@ -12,15 +12,18 @@
 **已经有的**
 - 作品状态机、排队与让位：素材交齐时转生成中或排队中（`app/venusassets.go` 的 `arrived`），生成中的作品被删时排队最久的接上（`db/venus.go` 的 `StartQueuedVenus`）。
 - 规划授权：`POST /generate`、`/resume`、`/retry` 在 `protocol.PlanningRoutes` 里，anas-api 转发前登记。
-- 歌：内置曲库（`app/venussongs.go`，`catalog.json` 带每首的结构）、导入歌的分析，成片区间 `domain.VenusSpan`（主歌起，到紧接的副歌止，切在重拍上）。
+- 歌：内置曲库（`app/venussongs.go`，`catalog.json` 带每首的结构）、导入歌的分析，成片区间（类型 `domain.VenusSpan`，由 `domain.VenusFilmSpan` 算出：主歌起，到紧接的副歌止，切在重拍上）。开始生成后导入的歌被判不可用时，服务端在分析结束的 `finish` 里把作品设置快照里的歌换回导入前那首（`app/venussongs.go`，#719）。
 - 风格：`domain.VenusPlanning` 把风格换成规划的 `ask` 与 `chronological`。
-- 首版的持久任务（[剪辑中心技术设计 · 持久任务](videocut-center.md#持久任务)）：`jobs`、`steps` 两张表，每步结果先落库，按 `input_key` 复用，可重试故障自动重试，等待不计次，可取消；规划经成员的 VNAS（[规划会话](videocut-planning-session.md)）。
+- 首版的持久任务（[剪辑中心技术设计 · 持久任务](videocut-center.md#持久任务)）：`jobs`、`steps` 两张表，每步结果先落库，按 `input_key` 复用，可重试故障自动重试，等待不计次，可取消；规划经成员的 VNAS（[规划会话](videocut-planning-session.md)）。首版的“重试”是给停下等成员的任务用的，Venus 用不上，见下面“缺的”。
 - 契约（#842）：`VideoCutFailure`（步骤、原因、重试次数不设上限）、`VideoCutProgress.percent`（编排开始前不给）、`getVideoCutSongStructure`、`VideoCutTimeline`、`retryVideoCutProject`。
 
 **缺的**
 - 作品转成生成中以后，没有代码建任务，作品会一直停在生成中。
 - `jobs.project_id` 的外键指向首版的 `projects`，挂不上 `venus_projects` 的作品。
-- 首版的“歌曲”步骤读首版的 `songs` 表、按 90 秒的目标自己选段，读不到 Venus 的曲库，选段也不是 `VenusSpan`。
+- 首版的“歌曲”步骤读首版的 `songs` 表、按 90 秒的目标自己选段，读不到 Venus 的曲库，选段也不是 `VenusFilmSpan`。
+- 首版任务遇到要成员处理的事就停在 `needs_input`（`app/jobs.go` 的 `Need*`：素材缺失、分析失败、没有可用素材、歌不可用、VNAS 交回未知、规划不合格或出错、空间不足，以及 `steps.go` 的超长、缺模型），素材进回收站时无限期 `waiting`（`steps.go` 的 `checkAssets`，每步开始前跑，运行中每 10 分钟再跑一次，`runner.go`）。PRD 1.1“全程不靠人工介入”，3.3 的状态表也没有“等成员”这一态。
+- 首版的重试接不上 Venus：`Retry` 只接几种 `needs_input`，`RetryAnalysis` 只接 `needs_input(analysis_failed)`，失败（`failed`）的任务只有 `Replan` 拉得回来、只认规划失败，还要查首版的 `songs` 表（`app/jobs.go`）；可重试故障用完 3 次直接 `failed`，没有入口再拉回来（`runner.go`）。
+- 首版任务靠最后的 `save` 步骤标成 `done`（`steps.go`）；`settleJob` 在 `runSteps` 正常返回时什么也不写（`runner.go`）。Venus 没有 `save`，照搬的话任务会停在 `running`。
 - 首版模板 `plan-v2.md` 一轮出两个方案，规则写“从节拍开头取”“高潮段一个画面尽量一个镜头”；首版 `fill` 一个槽可以拼几段、从关键帧前三分之一处取、只有结尾能放慢且最多 2.5 倍、高潮段合并卡位。都与 PRD 3.1 不同（见核心决策 3、4）。
 - 失败不落库，`POST /retry` 与 `GET /song` 回答 501，时间线不落库。
 
@@ -34,55 +37,82 @@
 
 | 步骤 | 做什么 | 来自 |
 |---|---|---|
-| `analysis` | 等相册分析完；分析失败的段跳过并计数 | 首版，改：Venus 不停下等成员（见下） |
+| `analysis` | 等相册分析完；分析失败、被删、进回收站的段跳过并计数 | 首版，改：Venus 不停下等成员（见下面的原因表） |
 | `catalog` | 可用卡片的目录（废片不进） | 首版，不改 |
 | `venus-song` | 歌的结构、成片区间、段落与卡位 | 新写，决策 2 |
 | `pick` | 规划第一步：大纲 | 首版，换模板（决策 3） |
 | `shots` | 规划第二步：每个画面的节拍 | 首版，换模板 |
-| `arrange` | 填卡位、算候选、写时间线 | 新写，决策 4、5 |
+| `arrange` | 填卡位、算候选、结构自检、写时间线并收尾 | 新写，决策 4、5 |
 
 只出一个方案（`plans = 1`），没有渲染与存回：导出另走成片页的导出任务。
 
-**挂到 Venus 作品上**：迁移重建 `jobs`，加 `venus_project_id TEXT REFERENCES venus_projects(id) ON DELETE CASCADE`，`project_id` 改为可空，`CHECK` 两者恰有一个；`JobGrant` 按两者之一取 `grant_id`。迁移带 `Down`：删掉 `venus` 任务及其步骤、轮次与规划，再还原表结构。未选：给每个 Venus 作品在 `projects` 里造一行，首版的列表会冒出这些行，删除也要两边同步。
+**挂到 Venus 作品上**：迁移重建 `jobs`：
+- 加 `venus_project_id TEXT REFERENCES venus_projects(id) ON DELETE CASCADE`，`project_id` 改为可空，`CHECK` 两者恰有一个；
+- `kind` 的 `CHECK (kind IN ('generate','edit','recut'))`（`db/schema.go`）放开 `venus`；
+- 领取任务（`db/jobs.go` 的领取查询）现在把 `project_id` 当非空字符串读，改成按可空读，Venus 任务带回 `venus_project_id`；
+- `JobGrant` 按两者之一取 `grant_id`；`SaveReplay` 只给首版的存回用，Venus 没有存回，保持 `JOIN projects` 不变，在代码注释里写明；`Notices` 的 `INNER JOIN projects` 会把 Venus 任务排除在首版通知之外，这是要的，不改。
 
-**什么时候建任务**：凡是把作品写成 `generating` 的地方，在同一个事务里建任务：素材交齐（`arrived`）、排队轮到（`StartQueuedVenus`）、重试回到生成（决策 6）。这样不会有“生成中却没有任务”的空档；启动时再核对一遍，补建漏掉的（服务在两步之间崩溃）。任务快照取作品的设置快照与勾选的、已交给作品的资产。
+迁移带 `Down`：删掉 `venus` 任务及其步骤、轮次与规划，再还原表结构。未选：给每个 Venus 作品在 `projects` 里造一行，首版的列表会冒出这些行，删除也要两边同步。
+
+**什么时候建任务**：凡是把作品写成 `generating` 的地方，在同一个事务里建任务：素材交齐（`arrived`）、排队轮到（`StartQueuedVenus`）、重试回到生成（决策 6）。作品已经有任务（失败后重试）时不另建，把那个任务改回 `queued`，已完成的步骤得以复用。这样不会有“生成中却没有任务”的空档；启动时再核对一遍，补建漏掉的（服务在两步之间崩溃）。任务快照取作品的比例、成片长度、风格与勾选的、已交给作品的资产（含 `object_id`，见[请建树确认](#请建树确认) J1）。**歌不进任务快照**：开始生成后歌还可能被服务端换掉，`venus-song` 每次读作品当前的歌（决策 2）。
 
 **删除作品**：先按首版的取消停掉任务，再删作品，任务与步骤随外键级联删除。
+
+**不停下等成员**：`venus` 种类的任务不进 `needs_input`，也不无限期 `waiting`。各步骤与 `checkAssets` 按种类分支，首版种类照旧：
+
+| 首版遇到时 | 首版 | Venus |
+|---|---|---|
+| 单段分析失败（`analysis_failed`）、超长（`video_too_long`） | 停下等成员 | 请相册以 `retry=true` 再分析一次，仍失败就跳过、计数 |
+| 素材在相册被删（`asset_missing`）、进回收站（`WaitTrashed`） | 停下等成员 / 一直等 | 跳过、计数；`checkAssets` 每步开始前和运行中每 10 分钟的检查也这样处理 |
+| 目录为空、可用片段不够（`no_usable_footage`） | 停下等成员 | 失败 `too_few_assets` |
+| 缺本地模型（`model_unavailable`）、空间不足（`storage_full`） | 停下等成员 | 失败 `service_down` |
+| 规划交回未知或不合格（`vnas_unknown`、`plan_invalid`、`plan_error`） | 停下等成员 | 按一轮没交回计，自动重来；3 轮后失败 `busy` |
+| 歌不可用（`music_invalid`） | 停下等成员 | 见决策 2 |
+
+跳过的段在 `venus_files` 上标 `analysis = 'skipped'`，读作品时现有的计数（`db/venus.go`）就会算进去，不另加列。
+
+**收尾**：Venus 没有 `save`，由 `arrange` 在同一个事务里写时间线、把任务标成 `done`、作品转已完成、调 `StartQueuedVenus`。`settleJob` 正常返回时的 `releaseSong` 是首版的，Venus 种类跳过。任务转 `failed` 的地方（`settleJob` 的可重试故障用完、`StepFailed`）对 `venus` 种类在同一个事务里把作品写成失败、记下原因，再让位。
 
 **任务结局翻译成作品状态**：
 
 | 任务 | 作品 | `failure` |
 |---|---|---|
 | `queued`、`running`、`waiting` | 生成中 | — |
-| `done`（时间线已写入） | 已完成 | — |
-| 规划 3 轮没有交回（`plan_failed`） | 失败 | `generate`，`busy` |
+| `done`（`arrange` 写完时间线） | 已完成 | — |
+| 规划 3 轮没有交回，含交回未知或不合格（`plan_failed`） | 失败 | `generate`，`busy` |
 | 可重试故障用完（Worker 退出、超时等） | 失败 | `generate`，`busy` |
 | 成员没有开启 VNAS | 失败 | `generate`，`service_down` |
-| 歌仍不可用（没有曲库可换） | 失败 | `generate`，`service_down` |
-| 素材不足（PRD 3.1 第三档） | 失败 | `generate`，`too_few_assets` |
+| 缺本地模型、空间不足 | 失败 | `generate`，`service_down` |
+| 歌仍不可用（曲库也没有可换的歌） | 失败 | `generate`，`service_down` |
+| 素材不足（PRD 3.1 第三档）、目录为空 | 失败 | `generate`，`too_few_assets` |
 | 勾选的段全部分析失败 | 失败 | `analysis`，`corrupt_file` |
+| `arrange` 的结构自检不通过（决策 4） | 失败 | `generate`，`busy` |
 
 - 作品进入失败或已完成时让位：调 `StartQueuedVenus`。
-- 失败原因与重试次数存在 `venus_projects`（新加 `failure_step`、`failure_reason`、`failure_retries`），跳过的段数存 `skipped`，读作品时给出。
-- 分析：首版遇到分析失败停下等成员（`needs_input(analysis_failed)`）；Venus 按规格“单段失败自动重试，仍失败就跳过”，相册重试后仍失败的段从这次任务里去掉、计入 `skipped`。在相册里被删或进回收站的段同样跳过、计入 `skipped`，不像首版那样暂停等恢复；剩下的不够时按素材不足失败（[决定记录](../decisions/2026-12-04-venus-generate.md)第 10 项）。
+- 失败原因与重试次数存在 `venus_projects`（新加 `failure_step`、`failure_reason`、`failure_retries`），读作品时给出。
+- 分析：Venus 按规格“单段失败自动重试，仍失败就跳过”。被删或进回收站的段同样跳过、计数，不像首版那样暂停等恢复；剩下的不够时按素材不足失败（[决定记录](../decisions/2026-12-04-venus-generate.md)第 10 项）。跳过的段留在任务快照里、标成跳过，重试时还能找回来（决策 6）。
+- 测试：上表每一行各一个，断言作品的状态与 `failure`，以及任务没有进 `needs_input`。
 
 **进度与估时**：见决策 7。
 
 ### 2. Venus 的歌这一步在 Go 里写
 
-- 取结构：内置歌读曲库里的结构，导入歌读它的分析结果；用 `VenusSpan` 定起止。
-- 切段落与卡位：区间内的每个 allin1 段落是一个段落；副歌每 1 小节一个卡位，其余每 2 小节一个，规则照首版 `algo/music.py` 的 `parts`（从段落开头数第 2、4…条小节线；最后一段从结尾往回数，最后一个镜头完整）。不到 1 秒的段落并入前一段。
+- **读哪首歌**：每次跑这一步都读作品**当前**设置里的歌，不读任务快照：开始生成后导入的歌被判不可用时，#719 会把作品设置里的歌换回导入前那首（`app/venussongs.go`，由 `app/analysis.go` 的 `finish` 触发）。歌的 id 与分析版本放进这一步的 `input_key`，歌换了就重跑，后面的规划随之重跑。
+- **等歌分析完**：导入的歌还在分析中时，这一步 `stepWait`（不计次），PRD 3.4“生成等这首歌分析完再开始编排”（[Venus 规格“排队”](../specs/venus.md#排队)）。
+- 取结构：内置歌读曲库里的结构，导入歌读它的分析结果；用 `domain.VenusFilmSpan` 定起止。
+- 切段落与卡位：区间内的每个 allin1 段落是一个段落；副歌每 1 小节一个卡位，其余每 2 小节一个，从段落开头数第 2、4…条小节线，最后一段从结尾往回数，最后一个镜头完整（同首版 `algo/music.py` 的 `parts`）。和首版不同的是**卡位首尾相接、正好铺满成片区间**：首版遇到在区间里不到 1 秒的段落就丢掉、不到 0.5 秒的卡位也丢掉，时间线上会留空洞，PRD 3.0 的结构硬约束是“时长 = 卡位、总时长 = 主歌 + 副歌”。所以不到 1 秒的段落并进前一段（第一段并进后一段），不到 0.5 秒的卡位并进相邻的卡位，不丢。
+- **段落类型**：契约 `VideoCutPart.section` 只有 `intro`、`verse`、`chorus`、`outro`。allin1 另有 `bridge`、`inst`、`solo`、`break`，首版还会把一段改名成 `build`；映射为：`intro`、`start` → `intro`；`chorus` → `chorus`；`outro`、`end` → `outro`；其余（`verse`、`bridge`、`inst`、`solo`、`break`、`build`）→ `verse`。卡位的疏密按映射后的类型。成片区间从主歌起、到副歌止，多数歌只会出现 `verse` 与 `chorus`。
 - `GET /projects/{id}/song`（`getVideoCutSongStructure`）用同一个函数，生成中态据此画空段落块；`energy`、`beats` 从同一份结构取。
 - 规划读到的音乐数据形状照首版（各段的起止、强度、卡位），Go 与 Python 两边的测试读同一份样例（`internal/videocut/domain/testdata/`）。
-- 走到这一步时歌仍不可用（曲库没装或不合格，没有可换的歌），任务失败，原因 `service_down`。
+- **歌仍不可用**：导入的歌不可用、而曲库也没有可换的歌时（曲库没装或不合格，开始页决定第 22 条的“留给编排”），任务失败，原因 `service_down`。只有这一种情况。
 
 ### 3. Venus 的规划模板
 
-- 新加 `ai/anas_videocut/prompts/venus-v1.md`，照 `plan-v3.md` 只出一版的写法；任务种类 `venus` 用它（规划发起方按领取回答里的模板名加载）。规则只在模板里（[`internal/videocut/AGENTS.md`](../../internal/videocut/AGENTS.md)）。
+- 新加 `ai/anas_videocut/prompts/plan-v4.md`，照 `plan-v2.md` 的规则、只出一版（`plan-v3.md` 是重剪的模板，不照它）。任务种类 `venus` 用它：`app/planning.go` 的 `templateOf` 按种类给 `plan-v4`，`app/briefs.go` 的模板校验认它。规划发起方按领取回答里的模板名加载，只认 `plan-v[0-9]+`（`ai/assistant/videocut-planner.py` 的 `TEMPLATE`），所以不叫 `venus-v1`，正则不改。规则只在模板里（[`internal/videocut/AGENTS.md`](../../internal/videocut/AGENTS.md)）。
 - 与 `plan-v2.md` 不同的规则：一个卡位放一个片段；片段从中间取；每个画面列出的节拍不少于它分到的卡位数，再多列两个备用；高潮段不合并卡位；星标素材的卡片标明“必须用”。
 - 第二步的卡位分配（`algo/music.py` 的 `slotted`）加一个不合并的开关，Venus 打开，首版不变，第八版黄金比对不受影响。
 - 风格仍经 `VenusPlanning` 进 `ask` 与 `chronological`。
-- 验收：三套评测素材各出一条，人工对比（提示词改了，不在黄金比对之内）。
+- 质量：三套评测素材各出一条，人工对比（提示词改了，不在黄金比对之内）；验收数字见[验收](#验收)。
 
 ### 4. 填卡位在 Go 里写，生成与编辑共用
 
@@ -98,11 +128,13 @@ PRD 3.1 的模型和首版 `fill` 不同，不是改参数能对上的：
 
 所以在 `internal/videocut/domain/` 写 Venus 的填卡位（纯函数），生成的 `arrange` 步骤与成片页的替换、删除补位、换序重灌都调它：编辑要在 1 秒内回答，留在 Go 里不用排计算 Worker（单实例，和相册分析共用），两份实现也不会对不上。
 
-- **片段**：卡片里的一个节拍，起止照 `algo/cards.py` 的 `beat_spans`（从它的关键帧到下一个关键帧）；中心是起止的中间。取段不越过这张卡片的起止：卡片是一段连贯画面，这样镜头不会跨进别的场景或黑场；一边不够另一边补，卡片总长不够就放慢（[决定记录](../decisions/2026-12-04-venus-generate.md)第 8 项）。成片页 M7-2 拖动入点时仍按整段原片。[Venus 规格](../specs/venus.md)的“取段规则”还是旧写法（最慢 0.5 倍、入点按优先级），[成片页规格](../specs/venus-cut.md#与现有文档契约骨架不一致的地方)第 2 行已记下，按 PRD 改。
+- **片段**：卡片里的一个节拍，起止照 `algo/cards.py` 的 `beat_spans`（到下一个关键帧为止；第一个节拍从卡片开头算起，不是从它的关键帧）；中心是起止的中间。取段不越过这张卡片的起止：卡片是一段连贯画面，这样镜头不会跨进别的场景或黑场；一边不够另一边补，卡片总长不够就放慢（[决定记录](../decisions/2026-12-04-venus-generate.md)第 8 项）。成片页 M7-2 拖动入点时仍按整段原片。[Venus 规格](../specs/venus.md)的“取段规则”还是旧写法（最慢 0.5 倍、入点按优先级），[成片页规格](../specs/venus-cut.md#与现有文档契约骨架不一致的地方)第 2 行已记下，按 PRD 改。
 - **从首版搬过来的**：挑片段的先后（`order_of`：第二步列的节拍 → 同一张卡片的其他节拍 → 大纲给这个画面的其他卡片 → 拍摄时间相邻、画面最像的卡片）；同一原片最多连续 3 个镜头（`breaks_run`）；一个画面的几个镜头按拍摄先后排（`in_shooting_order`）。
 - **PRD 3.1 的选片规则**：同一片段在片中只出现一次；相邻镜头尽量不同原片（偏好）；方向与成片比例不符的排后、居中裁切（`fitted`）；废片不进（目录已排除）；星标素材一定进片，规划没放进去时，换掉它所在画面里排得最后的一个镜头。
-- **素材不足**（PRD 3.1）：可用片段总时长不到成片时长的一半或为 0，任务失败 `too_few_assets`；可用片段数少于卡位数的一半，照常生成，完成时在作品上标“素材较少”；卡位多于片段时允许同一原片的不同时刻。
+- **素材不足**（PRD 3.1）：可用片段总时长不到成片时长的一半或为 0，任务失败 `too_few_assets`；可用片段数少于卡位数的一半，照常生成，完成时在作品上标“素材较少”（契约要加的字段见下）；卡位多于片段时允许同一原片的不同时刻。
 - **镜头字段**：`beat`（`domain.BeatID`）、`assetId`、`from`、`to`、`speed`（片段比卡位短时小于 1）、`fitted`、`sourceDuration`、`takenAt`、`bars`，与契约 `VideoCutShot` 一致；`anchor` 生成时都是 `false`。
+- **结构自检**：写时间线前查一遍，照首版的“checking the timeline”：每个镜头的起止在小节线上、镜头时长等于卡位、卡位首尾相接、总长等于成片区间、没有废片、同一片段只出现一次。不通过算生成失败（`busy`），记日志，不写残缺的时间线。
+- **契约要加的**（#842 的契约，归成片页，随 G4 改）：`VideoCutProgress` 加 `fewAssets`（布尔，“素材较少，成片可能重复”，成片页规格 M5“完成”要提示）。
 - 首版 `fill` 与第八版黄金比对原样保留，首版任务照旧用。
 
 ### 5. 候选：生成时每个卡位存 8 个
@@ -113,18 +145,22 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 2. 规划给这个画面写的 `query`，经相册的 `searchWindows`（首版二次编辑已用，`app/draftops.go` 的 `searchBeats`）按文字搜，窗口换算成覆盖它的片段；
 3. 画面相似度：和这一镜片段的窗口向量均值最像的片段，向量照首版删除镜头的做法从相册读（`beatVectors`）。
 
+- 三个来源合并、去重以后统一排一次：方向与成片比例不符的排到后面，其余保持来源内的先后（不是按来源先后再排方向）。
 - 每个候选按取段规则算好 `from`、`to`，和时间线一起存，删除补位直接取下一个，不再现算。
+- **读候选**（`GET .../candidates`）：从存下的 8 个里先去掉已在片中的片段和这个卡位的黑名单，再把方向不符的排后，取前 6 个，契约 `VideoCutCandidates.items` 最多 6 个。
 - 相册的检索不可用时跳过第 2 个来源，不让生成失败。
 - 素材少的作品凑不满时照存，按验收线整体统计。
 
 ### 6. 失败与重试
 
-`POST /projects/{id}/retry`（现在 501）按 `failure.step` 回去，`failure_retries` 加一，不设上限：
+`POST /projects/{id}/retry`（现在 501）按 `failure.step` 回去，`failure_retries` 加一，不设上限。首版的 `Retry`、`RetryAnalysis` 只接 `needs_input`，`Replan` 只认规划失败、还查首版的 `songs` 表（见“现状”），都接不上，所以**新写 Venus 的重试，参照 `Replan` 的写法**：在一个事务里把失败的任务改回 `queued`、`attempts` 清零、开新的规划 epoch（规划的轮数重新计），作品回到生成中；别的作品正在生成时作品回到排队中，任务留在失败、等轮到时由 `StartQueuedVenus` 照同样的写法改回 `queued`（决策 1“什么时候建任务”）。同一个任务接着做，已完成的步骤按 `input_key` 复用，已完成的分析与规划不重做（PRD M5-3“重试不丢已分析结果，很快续上”）。
 
-| 失败的步骤 | 重试 |
+| 失败的步骤 | 重试另外做的 |
 |---|---|
-| `analysis` | 请相册重新分析失败的段（首版 `RetryAnalysis`），作品回到生成中，任务从分析步骤接着做 |
-| `generate` | 作品回到生成中（或排队中），沿用同一个任务从停下的那一步接着做（首版 `Retry`），已完成的分析与规划不重做（PRD M5-3“重试不丢已分析结果，很快续上”）；规划的轮数重新计 |
+| `analysis` | 跳过的段改回分析中，以 `retry=true` 请相册重新分析；`analysis` 步骤的 `input_key` 随之变，从这一步重跑 |
+| `generate` | 无，从停下的那一步接着做 |
+
+- 连续失败 3 次起（`failure_retries` ≥ 2 时再失败），服务端记一条警告日志，带作品、步骤、原因与任务的最后一个错误（PRD M5-3“并记日志”）；页面的“多次失败，请联系我们”照契约由 `retries` 判断。
 
 - 成员没有开启 VNAS 时，重试前要先开启；页面提示文案、以及“开始生成时就检查 VNAS”另问建树与产品（[决定记录](../decisions/2026-12-04-venus-generate.md)第 7 项）。
 - 上传不进失败：PRD 的状态表里失败只有“分析整体失败 / 生成失败”，上传重试不好时转上传中断（PRD 3.3 作品状态机）。[开始页与准备页技术设计](venus-start-prepare.md)已这样做，成员在传输中心取消一段也一样，#852 正文“开工时定”的那一问由此有了答案。所以 `failure.step` 只会是 `analysis` 或 `generate`，契约里的 `upload` 用不上，请建树确认后删。开始页卡片已按 `failure.reason` 显示原因（`screens/start/WorkCards.tsx`）。
@@ -143,11 +179,12 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 | 阶段 | 剩下的时间 |
 |---|---|
-| 上传 | 没传完的字节 ÷ 本作品已传的速度（按每段的 `asset_added_at` 与大小）；还没传完一段时不给估时 |
+| 上传 | 没传完的字节 ÷ 本作品已传的速度（已交上来的段的总大小 ÷ 从开始上传到最后一段交上来的时间）；还没传完一段时不给估时。开始上传的时间现在没有记：`asset_added_at` 只是每段交上来的时间，所以 `venus_projects` 加 `upload_started_at`，转上传中时写 |
 | 分析 | 没分析完的段数 × 每段的用时：本作品已分析完的段的平均；还没有就用本机最近几个 Venus 作品的；再没有就用默认值 |
 | 生成 | 还没开始与正在跑的步骤（`venus-song` 到 `arrange`）的用时：本机最近几次 `venus` 任务各步的平均（`steps` 的起止时间）；还没有就用默认值；正在跑的步骤减去已经用掉的，不小于 0 |
 
 - **每 30 秒刷新、不倒涨**：算出的值与上次给出的值都存在作品上；距上次不到 30 秒，给上次的值减去这段时间；到了 30 秒重算，新值大于上次的值减去这段时间时取后者。向上取整到分钟、最小“约 1 分钟”由页面做。
+- **在哪里算**：不在读作品时写库：列表每 5 秒轮询，几个标签页会同时写同一个 SQLite。由后台的清扫（`sweepVenusEvery`）每 30 秒给上传中、排队中、生成中的作品算一次、写进上面几列，读作品时只取，再减去距上次写入过去的时间。
 - **比预计慢**：第一次给出估时时记下它和当时的时间；从那时起用掉的时间超过它的 1.5 倍，`slow` 为 `true`，页面把估时换成“比预计慢，仍在处理”。
 - 排队中不给估时（页面整行换成“排队中·上一条完成后自动开始”）；失败后重试从头重新估。
 - 默认值（每段分析的用时、每步生成的用时）在实验 NAS 上用评测素材实测后写进[规格](../specs/venus.md)的默认规则，不在代码里猜。
@@ -155,9 +192,9 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 ## 数据
 
-- `jobs`：加 `venus_project_id`（决策 1）。
-- `venus_projects`：加 `failure_step`、`failure_reason`、`failure_retries`、`skipped`、`few_assets`；估时加 `estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）。
-- `venus_files`：加 `analysed_at`（决策 7）。
+- `jobs`：重建，加 `venus_project_id`、`project_id` 可空、`kind` 放开 `venus`；领取、`JobGrant` 跟着改，`SaveReplay`、`Notices` 不改（决策 1）。
+- `venus_projects`：加 `failure_step`、`failure_reason`、`failure_retries`、`few_assets`；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
+- `venus_files`：加 `analysed_at`（决策 7）；`object_id` 见[请建树确认](#请建树确认) J1。
 - `venus_timelines`：`project_id`（主键，外键 `venus_projects` 级联删除）、`revision`、`timeline_json`（段落、卡位、镜头，以及每个卡位的候选、黑名单与锚点）、`created_at`、`updated_at`。编排写入修订 1；读时间线、编辑与撤销重做的修订记录由成片页第 9a、9b 步加。
 - 迁移都带 `Down`。
 
@@ -166,10 +203,18 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | 情况 | 谁发现 | 怎样处理 |
 |---|---|---|
 | 相册分析未完成 | `analysis` 步骤 | 等待，不计次 |
-| 单段分析失败 | `analysis` 步骤 | 相册重试后仍失败就跳过、计数 |
+| 单段分析失败、超长 | `analysis` 步骤 | 相册重试一次，仍失败就跳过、计数 |
+| 素材在相册被删、进回收站 | 每步开始前与运行中每 10 分钟的 `checkAssets` | 跳过、计数，不停下 |
+| 勾选的段全部分析失败 | `analysis` 步骤 | 失败 `analysis`、`corrupt_file` |
+| 可用片段不够、目录为空 | `catalog`、`arrange` | 失败 `too_few_assets` |
+| 导入的歌还在分析 | `venus-song` | 等待，不计次 |
+| 歌不可用且曲库没有可换的 | `venus-song` | 失败 `service_down` |
+| 缺本地模型、空间不足 | 任意步骤 | 失败 `service_down` |
 | 计算 Worker、相册暂时连不上 | 任意步骤 | 首版的可重试故障，3 次后失败 `busy` |
 | VNAS 没开 | `pick` | 失败 `service_down` |
-| 规划 3 轮没有交回 | `pick`、`shots` | 失败 `busy` |
+| 规划 3 轮没有交回，或交回未知、不合格 | `pick`、`shots` | 每次按一轮计，自动重来；3 轮后失败 `busy` |
+| 结构自检不通过 | `arrange` | 失败 `busy`，记日志 |
+| 连续失败 3 次起 | 写失败时 | 记警告日志 |
 | 服务在两步之间重启 | 启动时 | 首版：从第一个没完成的步骤接着做；补建漏建的任务 |
 | 作品在生成中被删除 | 删除请求 | 先取消任务，再级联删除 |
 
@@ -177,14 +222,15 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 | 位置 | 内容 |
 |---|---|
-| `internal/videocut/db/schema.go`、`db/jobs.go`、`db/venus.go`、新 `db/venustimeline.go` | 迁移；任务挂 Venus 作品；失败与跳过；时间线表 |
-| `internal/videocut/app/steps.go` | `venus` 种类的步骤表 |
-| 新 `internal/videocut/app/venusjob.go` | 建任务、结局翻译、让位、`POST /retry` |
+| `internal/videocut/db/schema.go`、`db/jobs.go`、`db/venus.go`、新 `db/venustimeline.go` | 迁移；任务挂 Venus 作品、领取按可空读；失败落库；时间线表 |
+| `internal/videocut/app/steps.go`、`runner.go` | `venus` 种类的步骤表；各步骤与 `checkAssets` 按种类不停下等成员；`settleJob` 对 `venus` 种类翻译失败、跳过 `releaseSong` |
+| `internal/videocut/app/planning.go`、`briefs.go` | `templateOf` 给 `venus` 种类 `plan-v4`；模板校验认它 |
+| 新 `internal/videocut/app/venusjob.go` | 建任务、收尾、结局翻译、让位、`POST /retry`（新写，参照 `Replan`） |
 | 新 `internal/videocut/app/venusmusic.go` | 歌的步骤与 `GET /song` |
 | 新 `internal/videocut/domain/venusfill.go`、`venuscandidates.go` | 填卡位、取段、候选（纯函数） |
 | 新 `internal/videocut/app/venusestimate.go`，`app/venus.go` 的 `venusSummary` | 生成百分比与估时，读作品时填进 `progress` |
 | `internal/videocut/protocol/handler.go` | `GET /song`、`POST /retry` 不再回 501 |
-| `ai/anas_videocut/prompts/venus-v1.md`、`algo/music.py`、`ops/brief.py` | 模板、不合并的开关、星标 |
+| `ai/anas_videocut/prompts/plan-v4.md`、`algo/music.py`、`ops/brief.py` | 模板、不合并的开关、星标 |
 | `internal/videocut/domain/testdata/` | Go 与 Python 共读的样例 |
 
 `venus.go`、`venusassets.go`、`db/venus.go` 与开始页卡片是建树负责的代码，改动在 PR 里单列，请他审。
@@ -212,10 +258,26 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 12-06 检查点要导出线在真数据上跑通，所以先做 G1–G4，不带候选也能出时间线、接上导出（成片页第 9a、11 步）；G5 之后补。G8 做完之前生成中显示没有估时的样子（契约允许缺省）。
 
+## 验收
+
+逐条对上 PRD 3.0 与 M5 的数字，在实验 NAS 上用三套评测素材测：
+
+| PRD | 要求 | 怎么测 |
+|---|---|---|
+| 3.0 时效 | 30 分钟素材：上传完到成片可看 ≤30 分钟；点开始生成到成片可看 ≤60 分钟 | 三套素材各跑一次，取作品转上传中、最后一段交上来、转已完成的时间（`venus_projects` 与 `steps` 的时间戳） |
+| 3.0 结构硬约束 | 时长 = 卡位、总时长 = 主歌 + 副歌，全部通过 | `arrange` 的结构自检（决策 4），不通过即生成失败；测试里对每套样例断言 |
+| 3.0 候选 | 候选 ≥6 张的卡位 ≥95% | `arrange` 统计每个卡位存下的候选数，写进任务日志；三套素材合计 |
+| 3.0 质量 | 10 分制 ≥6 分的占七成以上；改到满意手改 ≤10 次 | 人工评分与内测埋点（成片页的编辑事件），不在本 issue 的自动测试里 |
+| M5-1 | 传 20 段，分析计数在最后一段传完前已经在变 | 依赖 J2（[请建树确认](#请建树确认)） |
+| M5-1 | 人为拖慢一个任务要显示“比预计慢” | 测试里把一步的用时拉长到估时的 1.5 倍以上，断言 `slow` |
+| M5-3 | 重试不限次、不丢已分析的结果；3 次起提示并记日志 | 测试：失败三次再重试，断言分析与规划步骤没有重跑、日志有警告 |
+
 ## 风险
 
 - **时间**：离 12-06 检查点两天，G1–G4 都要写完并在实验 NAS 上跑一次真规划。应对：先最小链路；进度落后时在 #852 说明。
+- **时效预算**：PRD 3.0 要上传完到成片可看 ≤30 分钟，分析 + 规划 + 编排都在里面。首版规划的时限是每轮 20 分钟没有调用就结束、整轮最长 65 分钟、最多 3 轮（`app/planning.go`），最坏情况远超 30 分钟。应对：一轮出一版，调用比首版少一半；先在实验 NAS 上量正常情况的用时，写进[验收](#验收)的记录；超出时在 #852 说明，再定是否给 `venus` 种类收紧时限。
 - **规划质量**：模板改了，质量只能人工看。应对：三套评测素材各出一条对比，差就调模板。
+- **首版种类不能受影响**：不停下等成员、收尾、重试都按种类分支，首版的 `needs_input` 与 `save` 照旧。应对：首版任务的现有测试全过，第八版黄金比对不变。
 - **VNAS 不可用**：规划在成员的 VNAS 里跑，内测账号没开 VNAS 就生成不了。应对：开工前在实验 NAS 上确认测试账号都开了；“开始时就检查”另问。
 - **候选不够**：素材少时凑不满 6 个。应对：三个来源，按验收线统计；不够就加大第 2、3 个来源的取数。
 - **估时不准**：规划在 VNAS 里跑，几分钟到十几分钟不等，首次估得太短就很快显示“比预计慢”。应对：默认值用评测素材实测，有了本机的历史就按历史算。
