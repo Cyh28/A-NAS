@@ -109,7 +109,7 @@ describe("AI 助手 (M8-1)", () => {
     expect(fake.timeline(workId).shots.find((s) => s.slot === 3)?.beat).toBe(before?.beat);
   });
 
-  it("says 搜索中… while the reply is awaited, and keeps the box closed till then", async () => {
+  it("keeps the box closed, 处理中…, while the reply is awaited, and says no 搜索中… (the prototype's)", async () => {
     let answer: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
       answer = resolve;
@@ -123,13 +123,12 @@ describe("AI 助手 (M8-1)", () => {
     );
     await openFilm();
     await say("找一段有海的");
-    expect(await within(log()).findByText(chat.searching)).toBeInTheDocument();
-    expect(box()).toBeDisabled();
+    await waitFor(() => expect(box()).toBeDisabled());
     expect(box()).toHaveAttribute("placeholder", chat.waitingPlaceholder);
     expect(within(assistant()).getByRole("button", { name: chat.send })).toBeDisabled();
+    expect(within(log()).queryByText("搜索中…")).toBeNull();
     answer();
     expect(await within(log()).findByRole("region", { name: chat.group("海", 6) })).toBeInTheDocument();
-    expect(within(log()).queryByText(chat.searching)).toBeNull();
     await waitFor(() => expect(box()).toBeEnabled());
     // The box had the focus: it has it again.
     expect(box()).toHaveFocus();
@@ -140,7 +139,7 @@ describe("AI 助手 (M8-1)", () => {
     await selectShot(2);
     const revision = fake.timeline(workId).revision;
     const said = ["加个字幕", "换首歌", "删掉这个镜头", "今天天气怎么样"];
-    const replies = [chat.effect("字幕"), chat.unsupported.overall(), chat.guide.delete, chat.fallback(FAKE_TAG)];
+    const replies = [chat.notInFirst("字幕"), chat.unsupported.overall(), chat.guide.delete, chat.fallback(FAKE_TAG)];
     for (const [i, text] of said.entries()) {
       await say(text);
       expect(await within(log()).findByText(replies[i])).toBeInTheDocument();
@@ -164,7 +163,7 @@ describe("AI 助手 (M8-1)", () => {
   it("writes the other fixed sentences from the reply's kind and category", async () => {
     await openFilm();
     const cases: [string, string][] = [
-      ["加个滤镜", chat.effect("滤镜")],
+      ["加个滤镜", chat.notInFirst("滤镜")],
       ["把3、4合并", chat.unsupported.merge()],
       ["想要更稳一点", chat.unsupported.quality(FAKE_TAG)],
       ["调整入点", chat.guide.in_point],
@@ -172,6 +171,10 @@ describe("AI 助手 (M8-1)", () => {
       ["撤销", chat.guide.undo],
       ["添加素材", chat.guide.add_footage],
       ["找没有的东西", chat.noneFound],
+      // Questions about a shot or the project it does not answer (M8-5): one sentence, no second.
+      ["这是在哪拍的", "初版不支持地点。"],
+      ["这个人是谁", "初版不支持人物身份。"],
+      ["一共多少段", "初版不支持整个作品的统计。"],
     ];
     for (const [text, reply] of cases) {
       await say(text);
@@ -239,7 +242,7 @@ describe("AI 助手 (M8-1)", () => {
     const play = screen.getByRole("button", { name: messages.play });
     play.focus();
     answer();
-    expect(await within(log()).findByText(chat.effect("字幕"))).toBeInTheDocument();
+    expect(await within(log()).findByText(chat.notInFirst("字幕"))).toBeInTheDocument();
     await waitFor(() => expect(box()).toBeEnabled());
     expect(play).toHaveFocus();
   });
@@ -269,7 +272,7 @@ describe("AI 助手 (M8-1)", () => {
     // The page's clock is the test's from the sentence on.
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await say("找一段有海的");
-    await within(log()).findByText(chat.searching);
+    await waitFor(() => expect(box()).toBeDisabled());
     act(() => {
       vi.advanceTimersByTime(ASSISTANT_TIMEOUT - 1_000);
     });
@@ -332,29 +335,14 @@ describe("AI 助手 (M8-1)", () => {
     expect(fake.timeline(workId).shots.find((s) => s.slot === 5)?.anchor).toBe(true);
   });
 
-  it("replaces the shot a result is dropped on, the part turned to by holding it over its block", async () => {
+  it("replaces the shot a result is dropped on", async () => {
     await openFilm();
     await say("找一段有海的");
     const group = await within(log()).findByRole("region", { name: chat.group("海", 6) });
     const dragged = new FakeDataTransfer();
     fireEvent.dragStart(resultsIn(group)[2], { dataTransfer: dragged });
-
-    // Held over 主歌's block for half a second, the shot track turns to it.
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const verse = fake.timeline(workId).parts[1];
-    const block = within(screen.getByRole("region", { name: "M6-3" })).getByRole("button", { name: verse.label });
-    fireEvent.dragEnter(block, { dataTransfer: dragged });
-    act(() => {
-      vi.advanceTimersByTime(499);
-    });
-    expect(screen.queryByRole("button", { name: messages.shot(verse.slots[0].slot) })).toBeNull();
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    vi.useRealTimers();
-    const slot = verse.slots[1].slot;
-    const target = await screen.findByRole("button", { name: messages.shot(slot) });
-
+    const slot = 2;
+    const target = screen.getByRole("button", { name: messages.shot(slot) });
     fireEvent.dragOver(target, { dataTransfer: dragged });
     fireEvent.drop(target, { dataTransfer: dragged });
     expect(await screen.findByText(messages.done.replace(slot))).toBeInTheDocument();
@@ -405,12 +393,12 @@ describe("AI 助手 (M8-1)", () => {
   it("keeps the conversation across the tabs", async () => {
     await openFilm();
     await say("加个字幕");
-    expect(await within(log()).findByText(chat.effect("字幕"))).toBeInTheDocument();
+    expect(await within(log()).findByText(chat.notInFirst("字幕"))).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: messages.shot(1) }));
     expect(screen.queryByRole("region", { name: messages.assistant })).toBeNull();
     await userEvent.click(screen.getByRole("tab", { name: messages.assistant }));
     expect(within(log()).getByText("加个字幕")).toBeInTheDocument();
-    expect(within(log()).getByText(chat.effect("字幕"))).toBeInTheDocument();
+    expect(within(log()).getByText(chat.notInFirst("字幕"))).toBeInTheDocument();
   });
 
   it("searches and answers in the sample, whose results cannot be put in", async () => {
@@ -450,7 +438,9 @@ describe("赞 and 踩 (M8-7)", () => {
     await userEvent.type(within(layer).getByRole("textbox", { name: chat.wanted }), "想要水下的");
     await userEvent.click(within(layer).getByRole("button", { name: chat.submit }));
 
-    expect(await within(reply).findByText(chat.recorded)).toBeInTheDocument();
+    // 已记录，谢谢 is a toast (prototype 678), not a line under the reply.
+    expect(await screen.findByText(chat.recorded)).toBeInTheDocument();
+    expect(within(reply).queryByText(chat.recorded)).toBeNull();
     expect(within(reply).queryByRole("group", { name: chat.whatsWrong })).toBeNull();
     expect(down(reply)).toHaveAttribute("aria-pressed", "true");
     expect(up(reply)).toHaveAttribute("aria-pressed", "false");
@@ -479,23 +469,20 @@ describe("赞 and 踩 (M8-7)", () => {
     await waitFor(() => expect(fake.ratingOf(workId, id)).toBeUndefined());
     expect(up(reply)).toHaveAttribute("aria-pressed", "false");
     expect(down(reply)).toHaveAttribute("aria-pressed", "false");
-    expect(within(reply).queryByText(chat.recorded)).toBeNull();
   });
 
   it("turns a kept 踩 into a 赞, and takes a 踩 back on a second click", async () => {
     const { reply, id } = await oneReply("今天天气怎么样");
     await userEvent.click(down(reply));
     await userEvent.click(within(reply).getByRole("button", { name: chat.submit }));
-    await within(reply).findByText(chat.recorded);
-    expect(fake.ratingOf(workId, id)).toEqual({ rating: "down", reasons: [] });
+    await waitFor(() => expect(fake.ratingOf(workId, id)).toEqual({ rating: "down", reasons: [] }));
     await userEvent.click(down(reply));
     await waitFor(() => expect(fake.ratingOf(workId, id)).toBeUndefined());
     expect(down(reply)).toHaveAttribute("aria-pressed", "false");
-    expect(within(reply).queryByText(chat.recorded)).toBeNull();
 
     await userEvent.click(down(reply));
     await userEvent.click(within(reply).getByRole("button", { name: chat.submit }));
-    await within(reply).findByText(chat.recorded);
+    await waitFor(() => expect(down(reply)).toHaveAttribute("aria-pressed", "true"));
     await userEvent.click(up(reply));
     await waitFor(() => expect(fake.ratingOf(workId, id)).toEqual({ rating: "up" }));
     expect(down(reply)).toHaveAttribute("aria-pressed", "false");
@@ -512,7 +499,6 @@ describe("赞 and 踩 (M8-7)", () => {
     await userEvent.click(within(reply).getByRole("button", { name: chat.submit }));
     expect(await screen.findByText("剪辑中心暂不可用，请稍后重试")).toBeInTheDocument();
     expect(within(reply).getByRole("group", { name: chat.whatsWrong })).toBeInTheDocument();
-    expect(within(reply).queryByText(chat.recorded)).toBeNull();
   });
 
   it("rates the sample's replies too", async () => {

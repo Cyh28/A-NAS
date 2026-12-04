@@ -244,12 +244,6 @@
   color: #fff;
 }
 
-.recorded {
-  margin: 0;
-  color: var(--vn-muted);
-  font-size: var(--vn-text-12);
-}
-
 .target {
   display: flex;
   gap: var(--space-1);

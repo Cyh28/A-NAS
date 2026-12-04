@@ -1,7 +1,8 @@
 // AI 助手 (M8-1): the greeting, the conversation of this opening of the page
 // (useCutStore's chat, so turning to 分镜 and back loses nothing), 针对第 N 镜
 // while a shot is selected, and the box. One sentence at a time: the box is
-// closed while its reply is awaited (搜索中… in the conversation), while an
+// closed, 处理中…, while its reply is awaited (as the prototype does: no
+// 搜索中… in the conversation, 用户 12-04), while an
 // edit is being made, and while the film exports. It stays open while
 // searching does not work: those replies say so (search_unavailable).
 import { ArrowUp, X } from "lucide-react";
@@ -68,11 +69,6 @@ export function Assistant({ workId, tag = messages.chat.defaultTag }: { workId: 
           // biome-ignore lint/suspicious/noArrayIndexKey: the conversation only grows at its end
           <Line key={i} workId={workId} tag={tag} entry={entry} />
         ))}
-        {awaiting && (
-          <p className={styles.line} role="status">
-            {messages.chat.searching}
-          </p>
-        )}
       </div>
       {selected !== null && (
         <p className={styles.target}>

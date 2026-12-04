@@ -54,7 +54,9 @@ export function sentenceOf(reply: AssistantReply, tag: string): string {
     case "answer":
       return (reply.answer && answerOf(reply.answer)) || fallback;
     case "unsupported": {
-      if (reply.category === "effect") return reply.effect ? chat.effect(chat.effects[reply.effect]) : fallback;
+      if (reply.category === "effect") return reply.effect ? chat.notInFirst(chat.effects[reply.effect]) : fallback;
+      const topic = reply.category && reply.category in chat.topics ? reply.category : undefined;
+      if (topic) return chat.notInFirst(chat.topics[topic as keyof typeof chat.topics]);
       const said = reply.category && reply.category in chat.unsupported ? reply.category : undefined;
       return said ? chat.unsupported[said as keyof typeof chat.unsupported](tag) : fallback;
     }

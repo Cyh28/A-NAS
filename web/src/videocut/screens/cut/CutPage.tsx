@@ -3,7 +3,6 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, type InspectorTab, select, useCut, useCutStore } from "../../app/cutStore";
-import { useTurnWhileDragging } from "../../app/drag";
 import { useEditor } from "../../app/editor";
 import { useExportFailure } from "../../app/events";
 import { useRefresh, useSongStructure, useTimeline } from "../../app/features";
@@ -342,8 +341,6 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
   const song = useSongStructure(workId, making);
   const timeline = useTimeline(workId, false);
   const parts = (making ? song.data?.parts : timeline.data?.parts) ?? [];
-  // An assistant's result held over a block turns the shot track to its part (M8-2).
-  const over = useTurnWhileDragging();
   return (
     <div className={styles.parts} data-making={making}>
       {parts.map((part) => (
@@ -353,7 +350,6 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
           className={styles.part}
           disabled={making || exporting}
           onClick={() => store.set({ activePart: part.index, playhead: part.start })}
-          {...over(() => store.set({ activePart: part.index }))}
         >
           {part.label}
           {making && <span className={styles.partLength}>{clock(part.end - part.start)}</span>}

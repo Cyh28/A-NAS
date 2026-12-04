@@ -30,7 +30,8 @@ export const HOVER_TO_TURN = 500;
  * Turning to a part while a candidate is dragged over its block (M8-2):
  * over(turn) gives a block's drag handlers, and turn runs once the drag has
  * stayed on it HOVER_TO_TURN. One timer for all the blocks, stopped when the
- * drag leaves, drops, or the blocks go.
+ * drag leaves, drops, or the blocks go. The part blocks of M6-3 (#847) put
+ * it on; the skeleton's stand-in blocks are left as they are (用户 12-04).
  */
 export function useTurnWhileDragging() {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

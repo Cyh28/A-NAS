@@ -58,7 +58,8 @@ export const cut = {
   downloadHere: "点此下载",
   exportFailed: "导出失败",
   // The assistant (M8): its panel, the sentence each kind of reply is written
-  // in (PRD appendix A.3, word for word; the server sends only the kind),
+  // in (the prototype's where it has one, else PRD appendix A.3, word for
+  // word; the server sends only the kind),
   // and the rating under each reply (M8-7). {标签} is the project's tag.
   chat: {
     title: "AI 助手",
@@ -73,7 +74,6 @@ export const cut = {
     send: "发送",
     target: (slot: number) => `针对第 ${slot} 镜`,
     untarget: "取消选中",
-    searching: "搜索中…",
     // A group of results: its keyword and how many, and what a click does (the prototype's line).
     group: (keyword: string, n: number) => `${keyword} ${n}`,
     clickToReplace: (slot: number) => `点击替换镜头 ${slot}`,
@@ -92,15 +92,20 @@ export const cut = {
       merge: () => "初版不支持合并镜头。",
       quality: (tag: string) => `初版不能按稳、亮、远近换镜头。描述想要的画面可以直接找，例如：找一段有${tag}的。`,
     },
-    // 初版不支持{字幕}: the word of an effect.
-    effect: (word: string) => `初版不支持${word}。`,
+    // 初版不支持{类别}。 alone: the word of an effect (M8-6), or of a question
+    // about a shot or the project (M8-5), which has no second sentence.
+    notInFirst: (word: string) => `初版不支持${word}。`,
     effects: { subtitle: "字幕", transition: "转场", color: "调色", filter: "滤镜", voiceover: "配音" },
+    // The words of M8-5's 地点、人物身份 and 问整个作品的; the last is 待产品确认.
+    topics: { location: "地点", identity: "人物身份", project_stats: "整个作品的统计" },
+    // Where the page does it: the prototype's sentences (route(), 688–692),
+    // which differ from A.3's; where the prototype has one, it is followed (用户 12-04).
     guide: {
-      delete: "这个在「分镜」里操作：点镜头，再点「删除」。",
-      in_point: "这个在「分镜」里操作：点镜头，再拖「调整入点」。",
-      reorder: "换顺序在段落总览里拖段落块。",
-      undo: "撤销在顶栏，或按Ctrl + Z。",
-      add_footage: "添加素材在「分镜」候选下方。",
+      delete: "这个在「分镜」里操作：点镜头，再点「删除」",
+      in_point: "这个在「分镜」里操作：点镜头，再拖「调整入点」",
+      reorder: "这个在段落总览里操作：拖段落块换顺序",
+      undo: "撤销在顶栏，或按 Ctrl + Z",
+      add_footage: "这个在「分镜」里操作：点镜头，再点「添加素材」",
     },
     fallback: (tag: string) => `没听懂。可以这样说：找一段有${tag}的 / 这段是哪天拍的`,
     // 第 3 镜：11 月 20 日 14:32 拍，源素材 12 秒，1080p 横屏，画面是…… (M8-5, the prototype's spacing).
