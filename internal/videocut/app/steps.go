@@ -776,6 +776,12 @@ type catalogResult struct {
 
 // makeCatalog lists the cards that may go into the film, in shooting order.
 func (s *Store) makeCatalog(ctx context.Context, run *jobRun) (any, error) {
+	return s.makeCatalogKeeping(ctx, run, nil)
+}
+
+// makeCatalogKeeping is makeCatalog keeping also the cards keep takes, which
+// the compute Worker left out (a Venus film's starred videos, #852).
+func (s *Store) makeCatalogKeeping(ctx context.Context, run *jobRun, keep func(videocutcompute.CatalogCard) bool) (any, error) {
 	videos := slices.Clone(run.analysis.Videos)
 	slices.SortStableFunc(videos, func(a, b analysedVideo) int {
 		switch {
@@ -803,6 +809,27 @@ func (s *Store) makeCatalog(ctx context.Context, run *jobRun) (any, error) {
 	usable, err := s.jobCompute.Catalog(ctx, request)
 	if err != nil {
 		return nil, err
+	}
+	if keep != nil {
+		// In shooting order, those the Worker took and those kept.
+		taken := map[string]bool{}
+		for _, id := range usable {
+			taken[id] = true
+		}
+		var both []string
+		for _, card := range request.Cards {
+			if taken[card.ID] || keep(card) {
+				both = append(both, card.ID)
+				delete(taken, card.ID)
+			}
+		}
+		// What the Worker named that was not given stays, for the check below.
+		for _, id := range usable {
+			if taken[id] {
+				both = append(both, id)
+			}
+		}
+		usable = both
 	}
 	if len(usable) == 0 {
 		return nil, &stepNeeds{reason: NeedNoFootage}
@@ -869,7 +896,12 @@ func (s *Store) planInput(run *jobRun, step string) domain.PlanInput {
 	for _, id := range run.catalog.Catalog {
 		cards = append(cards, run.catalog.Cards[id])
 	}
-	return domain.PlanInput{JobID: run.id, Plan: run.plan, Cards: cards, Music: run.excerpt.Music, Settings: run.settings, Picked: run.picked,
+	music := run.excerpt.Music
+	if run.settings.Venus != nil {
+		// A Venus job's music is its venus-song step's (#852).
+		music = venusPlanMusic(run.venusSong)
+	}
+	return domain.PlanInput{JobID: run.id, Plan: run.plan, Cards: cards, Music: music, Settings: run.settings, Picked: run.picked,
 		StepKey: run.keys[planStep(step, run.plan)], PickKey: run.keys["pick"]}
 }
 

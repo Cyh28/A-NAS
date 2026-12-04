@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
+	"github.com/zhongwater123/A-NAS/internal/videocutcompute"
 )
 
 // A Venus job's steps (docs/architecture/venus-generate.md, 决策 1): the
@@ -18,17 +20,45 @@ import (
 // StepVenusSong is a Venus job's song step.
 const StepVenusSong = "venus-song"
 
-// venusSteps are a Venus job's steps, in order.
+// venusPromptVersion is the version of a Venus job's planning (plan-v4 and
+// its brief); a new one plans again.
+const venusPromptVersion = "venus-plan/v1"
+
+// venusSteps are a Venus job's steps, in order. The planning steps are the
+// first release's, for one 方案, with plan-v4 (决策 3).
 func (s *Store) venusSteps() []step {
 	return []step{
 		{name: "analysis", key: s.venusAnalysisKey, do: s.analyse,
 			load: func(run *jobRun, b []byte) error { return json.Unmarshal(b, &run.analysis) }},
 		{name: "catalog", key: func(_ context.Context, run *jobRun) (string, error) {
-			return digest(run.keys["analysis"], catalogVersion), nil
-		}, do: s.makeCatalog, load: func(run *jobRun, b []byte) error { return json.Unmarshal(b, &run.catalog) }},
+			return digest(run.keys["analysis"], catalogVersion, venusCatalogVersion), nil
+		}, do: s.venusCatalog, load: func(run *jobRun, b []byte) error { return json.Unmarshal(b, &run.catalog) }},
 		{name: StepVenusSong, key: s.venusSongKey, do: s.venusSongStep,
 			load: func(run *jobRun, b []byte) error { return json.Unmarshal(b, &run.venusSong) }},
+		{name: StepOutline, plan: 1, key: func(_ context.Context, run *jobRun) (string, error) {
+			return digest(run.keys["catalog"], run.settings.Ask, fmt.Sprint(run.settings.Chronological), run.keys[StepVenusSong],
+				venusPromptVersion), nil
+		}, do: s.pick, load: func(run *jobRun, b []byte) error { run.picked = b; return nil }},
+		{name: StepShots, plan: 1, key: func(_ context.Context, run *jobRun) (string, error) {
+			return shotsKey(run.keys[StepOutline], run.picked), nil
+		}, do: s.shots, load: func(run *jobRun, b []byte) error { run.planned = b; return nil }},
 	}
+}
+
+// venusCatalogVersion: a Venus catalog keeps the starred videos' cards.
+const venusCatalogVersion = "venus-catalog/v1"
+
+// venusCatalog is the catalog with the cards of the starred videos kept,
+// junk or not: a starred video goes into the film (P3, PRD M3-3). Those
+// not analysed, gone or undecodable are not among the job's cards at all.
+func (s *Store) venusCatalog(ctx context.Context, run *jobRun) (any, error) {
+	var starred []string
+	if run.settings.Venus != nil {
+		starred = run.settings.Venus.Starred
+	}
+	return s.makeCatalogKeeping(ctx, run, func(card videocutcompute.CatalogCard) bool {
+		return slices.Contains(starred, card.Video)
+	})
 }
 
 // venusFiles are the analysis of a Venus job's project's videos as its list

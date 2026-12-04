@@ -16,14 +16,21 @@ import (
 // demo catalog installed: a project starts with its default song.
 func newVenusJobEnv(t *testing.T) *uploadEnv {
 	t.Helper()
+	return newVenusJobEnvWith(t, &planner{}, &compute{})
+}
+
+// newVenusJobEnvWith is newVenusJobEnv with its own planner and compute
+// Worker.
+func newVenusJobEnvWith(t *testing.T, plans app.Planner, worker app.Compute) *uploadEnv {
+	t.Helper()
 	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	lib := newLibrary()
 	root := t.TempDir()
 	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
 		t.Fatal(err)
 	}
-	store, err := app.Open(context.Background(), root, app.Options{Grants: lib, JobCompute: &compute{}, Editing: &editing{},
-		Planner: &planner{}, Now: c.now, Plans: 1})
+	store, err := app.Open(context.Background(), root, app.Options{Grants: lib, JobCompute: worker, Editing: &editing{},
+		Planner: plans, Now: c.now, Plans: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
