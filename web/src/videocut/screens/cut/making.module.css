@@ -74,8 +74,7 @@
   gap: var(--space-2);
 }
 
-.primary,
-.ghost {
+.primary {
   min-width: 72px;
   min-height: 28px;
   padding: 0 var(--space-3);
@@ -93,16 +92,6 @@
 .primary:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-.ghost {
-  border-color: var(--vn-line);
-  background: none;
-  color: var(--vn-text);
-}
-
-.ghost:hover {
-  background: var(--vn-raised);
 }
 
 /* 生成设置: rows of a name and a value, the grey line at the bottom. */

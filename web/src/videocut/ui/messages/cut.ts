@@ -39,7 +39,6 @@ export const cut = {
   makingKeepOpen: "上传期间请勿关闭页面",
   // 生成失败 (M5-3), as the prototype's #wait-fail: the reason after it.
   makingFailed: (reason: string) => `生成失败 · ${reason}`,
-  backToPrepare: "回准备页",
   // 素材不足 in its place, with no 重试 (the user's decision P1 of 12-04, #852).
   tooFewAssets: "素材不足，可以新建一个作品，多选一些素材",
   // 生成设置 (M5-2), the prototype's five rows and the grey line under them.

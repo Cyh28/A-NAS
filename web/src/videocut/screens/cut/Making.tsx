@@ -103,18 +103,17 @@ const CONTACT_FROM = 2;
 const { tell } = toldList("videocut-told");
 
 /**
- * 生成失败 (M5-3): 生成失败 · 原因 in magenta, 重试 and 回准备页. Retrying has no
+ * 生成失败 (M5-3): 生成失败 · 原因 in magenta and 重试. Retrying has no
  * limit; from the third failure in a row each failure also says, once on
- * this device, to contact us (PRD A.3 多次失败, a toast). 回准备页 is there
- * but goes nowhere yet: the shell opens a failed project on the film page
- * only (lib/pages.ts), and the way there, with what the prepare page shows
- * of a failed project, is the skeleton's to add (the user's decision of
- * 12-04); toPrepare is it, once added. Too few assets (素材不足) has no 重试:
- * the same files would fail the same way, so the line says to make a new
- * project with more files instead, and nothing says to contact us (the
- * user's decision P1 of 12-04, #852).
+ * this device, to contact us (PRD A.3 多次失败, a toast). No 回准备页, for
+ * any reason: the shell opens a failed project on the film page only
+ * (lib/pages.ts), and until the skeleton builds the way there, the button
+ * stays hidden (the reviewer's J5 of 12-04, #852). Too few assets (素材不足)
+ * has no 重试: the same files would fail the same way, so the line says to
+ * make a new project with more files instead, and nothing says to contact us
+ * (the user's decision P1 of 12-04, #852).
  */
-export function MakingFailed({ work, toPrepare }: { work: Project; toPrepare?: () => void }) {
+export function MakingFailed({ work }: { work: Project }) {
   const toast = useToast();
   const { retry, starting } = useGenerate(work.id);
   const failure = work.failure;
@@ -130,16 +129,13 @@ export function MakingFailed({ work, toPrepare }: { work: Project; toPrepare?: (
           {retriable ? messages.makingFailed(messages.failure[failure.reason]) : messages.tooFewAssets}
         </p>
       )}
-      <div className={styles.actions}>
-        {retriable && (
+      {retriable && (
+        <div className={styles.actions}>
           <button type="button" className={styles.primary} disabled={starting} onClick={() => void retry()}>
             {messages.retry}
           </button>
-        )}
-        <button type="button" className={styles.ghost} onClick={toPrepare}>
-          {messages.backToPrepare}
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

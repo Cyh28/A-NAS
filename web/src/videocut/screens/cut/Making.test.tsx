@@ -48,6 +48,10 @@ async function open(id: string) {
 }
 
 const bar = (name: string) => screen.getByRole("progressbar", { name });
+
+// The prototype's button, hidden for now (建树 12-04, #852 J5): its words are no
+// longer in messages, so the test names it.
+const BACK_TO_PREPARE = "回准备页";
 const settings = () => screen.getByRole("region", { name: messages.makingInspector });
 const row = (name: string) => within(settings()).getByText(name).nextElementSibling as HTMLElement;
 
@@ -163,9 +167,8 @@ describe("生成失败 (M5-3)", () => {
     await open(id);
     expect(await screen.findByText(messages.makingFailed(messages.failure.busy))).toBeInTheDocument();
     expect(screen.getByText(messages.status.failed)).toBeInTheDocument();
-    // 回准备页 is there, and goes nowhere until the shell has a way there (用户 12-04).
-    await userEvent.click(screen.getByRole("button", { name: messages.backToPrepare }));
-    expect(screen.getByText(messages.makingFailed(messages.failure.busy))).toBeInTheDocument();
+    // No 回准备页 for any reason until the shell has a way there (建树 12-04, #852 J5).
+    expect(screen.queryByRole("button", { name: BACK_TO_PREPARE })).toBeNull();
     expect(screen.queryByRole("progressbar", { name: messages.makingBars.upload })).toBeNull();
     // The tracks stay the song's empty parts: no shot track.
     expect(screen.getByText(messages.shotsAfterGenerating)).toBeInTheDocument();
@@ -181,6 +184,7 @@ describe("生成失败 (M5-3)", () => {
     fake.fail(id, "generate", "service_down");
     expect(await screen.findByText(messages.makingFailed(messages.failure.service_down))).toBeInTheDocument();
     expect(screen.queryByText(messages.tooManyRetries)).toBeNull();
+    expect(screen.queryByRole("button", { name: BACK_TO_PREPARE })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: messages.retry }));
     await screen.findByText(messages.status.generating);
 
@@ -188,6 +192,7 @@ describe("生成失败 (M5-3)", () => {
     fake.fail(id, "analysis", "corrupt_file");
     expect(await screen.findByText(messages.makingFailed(messages.failure.corrupt_file))).toBeInTheDocument();
     expect(await screen.findByText(messages.tooManyRetries)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: BACK_TO_PREPARE })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: messages.retry }));
     await screen.findByText(messages.status.generating);
     expect(fake.project(id).state).toBe("generating");
@@ -207,7 +212,8 @@ describe("生成失败 (M5-3)", () => {
     expect(await screen.findByText(messages.tooFewAssets)).toBeInTheDocument();
     expect(screen.getByText(messages.status.failed)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
-    expect(screen.getByRole("button", { name: messages.backToPrepare })).toBeInTheDocument();
+    // Nothing to press at all: no 回准备页 either (#852 J5).
+    expect(screen.queryByRole("button", { name: BACK_TO_PREPARE })).toBeNull();
     expect(screen.queryByText(messages.makingFailed(messages.failure.too_few_assets))).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(screen.queryByText(messages.tooManyRetries)).toBeNull();
