@@ -35,6 +35,7 @@ import { awaitingReply, type ChatEntry, noHistory, useCutStore, useLocked } from
 import { type LocalImport, localImport, missingFiles, noneHere, useEntryOf } from "./localImport";
 import { downloadFilm } from "./media";
 import { useNav } from "./nav";
+import { exportEnded, exportStarted, trackSearch, trackShot } from "./track";
 import { venusUpload } from "./venusUpload";
 import { keys, type SelectionChange, selected, selectionKey, useSetWork } from "./works";
 
@@ -428,9 +429,11 @@ export function useAssistant(workId: string) {
       try {
         const reply = await ask(workId, text, slot, given.signal);
         add({ from: "assistant", reply });
+        trackSearch(workId, text, reply);
         return reply;
       } catch (error) {
         add({ from: "assistant", failed: given.signal.aborted ? messages.chat.timeout : messages.chat.failed });
+        trackSearch(workId, text, { failed: given.signal.aborted ? "timeout" : "error" });
         throw error;
       } finally {
         clearTimeout(timer);
@@ -494,12 +497,17 @@ export function useExport(workId: string) {
         label: messages.downloadHere,
         run: () => downloadFilm(workId),
       });
+      // Rendered in advance: started and done at once.
+      exportStarted(workId);
+      exportEnded(workId, "export.done", { bytes: size });
       return true;
     }
-    return locked(async () => {
+    const started = await locked(async () => {
       setWork(await exportFilm(workId));
       await client.invalidateQueries({ queryKey: keys.works });
     });
+    if (started) exportStarted(workId);
+    return started;
   }, [locked, store, toast, setWork, client, workId]);
   return { start };
 }
@@ -521,6 +529,7 @@ export function useRefresh(workId: string) {
   const refresh = useCallback(async () => {
     const { reloads } = store.get();
     store.set({ history: noHistory, reloads: reloads + 1 });
+    trackShot(workId, "refresh");
     await Promise.all([
       client.invalidateQueries({ queryKey: keys.work(workId), exact: true }),
       client.invalidateQueries({ queryKey: keys.timeline(workId), exact: true }),

@@ -8,6 +8,7 @@ import { useCut, useCutStore } from "../../app/cutStore";
 import { dragCandidate } from "../../app/drag";
 import { useEditor } from "../../app/editor";
 import { frameURL } from "../../app/media";
+import { trackPick } from "../../app/track";
 import { duration } from "../../lib/time";
 import { ActionButton } from "../../ui/ActionButton";
 import { useActionLock } from "../../ui/lock";
@@ -141,7 +142,7 @@ function Results({ workId, group }: { workId: string; group: Group }) {
             onClick={() => {
               const slot = store.get().selectedSlot;
               if (slot === null) return toast(chat.dragHint);
-              void editor.replace(slot, item.beat, item.at);
+              void editor.replace(slot, item.beat, item.at).then((made) => made && trackPick(workId, item.beat, slot));
             }}
           >
             <img src={frameURL(workId, item.assetId, item.at ?? item.from)} alt="" draggable={false} />

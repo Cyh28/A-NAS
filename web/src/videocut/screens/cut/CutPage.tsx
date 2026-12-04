@@ -10,6 +10,7 @@ import { useNav } from "../../app/nav";
 import { useOffline } from "../../app/network";
 import { useFollowSelection, usePlayer } from "../../app/player";
 import { useShortcuts } from "../../app/shortcuts";
+import { useTracking } from "../../app/track";
 import { type CutMode, cutModeOf, isMaking, statusOf } from "../../lib/pages";
 import { clock } from "../../lib/time";
 import { ActionLock } from "../../ui/lock";
@@ -49,6 +50,8 @@ function Film({ work }: { work: Project }) {
   useFollowSelection(work.id);
   const player = usePlayer(work.id);
   useExportFailure(work);
+  // The page's events (PRD 3.6): entering, leaving, the time it shows, exports.
+  useTracking(work);
   const offline = useOffline(work.id);
   const { refresh } = useRefresh(work.id);
   const [inspectorOpen, setInspectorOpen] = useState(false);

@@ -1,0 +1,220 @@
+import { act, renderHook } from "@testing-library/react";
+import { http as anyRequest, HttpResponse } from "msw";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+
+import { server } from "../../test/server";
+import type { Edit, PageEvent, Project } from "../api/client";
+import { VenusFake } from "../mocks/fake";
+import { HEARTBEAT_EVERY, KEEP_AT_MOST, SEND_AT, SEND_WITHIN, trackShot, useTracking } from "./track";
+
+// How the film page's events are sent (app/track.ts; the user's decisions
+// of 12-05): when, in what batches, and what is sent again.
+interface Sent {
+  key: string;
+  events: PageEvent[];
+}
+let sent: Sent[];
+// keepalive is whether each request to events, as fetched, keeps alive: the
+// stand-in's server does not see it.
+let fetched: MockInstance<typeof fetch>;
+const keepalive = () =>
+  fetched.mock.calls
+    .map(([input]) => input)
+    .filter((input): input is Request => input instanceof Request && input.url.endsWith("/events"))
+    .map((request) => request.keepalive);
+let answered: number;
+let status: number;
+let hidden: boolean;
+let made = 0;
+let base: Project;
+
+const names = () => sent.flatMap((batch) => batch.events.map((event) => event.name));
+const count = () => void (answered += 1);
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  sent = [];
+  answered = 0;
+  status = 204;
+  hidden = false;
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  base = new VenusFake().made("k", [
+    { name: "a.mp4", size: 1000, modifiedAt: "2026-11-20T08:00:00Z", read: true, duration: 8 },
+  ]);
+  server.use(
+    anyRequest.post(`${window.location.origin}/api/v1/videocut/projects/:projectId/events`, async ({ request }) => {
+      const body = (await request.json()) as { requestKey: string; events: PageEvent[] };
+      sent.push({ key: body.requestKey, events: body.events });
+      return status === 204
+        ? new HttpResponse(null, { status })
+        : HttpResponse.json({ error: { code: "x", message: "x" } }, { status });
+    }),
+  );
+  server.events.on("response:mocked", count);
+  fetched = vi.spyOn(globalThis, "fetch");
+});
+
+afterEach(() => {
+  server.events.removeListener("response:mocked", count);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+// open shows a work's film page: a work of its own for each test, as what
+// failed to send stays with the work in this tab.
+function open() {
+  made += 1;
+  const work = { ...base, id: `work-${made}` };
+  return { work, view: renderHook(() => useTracking(work)) };
+}
+
+// wait moves the clock on; sending waits until n requests were answered,
+// and their answers handled.
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+async function sending(n: number) {
+  await vi.waitFor(() => expect(answered).toBeGreaterThanOrEqual(n));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+}
+const edit = (slot: number): Edit => ({ kind: "remove", slot });
+// seconds is a heartbeat's or a leave's seconds: the clock moves on in real time too.
+const seconds = (event: PageEvent | undefined) => Math.round(Number(event?.data?.seconds));
+
+describe("sending the film page's events", () => {
+  it("sends an event within 2 seconds, and at once when 50 wait", async () => {
+    const { work } = open();
+    await wait(SEND_WITHIN - 500);
+    expect(sent).toHaveLength(0);
+    await wait(500);
+    await sending(1);
+    expect(names()).toEqual(["page.enter"]);
+
+    for (let i = 0; i < SEND_AT; i++) trackShot(work.id, edit(1));
+    await sending(2);
+    expect(sent[1].events).toHaveLength(SEND_AT);
+    expect(keepalive()).toEqual([false, false]);
+  });
+
+  it("keeps a heartbeat every 30 seconds while the page shows, and sends what is left when it is hidden", async () => {
+    open();
+    await wait(HEARTBEAT_EVERY);
+    await sending(2);
+    expect(sent[1].events.map((e) => e.name)).toEqual(["heartbeat"]);
+    expect(seconds(sent[1].events[0])).toBe(30);
+
+    await wait(10_000);
+    hidden = true;
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await sending(3);
+    // The 10 seconds shown, sent as a closing tab sends.
+    expect(sent[2]).toMatchObject({ events: [{ name: "heartbeat" }] });
+    expect(seconds(sent[2].events[0])).toBe(10);
+    expect(keepalive()).toEqual([false, false, true]);
+
+    // Hidden, no heartbeat.
+    await wait(HEARTBEAT_EVERY * 2);
+    expect(sent).toHaveLength(3);
+    hidden = false;
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await wait(HEARTBEAT_EVERY);
+    await sending(4);
+    // The heartbeats keep their time: the first after it shows again counts
+    // only the seconds shown since.
+    expect(sent[3].events.map((e) => e.name)).toEqual(["heartbeat"]);
+    expect(seconds(sent[3].events[0])).toBeGreaterThan(0);
+    expect(seconds(sent[3].events[0])).toBeLessThan(30);
+  });
+
+  it("says when the page was left, with the seconds it showed, and sends it with keepalive", async () => {
+    const { view } = open();
+    await wait(5_000);
+    await sending(1);
+    view.unmount();
+    await sending(2);
+    expect(sent[1]).toMatchObject({
+      events: [{ name: "heartbeat" }, { name: "page.leave", data: { page: "cut" } }],
+    });
+    expect(sent[1].events.map(seconds)).toEqual([5, 5]);
+    expect(keepalive()).toEqual([false, true]);
+  });
+
+  it("leaves with the tab (pagehide), and comes back with it from the browser's cache (pageshow)", async () => {
+    open();
+    await wait(SEND_WITHIN);
+    await sending(1);
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    await sending(2);
+    // The seconds shown since the last heartbeat go with the leave.
+    expect(names()).toEqual(["page.enter", "heartbeat", "page.leave"]);
+    act(() => void window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+    await wait(SEND_WITHIN);
+    await sending(3);
+    expect(names()).toEqual(["page.enter", "heartbeat", "page.leave", "page.enter"]);
+  });
+
+  it("sends again with the same key what failed for the network or a busy server", async () => {
+    const { work } = open();
+    status = 503;
+    await wait(SEND_WITHIN);
+    await sending(1);
+    status = 204;
+    trackShot(work.id, edit(2));
+    await wait(SEND_WITHIN);
+    await sending(3);
+    // The batch that failed, with its key, and the new one.
+    const [failed, ...later] = sent;
+    expect(later.find((batch) => batch.key === failed.key)).toEqual(failed);
+    expect(later.find((batch) => batch.key !== failed.key)?.events.map((e) => e.name)).toEqual(["shot.remove"]);
+  });
+
+  it.each([501, 400, 403])("drops what the server answers %i to, unsaid", async (answer) => {
+    const { work } = open();
+    status = answer;
+    await wait(SEND_WITHIN);
+    await sending(1);
+    status = 204;
+    trackShot(work.id, edit(2));
+    await wait(SEND_WITHIN);
+    await sending(2);
+    expect(sent.map((batch) => batch.events.map((e) => e.name))).toEqual([["page.enter"], ["shot.remove"]]);
+  });
+
+  it("keeps at most 500 events to send again, the oldest dropped first, 100 to a request", async () => {
+    const { work } = open();
+    status = 503;
+    for (let i = 0; i < 12; i++) {
+      for (let n = 0; n < SEND_AT; n++) trackShot(work.id, edit(i * SEND_AT + n + 1));
+      await sending(i + 1);
+    }
+    status = 204;
+    sent = [];
+    trackShot(work.id, edit(9_999));
+    await wait(SEND_WITHIN);
+    await vi.waitFor(() => expect(sent.at(-1)?.events.at(-1)?.data?.slot).toBe(9_999));
+    const slots = sent.flatMap((batch) => batch.events.map((e) => e.data?.slot));
+    expect(slots.length).toBeLessThanOrEqual(KEEP_AT_MOST);
+    // The first batches failed are the ones gone.
+    expect(slots).not.toContain(1);
+    expect(slots).toContain(12 * SEND_AT - 1);
+    expect(Math.max(...sent.map((batch) => batch.events.length))).toBeLessThanOrEqual(100);
+  });
+});
+
+describe("what is kept", () => {
+  it("names a shot operation by the contract's edit kind: a new kind needs no change", async () => {
+    const { work } = open();
+    trackShot(work.id, { kind: "place", slot: 4, assetId: "asset:1" });
+    trackShot(work.id, { kind: "not_yet", slot: 5 } as unknown as Edit);
+    await wait(SEND_WITHIN);
+    await sending(1);
+    expect(sent[0].events.slice(1).map((e) => [e.name, e.data])).toEqual([
+      ["shot.place", { slot: 4, assetId: "asset:1", sinceLast: expect.any(Number) }],
+      ["shot.not_yet", { slot: 5, sinceLast: expect.any(Number) }],
+    ]);
+  });
+
+  it("keeps nothing of a work whose film page is not open", async () => {
+    trackShot("not-open", edit(1));
+    await wait(SEND_WITHIN);
+    expect(sent).toHaveLength(0);
+  });
+});
