@@ -50,6 +50,14 @@ export const partlyServed = new Set([
   // A project's own export and film (#886); the sample's, rendered in advance (#852 G7), are 501.
   "POST /api/v1/videocut/projects/{projectId}/export",
   "GET /api/v1/videocut/projects/{projectId}/film",
+  // A project's own candidates, videos, edits, undo and redo (#884). The sample's candidates and videos, made with
+  // the sample (#852 G7), are 501; its edits are sample_read_only. The edits' 501 stays until the user agrees to
+  // drop it from the contract.
+  "GET /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates",
+  "GET /api/v1/videocut/projects/{projectId}/assets",
+  "POST /api/v1/videocut/projects/{projectId}/timeline/edits",
+  "POST /api/v1/videocut/projects/{projectId}/timeline/undo",
+  "POST /api/v1/videocut/projects/{projectId}/timeline/redo",
 ]);
 
 // served are the operations VideoCut serves, as "METHOD path": the Fake
