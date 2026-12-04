@@ -49,8 +49,9 @@ function Bar({ label, done, of, percent }: { label: string; done?: number; of: n
         role="progressbar"
         aria-label={label}
         aria-valuemin={0}
-        aria-valuemax={of}
-        aria-valuenow={done}
+        // Nothing to count yet (no files told): no range, only the words.
+        aria-valuemax={of > 0 ? of : undefined}
+        aria-valuenow={of > 0 ? done : undefined}
         aria-valuetext={shown}
       >
         <span style={{ width: `${width}%` }} />

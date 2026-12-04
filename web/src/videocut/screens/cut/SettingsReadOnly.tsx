@@ -25,8 +25,7 @@ const CUSTOM_SHOWN = 12;
 export function SettingsReadOnly({ work }: { work: Project }) {
   const catalog = useCatalog().data;
   const { song, aspect, style, styleText = "", filmDuration } = work.settings;
-  const label = (items: { id: string; label: string }[] | undefined, id: string) =>
-    items?.find((item) => item.id === id)?.label ?? id;
+
   return (
     <section className={styles.settings} aria-label={messages.makingInspector}>
       <h2 className={styles.settingsTitle}>{messages.makingInspector}</h2>
@@ -43,9 +42,11 @@ export function SettingsReadOnly({ work }: { work: Project }) {
             words.none
           )}
         </Row>
-        <Row name={words.aspect}>{label(catalog?.aspects, aspect)}</Row>
-        <Row name={words.length}>{filmDuration ? words.filmLength(clock(filmDuration)) : words.filmLengthPending}</Row>
-        <Row name={words.style}>{styleLabel(style, styleText, catalog?.styles, catalog?.defaults.style, label)}</Row>
+        <Row name={words.aspect}>{nameOf(catalog?.aspects, aspect)}</Row>
+        <Row name={words.length}>
+          {filmDuration !== undefined ? words.filmLength(clock(filmDuration)) : words.filmLengthPending}
+        </Row>
+        <Row name={words.style}>{styleLabel(style, styleText, catalog?.styles, catalog?.defaults.style)}</Row>
         <Row name={words.files}>
           <span>{work.progress.files}</span>
           <span className={styles.unit}>{words.filesUnit}</span>
@@ -64,12 +65,19 @@ function styleLabel(
   text: string,
   styles: { id: string; label: string }[] | undefined,
   fallback: string | undefined,
-  label: (items: { id: string; label: string }[] | undefined, id: string) => string,
 ) {
-  if (style !== CUSTOM) return label(styles, style);
+  if (style !== CUSTOM) return nameOf(styles, style);
   const characters = Array.from(text.trim());
-  if (characters.length === 0) return fallback ? label(styles, fallback) : words.none;
+  if (characters.length === 0) return fallback ? nameOf(styles, fallback) : words.none;
   return words.custom(characters.slice(0, CUSTOM_SHOWN).join(""), characters.length > CUSTOM_SHOWN);
+}
+
+// nameOf is an aspect's or a style's name in the catalog: — until the
+// catalog is read, so no id shows meanwhile; the id itself for one the
+// catalog no longer has.
+function nameOf(items: { id: string; label: string }[] | undefined, id: string) {
+  if (!items) return words.none;
+  return items.find((item) => item.id === id)?.label ?? id;
 }
 
 function Row({ name, children }: { name: string; children: ReactNode }) {
