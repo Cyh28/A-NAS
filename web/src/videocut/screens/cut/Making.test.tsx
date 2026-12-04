@@ -193,6 +193,26 @@ describe("生成失败 (M5-3)", () => {
     expect(fake.project(id).state).toBe("generating");
   });
 
+  it("offers no 重试 for 素材不足, and says to make a new project with more files", async () => {
+    const id = generating("l");
+    fake.step(id);
+    // The third failure: still no word of contacting us, there being nothing to retry.
+    for (let i = 0; i < 2; i++) {
+      fake.fail(id, "generate", "busy");
+      fake.retry(id);
+    }
+    fake.fail(id, "generate", "too_few_assets");
+    expect(fake.project(id).failure?.retries).toBe(2);
+    await open(id);
+    expect(await screen.findByText(messages.tooFewAssets)).toBeInTheDocument();
+    expect(screen.getByText(messages.status.failed)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: messages.retry })).toBeNull();
+    expect(screen.getByRole("button", { name: messages.backToPrepare })).toBeInTheDocument();
+    expect(screen.queryByText(messages.makingFailed(messages.failure.too_few_assets))).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByText(messages.tooManyRetries)).toBeNull();
+  });
+
   it("goes back to uploading when the upload failed", async () => {
     const id = generating("i");
     fake.fail(id, "upload", "busy");

@@ -109,23 +109,33 @@ const { tell } = toldList("videocut-told");
  * but goes nowhere yet: the shell opens a failed project on the film page
  * only (lib/pages.ts), and the way there, with what the prepare page shows
  * of a failed project, is the skeleton's to add (the user's decision of
- * 12-04); toPrepare is it, once added.
+ * 12-04); toPrepare is it, once added. Too few assets (素材不足) has no 重试:
+ * the same files would fail the same way, so the line says to make a new
+ * project with more files instead, and nothing says to contact us (the
+ * user's decision P1 of 12-04, #852).
  */
 export function MakingFailed({ work, toPrepare }: { work: Project; toPrepare?: () => void }) {
   const toast = useToast();
   const { retry, starting } = useGenerate(work.id);
   const failure = work.failure;
+  const retriable = failure?.reason !== "too_few_assets";
   useEffect(() => {
-    if (!failure || failure.retries < CONTACT_FROM) return;
+    if (!failure || !retriable || failure.retries < CONTACT_FROM) return;
     if (tell(`makingFailed:${work.id}:${failure.retries}`)) toast(messages.tooManyRetries);
-  }, [work.id, failure, toast]);
+  }, [work.id, failure, retriable, toast]);
   return (
     <div className={styles.failed}>
-      {failure && <p className={styles.alert}>{messages.makingFailed(messages.failure[failure.reason])}</p>}
+      {failure && (
+        <p className={styles.alert}>
+          {retriable ? messages.makingFailed(messages.failure[failure.reason]) : messages.tooFewAssets}
+        </p>
+      )}
       <div className={styles.actions}>
-        <button type="button" className={styles.primary} disabled={starting} onClick={() => void retry()}>
-          {messages.retry}
-        </button>
+        {retriable && (
+          <button type="button" className={styles.primary} disabled={starting} onClick={() => void retry()}>
+            {messages.retry}
+          </button>
+        )}
         <button type="button" className={styles.ghost} onClick={toPrepare}>
           {messages.backToPrepare}
         </button>
