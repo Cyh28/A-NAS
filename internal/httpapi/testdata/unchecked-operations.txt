@@ -113,7 +113,6 @@ GET /api/v1/web-search/source
 # with the test its feature brings.
 GET /api/v1/videocut/assistant
 GET /api/v1/videocut/projects/{projectId}/assets
-POST /api/v1/videocut/projects/{projectId}/assets
 POST /api/v1/videocut/projects/{projectId}/assistant
 POST /api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating
 POST /api/v1/videocut/projects/{projectId}/events
