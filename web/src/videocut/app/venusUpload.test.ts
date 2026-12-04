@@ -1,0 +1,376 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { APIError } from "../../api/client";
+import { http, server } from "../../test/server";
+import { getProject, giveVideo, report, resumeUpload } from "../api/client";
+import { VenusFake } from "../mocks/fake";
+import { videocutHandlers } from "../mocks/handlers";
+import { keyOf, type LocalEntry } from "./localImport";
+import { type Album, createVenusUpload, UploadStopped, type VenusUpload } from "./venusUpload";
+
+const modified = Date.parse("2026-11-20T08:00:00Z");
+const video = (name: string) => new File([new Uint8Array(10)], name, { lastModified: modified });
+// The day of a file is the digit in its name: a1.mov was shot on the 1st.
+const listed = (name: string) => ({
+  name,
+  size: 10,
+  modifiedAt: "2026-11-20T08:00:00Z",
+  read: true,
+  duration: 8,
+  width: 1920,
+  height: 1080,
+  takenAt: `2026-11-0${/\d/.exec(name)?.[0] ?? "1"}T20:00:00+08:00`,
+});
+
+// allGiven says whether every selected file of the project has its video:
+// the fake moves the project on when it is read next.
+const allGiven = (fake: VenusFake, id: string) =>
+  fake.project(id).files.every((file) => !file.selected || file.upload === "done");
+
+// album stands in for the photo library: it has the files named in had,
+// holds uploads while held, and fails the next upload with failing.
+function fakeAlbum(had: string[] = []) {
+  const waiting: (() => void)[] = [];
+  const album = {
+    uploaded: [] as string[],
+    tries: 0,
+    held: false,
+    failing: undefined as Error | undefined,
+    async known(files: File[]) {
+      return files.map((file) => (had.includes(file.name) ? `asset:had:${file.name}` : undefined));
+    },
+    batches: [] as string[][],
+    upload(files: File[]) {
+      album.batches.push(files.map((file) => file.name));
+      return files.map(async (file) => {
+        album.tries += 1;
+        if (album.held) await new Promise<void>((go) => waiting.push(go));
+        const failing = album.failing;
+        album.failing = undefined;
+        if (failing) throw failing;
+        album.uploaded.push(file.name);
+        return `asset:${file.name}`;
+      });
+    },
+    letGo() {
+      album.held = false;
+      for (const go of waiting.splice(0)) go();
+    },
+    canceled: [] as string[],
+    cancel(files: File[]) {
+      album.canceled.push(...files.map((file) => file.name));
+    },
+  } satisfies Album & Record<string, unknown>;
+  return album;
+}
+
+let fake: VenusFake;
+let uploads: VenusUpload[];
+beforeEach(() => {
+  fake = new VenusFake({ advanceOnRead: false, uploadsArrive: false });
+  server.use(...videocutHandlers(fake, http));
+  uploads = [];
+});
+afterEach(() => {
+  for (const upload of uploads) upload.clear();
+});
+
+// uploading is a project of names asked to generate, with this tab's
+// entries for the files in here; shot gives a file another takenAt.
+function uploading(names: string[], here = names, shot: Record<string, string | undefined> = {}) {
+  const project = fake.create(
+    "k",
+    names.map((name) => (name in shot ? { ...listed(name), takenAt: shot[name] } : listed(name))),
+  ).project;
+  fake.generate(project.id, "g");
+  const entries: LocalEntry[] = here.map((name) => ({
+    key: keyOf({ name, size: 10 }, modified),
+    file: video(name),
+    state: "read",
+    projectId: project.id,
+  }));
+  return { project: fake.project(project.id), entries };
+}
+
+const api = () => ({
+  give: vi.fn(giveVideo),
+  report: vi.fn(report),
+  get: getProject,
+  resume: vi.fn(resumeUpload),
+});
+
+function venus(entries: LocalEntry[], calls = api(), every = 30_000, again = 20) {
+  const upload = createVenusUpload({ api: calls, entries: () => entries, every, again });
+  uploads.push(upload);
+  return upload;
+}
+
+describe("the desktop's Venus upload", () => {
+  it("gives the videos the library has at once and uploads the rest, shot first first", async () => {
+    const { project, entries } = uploading(["c3.mov", "a1.mov", "b2.mov"]);
+    const album = fakeAlbum(["b2.mov"]);
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    expect(upload.getSnapshot()[project.id]).toMatchObject({ files: 3, given: 0, missing: 0 });
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.uploaded).toEqual(["a1.mov", "c3.mov"]);
+    // The files the library had not, as one batch: the desktop says once that they were uploaded.
+    expect(album.batches).toEqual([["a1.mov", "c3.mov"]]);
+    const files = fake.project(project.id).files;
+    expect(files.find((file) => file.name === "b2.mov")?.assetId).toBe("asset:had:b2.mov");
+    // Done: nothing left for this tab.
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
+  });
+
+  it("waits for the photo library, and counts files this tab does not have", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"], ["a1.mov"]);
+    const calls = api();
+    const upload = venus(entries, calls);
+    upload.start(project);
+    expect(upload.getSnapshot()[project.id]).toMatchObject({ files: 1, given: 0, missing: 1 });
+    expect(calls.give).not.toHaveBeenCalled();
+    upload.setAlbum(fakeAlbum());
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]?.given ?? 1).toBe(1));
+    expect(fake.project(project.id).state).toBe("uploading");
+  });
+
+  it("reports while files are left, and resumes a project interrupted meanwhile (不用重新选择文件)", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const calls = api();
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(calls.report).toHaveBeenCalled());
+    // Two minutes without a 报到 elsewhere: the server interrupted it.
+    fake.interrupt(project.id);
+    await vi.waitFor(() => expect(calls.resume).toHaveBeenCalled());
+    expect(fake.project(project.id).state).toBe("uploading");
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+  });
+
+  it("stops for a project deleted meanwhile", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const calls = api();
+    const upload = venus(entries, calls);
+    fake.remove(project.id);
+    upload.setAlbum(fakeAlbum());
+    upload.start(project);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
+    expect(calls.give).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the uploads still on their way for a project found gone", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const upload = venus(entries, api(), 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(album.tries).toBe(2));
+    // Deleted in another tab: the next 报到 finds it gone.
+    fake.remove(project.id);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
+    expect(album.canceled).toEqual(["a1.mov", "b2.mov"]);
+  });
+
+  it("goes on when another resume came first, rather than taking the project as gone", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const calls = api();
+    // The member's 继续上传 resumed it just before this tab's own check did.
+    calls.resume.mockImplementationOnce(async (id: string) => {
+      await resumeUpload(id);
+      throw new APIError(409, "project_state");
+    });
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(album.tries).toBe(1));
+    fake.interrupt(project.id);
+    await vi.waitFor(() => expect(calls.resume).toHaveBeenCalled());
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.canceled).toEqual([]);
+  });
+
+  it("ensure starts an upload this tab has files for once, and not again after it ended", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    const calls = api();
+    const upload = venus(entries, calls);
+    upload.setAlbum(album);
+    // Read as uploading, though no answer to 开始生成 came to this tab.
+    upload.ensure(project);
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
+    // A read from before the last give does not start it over.
+    upload.ensure(project);
+    expect(upload.getSnapshot()[project.id]).toBeUndefined();
+    expect(album.tries).toBe(1);
+  });
+
+  it("stop cancels the uploads of a project deleted here", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(album.tries).toBe(2));
+    upload.stop(project.id);
+    expect(upload.getSnapshot()[project.id]).toBeUndefined();
+    expect(album.canceled).toEqual(["a1.mov", "b2.mov"]);
+    // A file given meanwhile would have nothing to go to: none is.
+    album.letGo();
+    await new Promise((wait) => setTimeout(wait, 50));
+    expect(fake.project(project.id).files.every((file) => file.upload !== "done")).toBe(true);
+  });
+
+  it("orders by when files were shot, whatever their offsets, those without a time last", async () => {
+    // a was shot at 12:00 UTC, c at 13:00 UTC; b has no time.
+    const { project, entries } = uploading(["c.mov", "b.mov", "a.mov"], undefined, {
+      "a.mov": "2026-11-01T20:00:00+08:00",
+      "b.mov": undefined,
+      "c.mov": "2026-11-01T13:00:00Z",
+    });
+    const album = fakeAlbum();
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.uploaded).toEqual(["a.mov", "c.mov", "b.mov"]);
+  });
+
+  it("tries a network failure again", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.failing = new TypeError("Failed to fetch");
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.tries).toBe(2);
+  });
+
+  it("stops on a failure trying again would not mend, reports no more, and starts again when asked", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.failing = new UploadStopped("canceled");
+    const calls = api();
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() =>
+      expect(upload.getSnapshot()[project.id]).toMatchObject({ stopped: true, failure: "canceled", given: 0 }),
+    );
+    const reports = calls.report.mock.calls.length;
+    await new Promise((wait) => setTimeout(wait, 100));
+    // No new upload queued, no report: the server interrupts the project.
+    expect(album.tries).toBe(1);
+    expect(calls.report.mock.calls.length).toBe(reports);
+    // resume starts it again with the files this tab has.
+    upload.start(fake.project(project.id));
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+  });
+
+  it("does nothing more for a project found gone when the network is back", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.failing = new TypeError("Failed to fetch");
+    const calls = api();
+    // The next try is far off: only the network coming back would go on.
+    const upload = venus(entries, calls, 30_000, 60_000);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]?.failure).toBe("Failed to fetch"));
+    fake.remove(project.id);
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]).toBeUndefined());
+    await new Promise((wait) => setTimeout(wait, 50));
+    expect(album.tries).toBe(1);
+  });
+
+  it("goes on after the session ended and the member signed in again", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const calls = api();
+    let signedOut = true;
+    calls.report.mockImplementation(async (id: string) => {
+      if (signedOut) throw new APIError(401, "authentication_required");
+      return report(id);
+    });
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]?.failure).toBe("authentication_required"));
+    expect(upload.getSnapshot()[project.id]?.stopped).toBeUndefined();
+    // Signed in again: the transfer queue finishes the file, and it is given.
+    signedOut = false;
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+  });
+
+  it("queues again only the file whose upload failed, not those that made their video", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"]);
+    const album = fakeAlbum();
+    album.failing = new TypeError("Failed to fetch");
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.batches).toEqual([["a1.mov", "b2.mov"], ["a1.mov"]]);
+    expect(album.uploaded).toEqual(["b2.mov", "a1.mov"]);
+  });
+
+  it("takes a file given a video elsewhere as given, and goes on with the others", async () => {
+    const { project, entries } = uploading(["a1.mov", "b2.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    // Both queued at once, as one batch of the transfer queue.
+    await vi.waitFor(() => expect(album.tries).toBe(2));
+    expect(album.batches).toEqual([["a1.mov", "b2.mov"]]);
+    // Meanwhile another tab gave a1 a video of its own.
+    fake.addVideo(project.id, "other-tab", "asset:other", project.files[0].id);
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(fake.project(project.id).files[0].assetId).toBe("asset:other");
+    expect(album.uploaded).toEqual(["a1.mov", "b2.mov"]);
+  });
+
+  it("stops on the photo library's not found, which says nothing of the project", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.failing = new APIError(404, "not_found", "upload gone");
+    const upload = venus(entries);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() =>
+      expect(upload.getSnapshot()[project.id]).toMatchObject({ stopped: true, failure: "upload gone" }),
+    );
+  });
+
+  it("started again after it stopped, waits for the upload under way instead of queuing it again", async () => {
+    const { project, entries } = uploading(["a1.mov"]);
+    const album = fakeAlbum();
+    album.held = true;
+    const calls = api();
+    calls.report.mockRejectedValueOnce(new APIError(422, "validation_failed"));
+    const upload = venus(entries, calls, 20);
+    upload.setAlbum(album);
+    upload.start(project);
+    await vi.waitFor(() => expect(upload.getSnapshot()[project.id]?.stopped).toBe(true));
+    upload.start(fake.project(project.id));
+    album.letGo();
+    await vi.waitFor(() => expect(allGiven(fake, project.id)).toBe(true));
+    expect(album.tries).toBe(1);
+  });
+});

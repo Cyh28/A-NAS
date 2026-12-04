@@ -9,3 +9,14 @@ const secondsFormat = new Intl.NumberFormat("zh-CN", { style: "unit", unit: "sec
 
 // duration is a length in seconds as words: 2秒, 1.5秒.
 export const duration = (seconds: number) => secondsFormat.format(seconds);
+
+// inLocalOffset is at as RFC 3339 in the browser's own offset at that
+// moment, as the server reads a file's takenAt: 2026-09-29T15:06:23+08:00.
+// Not Intl: none of its formats writes RFC 3339 with the offset.
+export function inLocalOffset(at: Date): string {
+  const offset = -at.getTimezoneOffset();
+  const local = new Date(at.getTime() + offset * 60_000).toISOString().slice(0, 19);
+  const hours = twoDigits.format(Math.trunc(Math.abs(offset) / 60));
+  const minutes = twoDigits.format(Math.abs(offset) % 60);
+  return `${local}${offset < 0 ? "-" : "+"}${hours}:${minutes}`;
+}

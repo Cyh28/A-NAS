@@ -3,8 +3,9 @@
 // finished export and the files analysis left out are told once on this
 // device, whether the page saw the work go on or opens the project later:
 // "told" is remembered by the event itself (exportedAt, the files skipped).
-// Interrupted uploads and queueing show in the banner while they last, and
-// the project's banners go when the member leaves it.
+// Queueing shows in the banner while it lasts, and the project's banners go
+// when the member leaves it. An interrupted upload is not a banner: the page
+// says it where its progress shows (PRD A.2).
 import { useEffect, useRef } from "react";
 
 import { filmURL, type Project } from "../api/client";
@@ -12,11 +13,11 @@ import { hasFilm } from "../lib/pages";
 import { useBanner } from "../ui/Banner";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
-import { useExport } from "./features";
+import { useExport, useUploadStall } from "./features";
 import { toldList } from "./told";
 
 const making = new Set<Project["state"]>(["uploading", "queued", "generating"]);
-const BANNERS = ["upload", "queue", "download"];
+const BANNERS = ["queue", "download"];
 const { tell } = toldList("videocut-told");
 
 // download starts the exported film's download. A browser may block it
@@ -47,8 +48,6 @@ export function useWorkEvents(work: Project | undefined) {
     const last = before.current?.id === work.id ? before.current : undefined;
     before.current = work;
 
-    if (work.state === "upload_interrupted") banner.show({ key: "upload", text: messages.uploadInterrupted });
-    else banner.hide("upload");
     if (work.state === "queued") banner.show({ key: "queue", text: messages.queued });
     else banner.hide("queue");
 
@@ -69,6 +68,18 @@ export function useWorkEvents(work: Project | undefined) {
       } else banner.show({ key: "download", text: messages.downloadReady, action: save });
     }
   }, [work, toast, banner]);
+}
+
+// useUploadStallBanner says why the project's upload does not move, while
+// it does not (useUploadStall), on whichever page the project shows.
+export function useUploadStallBanner(workId: string) {
+  const banner = useBanner();
+  const stall = useUploadStall(workId);
+  useEffect(() => {
+    if (stall) banner.show({ key: "stall", text: stall });
+    else banner.hide("stall");
+  }, [banner, stall]);
+  useEffect(() => () => banner.hide("stall"), [banner, workId]);
 }
 
 // useExportFailure tells a failed export once, on this device ("told" by

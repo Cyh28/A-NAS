@@ -156,6 +156,79 @@ func TestResumableUploadReusesTheSameBytesOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+// A photo the library had before modification times were kept is found by
+// its file once a reusing upload of the same file met it, so the next
+// project does not send it again (#719 review); only under its own name.
+func TestAReusedUploadLeavesItsFileKeyOnTheAsset(t *testing.T) {
+	service, _, _ := newService(t)
+	ctx := t.Context()
+	private, _ := libraries(t, service, alice)
+	content := pngBytes(t, 0x43)
+	existing := importPhoto(t, service, alice, private.ID, "", "same.png", content)
+	key := photos.FileKey{Name: "same.png", Size: int64(len(content)), ModifiedMS: modified}
+	if matches, err := service.MatchAssets(ctx, alice, private.ID, []photos.FileKey{key}); err != nil || matches[0] != "" {
+		t.Fatalf("before = %q, %v", matches, err)
+	}
+	renamed := sendUpload(t, service, alice, photos.UploadRequest{LibraryID: private.ID, Name: "other.png", ModifiedMS: modified + 1, Reuse: true}, content, 1<<20)
+	if !renamed.Reused || renamed.AssetID != existing.ID {
+		t.Fatalf("reuse under another name = %+v", renamed)
+	}
+	other := photos.FileKey{Name: "other.png", Size: key.Size, ModifiedMS: modified + 1}
+	if matches, err := service.MatchAssets(ctx, alice, private.ID, []photos.FileKey{other}); err != nil || matches[0] != "" {
+		t.Fatalf("another name matched = %q, %v", matches, err)
+	}
+	reused := sendUpload(t, service, alice, photos.UploadRequest{LibraryID: private.ID, Name: "same.png", ModifiedMS: modified, Reuse: true}, content, 1<<20)
+	if !reused.Reused || reused.AssetID != existing.ID {
+		t.Fatalf("reuse = %+v", reused)
+	}
+	if matches, err := service.MatchAssets(ctx, alice, private.ID, []photos.FileKey{key}); err != nil || matches[0] != existing.ID {
+		t.Fatalf("after = %q, %v, want %s", matches, err, existing.ID)
+	}
+}
+
+// A file sent whole again reclaims what an earlier upload of it left
+// behind, as a page reloaded midway leaves it; an upload still moving, and
+// one of another file, stay (#719 review).
+func TestAFileSentWholeReclaimsItsAbandonedUploads(t *testing.T) {
+	ctx := context.Background()
+	service, clock, root := newService(t)
+	private, _ := libraries(t, service, alice)
+	content := pngBytes(t, 0x44)
+	request := photos.UploadRequest{LibraryID: private.ID, Name: "again.png", ModifiedMS: modified, Size: int64(len(content))}
+	begin := func(r photos.UploadRequest) string {
+		t.Helper()
+		id, err := service.BeginUpload(ctx, alice, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.WriteUpload(ctx, alice, id, 0, bytes.NewReader(content[:10])); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	left := begin(request)
+	other := request
+	other.Name = "other.png"
+	another := begin(other)
+	clock.Advance(3 * time.Minute)
+	// A part arrived for it just now: someone is still sending it.
+	moving := begin(request)
+	if status := sendUpload(t, service, alice, request, content, 1<<20); status.State != photos.UploadDone {
+		t.Fatalf("sent whole = %+v", status)
+	}
+	if _, err := service.UploadStatus(ctx, alice, left); !errors.Is(err, photos.ErrNotFound) {
+		t.Fatalf("the upload left behind = %v, want not found", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "uploads", left+".part")); !os.IsNotExist(err) {
+		t.Fatalf("its part = %v, want removed", err)
+	}
+	for _, id := range []string{another, moving} {
+		if status, err := service.UploadStatus(ctx, alice, id); err != nil || status.State != photos.UploadReceiving {
+			t.Fatalf("upload %s = %+v, %v; want still receiving", id, status, err)
+		}
+	}
+}
+
 func TestResumableUploadBelongsToItsUploader(t *testing.T) {
 	ctx := context.Background()
 	service, _, _ := newService(t)

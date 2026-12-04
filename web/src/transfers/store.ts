@@ -378,7 +378,8 @@ export class TransferStore {
     if (!upload || !["queued", "running", "waiting"].includes(upload.phase)) return;
     this.stop(key);
     this.update(key, { phase: "paused", speed: 0, hold: undefined });
-    if (upload.transferId && !upload.target.destination) void pauseTransfer(upload.transferId).catch(() => undefined);
+    const listed = listedId(upload);
+    if (listed) void pauseTransfer(listed).catch(() => undefined);
     this.schedule();
   }
 
@@ -441,9 +442,10 @@ export class TransferStore {
     this.stop(key);
     this.update(key, { phase: "canceled", speed: 0, hold: undefined, finishedAt: Date.now() });
     const destination = upload.target.destination;
+    const listed = listedId(upload);
     if (upload.transferId && destination) void terminate(uploadAddress(destination, upload.transferId));
-    else if (upload.transferId)
-      void cancelTransfer(upload.transferId)
+    else if (listed)
+      void cancelTransfer(listed)
         .then((transfer) => this.merge(transfer))
         .catch(() => undefined);
     this.schedule();
@@ -531,8 +533,11 @@ export class TransferStore {
   // dismiss removes a finished transfer from the lists.
   dismiss(id: string) {
     const local = this.snapshot.uploads.find((upload) => upload.key === id || upload.transferId === id);
-    const transferId =
-      local?.transferId ?? (this.snapshot.server.some((transfer) => transfer.id === id) ? id : undefined);
+    const transferId = local
+      ? listedId(local)
+      : this.snapshot.server.some((transfer) => transfer.id === id)
+        ? id
+        : undefined;
     this.set({
       uploads: this.snapshot.uploads.filter((upload) => upload !== local),
       external: this.snapshot.external.filter((upload) => upload.key !== id),
@@ -889,8 +894,9 @@ export class TransferStore {
     this.meters.items.delete(key);
     this.update(key, { phase: "completed", transferred: upload.size, speed: 0, finishedAt: Date.now() });
     for (const listener of this.uploadedListeners) listener(upload.target);
-    if (upload.transferId && !upload.target.destination) {
-      void getTransfer(upload.transferId)
+    const listed = listedId(upload);
+    if (listed) {
+      void getTransfer(listed)
         .then((transfer) => this.update(key, { savedName: transfer.savedName, replaced: transfer.replaced }))
         .catch(() => undefined);
     }
@@ -929,8 +935,8 @@ export class TransferStore {
           const superseded = upload.transferId ? [...(upload.superseded ?? []), upload.transferId] : upload.superseded;
           this.update(key, { phase: "queued", transferId: undefined, transferred: 0, restarted: true, superseded });
           // The NAS's record of the lost upload would only repeat this one.
-          if (upload.transferId && !upload.target.destination)
-            void removeTransfer(upload.transferId).catch(() => undefined);
+          const listed = listedId(upload);
+          if (listed) void removeTransfer(listed).catch(() => undefined);
         } else this.update(key, { phase: "failed", error: { code: "upload_lost", message: reason.message }, speed: 0 });
         break;
       case "missing":
@@ -1090,18 +1096,20 @@ function sameMetadata(left: Record<string, string> = {}, right: Record<string, s
   return [...keys].every((key) => left[key] === right[key]);
 }
 
+// listedId is an upload's transfer in the NAS's transfer list, to pause,
+// cancel, read or remove there: none for one sent to another destination,
+// which the list does not show.
+const listedId = (upload: LocalUpload) => (upload.target.destination ? undefined : upload.transferId);
+
 const uploadAddress = (destination: UploadDestination, id: string) =>
   `${destination.endpoint}/${encodeURIComponent(id)}`;
 
-// terminate cancels an upload at another destination by tus termination;
-// one that cannot be reached expires there on its own.
+// terminate cancels an upload at another destination by tus termination,
+// as tus-js-client sends it; one that cannot be reached expires there on
+// its own.
 async function terminate(url: string) {
   try {
-    await fetch(url, {
-      method: "DELETE",
-      credentials: "same-origin",
-      headers: { "Tus-Resumable": "1.0.0", ...csrfHeader("DELETE") },
-    });
+    await Upload.terminate(url, { headers: csrfHeader("DELETE") });
   } catch {
     // Unreachable: the destination drops it later.
   }

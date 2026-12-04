@@ -144,14 +144,6 @@ func (h *productHandler) mounts() []apiroute.Route {
 			routes = append(routes, apiroute.Route{Method: endpoint.Method, Pattern: endpoint.Pattern, Posture: apiroute.Mutation,
 				Handler: protocol.RegisterPlan(h.PlanGrants, h.VideoCut, h.Logger)})
 		}
-		// Choosing a song copies it from the member's music library here
-		// first (docs/specs/videocut-center.md, 配乐).
-		var tracks protocol.Tracks
-		if h.Music != nil {
-			tracks = h.Music
-		}
-		routes = append(routes, apiroute.Route{Method: http.MethodPut, Pattern: protocol.SongPath, Posture: apiroute.Mutation,
-			Handler: protocol.CopySong(tracks, h.VideoCut, h.Logger)})
 	}
 	if h.Photos != nil {
 		mount(photosapi.PathPrefix, apiroute.Session, serve(h.Photos), photosapi.Endpoints())

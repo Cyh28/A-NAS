@@ -1,0 +1,325 @@
+package app_test
+
+import (
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/app"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+)
+
+// uploadEnv is a Venus store with its photo library, for the uploads
+// (#780): alice's session is "alice".
+type uploadEnv struct {
+	*venusEnv
+	lib *library
+	// keys are the keys projects were made with: their videos are named by
+	// them.
+	keys map[string]string
+}
+
+func newUploadEnv(t *testing.T) *uploadEnv {
+	t.Helper()
+	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	lib := newLibrary()
+	return &uploadEnv{venusEnv: &venusEnv{t: t, store: openStore(t, t.TempDir(), lib, c.now), clock: c}, lib: lib, keys: map[string]string{}}
+}
+
+// uploading is alice's project of names, every file read and selected,
+// asked to generate; the library holds a video of hers for each.
+func (e *uploadEnv) uploading(key string, names ...string) domain.VenusProject {
+	e.t.Helper()
+	var files []domain.VenusLocalFile
+	for _, name := range names {
+		files = append(files, localFile(name, 2))
+		e.lib.add("asset:"+key+":"+name, "user:alice", "object:"+name, 2)
+	}
+	project := e.create("user:alice", key, files...)
+	project, err := e.store.GenerateVenus(e.t.Context(), "user:alice", project.ID, "generate:"+key)
+	if err != nil || project.State != domain.VenusUploading {
+		e.t.Fatalf("GenerateVenus = %v, %s", err, project.State)
+	}
+	return project
+}
+
+func (e *uploadEnv) give(project domain.VenusProject, file int) (domain.VenusAsset, error) {
+	key := project.ID + ":" + project.Files[file].Name
+	assetID := "asset:" + e.keys[project.ID] + ":" + project.Files[file].Name
+	return e.store.AddVenusAsset(e.t.Context(), "user:alice", "alice", project.ID, key, assetID, project.Files[file].ID)
+}
+
+func (e *uploadEnv) uploadingAs(key string, names ...string) domain.VenusProject {
+	project := e.uploading(key, names...)
+	e.keys[project.ID] = key
+	return project
+}
+
+func TestAProjectGeneratesOnceEverySelectedVideoArrivedAndQueuesBehindAnother(t *testing.T) {
+	e := newUploadEnv(t)
+	first := e.uploadingAs("k1", "a.mov", "b.mov")
+	asset, err := e.give(first, 0)
+	if err != nil || asset.AssetID != "asset:k1:a.mov" || asset.FileID != first.Files[0].ID || asset.Analysis != "running" || asset.AddedAt.IsZero() {
+		t.Fatalf("asset = %+v, %v", asset, err)
+	}
+	project := e.project("user:alice", first.ID)
+	if project.State != domain.VenusUploading || project.Progress.Uploaded != 1 || project.Files[0].Upload != "done" {
+		t.Fatalf("after one: %s %+v", project.State, project.Progress)
+	}
+	// The same request again answers the same video.
+	if again, err := e.give(first, 0); err != nil || again.AssetID != asset.AssetID {
+		t.Fatalf("again: %+v %v", again, err)
+	}
+	if _, err := e.give(first, 1); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.project("user:alice", first.ID).State; state != domain.VenusGenerating {
+		t.Fatalf("every video arrived: %s", state)
+	}
+	// One grant for the project, naming both videos; analysing asked for each.
+	if e.lib.registers != 2 || len(e.lib.grants) != 1 || !slices.Contains(e.lib.asked, "asset:k1:b.mov") {
+		t.Fatalf("registers %d, grants %d, asked %v", e.lib.registers, len(e.lib.grants), e.lib.asked)
+	}
+	second := e.uploadingAs("k2", "c.mov")
+	if _, err := e.give(second, 0); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.project("user:alice", second.ID).State; state != domain.VenusQueued {
+		t.Fatalf("behind the first: %s", state)
+	}
+	// Another member's waits too: the NAS makes one film at a time.
+	e.clock.advance(time.Second)
+	e.lib.add("asset:k3:d.mov", "user:bob", "object:d.mov", 2)
+	bob := e.create("user:bob", "k3", localFile("d.mov", 2))
+	bob, err = e.store.GenerateVenus(t.Context(), "user:bob", bob.ID, "generate:k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.AddVenusAsset(t.Context(), "user:bob", "bob", bob.ID, bob.ID+":d.mov", "asset:k3:d.mov", bob.Files[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.project("user:bob", bob.ID).State; state != domain.VenusQueued {
+		t.Fatalf("another member's, behind the first: %s", state)
+	}
+
+	// 让位: deleting the one generating starts the one queued longest,
+	// whoever's it is; the others wait on.
+	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.project("user:alice", second.ID).State; state != domain.VenusGenerating {
+		t.Fatalf("queued longest, after the first was deleted: %s", state)
+	}
+	if state := e.project("user:bob", bob.ID).State; state != domain.VenusQueued {
+		t.Fatalf("queued after it: %s", state)
+	}
+	// An account removed leaves its place too.
+	if err := e.store.RemoveAccount(t.Context(), "user:alice"); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.project("user:bob", bob.ID).State; state != domain.VenusGenerating {
+		t.Fatalf("after alice's account went: %s", state)
+	}
+}
+
+func TestAVideoArrivingWhileInterruptedWaitsForResume(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov", "b.mov")
+	if _, err := e.give(project, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepAfter(app.VenusReportTimeout + time.Second)
+	if state := e.project("user:alice", project.ID).State; state != domain.VenusUploadInterrupted {
+		t.Fatalf("no 报到: %s", state)
+	}
+	// The queue went on before the page resumed: the video is kept.
+	if _, err := e.give(project, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.project("user:alice", project.ID); got.State != domain.VenusUploadInterrupted || got.Progress.Uploaded != 2 {
+		t.Fatalf("given while interrupted: %s %+v", got.State, got.Progress)
+	}
+	resumed, err := e.store.ResumeVenus(t.Context(), "user:alice", project.ID)
+	if err != nil || resumed.State != domain.VenusGenerating {
+		t.Fatalf("resume with every video there: %s %v", resumed.State, err)
+	}
+	if _, err := e.store.ResumeVenus(t.Context(), "user:alice", project.ID); !errors.Is(err, domain.ErrProjectState) {
+		t.Fatalf("resume again: %v", err)
+	}
+}
+
+func TestResumeGoesBackToUploadingWhileVideosAreMissing(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov", "b.mov")
+	e.sweepAfter(app.VenusReportTimeout + time.Second)
+	resumed, err := e.store.ResumeVenus(t.Context(), "user:alice", project.ID)
+	if err != nil || resumed.State != domain.VenusUploading {
+		t.Fatalf("resume = %s %v", resumed.State, err)
+	}
+}
+
+func TestAVideoIsGivenOnlyToAnUploadingProjectsSelectedFile(t *testing.T) {
+	e := newUploadEnv(t)
+	pending := e.create("user:alice", "p", localFile("p.mov", 2))
+	e.lib.add("asset:p", "user:alice", "object:p", 2)
+	if _, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", pending.ID, "r1", "asset:p", pending.Files[0].ID); !errors.Is(err, domain.ErrProjectState) {
+		t.Fatalf("pending: %v", err)
+	}
+	project := e.uploadingAs("k", "a.mov")
+	e.lib.add("asset:bob", "user:bob", "object:bob", 2)
+	for name, call := range map[string]func() error{
+		"another member's video": func() error {
+			_, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "r2", "asset:bob", project.Files[0].ID)
+			if !errors.Is(err, domain.ErrAssetsRefused) {
+				return err
+			}
+			return nil
+		},
+		"a file not in the list": func() error {
+			_, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "r3", "asset:k:a.mov", "file:x")
+			if !errors.Is(err, domain.ErrInvalid) {
+				return err
+			}
+			return nil
+		},
+		"the sample": func() error {
+			_, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", app.VenusSampleID, "r4", "asset:k:a.mov", "file:x")
+			if !errors.Is(err, domain.ErrSampleReadOnly) {
+				return err
+			}
+			return nil
+		},
+	} {
+		if err := call(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	e.lib.setDown(true)
+	if _, err := e.give(project, 0); !errors.Is(err, domain.ErrPhotosUnavailable) {
+		t.Fatalf("library down: %v", err)
+	}
+	e.lib.setDown(false)
+	if _, err := e.give(project, 0); err != nil {
+		t.Fatalf("once it is back: %v", err)
+	}
+	// A key used for another request is a conflict.
+	if _, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, project.ID+":a.mov", "asset:other", project.Files[0].ID); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("the key again for another video: %v", err)
+	}
+}
+
+func TestReconcilingKeepsAVenusGrantAndDeletingRevokesIt(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov")
+	if _, err := e.give(project, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.store.Upkeep(t.Context())
+	if len(e.lib.revoked) != 0 {
+		t.Fatalf("reconciling revoked %v", e.lib.revoked)
+	}
+	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", project.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.lib.mu.Lock()
+		revoked := len(e.lib.revoked)
+		e.lib.mu.Unlock()
+		if revoked > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the grant was not revoked")
+		}
+		e.store.Upkeep(t.Context())
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, ok := e.lib.videos["asset:k:a.mov"]; !ok {
+		t.Fatal("the video left the library")
+	}
+}
+
+func TestAFileKeepsTheVideoItWasGiven(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov", "b.mov")
+	if _, err := e.give(project, 0); err != nil {
+		t.Fatal(err)
+	}
+	file := project.Files[0].ID
+	// Another tab gives the same video under its own key: the one given.
+	again, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "tab2", "asset:k:a.mov", file)
+	if err != nil || again.AssetID != "asset:k:a.mov" {
+		t.Fatalf("the same video again: %+v %v", again, err)
+	}
+	// It is still a 报到: given just before the sweep would interrupt the
+	// project, the project keeps uploading.
+	e.clock.advance(app.VenusReportTimeout - time.Second)
+	if _, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "tab2", "asset:k:a.mov", file); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepAfter(2 * time.Second)
+	if state := e.project("user:alice", project.ID).State; state != domain.VenusUploading {
+		t.Fatalf("given again, then swept: %s", state)
+	}
+	// Another video for it is a conflict, and the grant does not take it.
+	e.lib.add("asset:k:other", "user:alice", "object:other", 2)
+	if _, err := e.store.AddVenusAsset(t.Context(), "user:alice", "alice", project.ID, "tab3", "asset:k:other", file); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("another video: %v", err)
+	}
+	if g, _ := e.lib.grantOf(project.ID); g.assets["asset:k:other"] {
+		t.Fatalf("the grant took %v", g.assets)
+	}
+	if got := e.project("user:alice", project.ID).Files[0].AssetID; got != "asset:k:a.mov" {
+		t.Fatalf("the file has %q", got)
+	}
+}
+
+func TestAVideoRefusedOnceRegisteredLeavesTheGrantThatDeletingRevokes(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov")
+	// It goes to the trash between the registration and the lookup.
+	e.lib.registered = func() { e.lib.trash("asset:k:a.mov") }
+	if _, err := e.give(project, 0); !errors.Is(err, domain.ErrAssetsRefused) {
+		t.Fatalf("refused: %v", err)
+	}
+	e.lib.registered = nil
+	g, ok := e.lib.grantOf(project.ID)
+	if !ok || len(g.assets) != 0 {
+		t.Fatalf("grant %+v, %v", g, ok)
+	}
+	// No video was given, yet the project holds the grant: deleting it revokes it.
+	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", project.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if g, _ := e.lib.grantOf(project.ID); g.revoked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the grant was not revoked")
+		}
+		e.store.Upkeep(t.Context())
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestGivingAVideoLeavesUpdatedAt(t *testing.T) {
+	e := newUploadEnv(t)
+	project := e.uploadingAs("k", "a.mov", "b.mov")
+	before := e.project("user:alice", project.ID).Updated
+	e.clock.advance(time.Minute)
+	if _, err := e.give(project, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.advance(time.Minute)
+	if _, err := e.give(project, 1); err != nil {
+		t.Fatal(err)
+	}
+	// The upload and the generating it leads to are the server's progress.
+	if got := e.project("user:alice", project.ID); got.State != domain.VenusGenerating || !got.Updated.Equal(before) {
+		t.Fatalf("after the upload: %s, updated %v, was %v", got.State, got.Updated, before)
+	}
+}

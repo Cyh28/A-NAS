@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { use, useMemo, useRef, useState } from "react";
 
-import { useWorkEvents } from "./app/events";
+import { useUploadStallBanner, useWorkEvents } from "./app/events";
+import { useLocalAnswers, useUploadingHere } from "./app/features";
 import { NavContext, type Route } from "./app/nav";
 import { ShownProvider, useWindowShown } from "./app/shown";
 import { isGone, Poll, useWork } from "./app/works";
@@ -46,6 +47,7 @@ export function VideoCutPanel({ poll = 5_000 }: { poll?: number }) {
   const shown = useWindowShown(root);
   return (
     <QueryClientProvider client={client}>
+      <LocalAnswers />
       <ShownProvider value={shown}>
         <Poll.Provider value={poll}>
           <NavContext.Provider value={nav}>
@@ -68,9 +70,18 @@ export function VideoCutPanel({ poll = 5_000 }: { poll?: number }) {
   );
 }
 
+// LocalAnswers puts what the server answers this tab's reading of files
+// into the window's cache, once for the window.
+function LocalAnswers() {
+  useLocalAnswers();
+  return null;
+}
+
 function WorkRoute({ workId }: { workId: string }) {
   const work = useWork(workId);
+  const uploadingHere = useUploadingHere(workId);
   useWorkEvents(work.data);
+  useUploadStallBanner(workId);
   // A failed read that is not isGone keeps what was read before, or offers
   // to read again.
   if (isGone(work.error)) return <Empty text={messages.workGone} />;
@@ -87,5 +98,9 @@ function WorkRoute({ workId }: { workId: string }) {
       />
     );
   }
-  return pageOf(work.data.state) === "prepare" ? <PreparePage work={work.data} /> : <CutPage work={work.data} />;
+  return pageOf(work.data.state, uploadingHere) === "prepare" ? (
+    <PreparePage work={work.data} />
+  ) : (
+    <CutPage work={work.data} />
+  );
 }

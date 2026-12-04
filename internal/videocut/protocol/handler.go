@@ -42,25 +42,25 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 	// Venus's operations (#694): the contract came first, and VideoCut
 	// serves an operation as it is built; until then it answers 501.
 	routes := map[string]route{
-		"GET /catalog":                                      notImplemented,
-		"GET /songs/{songID}/audio":                         notImplemented,
-		"GET /projects":                                     notImplemented,
-		"POST /projects":                                    notImplemented,
-		"GET /projects/{projectID}":                         notImplemented,
-		"DELETE /projects/{projectID}":                      notImplemented,
-		"POST /projects/{projectID}/files":                  notImplemented,
-		"DELETE /projects/{projectID}/files/{fileID}":       notImplemented,
-		"PATCH /projects/{projectID}/selection":             notImplemented,
-		"PATCH /projects/{projectID}/settings":              notImplemented,
+		"GET /catalog":                                      h.catalog,
+		"GET /songs/{songID}/audio":                         h.catalogSong,
+		"GET /projects":                                     h.venusProjects,
+		"POST /projects":                                    h.createVenusProject,
+		"GET /projects/{projectID}":                         h.venusProject,
+		"DELETE /projects/{projectID}":                      h.deleteVenusProject,
+		"POST /projects/{projectID}/files":                  h.addVenusFiles,
+		"DELETE /projects/{projectID}/files/{fileID}":       h.removeVenusFile,
+		"PATCH /projects/{projectID}/selection":             h.selectVenusFiles,
+		"PATCH /projects/{projectID}/settings":              h.setVenusSettings,
 		"GET /projects/{projectID}/song":                    notImplemented,
-		"POST /projects/{projectID}/song/import":            notImplemented,
-		"GET /projects/{projectID}/song/audio":              notImplemented,
-		"POST /projects/{projectID}/heartbeat":              notImplemented,
-		"POST /projects/{projectID}/generate":               h.planningNotImplemented,
-		"POST /projects/{projectID}/resume":                 h.planningNotImplemented,
+		"POST /projects/{projectID}/song/import":            h.importVenusSong,
+		"GET /projects/{projectID}/song/audio":              h.venusSong,
+		"POST /projects/{projectID}/heartbeat":              h.reportVenus,
+		"POST /projects/{projectID}/generate":               h.generateVenus,
+		"POST /projects/{projectID}/resume":                 h.resumeVenus,
 		"POST /projects/{projectID}/retry":                  h.planningNotImplemented,
 		"GET /projects/{projectID}/assets":                  notImplemented,
-		"POST /projects/{projectID}/assets":                 notImplemented,
+		"POST /projects/{projectID}/assets":                 h.addVenusAsset,
 		"GET /projects/{projectID}/assets/{assetID}/proxy":  notImplemented,
 		"GET /projects/{projectID}/assets/{assetID}/frame":  notImplemented,
 		"GET /projects/{projectID}/timeline":                notImplemented,
@@ -77,9 +77,6 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		method, path, _ := strings.Cut(pattern, " ")
 		h.mux.HandleFunc(method+" "+PathPrefix+path, h.withUser(serve))
 	}
-	// The Product Service copies a song here itself (CopySong); the browser
-	// never reaches this route, so it is not one of the API's endpoints.
-	h.mux.ServeMux.HandleFunc("PUT "+PathPrefix+"/projects/{projectID}/song", h.withUser(notImplemented))
 	h.mux.HandleFunc(PathPrefix+"/", func(w http.ResponseWriter, _ *http.Request) {
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
 	})
@@ -114,6 +111,22 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		httpjson.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
+	case errors.Is(err, domain.ErrProjectState):
+		httpjson.WriteError(w, http.StatusConflict, "project_state", "the project's state does not allow this")
+	case errors.Is(err, domain.ErrSampleReadOnly):
+		httpjson.WriteError(w, http.StatusForbidden, "sample_read_only", "the sample project cannot be changed")
+	case errors.Is(err, domain.ErrTooManyFiles):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "too_many_files", "a project has at most 200 files")
+	case errors.Is(err, domain.ErrFileTooLarge):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "file_too_large", "a file is larger than 4 GiB")
+	case errors.Is(err, domain.ErrTooManyStars):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "too_many_stars", "at most 5 files are starred")
+	case errors.Is(err, domain.ErrFilesUnread):
+		httpjson.WriteError(w, http.StatusConflict, "files_unread", "a file of the list is not read yet")
+	case errors.Is(err, domain.ErrTooManyProjects):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "too_many_projects", "a member has at most 999 projects")
+	case errors.Is(err, domain.ErrNothingSelected):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "nothing_selected", "no file is selected")
 	case errors.Is(err, domain.ErrTooManyAssets):
 		httpjson.WriteError(w, http.StatusBadRequest, "too_many_assets", "at most 500 videos at once")
 	case errors.Is(err, domain.ErrInvalid):
@@ -121,7 +134,7 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, domain.ErrAssetsRefused):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "assets_unavailable", "a video is not one you can add")
 	case errors.Is(err, domain.ErrConflict):
-		httpjson.WriteError(w, http.StatusConflict, "conflict", "the request key was used for another request")
+		httpjson.WriteError(w, http.StatusConflict, "conflict", "the request conflicts with one made before")
 	case errors.Is(err, domain.ErrGrantRevoked):
 		httpjson.WriteError(w, http.StatusConflict, "grant_revoked", "the project can no longer reach its videos")
 	case errors.Is(err, domain.ErrSessionEnded):
@@ -144,6 +157,10 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.WriteError(w, http.StatusConflict, "song_not_ready", "the song is not analysed yet, or cannot be used")
 	case errors.Is(err, domain.ErrSongStart):
 		httpjson.WriteError(w, http.StatusUnprocessableEntity, "song_start_unusable", "no usable excerpt starts there")
+	case errors.Is(err, domain.ErrVenusSongUnusable):
+		httpjson.WriteError(w, http.StatusUnprocessableEntity, "song_unusable", "the song cannot be used: choose another")
+	case errors.Is(err, domain.ErrCatalogUnavailable):
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "catalog_unavailable", "no song catalog is installed")
 	case errors.Is(err, domain.ErrMediaUnavailable):
 		h.logger.WarnContext(r.Context(), "media worker unavailable", "error", err)
 		httpjson.WriteError(w, http.StatusServiceUnavailable, "media_unavailable", "the media worker is not available")

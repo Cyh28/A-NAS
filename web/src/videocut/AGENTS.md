@@ -8,7 +8,7 @@ Venus 的三个页面，几个人按 PRD 编号分头开发，各自合并后要
 - **镜头操作只经 `useEditor`：** 加锁、修订号、重放与提示都在里面；按钮用 `ui/ActionButton`，它自己读操作锁。成片页各块只读写 `useCutStore`，不互相调用。
 - **不另做公共组件：** 提示用 `useToast`，覆盖提示用 `useBanner`，确认用 `ConfirmDialog`，空态用 `Empty`；时间与数字用 `lib/time.ts` 或 `Intl`。
 - **文案写进自己页面的文件：** `ui/messages/` 按页面分文件，几页共用的放 `shared.ts`；组件里不写中文，键名不重复（测试会查）。
-- **改契约：** 改 `api/` 的剪辑文件后运行 `make api`，生成文件不手改；新接口在 `mocks/handlers.ts` 加替身（测试会查）。后端实现一个操作，就删它的替身、501 路由与契约里的 501。
+- **改契约：** 改 `api/` 的剪辑文件后运行 `make api`，生成文件不手改；新接口在 `mocks/handlers.ts` 加替身（测试会查）。后端实现一个操作，就删它的 501 路由与契约里的 501，把它加进 `handlers.ts` 的 `served`；替身留着给测试用，Fake 预览不再问它（测试会查两边一致）。只实现了一部分的操作（契约为其余部分留着 501）也交给服务端：记进 `partlyServed`，全部实现时连同 501 一起去掉，免得同一条流程一半走服务端、一半走替身。
 - **测试在替身上：** 每个功能至少一条组件测试，用 `VenusFake` 与 `videocutHandlers` 走自己的流程。看界面用 [Fake 预览](../../../.agents/skills/fake-preview/SKILL.md)，构建时加 `VITE_VIDEOCUT_STANDINS=1`。
 - **资源先定级别**（技术设计的“资源分级”）：页面级的离开页面就释放，用 `app/resources.ts`；快捷键加在 `app/shortcuts.ts`。
 - **验证：** `npm run format` 后跑 `npx vitest run src/videocut`、`npm run typecheck`、`npm run lint`，交 PR 前 `make check`。

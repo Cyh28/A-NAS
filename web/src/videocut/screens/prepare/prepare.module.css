@@ -1,0 +1,378 @@
+/* The prepare page's files (PRD M3). */
+.status {
+  display: grid;
+  gap: 4px;
+}
+
+.progress {
+  height: 3px;
+  background: var(--vn-line);
+}
+
+.progress span {
+  display: block;
+  height: 100%;
+  background: var(--vn-brand);
+}
+
+.statusLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+}
+
+.muted {
+  color: var(--vn-muted);
+}
+
+.danger {
+  color: var(--vn-danger);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vn-brand);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hint {
+  margin: 4px 0 0;
+  color: var(--vn-danger);
+  font-size: var(--vn-text-12);
+}
+
+/* The left column holds the overview and the 添加素材 button over it. */
+.files {
+  position: relative;
+}
+
+.overview {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.overviewHead {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.overviewHead h2 {
+  margin: 0 var(--space-2) 0 0;
+  font-size: var(--vn-text-14);
+}
+
+.overviewHead button {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.overviewHead button[aria-pressed="true"] {
+  border-color: var(--vn-brand);
+  color: var(--vn-brand);
+}
+
+.day {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.day[data-excluded] {
+  opacity: 0.5;
+}
+
+.dayHead {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* Frames at least 176 wide, sharing the column (PRD M3-3). */
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: var(--space-2);
+}
+
+.thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #000;
+}
+
+.thumb[data-off] .preview,
+.thumb[data-dimmed] .preview {
+  opacity: 0.4;
+}
+
+.preview,
+.preview img,
+.preview video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* A portrait frame in a landscape box: black either side. */
+  object-fit: contain;
+}
+
+.blank {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--space-2);
+  background: var(--vn-raised);
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+  overflow-wrap: anywhere;
+}
+
+.played {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--vn-brand);
+}
+
+.select {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+}
+
+.star {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 18px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  cursor: pointer;
+}
+
+.star[aria-pressed="true"] {
+  color: var(--vn-brand);
+}
+
+.star:disabled {
+  cursor: default;
+  opacity: 0.3;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--vn-danger);
+  font-size: var(--vn-text-12);
+}
+
+.overlay button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vn-brand);
+  font: inherit;
+  cursor: pointer;
+}
+
+.length {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  color: #fff;
+  font-size: var(--vn-text-11);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.addFiles {
+  position: sticky;
+  bottom: var(--space-3);
+  justify-self: end;
+  padding: 8px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--vn-brand);
+  color: #fff;
+  font: inherit;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}
+
+/* 生成设置 (PRD M4). */
+.setting {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.setting h3 {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  margin: 0;
+  font-size: var(--vn-text-13);
+}
+
+.setting h3 small {
+  color: var(--vn-muted);
+  font-size: var(--vn-text-11);
+  font-weight: 400;
+}
+
+.songs {
+  display: grid;
+  gap: 2px;
+}
+
+.song {
+  display: grid;
+  /* 试听, the title, its category, 试听中 or 播放中 with 听整首 or 停止, its length:
+     the fourth keeps its width so nothing moves as it changes. */
+  grid-template-columns: 24px minmax(0, 1fr) auto 112px 40px;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 4px var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.song[data-chosen],
+.song[aria-checked="true"] {
+  background: rgba(242, 134, 43, 0.12);
+}
+
+.listen,
+.songTitle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.songTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--vn-raised);
+  color: var(--vn-muted);
+  font-size: var(--vn-text-11);
+}
+
+.listening {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.settingActions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.library {
+  width: 560px;
+  max-height: 70%;
+  overflow: auto;
+}
+
+.library h4 {
+  margin: var(--space-2) 0 4px;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+/* A segmented control, 24 high (PRD M4-2). */
+.segments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.segments button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--vn-text);
+  font: inherit;
+  font-size: var(--vn-text-12);
+  cursor: pointer;
+}
+
+.segments button[aria-checked="true"] {
+  border-color: var(--vn-brand);
+  color: var(--vn-brand);
+}
+
+.segments button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.shape {
+  width: 14px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-radius: 1px;
+}
+
+.shape[data-portrait] {
+  width: 8px;
+  height: 14px;
+}
+
+.styleNote {
+  margin: 0;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.styleText {
+  min-height: 72px;
+  padding: var(--space-2);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: var(--vn-surface);
+  color: var(--vn-text);
+  font: inherit;
+  resize: vertical;
+}
+
+/* 开始生成 (M4-5), under the settings. */
+.generate {
+  display: grid;
+  gap: var(--space-2);
+  place-items: center;
+  padding: var(--space-3) 0;
+}
