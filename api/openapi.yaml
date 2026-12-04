@@ -249,6 +249,9 @@ paths:
   /api/v1/photos/libraries/{libraryId}/timeline/months: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1libraries~1{libraryId}~1timeline~1months" }
   /api/v1/photos/libraries/{libraryId}/entries: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1libraries~1{libraryId}~1entries" }
   /api/v1/photos/libraries/{libraryId}/uploads: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1libraries~1{libraryId}~1uploads" }
+  /api/v1/photos/libraries/{libraryId}/asset-matches: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1libraries~1{libraryId}~1asset-matches" }
+  /api/v1/photos/uploads: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1uploads" }
+  /api/v1/photos/uploads/{uploadId}: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1uploads~1{uploadId}" }
   /api/v1/photos/libraries/{libraryId}/directories: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1libraries~1{libraryId}~1directories" }
   /api/v1/photos/libraries/{libraryId}/trash: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1libraries~1{libraryId}~1trash" }
   /api/v1/photos/directories/{directoryId}: { $ref: "paths/photos.yaml#/~1api~1v1~1photos~1directories~1{directoryId}" }
@@ -615,6 +618,9 @@ components:
     PhotoTextHandleValue: { $ref: "components/photos.yaml#/schemas/PhotoTextHandleValue" }
     PhotoSimilarResults: { $ref: "components/photos.yaml#/schemas/PhotoSimilarResults" }
     PhotoImageSearch: { $ref: "components/photos.yaml#/schemas/PhotoImageSearch" }
+    PhotoFileKey: { $ref: "components/photos.yaml#/schemas/PhotoFileKey" }
+    PhotoAssetMatch: { $ref: "components/photos.yaml#/schemas/PhotoAssetMatch" }
+    PhotoUploadStatus: { $ref: "components/photos.yaml#/schemas/PhotoUploadStatus" }
     PhotoAIStatus: { $ref: "components/photos.yaml#/schemas/PhotoAIStatus" }
     PhotoDirectoryListing: { $ref: "components/photos.yaml#/schemas/PhotoDirectoryListing" }
     MediaLibraryInput: { $ref: "components/media.yaml#/schemas/MediaLibraryInput" }
