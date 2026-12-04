@@ -69,8 +69,8 @@ func WriteCSV(ctx context.Context, root, name string, out io.Writer) error {
 }
 
 // writeVenusEventsCSV writes an event a row: who sent it for which work, in
-// which batch, what and when, which of the work's exports it belongs to,
-// and then a column for each field any event has (data.<field>), empty
+// which batch, what and when, which of the work's exports it belongs to
+// (counted now, from every event kept: venusExportStart), and then a column for each field any event has (data.<field>), empty
 // where the event has none, so that a field the page adds needs no change
 // here.
 func writeVenusEventsCSV(ctx context.Context, database *db.DB, out *csv.Writer) error {
@@ -87,7 +87,7 @@ func writeVenusEventsCSV(ctx context.Context, database *db.DB, out *csv.Writer) 
 		return err
 	}
 	row := make([]string, len(header))
-	return database.EachVenusEvent(ctx, func(event db.VenusEventRecord) error {
+	return database.EachVenusEvent(ctx, venusExportStart, venusExportEvents, func(event db.VenusEventRecord) error {
 		number := ""
 		if event.ExportNumber > 0 {
 			number = strconv.Itoa(event.ExportNumber)

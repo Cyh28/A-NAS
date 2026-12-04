@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -33,8 +32,11 @@ var (
 // An export's events, as the page names them (web/src/videocut/app/track.ts):
 // export.start, then export.done or export.fail. The names are otherwise not
 // fixed, but which of the work's exports an export's events are, VideoCut
-// adds (2026-12-02 决定 32): the page cannot count them, as it counts only
-// its own opening.
+// adds (2026-12-02 决定 32, 33): the page cannot count them, as it counts
+// only its own opening. It is counted as the CSV is written, from all the
+// events kept then, never as a batch is kept: the page's batches arrive out
+// of order (sent together, the newest first as the page closes, the failed
+// ones again later), and a number fixed on arrival would repeat or miss.
 const (
 	venusExportEvents = "export."
 	venusExportStart  = "export.start"
@@ -50,10 +52,7 @@ type VenusEvent struct {
 
 // ReportVenusEvents keeps owner's batch of events for project id, the
 // sample's too. A batch whose requestKey was kept already is not kept again.
-// One the contract refuses is ErrInvalid, and nothing of it is kept. An
-// export's events are numbered among the work's exports: an export.start is
-// the next after those that happened before it, and the export's other
-// events take the number of the last start before them; none before, none.
+// One the contract refuses is ErrInvalid, and nothing of it is kept.
 func (s *Store) ReportVenusEvents(ctx context.Context, owner, id, requestKey string, events []VenusEvent) error {
 	if !printable(requestKey, MaxRequestKey) {
 		return domain.ErrInvalid
@@ -75,16 +74,6 @@ func (s *Store) ReportVenusEvents(ctx context.Context, owner, id, requestKey str
 			return err
 		}
 		for position, event := range kept {
-			if strings.HasPrefix(event.Name, venusExportEvents) {
-				starts, err := tx.VenusEventCount(ctx, owner, id, venusExportStart, event.At)
-				if err != nil {
-					return err
-				}
-				if event.Name == venusExportStart {
-					starts++
-				}
-				event.ExportNumber = starts
-			}
 			if err := tx.AddVenusEvent(ctx, owner, id, requestKey, position, event, received); err != nil {
 				return err
 			}

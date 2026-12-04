@@ -13,21 +13,21 @@ import (
 // The film page's events (#877): what the page sent, a batch at a time.
 
 // VenusEvent is one event of a batch as it is kept: its data is the JSON
-// object the page sent, checked already; ExportNumber is which of the work's
-// exports it belongs to, 0 for none.
+// object the page sent, checked already.
 type VenusEvent struct {
-	Name         string
-	At           time.Time
-	Data         string
-	ExportNumber int
+	Name string
+	At   time.Time
+	Data string
 }
 
-// VenusEventRecord is a kept event as the CSV export reads it.
+// VenusEventRecord is a kept event as the CSV export reads it, with which of
+// its work's exports it belongs to, 0 for none (EachVenusEvent).
 type VenusEventRecord struct {
 	Owner, Project, RequestKey string
 	Position                   int
 	VenusEvent
-	Received time.Time
+	Received     time.Time
+	ExportNumber int
 }
 
 // VenusEventsKept reports whether owner's batch requestKey for project was
@@ -39,26 +39,12 @@ func (c *conn) VenusEventsKept(ctx context.Context, owner, project, requestKey s
 	return kept, err
 }
 
-// VenusEventCount is how many of owner's events named name project has kept
-// that happened at or before at.
-func (c *conn) VenusEventCount(ctx context.Context, owner, project, name string, at time.Time) (int, error) {
-	var count int
-	err := queryRow(ctx, c.q, `SELECT COUNT(*) FROM venus_events
-		WHERE project_id = ? AND owner_user_id = ? AND name = ? AND at <= ?`,
-		project, owner, name, sqlitedb.FormatTime(at)).Scan(&count)
-	return count, err
-}
-
 // AddVenusEvent keeps event as the one at position of owner's batch
 // requestKey for project, received at received.
 func (tx *Tx) AddVenusEvent(ctx context.Context, owner, project, requestKey string, position int, event VenusEvent, received time.Time) error {
-	var number sql.NullInt64
-	if event.ExportNumber > 0 {
-		number = sql.NullInt64{Int64: int64(event.ExportNumber), Valid: true}
-	}
 	_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_events(owner_user_id, project_id, request_key, position, name, at,
-		data_json, export_number, received_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		owner, project, requestKey, position, event.Name, sqlitedb.FormatTime(event.At), event.Data, number,
+		data_json, received_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		owner, project, requestKey, position, event.Name, sqlitedb.FormatTime(event.At), event.Data,
 		sqlitedb.FormatTime(received))
 	return err
 }
@@ -85,10 +71,18 @@ func (c *conn) VenusEventFields(ctx context.Context) ([]string, error) {
 }
 
 // EachVenusEvent calls each with every kept event, a work's together, each
-// work's in the order they happened.
-func (c *conn) EachVenusEvent(ctx context.Context, each func(VenusEventRecord) error) error {
+// work's in the order they happened, with which of the work's exports it
+// belongs to, counted from every event kept now whatever order they arrived
+// in (2026-12-02 决定 33): an event named exportStart is the number of the
+// work's exportStart events, the sample's by member, that happened at or
+// before it; another whose name begins with exportEvents takes the number of
+// the last start at or before it; none before, or another event, 0.
+func (c *conn) EachVenusEvent(ctx context.Context, exportStart, exportEvents string, each func(VenusEventRecord) error) error {
 	rows, err := c.q.QueryContext(ctx, `SELECT owner_user_id, project_id, request_key, position, name, at, data_json,
-		export_number, received_at FROM venus_events ORDER BY project_id, owner_user_id, at, received_at, request_key, position`)
+		CASE WHEN substr(name, 1, length(?2)) = ?2 THEN
+			SUM(name = ?1) OVER (PARTITION BY project_id, owner_user_id ORDER BY at RANGE UNBOUNDED PRECEDING)
+		END, received_at
+		FROM venus_events ORDER BY project_id, owner_user_id, at, received_at, request_key, position`, exportStart, exportEvents)
 	if err != nil {
 		return err
 	}
@@ -102,7 +96,7 @@ func (c *conn) EachVenusEvent(ctx context.Context, each func(VenusEventRecord) e
 			return err
 		}
 		record.At, record.Received = timeOrZero(at), timeOrZero(received)
-		record.ExportNumber = int(number.Int64)
+		record.ExportNumber = int(number.Int64) // NULL, or a SUM of 0, is none
 		if err := each(record); err != nil {
 			return err
 		}

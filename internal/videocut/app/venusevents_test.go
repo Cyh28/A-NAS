@@ -187,6 +187,52 @@ func TestAnExportsEventsAreNumberedAmongTheWorksExports(t *testing.T) {
 	}
 }
 
+// The page's batches arrive out of order (web/src/videocut/app/track.ts):
+// sent together, the newest first as the page closes, and one that failed
+// for the network or a busy server again with its key after later ones.
+// However they arrive, each export has its own number and its end the
+// start's, counted when the CSV is written (2026-12-02 决定 33).
+func TestAnExportsNumberDoesNotDependOnTheOrderItsBatchesArrived(t *testing.T) {
+	first := []app.VenusEvent{event("export.start", "2026-12-05T09:00:00Z", ""), event("export.done", "2026-12-05T09:02:00Z", "")}
+	second := []app.VenusEvent{event("export.start", "2026-12-05T10:00:00Z", "")}
+	secondEnd := []app.VenusEvent{event("export.fail", "2026-12-05T10:03:00Z", `{"reason":"busy"}`), event("page.leave", "2026-12-05T10:04:00Z", "")}
+	type batch struct {
+		key    string
+		events []app.VenusEvent
+	}
+	for name, arrivals := range map[string][]batch{
+		"in order": {{"b1", first}, {"b2", second}, {"b3", secondEnd}},
+		// The first export's batch was refused as busy (429) and sent again
+		// with its key after the second's, then once more.
+		"a failed batch sent again later": {{"b2", second}, {"b3", secondEnd}, {"b1", first}, {"b1", first}},
+		// Closing, the page sends its newest batch first: the end before
+		// its start.
+		"the newest first as the page closes": {{"b3", secondEnd}, {"b2", second}, {"b1", first}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			store := openStore(t, root, newLibrary(), time.Now)
+			project, _, err := store.CreateVenusProject(t.Context(), "user:alice", "k1", []domain.VenusLocalFile{localFile("a.mov", 2)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, arrival := range arrivals {
+				if err := store.ReportVenusEvents(t.Context(), "user:alice", project.ID, arrival.key, arrival.events); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got []string
+			for _, row := range eventsCSV(t, root) {
+				got = append(got, row["name"]+" "+row["export_number"])
+			}
+			want := []string{"export.start 1", "export.done 1", "export.start 2", "export.fail 2", "page.leave "}
+			if strings.Join(got, ", ") != strings.Join(want, ", ") {
+				t.Fatalf("rows %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // A work's events go with it, however it goes: deleted, its last file taken
 // out, or its member's account removed. Deleting the sample takes that
 // member's events of it alone.
