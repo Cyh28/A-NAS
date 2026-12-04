@@ -434,8 +434,11 @@ schemas:
       sure. none_found: a search found nothing. search_unavailable: searching does not work now; questions still do.
   VideoCutAssistantUnsupported:
     type: string
-    enum: [overall, merge, effect, quality]
-    description: "整体调整, 合并镜头, 字幕·转场·调色·配音 (effect says which), 画质要求 (PRD M8-6)."
+    enum: [overall, merge, effect, quality, location, identity, project_stats]
+    description: >-
+      整体调整, 合并镜头, 字幕·转场·调色·配音 (effect says which), 画质要求 (PRD M8-6), and, of questions about a
+      shot or the project (PRD M8-5), 地点, 人物身份 and the whole project's numbers (how many videos, which days).
+      The page says 初版不支持{类别}。 for each; the first four add their fixed sentence, the last three none.
   VideoCutAssistantEffect:
     type: string
     enum: [subtitle, transition, color, filter, voiceover]

@@ -450,6 +450,10 @@ describe("VenusFake for the film page", () => {
     expect(ask("把3、4合并")).toMatchObject({ kind: "unsupported", category: "merge" });
     expect(ask("加个滤镜")).toMatchObject({ kind: "unsupported", category: "effect", effect: "filter" });
     expect(ask("删掉这个")).toMatchObject({ kind: "guide", category: "delete" });
+    // Questions this version does not answer (PRD M8-5): no fixed sentence after.
+    expect(ask("这段是在哪拍的", 4)).toMatchObject({ kind: "unsupported", category: "location" });
+    expect(ask("这个人是谁", 4)).toMatchObject({ kind: "unsupported", category: "identity" });
+    expect(ask("一共拍了多少段")).toMatchObject({ kind: "unsupported", category: "project_stats" });
     expect(ask("你好").kind).toBe("fallback");
     const ids = [found, ask("你好")].map((r) => r.id);
     expect(new Set(ids).size).toBe(2);

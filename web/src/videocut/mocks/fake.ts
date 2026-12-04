@@ -125,6 +125,9 @@ const beatsOf = () => Array.from({ length: Math.round(filmSeconds() / BEAT_SECON
 // (M8-6) are its own, and only the kinds are the contract's.
 const UNSUPPORTED: [RegExp, VideoCutAssistantReply["category"], VideoCutAssistantReply["effect"]?][] = [
   [/合并|合成一个|占两个小节/, "merge"],
+  [/在哪|哪里拍|什么地方/, "location"],
+  [/是谁|谁拍的/, "identity"],
+  [/多少段|哪几天|一共|整个作品/, "project_stats"],
   [/字幕/, "effect", "subtitle"],
   [/转场/, "effect", "transition"],
   [/调色/, "effect", "color"],
