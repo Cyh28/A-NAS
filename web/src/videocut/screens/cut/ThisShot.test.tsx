@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse } from "msw";
@@ -7,9 +8,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { publishFocusedWindow } from "../../../desktop/focusedWindow";
 import { WINDOW_ID } from "../../../desktop/windowSnapshot";
 import { http, server } from "../../../test/server";
+import { CutProvider, createCutStore } from "../../app/cutStore";
+import { keys } from "../../app/works";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
+import { messages } from "../../ui/messages";
+import { ToastProvider } from "../../ui/Toast";
 import { VideoCutPanel } from "../../VideoCutPanel";
+import { ThisShot } from "./ThisShot";
 
 // The sample chain of M7-1 (#699), on the stand-ins: select a shot, replace
 // it with a candidate, undo it, and find the shot gone while the film
@@ -110,13 +116,33 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
     expect(screen.getByRole("region", { name: "播放器" })).toBeInTheDocument();
   });
 
-  it("shows the sample's candidates, locked", async () => {
+  it("says nothing of the export above the candidates: the top bar alone says it (PRD M9-2)", async () => {
+    // The page takes the selection away as the film exports, so the panel
+    // is drawn here by itself, under an exporting page's state.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(keys.timeline(workId), fake.timeline(workId));
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <CutProvider store={createCutStore({ mode: "exporting" })}>
+            <ThisShot workId={workId} slot={2} />
+          </CutProvider>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    const panel = screen.getByRole("region", { name: "这一镜" });
+    await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
+    expect(within(panel).queryByText(messages.readOnly)).toBeNull();
+  });
+
+  it("shows the sample's candidates, locked, and says why", async () => {
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: "示例" }));
     await userEvent.click(await screen.findByRole("button", { name: "镜头 2" }));
     const panel = screen.getByRole("region", { name: "分镜" });
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     for (const candidate of candidatesIn(panel)) expect(candidate).toBeDisabled();
+    expect(within(panel).getByText(messages.sampleReadOnly)).toBeInTheDocument();
   });
 
   it("says so when the shot has no candidate left", async () => {

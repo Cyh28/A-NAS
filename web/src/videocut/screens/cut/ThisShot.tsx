@@ -35,13 +35,12 @@ export function ThisShot({ workId, slot }: { workId: string; slot: number }) {
 
 // Candidates (M7-1): at most six beats the slot could take; one click
 // replaces the shot. ActionButton greys them while an edit is made or the
-// film exports.
+// film exports. Only the sample says why here: an export says so in the top
+// bar alone (PRD M9-2, the prototype), and takes the selection away.
 function Candidates({ workId, slot }: { workId: string; slot: number }) {
   const candidates = useCandidates(workId, slot);
   const editor = useEditor(workId);
-  const why = useCut((state) =>
-    state.sample ? messages.sampleReadOnly : state.mode === "exporting" ? messages.readOnly : undefined,
-  );
+  const why = useCut((state) => (state.sample ? messages.sampleReadOnly : undefined));
   const items = candidates.data?.items;
   return (
     <section aria-label={messages.candidates} className={styles.candidates}>
