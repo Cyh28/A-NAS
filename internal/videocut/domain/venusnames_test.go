@@ -13,7 +13,7 @@ import (
 // 走 a verb, the rest nouns.
 func spaced(text string) []domain.VenusWord {
 	var words []domain.VenusWord
-	for _, w := range strings.Fields(text) {
+	for w := range strings.FieldsSeq(text) {
 		pos := "n"
 		switch {
 		case w == "走":

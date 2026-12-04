@@ -36,7 +36,7 @@ var venusNameStop = map[string]bool{"画面": true, "镜头": true, "视频": tr
 // place word, with a letter in it, not a stop word.
 func venusNoun(w VenusWord) bool {
 	text := strings.TrimSpace(w.Text)
-	if text == "" || venusNameStop[text] || !(strings.HasPrefix(w.Pos, "n") || w.Pos == "s") {
+	if text == "" || venusNameStop[text] || !strings.HasPrefix(w.Pos, "n") && w.Pos != "s" {
 		return false
 	}
 	return strings.ContainsFunc(text, unicode.IsLetter)

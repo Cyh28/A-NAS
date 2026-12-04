@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
 
@@ -49,21 +48,22 @@ func (s *Store) venusSearched(ctx context.Context, run *jobRun, in domain.VenusF
 		s.logger.WarnContext(ctx, "a Venus film's candidates go without searching", "job", run.id, "project", run.venusProjectID, "error", err)
 		return nil
 	}
-	windows := map[string]map[int]photos.Window{}
+	// Each video's windows by number, as seconds into it.
+	spans := map[string]map[int][2]float64{}
 	for _, video := range run.analysis.Videos {
-		windows[video.AssetID] = map[int]photos.Window{}
+		spans[video.AssetID] = map[int][2]float64{}
 		for _, window := range video.Windows {
-			windows[video.AssetID][window.Index] = window
+			spans[video.AssetID][window.Index] = [2]float64{float64(window.StartMs) / 1000, float64(window.EndMs) / 1000}
 		}
 	}
 	for t, list := range hits {
 		var found []domain.VenusWindowHit
 		for _, hit := range list {
-			window, ok := windows[hit.AssetID][hit.Window]
+			span, ok := spans[hit.AssetID][hit.Window]
 			if !ok {
 				continue
 			}
-			found = append(found, domain.VenusWindowHit{Video: hit.AssetID, Start: float64(window.StartMs) / 1000, End: float64(window.EndMs) / 1000, Score: hit.Score})
+			found = append(found, domain.VenusWindowHit{Video: hit.AssetID, Start: span[0], End: span[1], Score: hit.Score})
 		}
 		into[texts[t]] = domain.VenusHitBeats(in, found)
 	}
