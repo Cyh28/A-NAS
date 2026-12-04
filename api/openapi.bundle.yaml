@@ -5619,8 +5619,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/timeline/undo:
@@ -5657,8 +5655,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '409':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/timeline/redo:
     post:
       operationId: redoVideoCutTimeline
@@ -5692,8 +5688,6 @@ paths:
         '404':
           $ref: '#/components/responses/ProductError'
         '409':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates:
     get:

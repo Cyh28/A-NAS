@@ -16929,7 +16929,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -16964,7 +16963,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     redoVideoCutTimeline: {
@@ -16998,7 +16996,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     listVideoCutCandidates: {
