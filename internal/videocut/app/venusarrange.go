@@ -111,11 +111,9 @@ func (s *Store) arrange(ctx context.Context, run *jobRun) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	beats := 0
-	for _, id := range in.Catalog {
-		beats += len(in.Cards[id].Times)
-	}
-	if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, beats); err != nil {
+	// The clips filling had, counted as it counted them (zero-length beats
+	// are none).
+	if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, filled.Clips); err != nil {
 		s.logger.ErrorContext(ctx, "a Venus film's timeline failed its structural check", "job", run.id, "project", run.venusProjectID, "error", err)
 		return nil, failVenusAs(VenusStepGenerate, VenusBusy, "结构自检不通过：%v", err)
 	}

@@ -77,6 +77,9 @@ type VenusFilled struct {
 	Shots          []VenusShot
 	FewAssets      bool
 	StarredLeftOut int
+	// Clips is how many clips filling had: what VenusCheck counts beats by,
+	// so that both read them the same way.
+	Clips int
 }
 
 // venusClip is a beat of a card: its id, video and span in the video.
@@ -157,7 +160,7 @@ func VenusFill(in VenusFillInput) (VenusFilled, error) {
 	if len(clips) == 0 || total < in.Music.Span.Seconds()/2 {
 		return VenusFilled{}, fmt.Errorf("%w: %.1f s of clips for a film of %.1f s", ErrVenusTooFew, total, in.Music.Span.Seconds())
 	}
-	filled := VenusFilled{FewAssets: len(clips)*2 < slots}
+	filled := VenusFilled{FewAssets: len(clips)*2 < slots, Clips: len(clips)}
 	// Each slot's picture, by the slot's start.
 	type place struct{ part, picture int }
 	owner := map[int]place{}

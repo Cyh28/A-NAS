@@ -155,6 +155,30 @@ func TestFittedClipsGoLastAndAStarredVideoIsPutIn(t *testing.T) {
 	}
 }
 
+// A beat of no length (two key frames at one instant) is no clip: with fewer
+// clips than slots, a beat taken twice passes the check when it counts the
+// clips filling had (round 1, M1). Counting the cards' beats would refuse it.
+func TestZeroLengthBeatsAreNotCountedAsClips(t *testing.T) {
+	in := fillInput(t, 20, 20)
+	for id, card := range in.Cards {
+		card.Times = []float64{0, 10, 10}
+		in.Cards[id] = card
+	}
+	filled, err := domain.VenusFill(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filled.Clips != 4 || beatsOf(in) != 6 || in.Music.Slots() != 6 {
+		t.Fatalf("%d clips, %d beats, %d slots", filled.Clips, beatsOf(in), in.Music.Slots())
+	}
+	if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, filled.Clips); err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, beatsOf(in)); err == nil {
+		t.Fatal("counting the cards' beats took a beat twice")
+	}
+}
+
 // The structural check refuses a shot off its slot.
 func TestTheStructuralCheckRefusesAShotOffItsSlot(t *testing.T) {
 	in := fillInput(t, 20, 20, 20)
