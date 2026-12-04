@@ -141,7 +141,7 @@ PRD 3.1 的模型和首版 `fill` 不同，不是改参数能对上的：
   - 星标的段分析失败、被删、解不了码的，跳过，计入 `venus_projects.starred_left_out`；完成时成片页提示一次“N段星标素材无法使用”。契约 `VideoCutProgress` 加 `starredLeftOut`（整数），和 `fewAssets` 一起随 G4 改。
   - **规划没放进去时换掉哪个镜头**（作者自定，可改）：取这段素材里画质分最高的节拍（卡片都是废片时也照样取）；在大纲的画面里找拍摄时间离这段素材最近的画面（比画面里各卡片的拍摄时间，一样近取排在前面的画面），换掉这个画面里排得最后、不是星标的镜头；这个画面的镜头都是星标时，找下一个最近的画面。换上的镜头照取段规则取段。所有卡位都已是星标、放不下时，多出的星标段也计入 `starred_left_out`。
 - **素材不足**（PRD 3.1）：可用片段总时长不到成片时长的一半或为 0，任务失败 `too_few_assets`；可用片段数少于卡位数的一半，照常生成，完成时在作品上标“素材较少”（契约要加的字段见下）；卡位多于片段时允许同一原片的不同时刻。
-- **镜头字段**：`beat`（`domain.BeatID`）、`assetId`、`from`、`to`、`speed`（片段比卡位短时小于 1）、`fitted`、`sourceDuration`、`takenAt`、`bars`，与契约 `VideoCutShot` 一致；`anchor` 生成时都是 `false`。
+- **镜头字段**：`beat`（`domain.BeatID`）、`assetId`、`from`、`to`、`speed`（整段原片比卡位短时小于 1，否则为 1）、`fitted`、`sourceDuration`、`takenAt`、`bars`，与契约 `VideoCutShot` 一致；`anchor` 生成时都是 `false`。
 - **结构自检**：写时间线前查一遍，照首版的“checking the timeline”：每个镜头的起止在小节线上、镜头时长等于卡位、卡位首尾相接、总长等于成片区间、没有废片、同一片段只出现一次。不通过算生成失败（`busy`），记日志，不写残缺的时间线。
 - **契约要加的**（#842 的契约，归成片页，随 G4 改）：`VideoCutProgress` 加 `fewAssets`（布尔，“素材较少，成片可能重复”）与 `starredLeftOut`（整数，“N段星标素材无法使用”），成片页规格 M5“完成”要提示。
 - 首版 `fill` 与第八版黄金比对原样保留，首版任务照旧用。
