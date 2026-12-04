@@ -28,7 +28,7 @@ ssh "$host" "cat > ~/$dir/run.sh" <<'EOF'
 cd "$(dirname "$0")/src" || exit
 . /etc/profile.d/anas-toolchain.sh
 bash scripts/fetch-qdrant.sh > ../fetch.log 2>&1
-ANAS_QDRANT_REQUIRED=1 ANAS_MONTAGE_PYTHON=python3 timeout 90m \
+ANAS_QDRANT_REQUIRED=1 ANAS_VIDEOCUT_PYTHON=python3 timeout 90m \
   anas-gate -k check-steps PIP_AUDIT="timeout 600 pip-audit" > ../gate.log 2>&1
 echo "$?" > ../status
 EOF
@@ -73,4 +73,4 @@ ssh "$host" "rm -rf ~/$dir; ps -u \"\$USER\" -o pid,ppid,etime,args | grep -v -e
 
 - 在最终报告或 PR 中写明 `PASS` 或失败的目标、跑的是哪个提交，以及本机日志路径 `build/shared-gate-<提交>.log`。
 - 失败时先读日志，修复当前变更引起的问题后重跑。与当前变更无关的失败如实报告，不要绕过。
-- `ANAS_MONTAGE_PYTHON` 与 `ANAS_QDRANT_REQUIRED` 让缺依赖的测试失败而不是跳过。日志里仍有跳过的测试时，看原因：缺依赖跳过的不能算完整门禁（[测试与验证](../../../docs/development/testing.md)）。
+- `ANAS_VIDEOCUT_PYTHON` 与 `ANAS_QDRANT_REQUIRED` 让缺依赖的测试失败而不是跳过。日志里仍有跳过的测试时，看原因：缺依赖跳过的不能算完整门禁（[测试与验证](../../../docs/development/testing.md)）。
