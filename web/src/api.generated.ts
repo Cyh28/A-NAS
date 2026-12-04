@@ -2914,7 +2914,7 @@ export interface paths {
         head?: never;
         /**
          * The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)
-         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom; styleText follows any of them. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed, for song_unusable or anything else (a retry is song_unusable until it is changed). Then anything but builtinSong is project_state (409), and so is any change while the song is not unusable.
+         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom; styleText follows any of them. Once generating was asked for the settings are its snapshot, and every change is project_state (409).
          */
         patch: operations["updateVideoCutSettings"];
         trace?: never;
@@ -2947,7 +2947,7 @@ export interface paths {
         put?: never;
         /**
          * Import a song file from the browser as the project's song (M4-1 导入)
-         * @description While importing or pending, and after as PATCH .../settings changes the snapshot's song: while that song is unusable (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422); a file with no audio is not_audio (422). The song is analysed in the background (song.status).
+         * @description While importing or pending (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422); a file with no audio is not_audio (422). The song is analysed in the background (song.status).
          */
         post: operations["importVideoCutSong"];
         delete?: never;
@@ -2999,7 +2999,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description 开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading, and its name is fixed. Only while pending (project_state, 409), with every file of the list read (files_unread, 409), a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. Should it be found unusable after, the snapshot's song may still be changed (PATCH .../settings). The same requestKey again returns the project (200). */
+        /** @description 开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading, and its name is fixed. Only while pending (project_state, 409), with every file of the list read (files_unread, 409), a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. An imported song found unusable after is replaced by the server with the catalog's song chosen before it (song.replaced), and the project goes on. The same requestKey again returns the project (200). */
         post: operations["generateVideoCutFilm"];
         delete?: never;
         options?: never;
@@ -3038,7 +3038,7 @@ export interface paths {
         put?: never;
         /**
          * Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)
-         * @description Like .../resume it counts as a 报到: the last one was before the project failed. After song_unusable it queues or arranges the film with the snapshot's new song: nothing is uploaded or analysed again, and it does not count as a retry. While the snapshot's song is unusable, a retry that would go on to arranging the film (any step but upload) is song_unusable (422): the project stays as it was, and the try is not counted. Back to uploading, the song may still be changed, as on the way.
+         * @description Like .../resume it counts as a 报到: the last one was before the project failed.
          */
         post: operations["retryVideoCutProject"];
         delete?: never;
@@ -9463,10 +9463,10 @@ export interface components {
             slow: boolean;
         };
         /**
-         * @description 网络中断, 文件损坏, 服务繁忙, 素材不足, 配乐不可用: the only five the page names. song_unusable: every file was uploaded and analysed while the imported song still could not be used; its step is generate.
+         * @description 网络中断, 文件损坏, 服务繁忙, 素材不足: the only four the page names.
          * @enum {string}
          */
-        VideoCutFailureReason: "network" | "corrupt_file" | "busy" | "too_few_assets" | "song_unusable";
+        VideoCutFailureReason: "network" | "corrupt_file" | "busy" | "too_few_assets";
         VideoCutFailure: {
             /**
              * @description The step that failed, which a retry goes back to.
@@ -9474,7 +9474,7 @@ export interface components {
              */
             step: "upload" | "analysis" | "generate";
             reason: components["schemas"]["VideoCutFailureReason"];
-            /** @description Retries made; at 3 the page says to contact us and offers none. A retry after song_unusable does not count. */
+            /** @description Retries made; at 3 the page says to contact us and offers none. */
             retries: number;
         };
         VideoCutFilm: {
@@ -9563,10 +9563,15 @@ export interface components {
             /** @description Seconds into the song its 15-second highlight starts at, once it is ready: 试听 plays from there, for an imported song by the same rule as the catalog's. */
             highlightStart?: number;
             /**
-             * @description unusable: no beats in it, its analysis failed, or a song of the catalog the catalog installed no longer has. Before generating, the page says why and chooses the one before again, or the catalog's default for a song gone from it. Found after generating was asked for, only the song is marked: the project goes on uploading, and the member may choose another song for the snapshot until the film is arranged (docs/specs/venus.md#作品状态机).
+             * @description unusable: no beats in it, its analysis failed, or a song of the catalog the catalog installed no longer has. Before generating, the page says why and chooses the one before again, or the catalog's default for a song gone from it. An imported song found unusable after generating was asked for is not kept: the server puts the catalog's song chosen before the import in its place (replaced), and the project goes on in its state.
              * @enum {string}
              */
             status: "analysing" | "ready" | "unusable";
+            /** @description Present when the server put this song, one of the catalog's, in place of the imported song found unusable after generating was asked for: the song chosen before the import, or the catalog's default when the catalog no longer has it. While generating the page says 导入的歌识别不到节拍，已改用「」 with this song's title. */
+            replaced?: {
+                /** @description The imported song's title. */
+                title: string;
+            };
         };
         VideoCutSettings: {
             song?: components["schemas"]["VideoCutProjectSong"];
@@ -9635,7 +9640,7 @@ export interface components {
             film?: components["schemas"]["VideoCutFilm"];
             coverAssetId?: string;
             coverAt?: number;
-            /** @description From uploading on, the snapshot taken when generating was asked for; only its song may change after, while the song is unusable. */
+            /** @description From uploading on, the snapshot taken when generating was asked for: the member changes it no more, and the server only puts the song before in place of an imported song found unusable (song.replaced). */
             settings: components["schemas"]["VideoCutSettings"];
             files: components["schemas"]["VideoCutProjectFile"][];
         };
@@ -16539,7 +16544,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            422: components["responses"]["ProductError"];
             501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };

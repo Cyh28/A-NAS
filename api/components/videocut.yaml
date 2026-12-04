@@ -18,10 +18,8 @@ schemas:
       generating is asked for. Files added while pending leave it pending.
   VideoCutFailureReason:
     type: string
-    enum: [network, corrupt_file, busy, too_few_assets, song_unusable]
-    description: >-
-      网络中断, 文件损坏, 服务繁忙, 素材不足, 配乐不可用: the only five the page names. song_unusable: every file was
-      uploaded and analysed while the imported song still could not be used; its step is generate.
+    enum: [network, corrupt_file, busy, too_few_assets]
+    description: "网络中断, 文件损坏, 服务繁忙, 素材不足: the only four the page names."
   VideoCutFailure:
     type: object
     additionalProperties: false
@@ -29,7 +27,7 @@ schemas:
     properties:
       step: { type: string, enum: [upload, analysis, generate], description: "The step that failed, which a retry goes back to." }
       reason: { $ref: "#/schemas/VideoCutFailureReason" }
-      retries: { type: integer, minimum: 0, maximum: 3, description: "Retries made; at 3 the page says to contact us and offers none. A retry after song_unusable does not count." }
+      retries: { type: integer, minimum: 0, maximum: 3, description: "Retries made; at 3 the page says to contact us and offers none." }
   VideoCutExportFailure:
     type: object
     additionalProperties: false
@@ -118,9 +116,18 @@ schemas:
         description: >-
           unusable: no beats in it, its analysis failed, or a song of the catalog the catalog installed no longer has.
           Before generating, the page says why and chooses the one before again, or the catalog's default for a song
-          gone from it. Found after generating was asked for, only the song is marked: the project goes on uploading,
-          and the member may choose another song for the snapshot until the film is arranged
-          (docs/specs/venus.md#作品状态机).
+          gone from it. An imported song found unusable after generating was asked for is not kept: the server puts
+          the catalog's song chosen before the import in its place (replaced), and the project goes on in its state.
+      replaced:
+        type: object
+        additionalProperties: false
+        required: [title]
+        description: >-
+          Present when the server put this song, one of the catalog's, in place of the imported song found unusable
+          after generating was asked for: the song chosen before the import, or the catalog's default when the
+          catalog no longer has it. While generating the page says 导入的歌识别不到节拍，已改用「」 with this song's title.
+        properties:
+          title: { type: string, description: "The imported song's title." }
   VideoCutSettings:
     type: object
     additionalProperties: false
@@ -194,7 +201,7 @@ schemas:
       film: { $ref: "#/schemas/VideoCutFilm" }
       coverAssetId: { type: string }
       coverAt: { type: number, minimum: 0 }
-      settings: { $ref: "#/schemas/VideoCutSettings", description: "From uploading on, the snapshot taken when generating was asked for; only its song may change after, while the song is unusable." }
+      settings: { $ref: "#/schemas/VideoCutSettings", description: "From uploading on, the snapshot taken when generating was asked for: the member changes it no more, and the server only puts the song before in place of an imported song found unusable (song.replaced)." }
       files: { type: array, maxItems: 200, items: { $ref: "#/schemas/VideoCutProjectFile" } }
   VideoCutCatalogItem:
     type: object

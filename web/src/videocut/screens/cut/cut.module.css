@@ -64,8 +64,8 @@
   object-fit: cover;
 }
 
-/* 配乐不可用，请换一首 (#781). */
-.songUnusable {
-  display: grid;
-  gap: var(--space-2);
+/* 导入的歌识别不到节拍，已改用「歌名」 (PRD v0.5 3.4). */
+.songReplaced {
+  margin: 0;
+  color: var(--vn-danger);
 }

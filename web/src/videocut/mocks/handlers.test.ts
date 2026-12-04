@@ -476,88 +476,66 @@ describe("VenusFake for the start and prepare pages", () => {
   });
 
   describe("配乐不可用", () => {
-    it("changes the snapshot's song while uploading, and nothing else, without stopping the upload", () => {
+    // importedThenGenerating is a project that chose before, imported a
+    // song or two, and asked to generate while the last was analysed.
+    const importedThenGenerating = (fake: VenusFake, before?: string, songs = ["我的歌.mp3"]) => {
+      const { project } = fake.create("k", [file("a.mp4"), file("b.mp4")]);
+      if (before) fake.settings(project.id, { builtinSong: before });
+      for (const title of songs) fake.chooseSong(project.id, { source: "imported", id: `song:${title}`, title });
+      fake.generate(project.id, "g");
+      return project;
+    };
+
+    it("replaces an imported song found unusable after generating by the song before, and goes on", () => {
       const fake = stepped();
-      const project = uploading(fake, "k");
-      expect(refused(() => fake.settings(project.id, { builtinSong: "builtin:road" }))).toMatchObject({
-        code: "project_state",
-      });
+      const project = importedThenGenerating(fake, "builtin:home");
+      const updatedAt = project.updatedAt;
       fake.songUnusable(project.id);
-      expect(project.state).toBe("uploading");
-      expect(refused(() => fake.settings(project.id, { builtinSong: "builtin:road", aspect: "9:16" }))).toMatchObject({
-        status: 409,
-        code: "project_state",
-      });
-      expect(project.settings).toMatchObject({ aspect: "16:9", song: { status: "unusable" } });
-      fake.settings(project.id, { builtinSong: "builtin:road" });
       expect(project).toMatchObject({
         state: "uploading",
-        settings: { song: { id: "builtin:road", status: "ready" } },
+        updatedAt,
+        settings: {
+          song: { source: "builtin", id: "builtin:home", status: "ready", replaced: { title: "我的歌.mp3" } },
+        },
       });
-      // Back to a usable song, the snapshot is fixed again.
-      expect(refused(() => fake.settings(project.id, { builtinSong: "builtin:home" }))).toMatchObject({
-        code: "project_state",
-      });
-    });
-
-    it("fails once every file is in, and retries with another song without counting it", () => {
-      const fake = new VenusFake({ advanceOnRead: false });
-      const project = uploading(fake, "k");
-      fake.songUnusable(project.id);
-      fake.step(project.id);
-      expect(project).toMatchObject({
-        state: "failed",
-        progress: { uploaded: 2, analysed: 2 },
-        failure: { step: "generate", reason: "song_unusable", retries: 0 },
-      });
-      // Still unusable: refused, and nothing changes.
-      expect(refused(() => fake.retry(project.id))).toMatchObject({ status: 422, code: "song_unusable" });
-      expect(project).toMatchObject({ state: "failed", failure: { reason: "song_unusable" } });
-      // An imported song may take its place too.
-      fake.chooseSong(project.id, { source: "imported", id: "song:mine", title: "mine" });
-      expect(fake.retry(project.id)).toMatchObject({ state: "generating", progress: { uploaded: 2 } });
-      fake.fail(project.id, "generate", "busy");
-      expect(project.failure?.retries).toBe(0);
-    });
-
-    it("fails a queued project when its turn comes, leaving the place to others", () => {
-      const fake = new VenusFake({ advanceOnRead: false });
-      const first = uploading(fake, "k1");
-      fake.step(first.id);
-      expect(first.state).toBe("generating");
-      const second = uploading(fake, "k2", ["c.mp4"]);
-      fake.step(second.id);
-      expect(second.state).toBe("queued");
-      fake.songUnusable(second.id);
-      fake.step(second.id);
-      expect(second.state).toBe("queued");
-      while (first.state === "generating") fake.step(first.id);
-      fake.step(second.id);
-      expect(second).toMatchObject({ state: "failed", failure: { reason: "song_unusable" } });
-    });
-
-    it("refuses a retry on to arranging with a song found unusable since, counting none, until it is changed", () => {
-      const fake = new VenusFake({ advanceOnRead: false });
-      const project = uploading(fake, "k");
-      fake.step(project.id);
-      fake.step(project.id);
-      expect(project).toMatchObject({ state: "generating", progress: { percent: 50 } });
-      fake.fail(project.id, "generate", "busy");
-      fake.songUnusable(project.id);
-      expect(refused(() => fake.retry(project.id))).toMatchObject({ status: 422, code: "song_unusable" });
-      expect(project).toMatchObject({ state: "failed", failure: { step: "generate", reason: "busy", retries: 0 } });
-      // Failed for another reason, the song may be changed all the same.
-      fake.settings(project.id, { builtinSong: catalog.songs[1].id });
-      expect(fake.retry(project.id)).toMatchObject({ state: "generating", progress: { percent: 0 } });
       expect(project.failure).toBeUndefined();
     });
 
-    it("lets a failed upload go back to uploading with an unusable song, which may change on the way", () => {
-      const fake = new VenusFake({ advanceOnRead: false, uploadsArrive: false });
-      const project = uploading(fake, "k");
-      fake.fail(project.id, "upload", "network");
+    it("goes back past several imports to the song before the first, or the default without one", () => {
+      const fake = stepped();
+      const project = importedThenGenerating(fake, "builtin:road", ["一.mp3", "二.mp3"]);
       fake.songUnusable(project.id);
-      expect(fake.retry(project.id).state).toBe("uploading");
+      expect(project.settings.song).toMatchObject({ id: "builtin:road", replaced: { title: "二.mp3" } });
+      const other = new VenusFake({ uploadsArrive: false, advanceOnRead: false });
+      const plain = importedThenGenerating(other);
+      other.songUnusable(plain.id);
+      expect(plain.settings.song).toMatchObject({ id: catalog.defaults.song, replaced: { title: "我的歌.mp3" } });
+    });
+
+    it("only marks it before generating: the page goes back itself", () => {
+      const fake = stepped();
+      const { project } = fake.create("k", [file("a.mp4")]);
+      fake.chooseSong(project.id, { source: "imported", id: "song:mine", title: "mine" });
+      fake.songUnusable(project.id);
+      expect(project.settings.song).toMatchObject({ source: "imported", status: "unusable" });
+      expect(project.settings.song?.replaced).toBeUndefined();
+      expect(refused(() => fake.generate(project.id, "g"))).toMatchObject({ status: 422, code: "song_unusable" });
+    });
+
+    it("changes no setting and takes no song once generating was asked for", () => {
+      const fake = stepped();
+      const project = importedThenGenerating(fake);
+      for (const change of [
+        () => fake.settings(project.id, { builtinSong: "builtin:road" }),
+        () => fake.chooseSong(project.id, { source: "imported", id: "song:x", title: "x" }),
+      ]) {
+        expect(refused(change)).toMatchObject({ status: 409, code: "project_state" });
+      }
+      fake.songUnusable(project.id);
+      expect(refused(() => fake.settings(project.id, { builtinSong: "builtin:road" }))).toMatchObject({
+        status: 409,
+        code: "project_state",
+      });
     });
   });
 

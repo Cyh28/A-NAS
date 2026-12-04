@@ -40,6 +40,5 @@ export const shared = {
     corrupt_file: "文件损坏",
     busy: "服务繁忙",
     too_few_assets: "素材不足",
-    song_unusable: "配乐不可用",
   },
 } as const;

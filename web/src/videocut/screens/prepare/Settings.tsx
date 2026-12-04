@@ -23,19 +23,6 @@ type Song = Catalog["songs"][number];
 const SONG_FORMATS = /\.(mp3|m4a|wav)$/i;
 const HIGHLIGHT_SECONDS = 15;
 
-// songChangeTime says whether the project is where the snapshot's song may
-// change after generating was asked for (#781): uploading, queued or
-// generating before the film is arranged, or failed for its song.
-export const songChangeTime = (work: Project) =>
-  work.state === "uploading" ||
-  work.state === "queued" ||
-  (work.state === "generating" && work.progress.percent === 0) ||
-  (work.state === "failed" && work.failure?.reason === "song_unusable");
-
-// songChangeable says whether the snapshot's song may change: while it is
-// unusable, at songChangeTime.
-export const songChangeable = (work: Project) => work.settings.song?.status === "unusable" && songChangeTime(work);
-
 // How a row is being listened to (M4-1, A.1): 试听 plays the 15-second
 // highlight and offers 听整首; once it is over only 听整首 stays; 听整首
 // plays the whole song, 播放中, with 停止. Another row puts this one back.
@@ -115,10 +102,9 @@ export function MusicPicker({ work }: { work: Project }) {
   const listen = useListen();
   const [library, setLibrary] = useState(false);
   const song = work.settings.song;
-  // Before generating every setting changes; after, only an unusable song,
-  // which is not put back on its own: the member chooses (#781).
+  // Before generating every setting changes; after, none does: an imported
+  // song found unusable then is replaced by the server (song.replaced).
   const before = editable(work.state);
-  const open = before || songChangeable(work);
   // The last catalog song the project had ready, kept on this device
   // (app/lastSong.ts), so a reload or a window opened again keeps it: an
   // imported song found unusable before generating goes back to it
@@ -181,7 +167,7 @@ export function MusicPicker({ work }: { work: Project }) {
       tag={item.mood}
       length={clock(item.duration)}
       chosen={song?.source === "builtin" && song.id === item.id}
-      disabled={!open}
+      disabled={!before}
       listen={listen}
       onChoose={() => choose(item)}
     />
@@ -215,12 +201,12 @@ export function MusicPicker({ work }: { work: Project }) {
             }
             length={clock(song.duration ?? 0)}
             chosen
-            disabled={!open}
+            disabled={!before}
             listen={listen}
           />
         )}
       </div>
-      {open && (
+      {before && (
         <div className={styles.settingActions}>
           <button type="button" className={styles.link} onClick={() => setLibrary(true)}>
             {messages.library}

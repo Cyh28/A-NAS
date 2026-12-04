@@ -112,6 +112,9 @@ interface Stored {
   retries?: number;
   // The fake's clock at the last 报到, or at a request that counts as one.
   reportedAt: number;
+  // The catalog's song chosen before a song was imported: it takes the
+  // imported song's place when that is found unusable after generating.
+  before?: string;
 }
 
 // CUSTOM is the style of 自定义, which the catalog does not list.
@@ -122,23 +125,9 @@ const sameFile = (a: VideoCutLocalFile, b: VideoCutLocalFile) =>
 
 const isRead = (files: VideoCutProjectFile[]) => files.every((file) => file.read);
 
-// The settings, but the song, are the snapshot's from uploading on; the song
-// may still change while it is unusable, until the film is arranged.
-function songChangeable(project: VideoCutProject): boolean {
-  if (project.settings.song?.status !== "unusable") return false;
-  switch (project.state) {
-    case "uploading":
-    case "queued":
-      return true;
-    case "generating":
-      return project.progress.percent === 0;
-    // Whatever it failed for: a retry is song_unusable until the song is changed.
-    case "failed":
-      return true;
-    default:
-      return false;
-  }
-}
+// The states an imported song found unusable is replaced in: from asking
+// to generate until the film is made (PRD v0.5 3.4).
+const replaceable: VideoCutProject["state"][] = ["uploading", "upload_interrupted", "queued", "generating", "failed"];
 
 // What a create asks for, by its files as the browser tells them: the same
 // key with other files is another request.
@@ -335,11 +324,6 @@ export class VenusFake {
         this.startMaking(stored);
         break;
       case "generating":
-        // Arranging the film waits for its song, and fails without one.
-        if (progress.percent === 0 && project.settings.song?.status === "unusable") {
-          this.failSong(stored);
-          break;
-        }
         progress.percent = Math.min(100, progress.percent + 50);
         progress.remainingSeconds = progress.percent >= 100 ? undefined : 30;
         if (progress.percent >= 100) {
@@ -364,8 +348,7 @@ export class VenusFake {
   }
 
   // startMaking is where every selected file has arrived and been analysed:
-  // the film is arranged now, or once the project generating ends; without a
-  // song it can use, the project fails and leaves the place to others.
+  // the film is arranged now, or once the project generating ends.
   private startMaking(stored: Stored) {
     const { project } = stored;
     const progress = project.progress;
@@ -373,17 +356,8 @@ export class VenusFake {
     progress.analysed = progress.files;
     // Nothing of the film is arranged yet, whatever an earlier try got to.
     progress.percent = 0;
-    if (project.settings.song?.status === "unusable") {
-      this.failSong(stored);
-      return;
-    }
     project.state = this.busy(stored) ? "queued" : "generating";
     progress.remainingSeconds = 60;
-  }
-
-  private failSong(stored: Stored) {
-    stored.project.state = "failed";
-    stored.project.failure = { step: "generate", reason: "song_unusable", retries: stored.retries ?? 0 };
   }
 
   // --- 报到
@@ -608,14 +582,6 @@ export class VenusFake {
   ): VideoCutProject {
     const stored = this.writable(id);
     const project = stored.project;
-    if (songChangeable(project)) {
-      // Only the snapshot's song, while it is unusable.
-      const { builtinSong, ...rest } = change;
-      if (builtinSong === undefined || Object.keys(rest).length > 0) throw new FakeError(409, "project_state");
-      project.settings.song = this.builtinSong(builtinSong);
-      this.touch(stored);
-      return project;
-    }
     this.inState(stored, "importing", "pending");
     // Every change is checked before any is made: a refused request changes nothing.
     if (change.aspect !== undefined && !catalog.aspects.some((a) => a.id === change.aspect)) {
@@ -646,18 +612,24 @@ export class VenusFake {
     this.autoAspect(project);
     if (change.style !== undefined) settings.style = change.style;
     if (change.styleText !== undefined) settings.styleText = change.styleText;
-    if (song) settings.song = song;
+    if (song) {
+      settings.song = song;
+      stored.before = undefined;
+    }
     this.touch(stored);
     return project;
   }
 
-  // chooseSong is an imported song: before generating, or for the snapshot
-  // while its song is unusable. As on the server, it is analysed first:
-  // songReady or songUnusable says what the analysis found, and the next
-  // step finds it ready.
+  // chooseSong is an imported song, before generating. As on the server, it
+  // is analysed first: songReady or songUnusable says what the analysis
+  // found, and the next step finds it ready. The catalog's song before is
+  // remembered, over imports one after another; its default without one.
   chooseSong(id: string, song: Omit<VideoCutProjectSong, "status">): VideoCutProject {
     const stored = this.writable(id);
-    if (!songChangeable(stored.project)) this.inState(stored, "importing", "pending");
+    this.inState(stored, "importing", "pending");
+    const before = stored.project.settings.song;
+    if (before?.source === "builtin") stored.before = before.id;
+    else stored.before ??= catalog.defaults.song;
     stored.project.settings.song = { ...song, status: "analysing" };
     this.touch(stored);
     return stored.project;
@@ -674,12 +646,25 @@ export class VenusFake {
   }
 
   // songUnusable is what the song's analysis finds in the background: no
-  // beats in it. Only the song is marked; the project goes on.
+  // beats in it. Before generating only the song is marked: the page goes
+  // back itself. After, an imported song is replaced by the catalog's song
+  // before it, or the default when the catalog has no such song, and the
+  // project goes on (PRD v0.5 3.4).
   songUnusable(id: string): VideoCutProject {
-    const { project } = this.find(id);
-    if (!project.settings.song) throw new FakeError(404, "not_found");
-    project.settings.song.status = "unusable";
-    delete project.settings.song.highlightStart;
+    const stored = this.find(id);
+    const { project } = stored;
+    const song = project.settings.song;
+    if (!song) throw new FakeError(404, "not_found");
+    song.status = "unusable";
+    delete song.highlightStart;
+    if (song.source === "imported" && replaceable.includes(project.state)) {
+      const before = catalog.songs.some((s) => s.id === stored.before) ? stored.before : undefined;
+      project.settings.song = {
+        ...this.builtinSong(before ?? catalog.defaults.song),
+        replaced: { title: song.title },
+      };
+      stored.before = undefined;
+    }
     return project;
   }
 
@@ -744,20 +729,6 @@ export class VenusFake {
     const stored = this.writable(id);
     this.inState(stored, "failed");
     const failure = stored.project.failure;
-    if (failure?.reason === "song_unusable") {
-      // With another song, the film is arranged: nothing is uploaded or
-      // analysed again, and it is not counted as a retry.
-      if (stored.project.settings.song?.status === "unusable") throw new FakeError(422, "song_unusable");
-      stored.project.failure = undefined;
-      this.startMaking(stored);
-      this.touch(stored);
-      return stored.project;
-    }
-    // Going on to arranging with a song found unusable since: refused, and
-    // not counted. Back to uploading, the song may still be changed.
-    if (failure && failure.step !== "upload" && stored.project.settings.song?.status === "unusable") {
-      throw new FakeError(422, "song_unusable");
-    }
     if (!failure || failure.retries >= MAX_RETRIES) throw new FakeError(409, "too_many_retries");
     stored.retries = failure.retries + 1;
     // Back to the step that failed; generating starts over and waits its

@@ -177,10 +177,8 @@
       While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode
       auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed
       (400). style is a preset of the catalog or custom;
-      styleText follows any of them. Once generating was asked for, it changes nothing but the song of the settings' snapshot, and only
-      while that song is unusable: while uploading, queued or generating until the film is arranged, and while failed,
-      for song_unusable or anything else (a retry is song_unusable until it is changed). Then anything but builtinSong is project_state (409), and so is any change while the song is
-      not unusable.
+      styleText follows any of them. Once generating was asked for the settings are its snapshot, and every change is
+      project_state (409).
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -217,8 +215,7 @@
     operationId: importVideoCutSong
     summary: "Import a song file from the browser as the project's song (M4-1 导入)"
     description: >-
-      While importing or pending, and after as PATCH .../settings changes the snapshot's song: while that song is
-      unusable (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or
+      While importing or pending (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or
       longer than 8 minutes is song_length (422); a file with no audio is not_audio (422). The song is analysed in the
       background (song.status).
     parameters:
@@ -272,8 +269,9 @@
       开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is
       uploading, and its name is fixed. Only while pending (project_state, 409), with every file of the list read
       (files_unread, 409), a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable,
-      422); a song still being analysed does not wait. Should it be found unusable after, the snapshot's song may
-      still be changed (PATCH .../settings). The same requestKey again returns the project (200).
+      422); a song still being analysed does not wait. An imported song found unusable after is replaced by the
+      server with the catalog's song chosen before it (song.replaced), and the project goes on. The same requestKey
+      again returns the project (200).
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -316,18 +314,13 @@
     operationId: retryVideoCutProject
     summary: "Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)"
     description: >-
-      Like .../resume it counts as a 报到: the last one was before the project failed. After song_unusable it queues
-      or arranges the film with the snapshot's new song: nothing is uploaded or analysed again, and it does not count
-      as a retry. While the snapshot's song is unusable, a retry that would go on to arranging the film (any step but
-      upload) is song_unusable (422): the project stays as it was, and the try is not counted. Back to uploading, the
-      song may still be changed, as on the way.
+      Like .../resume it counts as a 报到: the last one was before the project failed.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     responses:
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "422": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
       "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/assets:
