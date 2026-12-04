@@ -3,7 +3,7 @@
 // size and modification time, and the others go to it through the desktop's
 // transfer queue (tus, resumable) as one batch, each answered with the video it became.
 import { listPhotoLibraries, matchPhotoAssets, photoDestination, waitForPhotoUpload } from "../../photos/api";
-import { transferStore } from "../../transfers/store";
+import { type Hold, transferStore } from "../../transfers/store";
 import { messages } from "../ui/messages";
 import { type Album, UploadStopped } from "./venusUpload";
 
@@ -21,6 +21,20 @@ async function personalLibrary() {
 // and the files canceled before the queue had them, which it is not given.
 const queuedUploads = new Map<File, string>();
 const withdrawn = new WeakSet<File>();
+
+/** Why the queue does not send files Venus gave it: a hold it waits out, or the member paused one. */
+export type UploadHold = Hold | "paused";
+
+/** What holds the uploads of files back now; undefined while they move. */
+export function heldUpload(files: readonly File[]): UploadHold | undefined {
+  const wanted = new Set(files);
+  for (const upload of transferStore.getSnapshot().uploads) {
+    if (!wanted.has(upload.file) || queuedUploads.get(upload.file) !== upload.key) continue;
+    if (upload.phase === "paused") return "paused";
+    if (upload.phase === "waiting" && upload.hold) return upload.hold;
+  }
+  return undefined;
+}
 
 export const photoAlbum: Album = {
   async known(files) {

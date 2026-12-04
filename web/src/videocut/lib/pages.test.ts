@@ -23,6 +23,13 @@ describe("the page a project opens on", () => {
     if (mode) expect(cutModeOf(state)).toBe(mode);
   });
 
+  it("keeps an interrupted upload this tab goes on with on the film page", () => {
+    expect(pageOf("upload_interrupted", true)).toBe("cut");
+    expect(cutModeOf("upload_interrupted")).toBe("generating");
+    // Only the interruption: the others open where they always do.
+    expect(pageOf("pending", true)).toBe("prepare");
+  });
+
   it("tells a film being made from one that is there", () => {
     expect(table.filter(([state]) => hasFilm(state)).map(([state]) => state)).toEqual([
       "ready",

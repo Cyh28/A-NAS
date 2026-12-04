@@ -648,7 +648,11 @@ func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error 
 				return err
 			}
 		}
-		return tx.DeleteVenusProject(ctx, id)
+		if err := tx.DeleteVenusProject(ctx, id); err != nil {
+			return err
+		}
+		// Generating, it leaves its place to the project queued longest.
+		return startQueued(ctx, tx)
 	})
 	if err == nil && grantID != "" {
 		s.revokeSoon(grantID)
@@ -666,6 +670,12 @@ func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error 
 // dropped when none is left, and an uploading one is interrupted. None of
 // it is the member's doing, so updatedAt stays as it was.
 func (s *Store) SweepVenus(ctx context.Context) error {
+	// A queued project goes on whenever none is generating, also when the
+	// one that was went away without leaving its place (an account
+	// removed, a store from before 让位).
+	if err := s.db.Update(ctx, func(tx *db.Tx) error { return startQueued(ctx, tx) }); err != nil {
+		return err
+	}
 	cutoff := s.now().Add(-VenusReportTimeout)
 	due, err := s.db.VenusUnreported(ctx, cutoff)
 	if err != nil {

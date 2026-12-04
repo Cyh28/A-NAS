@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
 import type { Project } from "../../api/client";
 import { localImport } from "../../app/localImport";
+import { venusUpload } from "../../app/venusUpload";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
 import { VideoCutPanel } from "../../VideoCutPanel";
@@ -48,6 +49,7 @@ vi.mock("../../app/album", () => ({
     upload: () => new Promise<string>(() => undefined),
     cancel: () => undefined,
   },
+  heldUpload: () => undefined,
 }));
 
 const modified = Date.parse("2026-11-20T08:00:00Z");
@@ -371,12 +373,28 @@ describe("the prepare page's files", () => {
     await waitFor(() => expect(fake.project(project.id).state).toBe("uploading"));
   });
 
+  it("stays on the film page, unsaid, when an upload this tab goes on with is interrupted", async () => {
+    const project = await prepare(["a.mov", "b.mov"]);
+    fake.generate(project.id, "g");
+    // Read as uploading, this tab uploads the files it has.
+    await waitFor(() => expect(venusUpload.getSnapshot()[project.id]).toBeDefined());
+    expect(await screen.findByText("生成中")).toBeInTheDocument();
+    fake.interrupt(project.id);
+    // It resumes by itself once it can: no page change, no banner.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(screen.getByText("生成中")).toBeInTheDocument();
+    expect(screen.queryByText("上传中断，重新选择文件继续")).toBeNull();
+    expect(screen.queryByRole("region", { name: "按天概览" })).toBeNull();
+    venusUpload.stop(project.id);
+  });
+
   it("goes on after a reload once the files are chosen again (重新选择文件继续)", async () => {
     const project = await prepare(["a.mov", "b.mov"]);
     fake.generate(project.id, "g");
     fake.interrupt(project.id);
-    // The reload: this tab's files are gone.
+    // The reload: this tab's files are gone, and its upload with them.
     localImport.clear();
+    venusUpload.stop(project.id);
     expect(await screen.findByText("上传中断·2段要重新选择文件")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "继续上传" })).toBeNull();
     picked.files = [video("a.mov"), video("b.mov")];

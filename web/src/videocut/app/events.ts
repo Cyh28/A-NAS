@@ -12,7 +12,7 @@ import { hasFilm } from "../lib/pages";
 import { useBanner } from "../ui/Banner";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
-import { useExport } from "./features";
+import { useExport, useUploadStall } from "./features";
 import { toldList } from "./told";
 
 const making = new Set<Project["state"]>(["uploading", "queued", "generating"]);
@@ -28,7 +28,9 @@ function download(work: Project) {
   link.click();
 }
 
-export function useWorkEvents(work: Project | undefined) {
+// uploadingHere: this tab still uploads the project's files and goes on by
+// itself, so an interruption is not the member's to mend and goes unsaid.
+export function useWorkEvents(work: Project | undefined, uploadingHere = false) {
   const toast = useToast();
   const banner = useBanner();
   const before = useRef<Project | undefined>(undefined);
@@ -47,7 +49,8 @@ export function useWorkEvents(work: Project | undefined) {
     const last = before.current?.id === work.id ? before.current : undefined;
     before.current = work;
 
-    if (work.state === "upload_interrupted") banner.show({ key: "upload", text: messages.uploadInterrupted });
+    if (work.state === "upload_interrupted" && !uploadingHere)
+      banner.show({ key: "upload", text: messages.uploadInterrupted });
     else banner.hide("upload");
     if (work.state === "queued") banner.show({ key: "queue", text: messages.queued });
     else banner.hide("queue");
@@ -68,7 +71,19 @@ export function useWorkEvents(work: Project | undefined) {
         banner.show({ key: "download", text: messages.downloadFallback, action: save });
       } else banner.show({ key: "download", text: messages.downloadReady, action: save });
     }
-  }, [work, toast, banner]);
+  }, [work, uploadingHere, toast, banner]);
+}
+
+// useUploadStallBanner says why the project's upload does not move, while
+// it does not (useUploadStall), on whichever page the project shows.
+export function useUploadStallBanner(workId: string) {
+  const banner = useBanner();
+  const stall = useUploadStall(workId);
+  useEffect(() => {
+    if (stall) banner.show({ key: "stall", text: stall });
+    else banner.hide("stall");
+  }, [banner, stall]);
+  useEffect(() => () => banner.hide("stall"), [banner, workId]);
 }
 
 // useExportFailure tells a failed export once, on this device ("told" by

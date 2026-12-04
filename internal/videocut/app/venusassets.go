@@ -188,6 +188,16 @@ func (s *Store) arrived(ctx context.Context, tx *db.Tx, project *venusProject) e
 	return nil
 }
 
+// startQueued is 让位: once no project is generating, the one queued
+// longest, any member's, is (上一条完成后自动开始). A generating project
+// that is deleted calls it now; one that fails or is made calls it once
+// generating does those (M5). The sweep calls it too, so a place left
+// some other way is not kept forever.
+func startQueued(ctx context.Context, tx *db.Tx) error {
+	_, err := tx.StartQueuedVenus(ctx)
+	return err
+}
+
 // holds reports whether one of the project's files was given assetID.
 func (p *venusProject) holds(assetID string) bool {
 	for _, file := range p.files {

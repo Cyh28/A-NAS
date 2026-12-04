@@ -89,6 +89,7 @@ func TestAProjectGeneratesOnceEverySelectedVideoArrivedAndQueuesBehindAnother(t 
 		t.Fatalf("behind the first: %s", state)
 	}
 	// Another member's waits too: the NAS makes one film at a time.
+	e.clock.advance(time.Second)
 	e.lib.add("asset:k3:d.mov", "user:bob", "object:d.mov", 2)
 	bob := e.create("user:bob", "k3", localFile("d.mov", 2))
 	bob, err = e.store.GenerateVenus(t.Context(), "user:bob", bob.ID, "generate:k3")
@@ -100,6 +101,25 @@ func TestAProjectGeneratesOnceEverySelectedVideoArrivedAndQueuesBehindAnother(t 
 	}
 	if state := e.project("user:bob", bob.ID).State; state != domain.VenusQueued {
 		t.Fatalf("another member's, behind the first: %s", state)
+	}
+
+	// 让位: deleting the one generating starts the one queued longest,
+	// whoever's it is; the others wait on.
+	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.project("user:alice", second.ID).State; state != domain.VenusGenerating {
+		t.Fatalf("queued longest, after the first was deleted: %s", state)
+	}
+	if state := e.project("user:bob", bob.ID).State; state != domain.VenusQueued {
+		t.Fatalf("queued after it: %s", state)
+	}
+	// An account removed leaves its place too.
+	if err := e.store.RemoveAccount(t.Context(), "user:alice"); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.project("user:bob", bob.ID).State; state != domain.VenusGenerating {
+		t.Fatalf("after alice's account went: %s", state)
 	}
 }
 

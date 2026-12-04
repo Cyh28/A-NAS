@@ -797,6 +797,10 @@ func (s *Store) RemoveAccount(ctx context.Context, userID string) error {
 		if err := tx.DeleteOwnerVenusProjects(ctx, userID); err != nil {
 			return err
 		}
+		// A project of theirs that was generating leaves its place (让位).
+		if err := startQueued(ctx, tx); err != nil {
+			return err
+		}
 		// Their planning grant goes too: the name may be another member's later.
 		if err := tx.DeletePlanGrant(ctx, userID); err != nil {
 			return err

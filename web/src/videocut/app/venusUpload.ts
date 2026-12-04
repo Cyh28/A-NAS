@@ -273,6 +273,8 @@ export function createVenusUpload({
 
   return {
     getSnapshot: () => snapshot,
+    /** The files of a project this tab still has to give it, shot first first. */
+    left: (projectId: string): File[] => [...(jobs.get(projectId)?.left.values() ?? [])],
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {

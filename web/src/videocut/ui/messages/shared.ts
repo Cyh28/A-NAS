@@ -5,6 +5,16 @@ export const shared = {
   noLibrary: "没有找到你的个人图库",
   uploadCanceled: "素材的上传已取消",
   uploadFailed: "素材没能传进相册",
+  // Why the upload does not move while it waits on its own: the transfer
+  // queue's holds, or the member paused it (#719 review).
+  uploadHeld: {
+    space: "相册所在的硬盘空间不足，素材上传已暂停，腾出空间后自动继续",
+    volume: "相册所在的硬盘暂时不可用，恢复后自动继续上传素材",
+    offline: "网络已断开，恢复后自动继续上传素材",
+    session: "登录已过期，重新登录后自动继续上传素材",
+    paused: "素材的上传已在传输中心暂停，点“继续”后接着传",
+  },
+  uploadRetrying: (why: string) => `素材上传遇到问题，正在重试：${why}`,
   title: "剪辑中心",
   back: "返回",
   download: "下载",

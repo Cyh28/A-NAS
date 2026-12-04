@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { use, useMemo, useRef, useState } from "react";
 
-import { useWorkEvents } from "./app/events";
+import { useUploadStallBanner, useWorkEvents } from "./app/events";
+import { useUploadingHere } from "./app/features";
 import { NavContext, type Route } from "./app/nav";
 import { ShownProvider, useWindowShown } from "./app/shown";
 import { isGone, Poll, useWork } from "./app/works";
@@ -70,7 +71,9 @@ export function VideoCutPanel({ poll = 5_000 }: { poll?: number }) {
 
 function WorkRoute({ workId }: { workId: string }) {
   const work = useWork(workId);
-  useWorkEvents(work.data);
+  const uploadingHere = useUploadingHere(workId);
+  useWorkEvents(work.data, uploadingHere);
+  useUploadStallBanner(workId);
   // A failed read that is not isGone keeps what was read before, or offers
   // to read again.
   if (isGone(work.error)) return <Empty text={messages.workGone} />;
@@ -87,5 +90,9 @@ function WorkRoute({ workId }: { workId: string }) {
       />
     );
   }
-  return pageOf(work.data.state) === "prepare" ? <PreparePage work={work.data} /> : <CutPage work={work.data} />;
+  return pageOf(work.data.state, uploadingHere) === "prepare" ? (
+    <PreparePage work={work.data} />
+  ) : (
+    <CutPage work={work.data} />
+  );
 }

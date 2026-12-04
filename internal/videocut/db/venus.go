@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb"
@@ -250,6 +251,25 @@ func (c *conn) VenusGenerating(ctx context.Context, except string) (bool, error)
 	err := queryRow(ctx, c.q, "SELECT EXISTS(SELECT 1 FROM venus_projects WHERE id <> ? AND state = 'generating')",
 		except).Scan(&found)
 	return found, err
+}
+
+// StartQueuedVenus moves the project queued longest, whoever's it is, on to
+// generating when none is generating (轮到): the NAS makes one film at a
+// time. Queued projects wait in the order they were asked to generate,
+// which last changed them. It answers the project started, "" when none.
+func (tx *Tx) StartQueuedVenus(ctx context.Context) (string, error) {
+	var id string
+	err := queryRow(ctx, tx.q, `SELECT id FROM venus_projects WHERE state = 'queued'
+		AND NOT EXISTS (SELECT 1 FROM venus_projects WHERE state = 'generating')
+		ORDER BY updated_at, id LIMIT 1`).Scan(&id)
+	if errors.Is(err, ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = tx.tx.ExecContext(ctx, "UPDATE venus_projects SET state = 'generating' WHERE id = ?", id)
+	return id, err
 }
 
 // SetVenusGrant records grantID as Venus project id's grant.

@@ -6,6 +6,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tansta
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { errorText } from "../../api/errorMessages";
+import { transferStore } from "../../transfers/store";
 import {
   ask,
   exportFilm,
@@ -26,7 +27,7 @@ import {
 } from "../api/client";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
-import { photoAlbum } from "./album";
+import { heldUpload, photoAlbum } from "./album";
 import { useLocked } from "./cutStore";
 import { type LocalImport, localImport, missingFiles, noneHere, useEntryOf } from "./localImport";
 import { useNav } from "./nav";
@@ -214,6 +215,46 @@ export function useGenerate(workId: string) {
 function uploadAfter(project: Project) {
   if (project.state === "uploading") venusUpload.start(project);
   return project;
+}
+
+/**
+ * Whether this tab uploads a project's files and goes on by itself
+ * (venusUpload.ts): not stopped on a failure the member must mend. Its
+ * interruption then stays on the film page, unsaid (lib/pages.ts).
+ */
+export function useUploadingHere(workId: string) {
+  return useSyncExternalStore(venusUpload.subscribe, () => {
+    const here = venusUpload.getSnapshot()[workId];
+    return Boolean(here && !here.stopped);
+  });
+}
+
+// Both stores a stalled upload is read from.
+const subscribeUploads = (listener: () => void) => {
+  const fromVenus = venusUpload.subscribe(listener);
+  const fromQueue = transferStore.subscribe(listener);
+  return () => {
+    fromVenus();
+    fromQueue();
+  };
+};
+
+/**
+ * Why this tab's upload of a project does not move, in words: the transfer
+ * queue holds it (a full or missing volume, no network, an ended session),
+ * the member paused it, or the library or project keeps failing and it
+ * tries again. Undefined while it moves, or once it stopped on a failure
+ * the member mends from the prepare page (#719 review). It goes on
+ * reporting meanwhile: the server leaves it uploading.
+ */
+export function useUploadStall(workId: string): string | undefined {
+  return useSyncExternalStore(subscribeUploads, () => {
+    const state = venusUpload.getSnapshot()[workId];
+    if (!state || state.stopped) return undefined;
+    const held = heldUpload(venusUpload.left(workId));
+    if (held) return messages.uploadHeld[held];
+    return state.failure ? messages.uploadRetrying(state.failure) : undefined;
+  });
 }
 
 /**
