@@ -168,7 +168,7 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
 
   it("leaves Ctrl+Z pressed elsewhere on the desktop, or over a desktop dialog, alone", async () => {
     const undos = countUndos();
-    publishFocusedWindow({ id: "videocut", x: 0, y: 0, width: 1200, height: 800, maximized: false });
+    publishFocusedWindow({ id: "videocut" });
     const panel = await openShot(3, inWindow);
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     await userEvent.click(candidatesIn(panel)[0]);
