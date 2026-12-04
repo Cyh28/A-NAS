@@ -51,6 +51,9 @@ type library struct {
 	saving func()
 	// registered, when set, runs after a registration, outside the lock.
 	registered func()
+	// paths are the files Open opens for some videos, real ones for FFmpeg
+	// (#886); any other opens an empty file.
+	paths map[string]string
 }
 
 // A video lasts ten seconds unless seconds says otherwise.

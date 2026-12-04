@@ -90,6 +90,14 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | 剪辑服务也写死成片尺寸，出片后按 1920×1080 校验，竖屏会被判失败；放慢超过 2.5 倍也判失败 | 按作品比例校验；去掉放慢上限 | `internal/videocut/domain/timeline.go:16-17`、`internal/videocut/app/render.go:303`、`:526` | 11（剪辑中心代码，不进主干 PR） |
 | 剪辑服务按 16:9 判断方向不符（`domain/timeline.go:27-28` 的 `Narrow`），`render.go:467` 据此设 `Blurred` | 按作品比例判断方向不符，方向不符的走居中裁切，不再设 `Blurred` | `internal/videocut/domain/timeline.go:27-28`、`internal/videocut/app/render.go:467` | 11 |
 
+**第 11 步的做法（#886；规格没写死的默认做法用户 12-05 定，见[决定](../decisions/2026-12-02-venus-cut-page.md#导出88612-05)）**：
+
+- **一次导一个，和生成各走各的**（[Venus 规格“排队”](../specs/venus.md#排队)：生成和导出各自一次只处理一个项目）：导出不进持久任务表，作品带导出的几列（何时要的、何时开始渲染、已渲染几镜、失败原因与连续失败次数、成片的大小与时长），剪辑服务另起一个导出循环（`app/venusexport.go` 的 `RunVenusExports`），按要的先后一次渲染一个。别的作品正在渲染时，后来的 `exportProgress.queued`。服务重启时正在渲染的导出从第一镜重来，不算失败。
+- **出片**：读当时的时间线（导出中只读，所以就是快照），按镜头逐段渲染（`domain.VenusSegments`：每镜帧数按起止各自取整，首尾相接；`speed` 小于 1 时放慢 `1/speed` 倍，不设上限；`fitted` 的镜头居中裁切；竖屏作品出 1080×1920），最后一镜淡出 1 秒，再按生成时 `venus-song` 那一步定的段落起点拼配乐，按作品比例校验尺寸与时长。成片放在剪辑服务的 `films/<作品 id>.mp4`，再导出时整个替换；删除作品时删掉，账号删除留下的由清扫删。
+- **进度与估时**：进度按已渲染的镜头数，拼配乐和校验时停在 99；估时是已渲染镜头用的时间按剩下的镜头数摊开，第一镜渲染完之前没有估时。
+- **失败原因**：剪辑服务的盘放不下（预检或写盘时 `ENOSPC`）是 `no_space`；FFmpeg Worker 或相册连不上是 `busy`；其余（素材已不是生成时那段、时间线 Worker 渲染不了、成片校验不过）是 `render_failed`。失败后上一次的成片还在、仍可下载。不自动重试，由成员点“重试”。
+- **没改首版**：首版的 `renderClip` 仍按 `Narrow` 设 `Blurred`，因为 Venus 的方向不符由时间线的 `fitted` 决定（编排按作品比例算），不经过 `Narrow`；首版填槽校验的放慢上限已去掉。示例作品的导出与成片下载归 #852 G7，现在回 501。
+
 `internal/ffmpegworker/` 不在剪辑中心的目录里，按[剪辑中心分支规则](../development/videocut-center-branch.md)属于“公共代码：改动”：从 `main` 拉分支、PR 提到 `main`，带自己的测试。`main` 上首版的出片（`internal/montage/render.go:548` 用 `SegmentRequest`、靠 `Blurred` 判断模糊填充，`:608` 按 1920×1080 校验）也在调用它，所以新加的字段（成片尺寸、居中裁切）都要可选，不填时保持横屏 1920×1080 加 `Blurred`，首版的行为不变；放慢上限放开后，首版传的倍数仍在原范围内，行为也不变。合入后同步进 `videocut-center`，第 11 步才用。`render.go` 与 `domain/` 是剪辑中心代码，在第 11 步改。代理片要加的新操作另开一个主干 PR（第 10a 步），11a 不等它。
 
 ## 接口变更

@@ -636,5 +636,35 @@ ALTER TABLE venus_projects DROP COLUMN upload_started_at;
 		// G8): a step it goes on with keeps when it first started, which the
 		// estimate must not count from. NULL for one never tried again.
 		{Up: "ALTER TABLE venus_projects ADD COLUMN resumed_at TEXT", Down: "ALTER TABLE venus_projects DROP COLUMN resumed_at"},
+		// A Venus film's export (#886, docs/architecture/venus-cut.md, 决策
+		// 6): when it was asked for, which the exports wait in the order of,
+		// and when rendering it started; how many of its shots are rendered
+		// of how many; why the last one failed, when, and how many failed in
+		// a row; and the film the last one made. Going back leaves no
+		// project exporting.
+		{Up: `
+ALTER TABLE venus_projects ADD COLUMN export_requested_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN export_started_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN export_done INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN export_total INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN export_failure_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_projects ADD COLUMN export_failed_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN export_failures INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN exported_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN film_size INTEGER;
+ALTER TABLE venus_projects ADD COLUMN film_duration REAL;
+`, Down: `
+UPDATE venus_projects SET state = 'ready' WHERE state = 'exporting';
+ALTER TABLE venus_projects DROP COLUMN film_duration;
+ALTER TABLE venus_projects DROP COLUMN film_size;
+ALTER TABLE venus_projects DROP COLUMN exported_at;
+ALTER TABLE venus_projects DROP COLUMN export_failures;
+ALTER TABLE venus_projects DROP COLUMN export_failed_at;
+ALTER TABLE venus_projects DROP COLUMN export_failure_reason;
+ALTER TABLE venus_projects DROP COLUMN export_total;
+ALTER TABLE venus_projects DROP COLUMN export_done;
+ALTER TABLE venus_projects DROP COLUMN export_started_at;
+ALTER TABLE venus_projects DROP COLUMN export_requested_at;
+`},
 	},
 }

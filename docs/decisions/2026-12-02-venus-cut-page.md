@@ -1,7 +1,7 @@
 # Venus 成片页：窗口下限、示例作品与下载被拦截
 
-状态：decided（2026-12-02，用户（陈信）；12-03、12-04 补充契约细节、预览的代理片、预览、窄窗口与 PRD v0.5 的照改项，部分由产品经理定）
-更新时间：2026-12-04
+状态：decided（2026-12-02，用户（陈信）；12-03、12-04 补充契约细节、预览的代理片、预览、窄窗口与 PRD v0.5 的照改项，部分由产品经理定；12-05 补充导出的默认做法）
+更新时间：2026-12-05
 
 ## 问题
 
@@ -129,11 +129,24 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 | 22 | 镜头卡上的序号和时长 | 半透明黑底块；或无底 | 无底、无阴影的白字，序号 0.85、时长 0.75 透明度（原型 `.ix`、`.du`） | 原型（第 21 条）；PRD v0.1 可点性规则 |
 | 23 | “没有可撤销的修改”“作品在别处改过，已刷新”两句 | 这两句在公共文件 `web/src/api/errorMessages.ts`：A 改公共文件并提主干 PR；B 成片页自己拦下错误码；C 留到 #847 | C：这次不改，跟 #847（撤销 / 重做、冲突刷新）一起做 | 用户（陈信）12-04 |
 
+## 导出（#886，12-05）
+
+服务端导出（[技术设计](../architecture/venus-cut.md)决策 6 与“第 11 步的做法”）规格没写死的地方，开发提了默认做法，用户（陈信）12-05 定“全按推荐”：
+
+| # | 问题 | 决定 |
+|---|---|---|
+| 1 | 失败原因怎么分 | 剪辑服务的盘放不下（预检或写盘时 `ENOSPC`）是空间不足；FFmpeg Worker 或相册连不上是服务繁忙；其余（素材已不是生成时那段、时间线 Worker 渲染不了、成片校验不过）是渲染失败 |
+| 2 | 失败后自动重试吗 | 不自动重试，由成员点“重试” |
+| 3 | “约 N 分钟”怎么估 | 已渲染镜头用的时间按剩下的镜头数摊开；第一镜渲染完之前没有估时 |
+| 4 | 进度线何时到头 | 按已渲染的镜头数，拼配乐和校验时停在 99，成片做好才到 100 |
+| 5 | 导出失败后上一次的成片 | 保留，仍可从“下载”拿 |
+| 6 | 技术设计要改首版 `render.go:467`（按 `Narrow` 设 `Blurred`） | 不改：Venus 的方向不符读时间线的 `fitted`，不经过首版的 `renderClip`，首版出片不变；首版填槽校验的放慢 2.5 倍上限去掉 |
+
 ## 关联
 
 - 契约：`api/components/videocut.yaml`、`api/paths/videocut.yaml`；替身 `web/src/videocut/mocks/fake.ts` 与 `handlers.test.ts`（#842）
 - 规格：[Venus 成片页](../specs/venus-cut.md)（不一致表第 10 条、“待定”下的“已定”）、[Venus](../specs/venus.md)（窗口大小、示例作品，随成片页方案合入后改）
 - 技术设计：[Venus 成片页](../architecture/venus-cut.md)（实施顺序第 2 步改骨架的窗口下限）
 - 被部分取代：[2026-11-27 的决定](2026-11-27-venus-prd-gaps.md)第 3 条（窗口下限）、第 4 条（埋点，12-04）
-- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)
+- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#886](https://github.com/zhongwater123/A-NAS/issues/886)（导出的默认做法，代码在 [`app/venusexport.go`](../../internal/videocut/app/venusexport.go)）
 - 代码：预览的空格、结尾、配乐失败、加载失败与自动滚动在 [`app/player.ts`](../../web/src/videocut/app/player.ts)、[`app/shortcuts.ts`](../../web/src/videocut/app/shortcuts.ts)、[`screens/cut/ShotTrack.tsx`](../../web/src/videocut/screens/cut/ShotTrack.tsx)，测试在 [`screens/cut/Player.test.tsx`](../../web/src/videocut/screens/cut/Player.test.tsx)；断网的判断在 [`app/network.ts`](../../web/src/videocut/app/network.ts)；顶栏、窄窗口检查器与生成中的段落块在 [`screens/cut/CutPage.tsx`](../../web/src/videocut/screens/cut/CutPage.tsx)；文案在 [`ui/messages/cut.ts`](../../web/src/videocut/ui/messages/cut.ts)

@@ -250,6 +250,67 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	}
 	bob.do(http.MethodGet, path+"/timeline", "", nil, http.StatusNotFound)
 	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/timeline", "", nil, http.StatusNotImplemented)
+
+	// The export (#886): nothing to download before the first; asked for,
+	// the project is exporting, at 0 until it renders (no export runs here),
+	// and the same key again answers it as it is; exporting, it cannot be
+	// exported again. The sample's, rendered in advance, is not made yet
+	// (#852, G7).
+	owner.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
+	var exporting struct {
+		State          string `json:"state"`
+		ExportProgress *struct {
+			Percent int  `json:"percent"`
+			Queued  bool `json:"queued"`
+		} `json:"exportProgress"`
+	}
+	decode(t, owner.do(http.MethodPost, path+"/export", `{"requestKey":"e1"}`, nil, http.StatusOK).Body, &exporting)
+	if exporting.State != "exporting" || exporting.ExportProgress == nil || exporting.ExportProgress.Percent != 0 || exporting.ExportProgress.Queued {
+		t.Fatalf("exporting %+v", exporting)
+	}
+	owner.do(http.MethodPost, path+"/export", `{"requestKey":"e1"}`, nil, http.StatusOK)
+	owner.do(http.MethodPost, path+"/export", `{"requestKey":"e2"}`, nil, http.StatusConflict)
+	bob.do(http.MethodPost, path+"/export", `{"requestKey":"e3"}`, nil, http.StatusNotFound)
+	owner.do(http.MethodPost, "/api/v1/videocut/projects/sample/export", `{"requestKey":"e4"}`, nil, http.StatusNotImplemented)
+	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/film", "", nil, http.StatusNotImplemented)
+	// Failed, it is ready again with why, as the page tells it.
+	settleExport(t, filepath.Join(dir, "videocut"), project.ID, "")
+	var failedExport struct {
+		State         string `json:"state"`
+		ExportFailure *struct {
+			Reason  string `json:"reason"`
+			Retries int    `json:"retries"`
+		} `json:"exportFailure"`
+	}
+	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &failedExport)
+	if failedExport.State != "ready" || failedExport.ExportFailure == nil || failedExport.ExportFailure.Reason != "render_failed" || failedExport.ExportFailure.Retries != 0 {
+		t.Fatalf("failed export %+v", failedExport)
+	}
+	owner.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
+	// Exported, the film downloads as 作品名.mp4, by range too.
+	owner.do(http.MethodPost, path+"/export", `{"requestKey":"e5"}`, nil, http.StatusOK)
+	settleExport(t, filepath.Join(dir, "videocut"), project.ID, "the film's bytes")
+	var exported struct {
+		State string `json:"state"`
+		Film  *struct {
+			ExportedAt string `json:"exportedAt"`
+			Size       int    `json:"size"`
+		} `json:"film"`
+	}
+	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &exported)
+	if exported.State != "exported" || exported.Film == nil || exported.Film.ExportedAt == "" || exported.Film.Size != len("the film's bytes") {
+		t.Fatalf("exported %+v", exported)
+	}
+	film := owner.do(http.MethodGet, path+"/film", "", nil, http.StatusOK)
+	if film.Body.String() != "the film's bytes" || film.Header().Get("Content-Type") != "video/mp4" ||
+		film.Header().Get("Content-Disposition") != "attachment; filename*=utf-8''11-02%C2%B71%E5%A4%A9.mp4" {
+		t.Fatalf("film %q %v", film.Body.String(), film.Header())
+	}
+	if part := owner.do(http.MethodGet, path+"/film", "", map[string]string{"Range": "bytes=4-7"}, http.StatusPartialContent); part.Body.String() != "film" {
+		t.Fatalf("part of the film %q", part.Body.String())
+	}
+	owner.do(http.MethodGet, path+"/film", "", map[string]string{"Range": "bytes=100-"}, http.StatusRequestedRangeNotSatisfiable)
+	bob.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
 	owner.do(http.MethodDelete, path, "", nil, http.StatusNoContent)
 	owner.do(http.MethodGet, path, "", nil, http.StatusNotFound)
 
@@ -309,6 +370,38 @@ func finishVenus(t *testing.T, root, id string) {
 			VALUES(?, 1, ?, '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z')`, id, string(timeline))
 		return err
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// settleExport ends Venus project id's export, under root, as the export
+// runner does (app.RunVenusExports): with film the film it made, in its
+// place on the store; with none, failed as render_failed.
+func settleExport(t *testing.T, root, id, film string) {
+	t.Helper()
+	database, err := sqlitedb.Open(filepath.Join(root, videocutdb.DatabaseName), sqlitedb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	if film == "" {
+		_, err = database.ExecContext(t.Context(), `UPDATE venus_projects SET state = 'ready', export_failure_reason = 'render_failed',
+			export_failed_at = '2026-12-05T01:00:00Z', export_failures = export_failures + 1, export_requested_at = NULL WHERE id = ?`, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := os.MkdirAll(filepath.Join(root, "films"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "films", id+".mp4"), []byte(film), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.ExecContext(t.Context(), `UPDATE venus_projects SET state = 'exported', exported_at = '2026-12-05T02:00:00Z',
+		film_size = ?, film_duration = 4, export_failure_reason = '', export_failed_at = NULL, export_failures = 0,
+		export_requested_at = NULL WHERE id = ?`, len(film), id)
 	if err != nil {
 		t.Fatal(err)
 	}
