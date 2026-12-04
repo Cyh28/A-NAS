@@ -334,7 +334,54 @@ func (s *Service) FinishUpload(ctx context.Context, p Principal, id string) erro
 		return ErrUploadOffset
 	}
 	s.queueImport(p, id)
+	s.reclaimAbandoned(ctx, p, row)
 	return nil
+}
+
+// abandonedAfter is how long no part arrived for an upload before another
+// upload of the same file takes it as left behind: tus closes a connection
+// silent for a minute, so by then no request is sending it.
+const abandonedAfter = 2 * time.Minute
+
+// reclaimAbandoned discards what earlier uploads of the file row's upload
+// sent whole left behind, as a page reloaded midway leaves its uploads: the
+// browser cannot find them again, and each would keep its part, up to the
+// video limit, and one of its member's maxReceivingUploads for a day (#719
+// review). It takes only the same member's uploads of the same file (library,
+// name, size and modification time) that are still receiving parts and no
+// part reached for abandonedAfter; one with all its bytes waits to import and
+// stays. A failure is logged: the upload sent whole is fine either way.
+func (s *Service) reclaimAbandoned(ctx context.Context, p Principal, row uploadRow) {
+	if row.modifiedMS <= 0 {
+		return
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM uploads WHERE user_id = ? AND library_id = ? AND name = ?
+AND size_bytes = ? AND modified_ms = ? AND state = 'receiving' AND id <> ? AND updated_at < ?`,
+		p.UserID, row.libraryID, row.name, row.size, row.modifiedMS, row.id, formatTime(s.now().Add(-abandonedAfter)))
+	if err != nil {
+		s.logUploadError(row.id, err)
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			s.logUploadError(row.id, err)
+			break
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		s.logUploadError(row.id, err)
+	}
+	for _, id := range ids {
+		if received, err := s.received(id); err == nil && received == row.size {
+			continue
+		}
+		if err := s.CancelUpload(ctx, p, id); err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrUploadState) {
+			s.logUploadError(id, err)
+		}
+	}
 }
 
 // importQueue lines up received uploads for importSlots, since each import

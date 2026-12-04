@@ -186,6 +186,49 @@ func TestAReusedUploadLeavesItsFileKeyOnTheAsset(t *testing.T) {
 	}
 }
 
+// A file sent whole again reclaims what an earlier upload of it left
+// behind, as a page reloaded midway leaves it; an upload still moving, and
+// one of another file, stay (#719 review).
+func TestAFileSentWholeReclaimsItsAbandonedUploads(t *testing.T) {
+	ctx := context.Background()
+	service, clock, root := newService(t)
+	private, _ := libraries(t, service, alice)
+	content := pngBytes(t, 0x44)
+	request := photos.UploadRequest{LibraryID: private.ID, Name: "again.png", ModifiedMS: modified, Size: int64(len(content))}
+	begin := func(r photos.UploadRequest) string {
+		t.Helper()
+		id, err := service.BeginUpload(ctx, alice, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.WriteUpload(ctx, alice, id, 0, bytes.NewReader(content[:10])); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	left := begin(request)
+	other := request
+	other.Name = "other.png"
+	another := begin(other)
+	clock.Advance(3 * time.Minute)
+	// A part arrived for it just now: someone is still sending it.
+	moving := begin(request)
+	if status := sendUpload(t, service, alice, request, content, 1<<20); status.State != photos.UploadDone {
+		t.Fatalf("sent whole = %+v", status)
+	}
+	if _, err := service.UploadStatus(ctx, alice, left); !errors.Is(err, photos.ErrNotFound) {
+		t.Fatalf("the upload left behind = %v, want not found", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "uploads", left+".part")); !os.IsNotExist(err) {
+		t.Fatalf("its part = %v, want removed", err)
+	}
+	for _, id := range []string{another, moving} {
+		if status, err := service.UploadStatus(ctx, alice, id); err != nil || status.State != photos.UploadReceiving {
+			t.Fatalf("upload %s = %+v, %v; want still receiving", id, status, err)
+		}
+	}
+}
+
 func TestResumableUploadBelongsToItsUploader(t *testing.T) {
 	ctx := context.Background()
 	service, _, _ := newService(t)
