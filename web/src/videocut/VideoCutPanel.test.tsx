@@ -85,7 +85,7 @@ describe("Venus's shell", () => {
 
     // Being made: the film page's 生成中, the parts drawn from the song and no shots yet.
     expect(await screen.findByText("生成中")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "M5-1" })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: messages.makingBars.upload })).toBeInTheDocument();
     expect(screen.getByText("生成完成后出现")).toBeInTheDocument();
     expect(
       await within(screen.getByRole("region", { name: "段落" })).findByRole("button", { name: /^副歌/ }),
