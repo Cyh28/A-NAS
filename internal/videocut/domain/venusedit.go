@@ -565,8 +565,8 @@ func fit(set []venusCarried, n int) []venusCarried {
 	set = slices.Clone(set)
 	for len(set) > n {
 		drop := len(set) - 1
-		for k := len(set) - 1; k >= 0; k-- {
-			if !set[k].shot.Anchor {
+		for k, c := range slices.Backward(set) {
+			if !c.shot.Anchor {
 				drop = k
 				break
 			}

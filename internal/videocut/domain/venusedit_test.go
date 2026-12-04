@@ -49,14 +49,12 @@ func mustEdit(t *testing.T, timeline VenusTimeline, edit VenusEdit) VenusEdited 
 }
 
 func reason(err error) string {
-	var refusal *VenusRefusal
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*VenusRefusal](err); ok {
 		return refusal.Reason
 	}
 	return ""
 }
 
-func ptr(f float64) *float64 { return &f }
 
 // A replace puts the candidate in, an anchor; the beat taken out leads the
 // slot's candidates and keeps its in-point (M7-1).
@@ -96,7 +94,7 @@ func TestVenusReplaceAt(t *testing.T) {
 	sources := VenusSources{Beat: func(beat string) (VenusSource, bool) {
 		return VenusSource{Beat: beat, AssetID: "vz", SourceDuration: 10, Center: 5}, beat == "z#2"
 	}}
-	edited, err := timeline.Edit(VenusEdit{Kind: VenusReplace, Slot: 1, Beat: "z#2", At: ptr(9.5)}, sources)
+	edited, err := timeline.Edit(VenusEdit{Kind: VenusReplace, Slot: 1, Beat: "z#2", At: new(9.5)}, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,12 +168,12 @@ func TestVenusCandidatesLeaveOut(t *testing.T) {
 // shorter than the slot has no other.
 func TestVenusSetInPoint(t *testing.T) {
 	timeline := editTimeline([]int{2}, nil)
-	edited := mustEdit(t, timeline, VenusEdit{Kind: VenusSetInPoint, Slot: 1, From: ptr(19)})
+	edited := mustEdit(t, timeline, VenusEdit{Kind: VenusSetInPoint, Slot: 1, From: new(19.0)})
 	if s := edited.Timeline.Shots[0]; s.From != 18 || s.To != 20 || !s.Anchor {
 		t.Fatalf("shot = %+v", s)
 	}
 	timeline.Shots[1].SourceDuration, timeline.Shots[1].From, timeline.Shots[1].To, timeline.Shots[1].Speed = 1.2, 0, 1.2, 0.6
-	if _, err := timeline.Edit(VenusEdit{Kind: VenusSetInPoint, Slot: 2, From: ptr(0)}, VenusSources{}); reason(err) != VenusSourceShort {
+	if _, err := timeline.Edit(VenusEdit{Kind: VenusSetInPoint, Slot: 2, From: new(0.0)}, VenusSources{}); reason(err) != VenusSourceShort {
 		t.Fatalf("a short video: %v", err)
 	}
 }
@@ -219,7 +217,7 @@ func TestVenusReorderKeepsAnchors(t *testing.T) {
 	}
 	timeline.Blocked = make([][]string, len(timeline.Shots))
 	timeline.Blocked[13] = []string{"gone"}
-	edited := mustEdit(t, timeline, VenusEdit{Kind: VenusReorderParts, From: ptr(2), To: 4})
+	edited := mustEdit(t, timeline, VenusEdit{Kind: VenusReorderParts, From: new(2.0), To: 4})
 	shots := edited.Timeline.Shots
 	var inFour []string
 	for _, s := range shots[13:19] {
@@ -273,7 +271,7 @@ func TestVenusReorderUnfilled(t *testing.T) {
 	})
 	timeline.Blocked = make([][]string, 9)
 	timeline.Blocked[8] = []string{"blocked"}
-	edited := mustEdit(t, timeline, VenusEdit{Kind: VenusReorderParts, From: ptr(4), To: 2})
+	edited := mustEdit(t, timeline, VenusEdit{Kind: VenusReorderParts, From: new(4.0), To: 2})
 	var beats []string
 	for _, s := range edited.Timeline.Shots[1:6] {
 		beats = append(beats, s.Beat)
@@ -298,7 +296,7 @@ func TestVenusReorderUnfilled(t *testing.T) {
 // What changed between two timelines, for an undo or redo.
 func TestVenusChanged(t *testing.T) {
 	timeline := editTimeline([]int{3}, nil)
-	edited := mustEdit(t, timeline, VenusEdit{Kind: VenusSetInPoint, Slot: 3, From: ptr(1)})
+	edited := mustEdit(t, timeline, VenusEdit{Kind: VenusSetInPoint, Slot: 3, From: new(1.0)})
 	if got := VenusChanged(edited.Timeline, timeline); !slices.Equal(got, []int{3}) {
 		t.Fatalf("changed = %v", got)
 	}

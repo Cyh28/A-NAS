@@ -149,11 +149,9 @@ func TestTwoVenusEditsOnOneRevision(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	for k := range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, errs[k] = e.store.EditVenusTimeline(t.Context(), alice, id, 1, domain.VenusEdit{Kind: domain.VenusRemove, Slot: k + 1})
-		}()
+		})
 	}
 	wg.Wait()
 	if (errs[0] == nil) == (errs[1] == nil) {
