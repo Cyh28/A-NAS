@@ -114,7 +114,6 @@ GET /api/v1/web-search/source
 GET /api/v1/videocut/assistant
 POST /api/v1/videocut/projects/{projectId}/assistant
 POST /api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating
-POST /api/v1/videocut/projects/{projectId}/events
 POST /api/v1/videocut/projects/{projectId}/resume
 POST /api/v1/videocut/projects/{projectId}/retry
 GET /api/v1/videocut/projects/{projectId}/song

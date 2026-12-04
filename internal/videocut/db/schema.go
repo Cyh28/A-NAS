@@ -677,6 +677,32 @@ ALTER TABLE venus_timelines ADD COLUMN redo_json TEXT;
 `, Down: `
 ALTER TABLE venus_timelines DROP COLUMN redo_json;
 ALTER TABLE venus_timelines DROP COLUMN undo_json;
+		// The film page's events (#877, docs/specs/venus.md#埋点): each as
+		// the page sent it, in a batch kept once by its request key. Which of
+		// the work's exports an export's events are is counted as they are
+		// read (EachVenusEvent), as batches arrive out of order. The sample is every member's, so its
+		// events are told apart by their member and have no row to hang on;
+		// a project's go with it by the trigger, whichever way it is deleted.
+		// A release from before forgets them.
+		{Up: `
+CREATE TABLE venus_events (
+    owner_user_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    at TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    PRIMARY KEY (owner_user_id, project_id, request_key, position)
+);
+CREATE INDEX venus_events_by_name ON venus_events(project_id, owner_user_id, name, at);
+CREATE TRIGGER venus_events_go_with_their_project AFTER DELETE ON venus_projects BEGIN
+    DELETE FROM venus_events WHERE project_id = OLD.id;
+END;
+`, Down: `
+DROP TRIGGER venus_events_go_with_their_project;
+DROP TABLE venus_events;
 `},
 	},
 }
