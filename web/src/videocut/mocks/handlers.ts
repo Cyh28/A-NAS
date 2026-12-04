@@ -45,6 +45,8 @@ async function answer(run: () => Response | Promise<Response>): Promise<Response
 export const partlyServed = new Set([
   // With fileId (#780); without, the film page's 添加素材 (M7-4) is 501.
   "POST /api/v1/videocut/projects/{projectId}/assets",
+  // A project's own timeline (#883); the sample's, made with the sample (#852 G7), is 501.
+  "GET /api/v1/videocut/projects/{projectId}/timeline",
 ]);
 
 // served are the operations VideoCut serves, as "METHOD path": the Fake
