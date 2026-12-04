@@ -30,8 +30,9 @@ export function useEditor(workId: string) {
   // slow read does not hold the lock.
   const freshCandidates = () => void client.resetQueries({ queryKey: keys.allCandidates(workId) });
 
-  // run makes one edit, under the page's lock; it answers whether the edit was made.
-  const run = async (done: string, call: (revision: number) => Promise<Timeline>): Promise<boolean> => {
+  // run makes one edit, under the page's lock; it answers whether the edit
+  // was made. done is its toast; an edit PRD A.3 has no line for says nothing.
+  const run = async (done: string | undefined, call: (revision: number) => Promise<Timeline>): Promise<boolean> => {
     // No timeline read yet: there is nothing on the page to edit.
     const revision = client.getQueryData<Timeline>(keys.timeline(workId))?.revision;
     if (revision === undefined) return false;
@@ -42,7 +43,7 @@ export function useEditor(workId: string) {
         const first = timeline.changedSlots?.[0];
         const shot = timeline.shots.find((s) => s.slot === first);
         if (shot) store.set({ playhead: shot.start });
-        toast(done);
+        if (done) toast(done);
         freshCandidates();
       },
       async (error) => {
@@ -58,13 +59,13 @@ export function useEditor(workId: string) {
     );
   };
 
-  const edit = (done: string, change: Edit) => run(done, (revision) => editTimeline(workId, revision, change));
+  const edit = (done: string | undefined, change: Edit) =>
+    run(done, (revision) => editTimeline(workId, revision, change));
 
   return {
     replace: (slot: number, beat: string) => edit(messages.done.replace(slot), { kind: "replace", slot, beat }),
-    remove: (slot: number) => edit(messages.done.remove(slot), { kind: "remove", slot }),
-    setInPoint: (slot: number, from: number) =>
-      edit(messages.done.set_in_point(slot), { kind: "set_in_point", slot, from }),
+    remove: (slot: number) => edit(messages.done.remove(), { kind: "remove", slot }),
+    setInPoint: (slot: number, from: number) => edit(undefined, { kind: "set_in_point", slot, from }),
     reorderParts: (from: number, to: number) =>
       edit(messages.done.reorder_parts(), { kind: "reorder_parts", from, to }),
     place: (slot: number, assetId: string) => edit(messages.done.place(slot), { kind: "place", slot, assetId }),

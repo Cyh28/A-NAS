@@ -2,7 +2,6 @@
 // the shot's other operations. M7-1 is the sample the other operations
 // follow: read through a capability (useCandidates), change through
 // useEditor, and leave the lock, the replay and the toast to them.
-import { useCut } from "../../app/cutStore";
 import { useEditor } from "../../app/editor";
 import { useCandidates, useTimeline } from "../../app/features";
 import { frameURL } from "../../app/media";
@@ -34,18 +33,16 @@ export function ThisShot({ workId, slot }: { workId: string; slot: number }) {
 }
 
 // Candidates (M7-1): at most six beats the slot could take; one click
-// replaces the shot. ActionButton greys them while an edit is made or the
-// film exports. Only the sample says why here: an export says so in the top
-// bar alone (PRD M9-2, the prototype), and takes the selection away.
+// replaces the shot. ActionButton greys them while an edit is made, the
+// film exports, or for the sample; nothing here says why (PRD A.5: greyed
+// only; an export says so in the top bar, PRD M9-2).
 function Candidates({ workId, slot }: { workId: string; slot: number }) {
   const candidates = useCandidates(workId, slot);
   const editor = useEditor(workId);
-  const why = useCut((state) => (state.sample ? messages.sampleReadOnly : undefined));
   const items = candidates.data?.items;
   return (
     <section aria-label={messages.candidates} className={styles.candidates}>
       <h3>{messages.candidates}</h3>
-      {why && <p className={styles.facts}>{why}</p>}
       {candidates.isPending && <p className={styles.facts}>{messages.loading}</p>}
       {candidates.isError && (
         <Empty

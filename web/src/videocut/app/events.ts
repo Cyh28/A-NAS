@@ -89,7 +89,8 @@ export function useExportFailure(work: Project) {
   const failed = work.exportFailure;
   useEffect(() => {
     if (!failed || !tell(`exportFailed:${work.id}:${failed.at}`)) return;
-    const reason = `${messages.exportFailed}：${messages.exportFailureReason[failed.reason]}`;
+    // 导出失败 · 原因, as PRD A.3 and the prototype write it.
+    const reason = `${messages.exportFailed} · ${messages.exportFailureReason[failed.reason]}`;
     const text = failed.retries + 1 >= CONTACT_FROM ? `${reason} · ${messages.tooManyRetries}` : reason;
     toast(text, { label: messages.retry, run: () => void start() });
   }, [work.id, failed, toast, start]);

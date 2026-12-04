@@ -135,24 +135,24 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
     expect(within(panel).queryByText(messages.readOnly)).toBeNull();
   });
 
-  it("shows the sample's candidates, locked, and says why", async () => {
+  it("shows the sample's candidates greyed, and nothing more (PRD A.5)", async () => {
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: "示例" }));
     await userEvent.click(await screen.findByRole("button", { name: "镜头 2" }));
     const panel = screen.getByRole("region", { name: "分镜" });
     await waitFor(() => expect(candidatesIn(panel)).toHaveLength(6));
     for (const candidate of candidatesIn(panel)) expect(candidate).toBeDisabled();
-    expect(within(panel).getByText(messages.sampleReadOnly)).toBeInTheDocument();
+    expect(within(panel).queryByText(messages.sampleReadOnly)).toBeNull();
   });
 
-  it("says so when the shot has no candidate left", async () => {
+  it("says so when the shot has no candidate left, in PRD A.3's words", async () => {
     server.use(
       http.get("/api/v1/videocut/projects/{projectId}/slots/{slot}/candidates", ({ params, response }) =>
         response(200).json({ slot: Number(params.slot), items: [] }),
       ),
     );
     const panel = await openShot(4);
-    expect(await within(panel).findByText("这一镜没有可替换的片段")).toBeInTheDocument();
+    expect(await within(panel).findByText("没有更多候选，试试搜索或添加素材")).toBeInTheDocument();
   });
 
   it("sends nothing on Ctrl+Z with nothing to undo, or while a dialog is open", async () => {
@@ -246,6 +246,6 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
     expect(await within(panel).findByText("没能读取候选片段", {}, { timeout: 5_000 })).toBeInTheDocument();
     fail = false;
     await userEvent.click(within(panel).getByRole("button", { name: "重试" }));
-    expect(await within(panel).findByText("这一镜没有可替换的片段")).toBeInTheDocument();
+    expect(await within(panel).findByText(messages.noCandidates)).toBeInTheDocument();
   });
 });

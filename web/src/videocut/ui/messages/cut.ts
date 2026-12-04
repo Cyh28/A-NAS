@@ -30,7 +30,7 @@ export const cut = {
   // 生成中 (M5-1), in magenta, for an upload interrupted that wants its files
   // chosen again (PRD A.2): not a banner.
   uploadInterrupted: "上传中断·重新选择文件继续",
-  generated: "成片已生成",
+  generated: "生成完成",
   skipped: (count: number) => `${count} 段无法分析，已跳过`,
   pickShotFirst: "先在时间轴上点一个镜头",
   // 生成中 once the server put the song before in place of an unusable
@@ -43,7 +43,7 @@ export const cut = {
   thisShot: "分镜",
   candidates: "候选片段",
   candidate: (n: number) => `候选 ${n}`,
-  noCandidates: "这一镜没有可替换的片段",
+  noCandidates: "没有更多候选，试试搜索或添加素材",
   candidatesFailed: "没能读取候选片段",
   bars: (n: number) => `${n} 小节`,
   // The inspector's tabs (M8-1); 分镜 is thisShot. Under 1200 wide its head
@@ -56,11 +56,12 @@ export const cut = {
   exported: (size?: string) => `已导出，正在下载到浏览器默认位置 · 1080p${size ? ` · ${size}` : ""}`,
   downloadHere: "点此下载",
   exportFailed: "导出失败",
+  // What an edit says when done, word for word as PRD A.3; an in point moved
+  // says nothing (A.3 has no line for it).
   done: {
     replace: (slot: number) => `已替换镜头 ${slot}`,
-    remove: (slot: number) => `已删除镜头 ${slot}`,
-    set_in_point: (slot: number) => `已调整镜头 ${slot} 的入点`,
-    reorder_parts: () => "已调整段落顺序",
-    place: (slot: number) => `已放入镜头 ${slot}`,
+    remove: () => "已删除，补入下一候选",
+    reorder_parts: () => "已调整段落顺序，镜头按新段落的卡位重排",
+    place: (slot: number) => `新素材已放进镜头 ${slot}`,
   },
 } as const;

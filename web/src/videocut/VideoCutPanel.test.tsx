@@ -96,7 +96,7 @@ describe("Venus's shell", () => {
     expect(screen.queryByText("生成中")).toBeNull();
     expect(screen.getByRole("region", { name: messages.player })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
-    expect(await screen.findByText("成片已生成")).toBeInTheDocument();
+    expect(await screen.findByText("生成完成")).toBeInTheDocument();
   });
 
   it("turns the inspector to the shot clicked, and moves the playhead to it", async () => {
@@ -308,6 +308,24 @@ describe("useEditor", () => {
     await waitFor(() => expect(editor.current.canUndo).toBe(true));
   });
 
+  it("says what was done in PRD A.3's words, and nothing for an in point", async () => {
+    const { id, client } = await readyWork();
+    const editor = editorFor(id, client, "ready");
+    await act(async () => {
+      await editor.current.remove(1);
+    });
+    expect(await screen.findByText("已删除，补入下一候选")).toBeInTheDocument();
+    await act(async () => {
+      await editor.current.setInPoint(2, 0.5);
+    });
+    await act(async () => {
+      await editor.current.reorderParts(1, 2);
+    });
+    expect(await screen.findByText("已调整段落顺序，镜头按新段落的卡位重排")).toBeInTheDocument();
+    expect(screen.queryByText(/入点/)).toBeNull();
+    expect(messages.done.place(4)).toBe("新素材已放进镜头 4");
+  });
+
   it("refuses every edit while the film exports", async () => {
     const { id, client } = await readyWork();
     const editor = editorFor(id, client, "exporting");
@@ -334,7 +352,9 @@ describe("useExportFailure", () => {
     });
     localStorage.clear();
     const wrapper = wrapperFor(new QueryClient(), createCutStore({ mode: "ready" }));
-    const told = `${messages.exportFailed}：${messages.exportFailureReason.busy}`;
+    // 导出失败 · 原因, as PRD A.3 writes it.
+    const told = `${messages.exportFailed} · ${messages.exportFailureReason.busy}`;
+    expect(told).toBe("导出失败 · 服务繁忙");
     const { rerender } = renderHook((work: Project) => useExportFailure(work), {
       wrapper,
       initialProps: failedAt(0, "2026-12-01T10:00:00Z"),
