@@ -75,7 +75,7 @@
   - 写失败（`failure_*` 与转失败）、完成（转已完成、写时间线）；
   - 让位（`StartQueuedVenus` 转生成中）、写 `queued_at`；
   - 换歌（#719 已经不改，`app/venussongs.go`）；
-  - 清扫推进分析状态（J2）、补齐 `object_id`（J1）。
+  - 清扫推进分析状态（J2）、补齐旧数据的 `object_id`（J1“旧数据”）。
 - **重试**：`POST /retry` 是成员点的，契约 `updatedAt` 的说明把“a retry”算作成员的改动，所以重试的那个请求照契约改 `updated_at`（卡片排到列表前面）；之后由服务端推进的写入照上面不改。排队按 `queued_at`，不受重试改 `updated_at` 的影响。
 - 测试：上面每种系统写入各断言一次 `updated_at` 不变；两个作品先后排队，中间给先排的那个写估时、写 `filled_slots`、换歌，断言轮到的仍是先排的。
 
@@ -295,8 +295,14 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 ### J1 `venus_files` 加 `object_id`
 
+- **结论**（建树 12-04）：同意，附带补旧数据（见下面“旧数据”）。
 - **改什么**：`internal/videocut/db/schema.go` 的 `venus_files` 加 `object_id TEXT NOT NULL DEFAULT ''`（新迁移，带 `Down`）；`app/venusassets.go` 的 `AddVenusAsset` 在已经查到的 `looked[0]` 里取 `ObjectID`，和 `asset_id`、`asset_added_at` 一起存；`db/venus.go` 读写这一列。[开始页与准备页技术设计](venus-start-prepare.md)的数据一节补一行。
 - **为什么**：任务的资产表 `job_assets.object_id` 是 `NOT NULL`（`db/schema.go`），分析步骤的 `analysisKey` 与 `checkAssets` 都按 `ObjectID` 比对（`app/steps.go`）。建任务在 `arrived` 的事务里，那时拿不到 `object_id`；临时去相册查又要在事务里发网络请求。`AddVenusAsset` 本来就查到了，只是没存。不改的话 G1 建不起任务。
+- **旧数据**：加列以前已上传的段（实验 NAS、预览上的作品）`object_id` 是空的，建任务会失败。选**由清扫向相册补齐**：
+  - 清扫（每 30 秒，服务启动时也跑）找出上传中、上传中断、排队中、生成中、失败的作品里 `asset_id` 不空、`object_id` 为空的段，按作品用它的 `grant_id` 向相册 `Lookup`（在事务外），再用一个短事务写回 `object_id`，不改 `updated_at`（决策 1）。相册说这段已不可用（被删、进回收站）时不填，`venusJobFor` 建快照时把它当跳过的段（同决策 1 原因表“素材在相册被删”）。
+  - `venusJobFor` 遇到快照里有 `object_id` 为空、又还没确认不可用的段时，先不建任务，作品留在生成中；清扫补齐后，同一次清扫的补建（决策 1“补建漏掉的任务”）把任务建上。最多晚一次清扫，只有旧数据会走到。
+  - **为什么不选“建任务时对空值单独处理”**：建任务在 `arrived`、让位的写事务里，那时去相册查就是在写事务里发网络请求（必须改 3 刚去掉的那种）；不查就只能先放一个空的 `object_id` 进 `job_assets`，`analysisKey` 与 `checkAssets`（`app/steps.go`，首版代码）都按它比对，要在首版的步骤里为空值另加分支。清扫补齐只多一段 Venus 自己的代码，首版不动，补齐以后和新数据走同一条路。
+  - 测试：造一个 `object_id` 为空的生成中作品，跑一次清扫，断言 `object_id` 已写、任务已建、`updated_at` 没变；相册说这段已删时，断言它在快照里标跳过。
 
 ### J2 上传期间由谁推进分析状态
 
