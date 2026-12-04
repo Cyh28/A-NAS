@@ -127,12 +127,17 @@ describe("the player (M6-1)", () => {
     expect(playing.has(song())).toBe(false);
     await userEvent.keyboard(" ");
     expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
-    // With focus on a shot card it clicks the card (the same card again:
-    // the selection goes), and the film plays on.
+    // With focus on a shot card it pauses and plays too, and does not click
+    // the card: the selection stays (the product manager's decision of 12-04).
     await userEvent.click(card(3));
+    expect(card(3)).toHaveFocus();
     expect(card(3)).toHaveAttribute("aria-pressed", "true");
     await userEvent.keyboard(" ");
-    expect(card(3)).toHaveAttribute("aria-pressed", "false");
+    expect(card(3)).toHaveAttribute("aria-pressed", "true");
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
+    expect(playing.has(song())).toBe(false);
+    await userEvent.keyboard(" ");
+    expect(card(3)).toHaveAttribute("aria-pressed", "true");
     expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
     expect(playing.has(song())).toBe(true);
 
@@ -142,15 +147,13 @@ describe("the player (M6-1)", () => {
     expect(playhead()).toHaveTextContent(/^0:30\.0$/);
     expect(front().currentTime).toBe(2);
     expect(playing.has(front())).toBe(false);
-    // Played again, it stays there; once the playhead is moved, it plays from there.
+    // Played again, it starts from the beginning (the product manager's decision of 12-04).
     await userEvent.click(within(player).getByRole("button", { name: messages.play }));
-    expect(playhead()).toHaveTextContent(/^0:30\.0$/);
-    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
-    expect(playing.has(song())).toBe(false);
-    await userEvent.click(card(14));
-    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
-    expect(song().currentTime).toBe(26);
+    expect(song().currentTime).toBe(0);
+    expect(playhead()).toHaveTextContent(/^0:00\.0$/);
+    expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
     expect(playing.has(song())).toBe(true);
+    expect(within(player).getByText(messages.playingShot("前奏", 1))).toBeInTheDocument();
   });
 
   it("frames a 9:16 film in 16:9, and puts the picture alone in full screen", async () => {

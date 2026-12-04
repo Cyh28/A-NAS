@@ -33,8 +33,8 @@ const dialogOpen = (frame?: Element | null) =>
 
 // The film's keys: Ctrl+Z (⌘Z) undoes (M6-5); the space bar plays and
 // pauses, a focused button's too, so after a click on the play button it
-// does not click it again (M6-1); a shot card keeps its space bar from the
-// page, and it clicks the card (M6-2); Esc takes the selection away (M6-2).
+// does not click it again (M6-1), and a focused shot card is not clicked
+// (M6-2); Esc takes the selection away (M6-2).
 interface Keys {
   undo: () => void;
   playPause?: () => void;

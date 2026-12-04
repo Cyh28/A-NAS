@@ -136,12 +136,10 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
               aria-label={messages.shot(shot.slot)}
               aria-pressed={selected === shot.slot}
               disabled={locked}
+              // The space bar on a card plays and pauses, as anywhere on the
+              // page, and does not click it (app/shortcuts.ts; the product
+              // manager's decision of 12-04).
               onClick={() => store.set(select(selected === shot.slot ? null : shot.slot))}
-              // The space bar on a card clicks it, as on any button: it is
-              // kept from the page's play and pause (app/shortcuts.ts).
-              onKeyDown={(event) => {
-                if (event.key === " ") event.stopPropagation();
-              }}
             >
               <img className={styles.frame} src={frameURL(workId, shot.assetId, shot.from)} alt="" loading="lazy" />
               <span className={styles.index}>{shot.slot}</span>

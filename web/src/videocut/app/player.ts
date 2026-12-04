@@ -175,10 +175,10 @@ export class FilmPlayer {
     const film = this.film;
     const audio = this.audio;
     if (!film || !audio || this.view.playing) return;
-    // Played to the end, it stays on the last frame: the member moves the
-    // playhead (a card, a part, a drag) to play again (the user's decision
-    // of 12-03, as the prototype plays it).
-    if (this.written >= film.duration - SAME) return;
+    // Played to the end, it stays on the last frame; played again from
+    // there, it starts from the beginning (the product manager's decision
+    // of 12-04).
+    if (this.written >= film.duration - SAME) this.seek(0);
     const attempt = ++this.attempt;
     this.setView({ playing: true });
     begin(audio, () => {
