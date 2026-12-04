@@ -147,7 +147,9 @@ func (s *Store) arrange(ctx context.Context, run *jobRun) (any, error) {
 	// 候选 ≥6 张的卡位 ≥95% (PRD 3.0) is measured over these.
 	s.logger.InfoContext(ctx, "a Venus film's candidates", "job", run.id, "project", run.venusProjectID,
 		"slots", total, "slotsWithSix", offered, "searched", len(found.Searched) > 0, "vectors", len(found.Means) > 0)
-	timeline, err := json.Marshal(domain.VenusTimelineWith(in.Music, filled.Shots, kept))
+	// The parts' names and {标签}, once (G6).
+	labels, tag := s.venusNames(ctx, run, in, filled.Shots)
+	timeline, err := json.Marshal(domain.VenusTimelineWith(in.Music, filled.Shots, kept, labels...))
 	if err != nil {
 		return nil, err
 	}
@@ -169,6 +171,9 @@ func (s *Store) arrange(ctx context.Context, run *jobRun) (any, error) {
 		}
 		now := s.now()
 		if ok, err := tx.FinishVenus(ctx, run.venusProjectID, string(timeline), filled.FewAssets, filled.StarredLeftOut, now); err != nil || !ok {
+			return err
+		}
+		if err := tx.SetVenusTag(ctx, run.venusProjectID, tag); err != nil {
 			return err
 		}
 		if err := tx.FinishStep(ctx, run.id, StepArrange, string(encoded), now); err != nil {

@@ -199,6 +199,12 @@ func (c *conn) SetVenusFilled(ctx context.Context, id string, filled, total int)
 	return err
 }
 
+// SetVenusTag keeps tag as Venus project id's {标签} (G6).
+func (tx *Tx) SetVenusTag(ctx context.Context, id, tag string) error {
+	_, err := tx.tx.ExecContext(ctx, "UPDATE venus_projects SET tag = ? WHERE id = ?", tag, id)
+	return err
+}
+
 // FinishVenus makes generating Venus project id ready, with its timeline's
 // first revision, at at; false when it was not generating.
 func (tx *Tx) FinishVenus(ctx context.Context, id, timeline string, fewAssets bool, starredLeftOut int, at time.Time) (bool, error) {

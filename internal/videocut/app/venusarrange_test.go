@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -98,6 +99,16 @@ func TestTheTimelineKeepsEachSlotsCandidates(t *testing.T) {
 	}
 	if some == 0 && len(inFilm) < 12 {
 		t.Fatalf("no candidates though %d of 12 beats are in the film", len(inFilm))
+	}
+	// Each part named by a noun of its shots' descriptions (海, 船, 人 or
+	// 手), {标签} the one most often, the first among those as often (G6).
+	for _, part := range timeline.Parts {
+		if !slices.Contains([]string{"海", "船", "人", "手"}, part.Label) {
+			t.Fatalf("part %d named %q", part.Index, part.Label)
+		}
+	}
+	if got := e.project("user:alice", project.ID); got.Tag != "海" {
+		t.Fatalf("tag %q", got.Tag)
 	}
 }
 

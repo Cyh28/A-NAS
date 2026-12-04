@@ -41,6 +41,8 @@ type VenusProjectRow struct {
 	// sweep last kept, nil for none (G8, 决策 7). The server writes them.
 	UploadStarted *time.Time
 	Estimate      *VenusEstimateRow
+	// Tag is {标签}, written when the film is made; "" before (G6).
+	Tag string
 }
 
 // VenusEstimateRow is an estimate as kept: the seconds last given and when,
@@ -89,7 +91,7 @@ type VenusSummaryRow struct {
 
 const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id, queued_at, " +
 	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out, " +
-	"upload_started_at, estimate_seconds, estimate_at, estimate_first, estimate_started_at"
+	"upload_started_at, estimate_seconds, estimate_at, estimate_first, estimate_started_at, tag"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
@@ -98,7 +100,7 @@ func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, e
 	var filled, slots, estimate, estimateFirst sql.NullInt64
 	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID,
 		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut,
-		&uploadStarted, &estimate, &estimateAt, &estimateFirst, &estimateStarted}, extra...)
+		&uploadStarted, &estimate, &estimateAt, &estimateFirst, &estimateStarted, &row.Tag}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
 	}

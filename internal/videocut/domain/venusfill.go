@@ -533,8 +533,9 @@ func VenusTimelineOf(music VenusMusic, shots []VenusShot) VenusTimeline {
 }
 
 // VenusTimelineWith is the first revision of a film's timeline with each
-// slot's candidates; a slot past them has none.
-func VenusTimelineWith(music VenusMusic, shots []VenusShot, candidates [][]VenusShot) VenusTimeline {
+// slot's candidates, a slot past them having none, and each part's name
+// (VenusPartLabels), 段落 N for a part past them.
+func VenusTimelineWith(music VenusMusic, shots []VenusShot, candidates [][]VenusShot, labels ...string) VenusTimeline {
 	kept := make([][]VenusShot, len(shots))
 	for i := range kept {
 		kept[i] = []VenusShot{}
@@ -542,5 +543,11 @@ func VenusTimelineWith(music VenusMusic, shots []VenusShot, candidates [][]Venus
 			kept[i] = candidates[i]
 		}
 	}
-	return VenusTimeline{Revision: 1, Duration: music.Span.Seconds(), Parts: VenusPartsOf(music), Shots: shots, Candidates: kept}
+	parts := VenusPartsOf(music)
+	for i := range parts {
+		if i < len(labels) && labels[i] != "" {
+			parts[i].Label = labels[i]
+		}
+	}
+	return VenusTimeline{Revision: 1, Duration: music.Span.Seconds(), Parts: parts, Shots: shots, Candidates: kept}
 }

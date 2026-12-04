@@ -250,10 +250,23 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 - 分析用时要知道每段何时分析完：`venus_files.analysed_at`（J2 已加）。**每段的用时**按“从交上来、或上一段分析完（取晚的）到它分析完”算：相册一次分析一段，排队等前一段的时间不算这一段的（作者自定）。
 - **写代码时补的**（作者自定）：第一次的估时不足 1 分钟按 1 分钟判断“比预计慢”，免得几秒的估时一到就变慢；排队中、上传中断、失败、已完成的作品，清扫把估时清掉，再上路时从头估；重试的那个事务也清掉。`upload_started_at` 在 `GenerateVenus` 转上传中时写（建树的代码，只加这一行）；上传中断后续传不重写，中断的时间会算进上传速度里。
 
+### 8. 段落名与{标签}（G6）
+
+成片页规格 D5 的默认做法：生成完成时从卡片描述算一次、存下。`arrange` 的第 1 段里算（`domain/venusnames.go` 数词，`app/venusnames.go` 分词），写进时间线的 `parts[].label` 与作品的 `venus_projects.tag`（契约 `VideoCutProject.tag`，作品做好后才给）。
+
+- **段落名**：这一段的镜头（每个卡位一个节拍）的描述（卡片描述里节拍的 `what`）里出现最多的名词，一样多取先出现的；取不到用“段落 N”。
+- **{标签}**：目录里所有节拍的描述里出现最多的名词，一样多取先出现的；取不到用“海”。
+- **分词**（用户 12-05 选 A）：Go 加 `github.com/go-ego/gse` v1.3.1（纯 Go，带词性标注），只用它的简体词典。名词取词性 `n` 开头的与 `s`（处所词，如“海边”）：gse 会把“小狗”“雪山”标成人名 `nr`，也算名词。去掉几个每条描述都可能说的词（画面、镜头、视频、场景、背景、前景，作者自定）。
+- **为什么段落名也只取名词**（作者自定）：PRD 写“内容词”，动词、形容词做段落名读不通（“走”“跑”），所以和{标签}一样只取名词。
+- **代价**（shared-dev 实测，2026-12-05）：`anas-api`（剪辑中心编进它里面）`-trimpath -ldflags='-s -w'` 从 51.4 MB 到 76.1 MB（+24.7 MB）：gse 的根包无条件内嵌日文、繁简中文与 idf 词典，只载简体也去不掉。载入简体词典约 1.2 秒、堆 +84 MB；所以每次起名时现载、用完就丢，不常驻。最坏情况（200 段 × 20 张卡 × 4 个节拍 = 16000 条 45 字的描述）分词约 9.1 秒，每个成片只算一次。
+- **更省的做法**（没做，要改公共构建，留给维护者定）：全仓库构建加 `-tags ne` 关掉 gse 的内嵌词典，剪辑中心自己只嵌 5 MB 的简体词典（`LoadDictStr`），二进制只大约 6 MB。
+- 分词器载不了时不让生成失败：段落名用“段落 N”、{标签}用“海”，记警告。
+- 换序后段落名跟着镜头走，由成片页第 9b 步做。
+
 ## 数据
 
 - `jobs`：重建，加 `venus_project_id`、`project_id` 可空、`kind` 放开 `venus`；领取、`JobGrant` 跟着改，`SaveReplay`、`Notices` 不改（决策 1）。另加 `vnas_waited`（秒，等 VNAS 的累计时间，U1）与 `vnas_since`（这一段等待从何时起，写代码时补：累计要知道正在进行的这段从哪里算起），以及等相册的同样两列 `photos_waited`、`photos_since`（用户 12-05 定，见失败路径），重试时都清零。
-- `venus_projects`：加 `queued_at`（排队顺序，决策 1；迁移给排队中的作品填 `updated_at`）、`failure_step`、`failure_reason`、`failure_retries`、`few_assets`、`starred_left_out`（P3）、`filled_slots` 与 `total_slots`（决策 7；总卡位写代码时补进来，列表每行都去读歌这一步的结果太重）、`backfill_failing_since`（J1 旧数据补 `object_id` 时相册第一次查不通的时间）；这些列都由系统写，不改 `updated_at`（决策 1“排队顺序用 `queued_at`”）；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
+- `venus_projects`：加 `queued_at`（排队顺序，决策 1；迁移给排队中的作品填 `updated_at`）、`failure_step`、`failure_reason`、`failure_retries`、`few_assets`、`starred_left_out`（P3）、`filled_slots` 与 `total_slots`（决策 7；总卡位写代码时补进来，列表每行都去读歌这一步的结果太重）、`backfill_failing_since`（J1 旧数据补 `object_id` 时相册第一次查不通的时间）；这些列都由系统写，不改 `updated_at`（决策 1“排队顺序用 `queued_at`”）；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）；{标签}加 `tag`（G6，决策 8）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
 - `venus_files`：加 `analysed_at`（决策 7）；`object_id` 见 [J1](#j1-venus_files-加-object_id)；`analysis_retried`（J2 的“失败再请一次”要在两次清扫之间记住，写代码时补）。
 - `venus_timelines`：`project_id`（主键，外键 `venus_projects` 级联删除）、`revision`、`timeline_json`（段落、卡位、镜头，以及每个卡位的候选、黑名单与锚点）、`created_at`、`updated_at`。编排写入修订 1；读时间线、编辑与撤销重做的修订记录由成片页第 9a、9b 步加。
 - 迁移都带 `Down`。
@@ -385,7 +398,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | G3 | Venus 模板、`slotted` 不合并、星标、两边样例 | G2 | 做 |
 | G4 | 填卡位、取段、素材不足、`arrange` 的两段事务、写时间线、生成百分比 | G1–G3 | 做 |
 | G5 | 候选 | G4 | 第二轮做（`feat/venus-cut-852-next`） |
-| G6 | 段落名与{标签}（成片页 D5 定后） | G4 | 往后放 |
+| G6 | 段落名与{标签}（成片页 D5 定后） | G4 | 第二轮做（gse 分词，用户 12-05 定） |
 | G7 | 示例作品（#709 D7） | G4、导出 | 往后放 |
 | G8 | 估时与“比预计慢”，实测默认值写进规格 | G1、G4 | 第二轮做（默认值暂定，待实测） |
 | J4 | 内置歌被移出曲库后自动换歌 | — | 往后放，12-08 后另开 issue |

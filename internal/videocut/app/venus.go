@@ -119,7 +119,12 @@ func (p *venusProject) answer() domain.VenusProject {
 		files = append(files, venusFile(file))
 		countFile(&counts, file)
 	}
-	return domain.VenusProject{VenusSummary: venusSummary(p.row, counts, p.now), Settings: p.settings, Files: files}
+	answer := domain.VenusProject{VenusSummary: venusSummary(p.row, counts, p.now), Settings: p.settings, Files: files}
+	// {标签}, once the film is made (G6).
+	if state := answer.State; state == domain.VenusReady || state == domain.VenusExporting || state == domain.VenusExported {
+		answer.Tag = p.row.Tag
+	}
+	return answer
 }
 
 func countFile(counts *db.VenusCounts, file db.VenusFileRow) {

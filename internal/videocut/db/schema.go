@@ -628,5 +628,9 @@ ALTER TABLE venus_projects DROP COLUMN estimate_at;
 ALTER TABLE venus_projects DROP COLUMN estimate_seconds;
 ALTER TABLE venus_projects DROP COLUMN upload_started_at;
 `},
+		// {标签} of a Venus film's assistant (#852, G6, M8-1): the noun most
+		// often in its descriptions, worked out once when the film is made;
+		// '' before.
+		{Up: "ALTER TABLE venus_projects ADD COLUMN tag TEXT NOT NULL DEFAULT ''", Down: "ALTER TABLE venus_projects DROP COLUMN tag"},
 	},
 }
