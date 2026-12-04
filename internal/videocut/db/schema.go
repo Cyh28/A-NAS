@@ -632,5 +632,9 @@ ALTER TABLE venus_projects DROP COLUMN upload_started_at;
 		// often in its descriptions, worked out once when the film is made;
 		// '' before.
 		{Up: "ALTER TABLE venus_projects ADD COLUMN tag TEXT NOT NULL DEFAULT ''", Down: "ALTER TABLE venus_projects DROP COLUMN tag"},
+		// When a failed Venus project's job last went on, tried again (#852,
+		// G8): a step it goes on with keeps when it first started, which the
+		// estimate must not count from. NULL for one never tried again.
+		{Up: "ALTER TABLE venus_projects ADD COLUMN resumed_at TEXT", Down: "ALTER TABLE venus_projects DROP COLUMN resumed_at"},
 	},
 }

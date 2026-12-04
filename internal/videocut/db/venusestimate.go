@@ -21,6 +21,13 @@ func (tx *Tx) SetVenusUploadStarted(ctx context.Context, id string, at time.Time
 	return err
 }
 
+// SetVenusResumed keeps that Venus project id's failed job went on, tried
+// again, at at.
+func (tx *Tx) SetVenusResumed(ctx context.Context, id string, at time.Time) error {
+	_, err := tx.tx.ExecContext(ctx, "UPDATE venus_projects SET resumed_at = ? WHERE id = ?", sqlitedb.FormatTime(at), id)
+	return err
+}
+
 // VenusEstimating are the projects an estimate is worked out for: those
 // uploading or generating, by id.
 func (c *conn) VenusEstimating(ctx context.Context) ([]string, error) {
@@ -73,10 +80,14 @@ type VenusStepTime struct {
 	Finished time.Time
 }
 
-// VenusRecentSteps are the steps of the latest Venus jobs done on this NAS.
+// VenusRecentSteps are the steps of the latest Venus jobs done on this NAS,
+// but those of projects tried again: a step their job went on with kept when
+// it first started, so its time holds the hours between failing and trying
+// again (review round 1 M1).
 func (c *conn) VenusRecentSteps(ctx context.Context) ([]VenusStepTime, error) {
 	return c.venusSteps(ctx, `SELECT s.name, s.state, s.started_at, s.finished_at FROM steps s JOIN jobs j ON j.id = s.job_id
-		WHERE j.kind = 'venus' AND j.state = 'done' AND s.state = 'done' AND s.finished_at IS NOT NULL
+		JOIN venus_projects p ON p.id = j.venus_project_id
+		WHERE j.kind = 'venus' AND j.state = 'done' AND s.state = 'done' AND s.finished_at IS NOT NULL AND p.failure_retries = 0
 		ORDER BY s.finished_at DESC LIMIT ?`, venusRecent*6)
 }
 
@@ -110,11 +121,13 @@ func (c *conn) venusSteps(ctx context.Context, query string, args ...any) ([]Ven
 }
 
 // SetVenusEstimate keeps estimate as Venus project id's, while it is still
-// uploading or generating.
-func (c *conn) SetVenusEstimate(ctx context.Context, id string, estimate VenusEstimateRow) error {
+// uploading or generating and on the same way as when it was worked out:
+// tried again as many times (retries), a retry having dropped the estimate
+// since (review round 1, 9).
+func (c *conn) SetVenusEstimate(ctx context.Context, id string, retries int, estimate VenusEstimateRow) error {
 	_, err := c.q.ExecContext(ctx, `UPDATE venus_projects SET estimate_seconds = ?, estimate_at = ?, estimate_first = ?, estimate_started_at = ?
-		WHERE id = ? AND state IN ('uploading', 'generating')`,
-		estimate.Seconds, sqlitedb.FormatTime(estimate.At), estimate.First, sqlitedb.FormatTime(estimate.Started), id)
+		WHERE id = ? AND state IN ('uploading', 'generating') AND failure_retries = ?`,
+		estimate.Seconds, sqlitedb.FormatTime(estimate.At), estimate.First, sqlitedb.FormatTime(estimate.Started), id, retries)
 	return err
 }
 

@@ -43,6 +43,9 @@ type VenusProjectRow struct {
 	Estimate      *VenusEstimateRow
 	// Tag is {标签}, written when the film is made; "" before (G6).
 	Tag string
+	// Resumed is when its failed job last went on, tried again; nil for one
+	// never tried again (G8).
+	Resumed *time.Time
 }
 
 // VenusEstimateRow is an estimate as kept: the seconds last given and when,
@@ -91,20 +94,20 @@ type VenusSummaryRow struct {
 
 const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id, queued_at, " +
 	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out, " +
-	"upload_started_at, estimate_seconds, estimate_at, estimate_first, estimate_started_at, tag"
+	"upload_started_at, estimate_seconds, estimate_at, estimate_first, estimate_started_at, tag, resumed_at"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
 	var reported, created, updated string
-	var queued, failing, uploadStarted, estimateAt, estimateStarted sql.NullString
+	var queued, failing, uploadStarted, estimateAt, estimateStarted, resumed sql.NullString
 	var filled, slots, estimate, estimateFirst sql.NullInt64
 	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID,
 		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut,
-		&uploadStarted, &estimate, &estimateAt, &estimateFirst, &estimateStarted, &row.Tag}, extra...)
+		&uploadStarted, &estimate, &estimateAt, &estimateFirst, &estimateStarted, &row.Tag, &resumed}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
 	}
-	row.UploadStarted = timeOrNil(uploadStarted)
+	row.UploadStarted, row.Resumed = timeOrNil(uploadStarted), timeOrNil(resumed)
 	if estimate.Valid && estimateFirst.Valid && estimateAt.Valid && estimateStarted.Valid {
 		row.Estimate = &VenusEstimateRow{Seconds: int(estimate.Int64), At: timeOrZero(estimateAt.String), First: int(estimateFirst.Int64),
 			Started: timeOrZero(estimateStarted.String)}

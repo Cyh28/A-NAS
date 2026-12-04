@@ -69,7 +69,12 @@ func (s *Store) estimateOne(ctx context.Context, id string, localSteps map[strin
 		if step.Done {
 			in.Done[step.Name] = true
 		} else {
+			// A step the job went on with, tried again, keeps when it first
+			// started: it has run since the job went on (review round 1 M1).
 			in.Running, in.RunningSince = step.Name, step.Started
+			if row.Resumed != nil && row.Resumed.After(step.Started) {
+				in.RunningSince = *row.Resumed
+			}
 		}
 	}
 	worked, ok := domain.VenusEstimate(in)
@@ -85,7 +90,7 @@ func (s *Store) estimateOne(ctx context.Context, id string, localSteps map[strin
 	if !write {
 		return nil
 	}
-	return s.db.SetVenusEstimate(ctx, id, db.VenusEstimateRow(next))
+	return s.db.SetVenusEstimate(ctx, id, row.FailureRetries, db.VenusEstimateRow(next))
 }
 
 // venusLocalAnalysis is how long a video's analysis took on this NAS

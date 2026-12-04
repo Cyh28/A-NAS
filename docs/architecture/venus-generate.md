@@ -249,6 +249,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 - 默认值（每段分析的用时、每步生成的用时）在实验 NAS 上用评测素材实测后写进规格的默认规则，不在代码里猜。**第二轮还没实测**（编码会话不访问实验 NAS；用户 12-05 定保持暂定，标明待实测）：先在[成片页规格](../specs/venus-cut.md) M5-1“估时行”写了暂定值，代码里同一组常量（`domain.VenusDefault*`），实测后两处一起改。写在成片页规格而不是 `venus.md`：M5-1 的规则在那里，`venus.md` 归建树。
 - 分析用时要知道每段何时分析完：`venus_files.analysed_at`（J2 已加）。**每段的用时**按“从交上来、或上一段分析完（取晚的）到它分析完”算：相册一次分析一段，排队等前一段的时间不算这一段的（作者自定）。
 - **写代码时补的**（作者自定）：第一次的估时不足 1 分钟按 1 分钟判断“比预计慢”，免得几秒的估时一到就变慢；排队中、上传中断、失败、已完成的作品，清扫把估时清掉，再上路时从头估；重试的那个事务也清掉。`upload_started_at` 在 `GenerateVenus` 转上传中时写（建树的代码，只加这一行）；上传中断后续传不重写，中断的时间会算进上传速度里。
+- **重试以后**（第二轮评审第 1 轮 M1，用户 12-05 定按推荐改）：重试的任务接着做的那一步经公共的 `RestartStep` 再跑，`steps.started_at` 留着第一次开始的时间，不改它。所以 `venusJobFor` 把失败的任务改回 `queued` 时，在同一个事务里记下 `venus_projects.resumed_at`；估时里正在跑的那一步从 `max(started_at, resumed_at)` 算。本机各步的平均**跳过重试过的作品**（`failure_retries > 0`）的步骤：它们的用时里含着失败到重试之间的几个小时，不是这一步的用时；不用中位数，因为中位数仍会把这些样本算进去，样本少时照样被带偏。写估时还核对 `failure_retries` 没变（评审第 9 条）：清扫读到旧估时后、写回之前碰上重试，就不写。测试：`TestARetryHoursLaterNeitherShortensTheEstimateNorSkewsTheAverages`。
 
 ### 8. 段落名与{标签}（G6）
 
@@ -266,7 +267,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 ## 数据
 
 - `jobs`：重建，加 `venus_project_id`、`project_id` 可空、`kind` 放开 `venus`；领取、`JobGrant` 跟着改，`SaveReplay`、`Notices` 不改（决策 1）。另加 `vnas_waited`（秒，等 VNAS 的累计时间，U1）与 `vnas_since`（这一段等待从何时起，写代码时补：累计要知道正在进行的这段从哪里算起），以及等相册的同样两列 `photos_waited`、`photos_since`（用户 12-05 定，见失败路径），重试时都清零。
-- `venus_projects`：加 `queued_at`（排队顺序，决策 1；迁移给排队中的作品填 `updated_at`）、`failure_step`、`failure_reason`、`failure_retries`、`few_assets`、`starred_left_out`（P3）、`filled_slots` 与 `total_slots`（决策 7；总卡位写代码时补进来，列表每行都去读歌这一步的结果太重）、`backfill_failing_since`（J1 旧数据补 `object_id` 时相册第一次查不通的时间）；这些列都由系统写，不改 `updated_at`（决策 1“排队顺序用 `queued_at`”）；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）；{标签}加 `tag`（G6，决策 8）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
+- `venus_projects`：加 `queued_at`（排队顺序，决策 1；迁移给排队中的作品填 `updated_at`）、`failure_step`、`failure_reason`、`failure_retries`、`few_assets`、`starred_left_out`（P3）、`filled_slots` 与 `total_slots`（决策 7；总卡位写代码时补进来，列表每行都去读歌这一步的结果太重）、`backfill_failing_since`（J1 旧数据补 `object_id` 时相册第一次查不通的时间）；这些列都由系统写，不改 `updated_at`（决策 1“排队顺序用 `queued_at`”）；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）；{标签}加 `tag`（G6，决策 8）；重试后接着做的时间加 `resumed_at`（决策 7“重试以后”）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
 - `venus_files`：加 `analysed_at`（决策 7）；`object_id` 见 [J1](#j1-venus_files-加-object_id)；`analysis_retried`（J2 的“失败再请一次”要在两次清扫之间记住，写代码时补）。
 - `venus_timelines`：`project_id`（主键，外键 `venus_projects` 级联删除）、`revision`、`timeline_json`（段落、卡位、镜头，以及每个卡位的候选、黑名单与锚点）、`created_at`、`updated_at`。编排写入修订 1；读时间线、编辑与撤销重做的修订记录由成片页第 9a、9b 步加。
 - 迁移都带 `Down`。

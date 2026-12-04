@@ -234,6 +234,48 @@ func TestAProjectHeldUpPastItsEstimateIsSlow(t *testing.T) {
 	}
 }
 
+// Tried again hours after it failed in planning, a project's estimate still
+// counts the step it goes on with in full, though that step keeps when it
+// first started; and once made, its steps' times, which hold those hours,
+// do not count in the NAS's averages (G8, review round 1 M1).
+func TestARetryHoursLaterNeitherShortensTheEstimateNorSkewsTheAverages(t *testing.T) {
+	plans := &planner{unknow: true}
+	e := newVenusJobEnvWith(t, plans, &compute{})
+	project := e.generating("k1", "a.mov", "b.mov")
+	e.sweepAfter(time.Second)
+	if failed := e.runVenus(project.ID); failed.Failure == nil || failed.Failure.Reason != "busy" {
+		t.Fatalf("failed: %s %+v", failed.State, failed.Failure)
+	}
+	if n := e.store.Count(t, "SELECT COUNT(*) FROM steps s JOIN jobs j ON j.id = s.job_id WHERE j.venus_project_id = ? AND s.name = 'pick' AND s.state = 'running'", project.ID); n != 1 {
+		t.Fatalf("the planning step left running: %d", n)
+	}
+	e.clock.advance(5 * time.Hour)
+	plans.mu.Lock()
+	plans.unknow = false
+	plans.mu.Unlock()
+	if _, err := e.store.RetryVenus(t.Context(), "user:alice", project.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepAfter(time.Second)
+	least := int(domain.VenusDefaultStepSeconds["pick"] + domain.VenusDefaultStepSeconds["shots"] + domain.VenusDefaultStepSeconds["arrange"])
+	got := e.project("user:alice", project.ID)
+	// The planning step has run for the second the sweep came after, not
+	// five hours.
+	if got.Progress.RemainingSeconds == nil || *got.Progress.RemainingSeconds < least-1 || got.Progress.Slow {
+		t.Fatalf("tried again: %+v, want at least %d s", got.Progress, least-1)
+	}
+	if made := e.runVenus(project.ID); made.State != domain.VenusReady {
+		t.Fatalf("made: %s %+v", made.State, made.Failure)
+	}
+	// The next project is estimated as if the NAS had never planned: not by
+	// a planning step of five hours.
+	next := e.generating("k2", "c.mov", "d.mov")
+	e.sweepAfter(time.Second)
+	if got := e.project("user:alice", next.ID); got.Progress.RemainingSeconds == nil || *got.Progress.RemainingSeconds > 3600 {
+		t.Fatalf("the next project: %+v", got.Progress)
+	}
+}
+
 // Clips lasting less than half the film fail it as too_few_assets (PRD 3.1).
 func TestTooFewClipsFailAsTooFewAssets(t *testing.T) {
 	e := newVenusJobEnv(t)
