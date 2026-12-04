@@ -355,24 +355,10 @@ func (s *Service) reclaimAbandoned(ctx context.Context, p Principal, row uploadR
 	if row.modifiedMS <= 0 {
 		return
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM uploads WHERE user_id = ? AND library_id = ? AND name = ?
-AND size_bytes = ? AND modified_ms = ? AND state = 'receiving' AND id <> ? AND updated_at < ?`,
-		p.UserID, row.libraryID, row.name, row.size, row.modifiedMS, row.id, formatTime(s.now().Add(-abandonedAfter)))
+	ids, err := s.abandonedUploads(ctx, p, row)
 	if err != nil {
 		s.logUploadError(row.id, err)
 		return
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			s.logUploadError(row.id, err)
-			break
-		}
-		ids = append(ids, id)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		s.logUploadError(row.id, err)
 	}
 	for _, id := range ids {
 		if received, err := s.received(id); err == nil && received == row.size {
@@ -382,6 +368,28 @@ AND size_bytes = ? AND modified_ms = ? AND state = 'receiving' AND id <> ? AND u
 			s.logUploadError(id, err)
 		}
 	}
+}
+
+// abandonedUploads are p's other uploads of row's file still receiving
+// parts, none of which arrived for abandonedAfter. They are read whole
+// before any is discarded: the Catalog has one connection.
+func (s *Service) abandonedUploads(ctx context.Context, p Principal, row uploadRow) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM uploads WHERE user_id = ? AND library_id = ? AND name = ?
+AND size_bytes = ? AND modified_ms = ? AND state = 'receiving' AND id <> ? AND updated_at < ?`,
+		p.UserID, row.libraryID, row.name, row.size, row.modifiedMS, row.id, formatTime(s.now().Add(-abandonedAfter)))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // importQueue lines up received uploads for importSlots, since each import
