@@ -9532,10 +9532,10 @@ export interface components {
         VideoCutFailureReason: "busy" | "corrupt_file" | "too_few_assets" | "service_down";
         VideoCutFailure: {
             /**
-             * @description The step that failed, which a retry goes back to.
+             * @description The step that failed, which a retry goes back to. An upload never fails the project: one that cannot go on is upload_interrupted (PRD 3.3).
              * @enum {string}
              */
-            step: "upload" | "analysis" | "generate";
+            step: "analysis" | "generate";
             reason: components["schemas"]["VideoCutFailureReason"];
             /** @description Retries made, with no limit. From retries 2 on (the third failure counted), the page also says to contact us. */
             retries: number;

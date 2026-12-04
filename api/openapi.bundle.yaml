@@ -19875,10 +19875,9 @@ components:
         step:
           type: string
           enum:
-            - upload
             - analysis
             - generate
-          description: The step that failed, which a retry goes back to.
+          description: 'The step that failed, which a retry goes back to. An upload never fails the project: one that cannot go on is upload_interrupted (PRD 3.3).'
         reason:
           $ref: '#/components/schemas/VideoCutFailureReason'
         retries:
