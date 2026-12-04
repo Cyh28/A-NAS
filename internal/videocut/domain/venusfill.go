@@ -99,7 +99,9 @@ func venusClips(in VenusFillInput) ([]venusClip, map[string]venusClip) {
 	byBeat := map[string]venusClip{}
 	for _, id := range in.Catalog {
 		card, ok := in.Cards[id]
-		if !ok {
+		// A video of no known length gives no clip: no window can be taken
+		// from it (round 1, M2).
+		if !ok || venusRound3(in.Videos[card.Video].Duration) <= 0 {
 			continue
 		}
 		for k := range card.Times {
@@ -133,7 +135,10 @@ func (in VenusFillInput) fitted(video string) bool {
 func (in VenusFillInput) take(clip venusClip, length float64) (from, to, speed float64) {
 	duration := in.Videos[clip.video].Duration
 	if duration <= length {
-		return 0, venusRound3(duration), max(venusRound3(duration/length), 0.0001)
+		// The speed from the window as kept, not rounded itself: the window
+		// at that speed lasts the slot exactly (round 1, M2).
+		to = venusRound3(duration)
+		return 0, to, to / length
 	}
 	from = min(max(clip.center()-length/2, 0), duration-length)
 	return venusRound3(from), venusRound3(from + length), 1
