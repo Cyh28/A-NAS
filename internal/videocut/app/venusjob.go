@@ -193,19 +193,28 @@ type venusEnding struct {
 }
 
 // settleVenus works out how a Venus job's run that stopped with err ends
-// (决策 1, 不停下等成员), keeping how long it waited for VNAS. attempts are
-// its attempts before this run.
+// (决策 1, 不停下等成员), keeping how long it waited for VNAS and for the
+// photo library. attempts are its attempts before this run.
 func (s *Store) settleVenus(ctx context.Context, tx *db.Tx, jobID string, err error, attempts int, now time.Time) (venusEnding, error) {
 	end := venusEnding{state: JobQueued, attempts: attempts, next: now}
-	waited, since, readErr := tx.VenusWait(ctx, jobID)
+	vnas, photos, readErr := tx.VenusWaits(ctx, jobID)
 	if readErr != nil {
 		return end, readErr
 	}
-	waitingForVNAS := false
+	// waitedOut opens w at now if it is not open, and says whether its
+	// waits add up to venusWaitLimit.
+	waitedOut := func(w *db.VenusWait) bool {
+		if w.Since == nil {
+			w.Since = &now
+		}
+		return time.Duration((w.Waited+now.Sub(*w.Since).Seconds())*float64(time.Second)) >= venusWaitLimit
+	}
+	var waitingFor *db.VenusWait
 	var wait *stepWait
 	var needs *stepNeeds
 	var failed *venusFailure
 	var bad *domain.StepFailed
+	var unreachable *photosUnreachable
 	switch {
 	case errors.As(err, &failed):
 		end.failStep, end.failReason = failed.step, failed.reason
@@ -213,16 +222,23 @@ func (s *Store) settleVenus(ctx context.Context, tx *db.Tx, jobID string, err er
 		// No planning grant, an old one, VNAS not taking the round or not
 		// reached: it waits, and these waits add up (U1). A round being
 		// planned is not waiting for VNAS.
-		waitingForVNAS = true
-		if since == nil {
-			since = &now
-		}
-		if time.Duration((waited+now.Sub(*since).Seconds())*float64(time.Second)) >= venusWaitLimit {
+		waitingFor = &vnas
+		if waitedOut(&vnas) {
 			end.failStep, end.failReason = VenusStepGenerate, VenusServiceDown
 			break
 		}
 		end.state, end.reason, end.message, end.next = JobWaiting, wait.reason, wait.detail, now.Add(wait.delay)
-	case errors.As(err, &wait) && wait.reason != WaitPhotos:
+	case errors.As(err, &wait) && wait.reason == WaitPhotos, errors.As(err, &unreachable):
+		// The photo library not reached, or not serving the member now: it
+		// waits, and these waits add up as VNAS's do (the user's 2026-12-05
+		// decision, round 1 S1).
+		waitingFor = &photos
+		if waitedOut(&photos) {
+			end.failStep, end.failReason = VenusStepGenerate, VenusServiceDown
+			break
+		}
+		end.state, end.reason, end.message, end.next = JobWaiting, WaitPhotos, err.Error(), now.Add(waitPoll)
+	case errors.As(err, &wait):
 		end.state, end.reason, end.message, end.next = JobWaiting, wait.reason, wait.detail, now.Add(wait.delay)
 	case errors.As(err, &needs):
 		end.failStep, end.failReason = venusNeedsFailure(needs.reason)
@@ -231,8 +247,8 @@ func (s *Store) settleVenus(ctx context.Context, tx *db.Tx, jobID string, err er
 		// trying again cannot mend.
 		end.failStep, end.failReason = VenusStepGenerate, VenusBusy
 	default:
-		// A fault, the photo library not reached among them: tried again,
-		// and after the last attempt the project fails as busy.
+		// A fault: tried again, and after the last attempt the project fails
+		// as busy.
 		end.class = "retryable"
 		end.attempts++
 		if end.attempts >= jobMaxAttempts {
@@ -249,13 +265,38 @@ func (s *Store) settleVenus(ctx context.Context, tx *db.Tx, jobID string, err er
 		if end.class == "" {
 			end.class = "invalid"
 		}
-		waitingForVNAS = false
+		waitingFor = nil
 	}
-	if !waitingForVNAS && since != nil {
-		waited += now.Sub(*since).Seconds()
-		since = nil
+	// A wait not going on now ends, its time added up.
+	for _, w := range []*db.VenusWait{&vnas, &photos} {
+		if w != waitingFor && w.Since != nil {
+			w.Waited += now.Sub(*w.Since).Seconds()
+			w.Since = nil
+		}
 	}
-	return end, tx.SetVenusWait(ctx, jobID, waited, since)
+	return end, tx.SetVenusWaits(ctx, jobID, vnas, photos)
+}
+
+// photosUnreachable: the photo library could not be asked about a Venus
+// job's videos. The job waits and asks again; these waits add up to
+// venusWaitLimit before the project fails as service_down.
+type photosUnreachable struct{ err error }
+
+func (p *photosUnreachable) Error() string { return p.err.Error() }
+func (p *photosUnreachable) Unwrap() error { return p.err }
+
+// venusPhotosError is what a Venus step makes of an error asking the photo
+// library about ids: what the first release makes of it (jobGrantError),
+// with the library not reached a wait rather than a fault.
+func venusPhotosError(err error, ids []string) error {
+	err = jobGrantError(err, ids)
+	var wait *stepWait
+	var needs *stepNeeds
+	var bad *domain.StepFailed
+	if err == nil || errors.As(err, &wait) || errors.As(err, &needs) || errors.As(err, &bad) {
+		return err
+	}
+	return &photosUnreachable{err: err}
 }
 
 // venusNeedsFailure is the failure of what the first release asked the

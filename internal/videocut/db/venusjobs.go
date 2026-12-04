@@ -61,7 +61,8 @@ func (tx *Tx) VenusProjectJobIDs(ctx context.Context, projectID string) ([]strin
 func (tx *Tx) ReopenVenusJob(ctx context.Context, jobID string, at time.Time) (bool, error) {
 	now := sqlitedb.FormatTime(at)
 	result, err := tx.tx.ExecContext(ctx, `UPDATE jobs SET state = 'queued', attempts = 0, not_before = ?, updated_at = ?, finished_at = NULL,
-		wait_reason = '', error_class = '', error = '', missing_json = NULL, plan_wanted = 0, vnas_waited = 0, vnas_since = NULL
+		wait_reason = '', error_class = '', error = '', missing_json = NULL, plan_wanted = 0, vnas_waited = 0, vnas_since = NULL,
+		photos_waited = 0, photos_since = NULL
 		WHERE id = ? AND state = 'failed'`, now, now, jobID)
 	if err != nil {
 		return false, err
@@ -70,23 +71,33 @@ func (tx *Tx) ReopenVenusJob(ctx context.Context, jobID string, at time.Time) (b
 	return changed > 0, err
 }
 
-// VenusWait is how long, in seconds, jobID waited for VNAS in waits that
-// ended, and since when it waits now (nil when it does not).
-func (tx *Tx) VenusWait(ctx context.Context, jobID string) (float64, *time.Time, error) {
-	var waited float64
-	var since sql.NullString
-	err := queryRow(ctx, tx.tx, "SELECT vnas_waited, vnas_since FROM jobs WHERE id = ?", jobID).Scan(&waited, &since)
-	return waited, timeOrNil(since), err
+// VenusWait is how long a Venus job waited for one thing: seconds in waits
+// that ended, and since when it waits now (nil when it does not).
+type VenusWait struct {
+	Waited float64
+	Since  *time.Time
 }
 
-// SetVenusWait keeps how long jobID waited for VNAS and since when it waits
-// now (nil for not).
-func (tx *Tx) SetVenusWait(ctx context.Context, jobID string, waited float64, since *time.Time) error {
-	var at any
-	if since != nil {
-		at = sqlitedb.FormatTime(*since)
+// VenusWaits are how long jobID waited for VNAS and for the photo library.
+func (tx *Tx) VenusWaits(ctx context.Context, jobID string) (vnas, photos VenusWait, err error) {
+	var vnasSince, photosSince sql.NullString
+	err = queryRow(ctx, tx.tx, "SELECT vnas_waited, vnas_since, photos_waited, photos_since FROM jobs WHERE id = ?", jobID).
+		Scan(&vnas.Waited, &vnasSince, &photos.Waited, &photosSince)
+	vnas.Since, photos.Since = timeOrNil(vnasSince), timeOrNil(photosSince)
+	return vnas, photos, err
+}
+
+// SetVenusWaits keeps how long jobID waited for VNAS and for the photo
+// library.
+func (tx *Tx) SetVenusWaits(ctx context.Context, jobID string, vnas, photos VenusWait) error {
+	at := func(since *time.Time) any {
+		if since == nil {
+			return nil
+		}
+		return sqlitedb.FormatTime(*since)
 	}
-	_, err := tx.tx.ExecContext(ctx, "UPDATE jobs SET vnas_waited = ?, vnas_since = ? WHERE id = ?", waited, at, jobID)
+	_, err := tx.tx.ExecContext(ctx, "UPDATE jobs SET vnas_waited = ?, vnas_since = ?, photos_waited = ?, photos_since = ? WHERE id = ?",
+		vnas.Waited, at(vnas.Since), photos.Waited, at(photos.Since), jobID)
 	return err
 }
 

@@ -112,6 +112,7 @@
 | 规划 3 轮没有交回，含交回未知或不合格（`plan_failed`） | 失败 | `generate`，`busy` |
 | 可重试故障用完（Worker 退出、超时等） | 失败 | `generate`，`busy` |
 | 等 VNAS（没授权、没人接、连不上）累计 15 分钟 | 失败 | `generate`，`service_down` |
+| 相册连不上累计 15 分钟（用户 12-05 定） | 失败 | `generate`，`service_down` |
 | 旧数据补 `object_id` 时相册查不通满 15 分钟（J1） | 失败 | `generate`，`service_down` |
 | 缺本地模型、空间不足 | 失败 | `generate`，`service_down` |
 | 歌仍不可用（导入的歌不可用且曲库也没有可换的歌，或内置歌已被移出曲库） | 失败 | `generate`，`service_down` |
@@ -243,7 +244,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 ## 数据
 
-- `jobs`：重建，加 `venus_project_id`、`project_id` 可空、`kind` 放开 `venus`；领取、`JobGrant` 跟着改，`SaveReplay`、`Notices` 不改（决策 1）。另加 `vnas_waited`（秒，等 VNAS 的累计时间，U1）与 `vnas_since`（这一段等待从何时起，写代码时补：累计要知道正在进行的这段从哪里算起），重试时都清零。
+- `jobs`：重建，加 `venus_project_id`、`project_id` 可空、`kind` 放开 `venus`；领取、`JobGrant` 跟着改，`SaveReplay`、`Notices` 不改（决策 1）。另加 `vnas_waited`（秒，等 VNAS 的累计时间，U1）与 `vnas_since`（这一段等待从何时起，写代码时补：累计要知道正在进行的这段从哪里算起），以及等相册的同样两列 `photos_waited`、`photos_since`（用户 12-05 定，见失败路径），重试时都清零。
 - `venus_projects`：加 `queued_at`（排队顺序，决策 1；迁移给排队中的作品填 `updated_at`）、`failure_step`、`failure_reason`、`failure_retries`、`few_assets`、`starred_left_out`（P3）、`filled_slots` 与 `total_slots`（决策 7；总卡位写代码时补进来，列表每行都去读歌这一步的结果太重）、`backfill_failing_since`（J1 旧数据补 `object_id` 时相册第一次查不通的时间）；这些列都由系统写，不改 `updated_at`（决策 1“排队顺序用 `queued_at`”）；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
 - `venus_files`：加 `analysed_at`（决策 7）；`object_id` 见 [J1](#j1-venus_files-加-object_id)；`analysis_retried`（J2 的“失败再请一次”要在两次清扫之间记住，写代码时补）。
 - `venus_timelines`：`project_id`（主键，外键 `venus_projects` 级联删除）、`revision`、`timeline_json`（段落、卡位、镜头，以及每个卡位的候选、黑名单与锚点）、`created_at`、`updated_at`。编排写入修订 1；读时间线、编辑与撤销重做的修订记录由成片页第 9a、9b 步加。
@@ -261,7 +262,8 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | 导入的歌还在分析 | `venus-song` | 等待，不计次 |
 | 导入的歌不可用且曲库没有可换的，或内置歌已被移出曲库 | `venus-song` | 失败 `service_down` |
 | 缺本地模型、空间不足 | 任意步骤 | 失败 `service_down` |
-| 计算 Worker、相册暂时连不上 | 任意步骤 | 首版的可重试故障，3 次后失败 `busy`；相册回答暂不可用或成员已停用（首版的 `WaitPhotos`，一直等）对 Venus 同样按可重试故障算，不无限等（写代码时补） |
+| 计算 Worker 暂时不可用 | 任意步骤 | 首版的可重试故障，3 次后失败 `busy` |
+| 相册连不上，或回答暂不可用、成员已停用（首版的 `WaitPhotos`） | 分析步骤、`checkAssets` | 等待，不计次；和等 VNAS 一样按累计时间算（`jobs.photos_waited`、`photos_since`），累计满 15 分钟失败 `service_down`（用户 12-05 定，代码评审第 1 轮 S1）。运行中每 10 分钟的检查查不通不打断正在跑的步骤 |
 | VNAS 没开、没人接、连不上 | `pick`、`shots` | 等待，累计满 15 分钟失败 `service_down` |
 | 规划 3 轮没有交回，或交回未知、不合格 | `pick`、`shots` | 每次按一轮计，自动重来；3 轮后失败 `busy` |
 | 结构自检不通过 | `arrange` | 失败 `busy`，记日志 |

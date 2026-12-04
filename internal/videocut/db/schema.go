@@ -468,8 +468,8 @@ ALTER TABLE venus_files DROP COLUMN object_id;
 `},
 		// Venus generates by a job (#852, docs/architecture/venus-generate.md,
 		// 决策 1): a job is for a first-release project or a Venus one, never
-		// both, of a fourth kind; how long a Venus job waited for VNAS, and
-		// since when it waits now. A Venus project keeps when it was queued,
+		// both, of a fourth kind; how long a Venus job waited for VNAS and for
+		// the photo library, and since when it waits now. A Venus project keeps when it was queued,
 		// which the queue goes by, why it failed and how often it was tried
 		// again, and since when the photo library could not be asked for its
 		// old videos' content (J1). Going back forgets the Venus jobs and
@@ -508,6 +508,8 @@ CREATE TABLE jobs_new (
     venus_project_id TEXT REFERENCES venus_projects(id) ON DELETE CASCADE,
     vnas_waited REAL NOT NULL DEFAULT 0,
     vnas_since TEXT,
+    photos_waited REAL NOT NULL DEFAULT 0,
+    photos_since TEXT,
     UNIQUE (owner_user_id, request_key),
     CHECK ((project_id IS NULL) <> (venus_project_id IS NULL))
 );

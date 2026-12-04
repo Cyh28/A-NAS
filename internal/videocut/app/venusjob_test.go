@@ -13,6 +13,7 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/app"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+	"github.com/zhongwater123/A-NAS/internal/videocutcompute"
 )
 
 // newVenusJobEnv is an upload env whose store runs jobs (#852), with the
@@ -303,13 +304,47 @@ func TestAMissingModelFailsAsServiceDown(t *testing.T) {
 	}
 }
 
-// The photo library not reached is a fault: tried again, and after the last
-// attempt the project fails as busy.
-func TestFaultsFailAsBusyAfterTheLastAttempt(t *testing.T) {
+// The photo library not reached: the job waits, and these waits add up to
+// 15 minutes before the project fails as service_down, as U1's do (the
+// user's 2026-12-05 decision, round 1 S1). Waiting counts no attempt.
+func TestThePhotoLibraryNotReachedFailsAfterFifteenMinutes(t *testing.T) {
 	e := newVenusJobEnv(t)
 	project := e.generating("k", "a.mov")
 	e.sweepAfter(time.Second)
 	e.lib.setDown(true)
+	e.store.RunOnce(t.Context())
+	job, state := e.venusJob(project.ID)
+	if state != app.JobWaiting || e.store.Text(t, "SELECT wait_reason FROM jobs WHERE id = ?", job) != app.WaitPhotos {
+		t.Fatalf("job %s %s", job, state)
+	}
+	for range 14 {
+		e.clock.advance(time.Minute)
+		e.store.RunOnce(t.Context())
+	}
+	if got := e.project("user:alice", project.ID); got.State != domain.VenusGenerating ||
+		e.store.Count(t, "SELECT attempts FROM jobs WHERE id = ?", job) != 0 {
+		t.Fatalf("after 14 minutes: %s", got.State)
+	}
+	e.clock.advance(time.Minute)
+	e.store.RunOnce(t.Context())
+	if got := e.project("user:alice", project.ID); got.Failure == nil || *got.Failure != (domain.VenusFailure{Step: "generate", Reason: "service_down"}) {
+		t.Fatalf("after 15 minutes: %s %+v", got.State, got.Failure)
+	}
+}
+
+// broken stands in for a compute Worker whose catalog fails every time.
+type broken struct{ *compute }
+
+func (broken) Catalog(context.Context, videocutcompute.CatalogRequest) ([]string, error) {
+	return nil, errors.New("the VideoCut compute worker is not available: killed")
+}
+
+// Any other fault is tried again, and after the last attempt the project
+// fails as busy.
+func TestFaultsFailAsBusyAfterTheLastAttempt(t *testing.T) {
+	e := newVenusJobEnvWith(t, &planner{}, broken{&compute{}})
+	project := e.generating("k", "a.mov")
+	e.sweepAfter(time.Second)
 	if failed := e.runVenus(project.ID); failed.Failure == nil || *failed.Failure != (domain.VenusFailure{Step: "generate", Reason: "busy"}) {
 		t.Fatalf("failed: %s %+v", failed.State, failed.Failure)
 	}

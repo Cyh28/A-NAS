@@ -134,7 +134,7 @@ func (s *Store) checkVenusAssets(ctx context.Context, job claimed) error {
 	}
 	about, _, err := s.assetStates(ctx, grantID, ids)
 	if err != nil {
-		return jobGrantError(err, ids)
+		return venusPhotosError(err, ids)
 	}
 	for _, asset := range assets {
 		if !slices.Contains(ids, asset.AssetID) {
@@ -167,7 +167,7 @@ func (s *Store) venusAnalysisKey(ctx context.Context, run *jobRun) (string, erro
 	}
 	states, about, err := s.assetStates(ctx, run.grantID, ids)
 	if err != nil {
-		return "", jobGrantError(err, ids)
+		return "", venusPhotosError(err, ids)
 	}
 	usable := map[string]bool{}
 	var unasked []string
@@ -209,7 +209,7 @@ func (s *Store) venusAnalysisKey(ctx context.Context, run *jobRun) (string, erro
 	}
 	if len(unasked) > 0 {
 		if err := s.analyzeAssets(ctx, run.grantID, unasked, false); err != nil {
-			return "", jobGrantError(err, unasked)
+			return "", venusPhotosError(err, unasked)
 		}
 	}
 	if pending {
@@ -227,7 +227,8 @@ func (s *Store) venusAnalysisKey(ctx context.Context, run *jobRun) (string, erro
 		return "", &stepWait{reason: WaitAnalysis, delay: waitPoll}
 	}
 	if err != nil {
-		return "", err
+		// The library not reached while reading the analysis waits, as above.
+		return "", venusPhotosError(err, nil)
 	}
 	run.analysis = result
 	return digestJSON(result), nil
