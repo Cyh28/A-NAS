@@ -159,7 +159,6 @@ interface Opening {
   beat: number; // milliseconds shown since the last heartbeat
   shown: number; // milliseconds shown in all
   lastOp: number; // when the last shot operation was made, or the page opened
-  exports: number; // exports started
   exportFrom: number | undefined; // when the export now running was started
   groups: Group[]; // the search results shown, oldest first
   untaken: boolean; // results were shown and none taken since
@@ -222,7 +221,6 @@ function open(workId: string, state: Project["state"]): () => void {
     beat: 0,
     shown: 0,
     lastOp: now,
-    exports: 0,
     exportFrom: undefined,
     groups: [],
     untaken: false,
@@ -361,24 +359,24 @@ export function trackPick(workId: string, beat: string, slot: number) {
   }
 }
 
-/** exportStarted keeps an export started (M9-1): which of this opening's it is, from 1. */
+/**
+ * exportStarted keeps an export started (M9-1). Which of the work's exports
+ * it is the page cannot tell (it counts the work's exports, not this
+ * opening's): the server adds it as it keeps the events (the user's decision
+ * of 12-05).
+ */
 export function exportStarted(workId: string) {
   const opening = openings.get(workId);
   if (!opening) return;
-  opening.exports += 1;
   opening.exportFrom = Date.now();
-  track(workId, "export.start", { nth: opening.exports });
+  track(workId, "export.start");
 }
 
-/**
- * exportEnded keeps an export done or failed: with the seconds and which
- * one it was when this opening started it.
- */
+/** exportEnded keeps an export done or failed: with its seconds when this opening started it. */
 export function exportEnded(workId: string, name: "export.done" | "export.fail", data: Record<string, unknown>) {
   const opening = openings.get(workId);
   if (!opening) return;
   const from = opening.exportFrom;
   opening.exportFrom = undefined;
-  const mine = from === undefined ? {} : { seconds: seconds(Date.now() - from), nth: opening.exports };
-  track(workId, name, { ...data, ...mine });
+  track(workId, name, { ...data, ...(from !== undefined && { seconds: seconds(Date.now() - from) }) });
 }
