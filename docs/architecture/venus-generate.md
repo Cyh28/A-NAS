@@ -167,6 +167,7 @@ PRD 3.1 的模型和首版 `fill` 不同，不是改参数能对上的：
 - **星标**（P3，以用户为准）：
   - 星标的段被判成废片、但能解码的，照样放进去：目录对星标的段不排除废片卡片。**照 PRD M3-3**：“星标的段生成时一定保留”（第 335、344 行），验收是“星标 5 段 → 生成后 5 段都在成片里”；3.1 第 164 行的“废片不入片”管的是没有星标的段。
   - 星标的段分析失败、被删、解不了码的，跳过，计入 `venus_projects.starred_left_out`；完成时成片页提示一次“N段星标素材无法使用”。契约 `VideoCutProgress` 加 `starredLeftOut`（整数），和 `fewAssets` 一起随 G4 改。
+  - **这一轮代码的简化**（G4，作者自定，可改）：取这段素材里最长的节拍（还没按画质分取），换掉拍摄时间离它最近、不是星标的那个镜头（不先找最近的画面再换它最后一个镜头）。下面原先的写法留给之后补。
   - **规划没放进去时换掉哪个镜头**（作者自定，可改）：取这段素材里画质分最高的节拍（卡片都是废片时也照样取）；在大纲的画面里找拍摄时间离这段素材最近的画面（比画面里各卡片的拍摄时间，一样近取排在前面的画面），换掉这个画面里排得最后、不是星标的镜头；这个画面的镜头都是星标时，找下一个最近的画面。换上的镜头照取段规则取段。所有卡位都已是星标、放不下时，多出的星标段也计入 `starred_left_out`。
 - **素材不足**（PRD 3.1）：可用片段总时长不到成片时长的一半或为 0，任务失败 `too_few_assets`；可用片段数少于卡位数的一半，照常生成，完成时在作品上标“素材较少”（契约要加的字段见下）；卡位多于片段时允许同一原片的不同时刻。
 - **镜头字段**：`beat`（`domain.BeatID`）、`assetId`、`from`、`to`、`speed`（整段原片比卡位短时小于 1，否则为 1）、`fitted`、`sourceDuration`、`takenAt`、`bars`，与契约 `VideoCutShot` 一致；`anchor` 生成时都是 `false`。
@@ -243,7 +244,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 ## 数据
 
 - `jobs`：重建，加 `venus_project_id`、`project_id` 可空、`kind` 放开 `venus`；领取、`JobGrant` 跟着改，`SaveReplay`、`Notices` 不改（决策 1）。另加 `vnas_waited`（秒，等 VNAS 的累计时间，U1）与 `vnas_since`（这一段等待从何时起，写代码时补：累计要知道正在进行的这段从哪里算起），重试时都清零。
-- `venus_projects`：加 `queued_at`（排队顺序，决策 1；迁移给排队中的作品填 `updated_at`）、`failure_step`、`failure_reason`、`failure_retries`、`few_assets`、`starred_left_out`（P3）、`filled_slots`（决策 7）、`backfill_failing_since`（J1 旧数据补 `object_id` 时相册第一次查不通的时间）；这些列都由系统写，不改 `updated_at`（决策 1“排队顺序用 `queued_at`”）；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
+- `venus_projects`：加 `queued_at`（排队顺序，决策 1；迁移给排队中的作品填 `updated_at`）、`failure_step`、`failure_reason`、`failure_retries`、`few_assets`、`starred_left_out`（P3）、`filled_slots` 与 `total_slots`（决策 7；总卡位写代码时补进来，列表每行都去读歌这一步的结果太重）、`backfill_failing_since`（J1 旧数据补 `object_id` 时相册第一次查不通的时间）；这些列都由系统写，不改 `updated_at`（决策 1“排队顺序用 `queued_at`”）；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
 - `venus_files`：加 `analysed_at`（决策 7）；`object_id` 见 [J1](#j1-venus_files-加-object_id)；`analysis_retried`（J2 的“失败再请一次”要在两次清扫之间记住，写代码时补）。
 - `venus_timelines`：`project_id`（主键，外键 `venus_projects` 级联删除）、`revision`、`timeline_json`（段落、卡位、镜头，以及每个卡位的候选、黑名单与锚点）、`created_at`、`updated_at`。编排写入修订 1；读时间线、编辑与撤销重做的修订记录由成片页第 9a、9b 步加。
 - 迁移都带 `Down`。
