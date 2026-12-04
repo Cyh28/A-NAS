@@ -125,6 +125,21 @@ func TestTheJobIsBuiltWithEverySelectedVideoOnceTheLastArrives(t *testing.T) {
 	if got := e.store.Text(t, "SELECT json_extract(settings_json, '$.venus.starred[0]') || ' ' || json_extract(settings_json, '$.venus.aspect') FROM jobs WHERE id = ?", job); got != "asset:k:b.mov 16:9" {
 		t.Fatalf("settings: %s", got)
 	}
+	// The first release's /jobs neither shows nor stops it: the project is
+	// how a Venus job is seen and tried again (round 1, S2).
+	for name, call := range map[string]func() error{
+		"Job":    func() error { _, err := e.store.Job(t.Context(), "user:alice", job); return err },
+		"Cancel": func() error { _, err := e.store.Cancel(t.Context(), "user:alice", job); return err },
+		"Retry":  func() error { _, err := e.store.Retry(t.Context(), "user:alice", job); return err },
+		"Replan": func() error { _, err := e.store.Replan(t.Context(), "user:alice", job); return err },
+	} {
+		if err := call(); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("%s of a Venus job: %v", name, err)
+		}
+	}
+	if _, state := e.venusJob(project.ID); state != app.JobQueued || e.store.Count(t, "SELECT cancel_requested FROM jobs WHERE id = ?", job) != 0 {
+		t.Fatalf("after /jobs: %s", state)
+	}
 }
 
 // Resumed with every video given meanwhile, the job's snapshot holds them

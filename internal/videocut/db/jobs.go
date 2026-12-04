@@ -18,6 +18,10 @@ const (
 	activeStateQuery = "state NOT IN (" + finishedStates + ")"
 	// dueStates holds for a job that may run once due.
 	dueStates = "state IN ('queued', 'waiting') AND cancel_requested = 0"
+	// notVenus leaves out the Venus jobs: the member's /jobs reads and
+	// requests are the first release's; a Venus job is its project's, seen,
+	// stopped and tried again through the project (#852, round 1 S2).
+	notVenus = "kind <> 'venus'"
 )
 
 // --- planning (docs/architecture/videocut-planning-session.md) ---
@@ -389,8 +393,8 @@ func (d *DB) Job(ctx context.Context, owner, jobID string) (JobRow, error) {
 	var job JobRow
 	var created string
 	var finished sql.NullString
-	err := queryRow(ctx, d.db, `SELECT id, IFNULL(project_id, venus_project_id), kind, state, step, wait_reason, error, created_at, finished_at, plans
-		FROM jobs WHERE id = ? AND owner_user_id = ?`, jobID, owner).
+	err := queryRow(ctx, d.db, `SELECT id, project_id, kind, state, step, wait_reason, error, created_at, finished_at, plans
+		FROM jobs WHERE id = ? AND owner_user_id = ? AND `+notVenus, jobID, owner).
 		Scan(&job.ID, &job.ProjectID, &job.Kind, &job.State, &job.Step, &job.WaitReason, &job.Error, &created, &finished, &job.Plans)
 	job.Created, job.Finished = timeOrZero(created), timeOrNil(finished)
 	return job, err
@@ -413,7 +417,7 @@ func (d *DB) RequestCancel(ctx context.Context, owner, jobID string, at time.Tim
 	err := queryRow(ctx, d.db, `UPDATE jobs SET cancel_requested = 1, updated_at = ?,
 		state = CASE WHEN state = 'running' THEN state ELSE 'cancelled' END,
 		finished_at = CASE WHEN state = 'running' THEN finished_at ELSE ? END
-		WHERE id = ? AND owner_user_id = ? AND save_started = 0 AND `+activeStateQuery+" RETURNING state", now, now, jobID, owner).Scan(&state)
+		WHERE id = ? AND owner_user_id = ? AND save_started = 0 AND `+notVenus+" AND "+activeStateQuery+" RETURNING state", now, now, jobID, owner).Scan(&state)
 	return state, err
 }
 
@@ -427,7 +431,8 @@ func (tx *Tx) Requeue(ctx context.Context, owner, jobID string, at time.Time, st
 		args = append(args, state)
 	}
 	result, err := tx.tx.ExecContext(ctx, `UPDATE jobs SET state = 'queued', attempts = 0, not_before = ?, updated_at = ?, finished_at = NULL,
-		wait_reason = '', error_class = '', error = '', missing_json = NULL, plan_wanted = 0 WHERE id = ? AND owner_user_id = ? AND cancel_requested = 0 AND state IN (`+sqlitedb.Placeholders(len(states))+")", args...)
+		wait_reason = '', error_class = '', error = '', missing_json = NULL, plan_wanted = 0 WHERE id = ? AND owner_user_id = ? AND cancel_requested = 0 AND `+notVenus+`
+		AND state IN (`+sqlitedb.Placeholders(len(states))+")", args...)
 	if err != nil {
 		return false, err
 	}

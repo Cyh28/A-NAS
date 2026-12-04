@@ -54,6 +54,8 @@
 - 领取任务（`db/jobs.go` 的领取查询）现在把 `project_id` 当非空字符串读，改成按可空读，Venus 任务带回 `venus_project_id`；
 - `JobGrant` 按两者之一取 `grant_id`；`SaveReplay` 只给首版的存回用，Venus 没有存回，保持 `JOIN projects` 不变，在代码注释里写明；`Notices` 的 `INNER JOIN projects` 会把 Venus 任务排除在首版通知之外，这是要的，不改。
 
+**Venus 任务不经 `/jobs` 暴露**（代码评审第 1 轮 S2）：首版的通用任务接口（读任务、取消、重试、重新规划、去掉素材）遇到 `venus` 种类一律回找不到（`db/jobs.go` 的 `Job`、`RequestCancel`、`Requeue` 排除它）。Venus 任务只经作品看到、删除与重试，免得有人凭任务 id 取消它，作品停在生成中、换个新任务从头再来。
+
 迁移带 `Down`：删掉 `venus` 任务及其步骤、轮次与规划，再还原表结构。未选：给每个 Venus 作品在 `projects` 里造一行，首版的列表会冒出这些行，删除也要两边同步。
 
 **什么时候建任务**：凡是把作品写成 `generating` 的地方，在同一个事务里经同一个函数建任务（`app/venusjob.go` 的 `venusJobFor`，本方案的代码）。作品转成生成中，除重试外有两条路（重试见下面最后一条与决策 6）：
