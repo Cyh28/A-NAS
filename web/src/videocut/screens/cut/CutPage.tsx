@@ -18,6 +18,7 @@ import { Slot } from "../../ui/Slot";
 import { useToast } from "../../ui/Toast";
 import styles from "../layout.module.css";
 import { Assistant } from "./Assistant";
+import { ExportButtons, ExportingLine, FeedbackButton } from "./Export";
 import { MusicTrack } from "./MusicTrack";
 import { PartOverview } from "./PartOverview";
 import { Player } from "./Player";
@@ -81,10 +82,9 @@ function Film({ work }: { work: Project }) {
   // The top bar keeps its place while the film exports (M9-2: no banner).
   // What comes and goes is left of the spacer's right end, so it takes the
   // spacer's room and moves nothing: the status label after undo (生成中,
-  // 生成失败; 导出中 is the button's alone), the 导出中 line (M9-2), and in
-  // M9-1 下载 left of 导出 (an ActionButton, whose minimum width keeps 导出
-  // and 导出中 the same). The prototype's order: 小字 · 反馈 · 下载 · 导出, so
-  // the line has a slot of its own before 反馈 (M9-3).
+  // 生成失败; 导出中 is the button's alone), the 导出中 line (M9-2), and
+  // 下载 left of 导出 (M9-1; 导出's minimum width keeps 导出 and 导出中 the
+  // same). The prototype's order: 小字 · 反馈 · 下载 · 导出 (screens/cut/Export.tsx).
   // The film's length follows its name once it is made, 1024 wide and more
   // (M6-6). The 2 px line under the bar is drawn over its border, and the
   // line saying the network is down hangs under the bar, over the page, so
@@ -103,10 +103,10 @@ function Film({ work }: { work: Project }) {
           <UndoButton workId={work.id} />
           {label && <span className={styles.status}>{label}</span>}
           <span className={styles.spacer} />
-          <Slot id="M9-2" />
-          <Slot id="M9-3" />
-          <Slot id="M9-1" />
-          {mode === "exporting" && <ExportLine />}
+          <ExportingLine work={work} />
+          <FeedbackButton work={work} />
+          <ExportButtons work={work} />
+          {mode === "exporting" && <ExportLine percent={work.exportProgress?.percent ?? 0} />}
           {made && offline && <OfflineLine refresh={refresh} />}
         </header>
         <div className={styles.cutMain}>
@@ -126,13 +126,19 @@ function Film({ work }: { work: Project }) {
   );
 }
 
-// ExportLine is the 2 px line under the top bar while the film exports. The
-// export's progress is not in the contract yet: once the project has it
-// (exportProgress, the plan's step 1) the line is drawn to its percent.
-function ExportLine() {
+// ExportLine is the 2 px line under the top bar while the film exports,
+// drawn to the export's percent (exportProgress); 0 while it waits its turn.
+function ExportLine({ percent }: { percent: number }) {
   return (
-    <div className={styles.exportLine} role="progressbar" aria-label={messages.exportProgress}>
-      <span />
+    <div
+      className={styles.exportLine}
+      role="progressbar"
+      aria-label={messages.exportProgress}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+    >
+      <span style={{ width: `${percent}%` }} />
     </div>
   );
 }

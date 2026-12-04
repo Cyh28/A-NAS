@@ -406,6 +406,11 @@ export class VenusFake {
         }
         break;
       case "exporting": {
+        // Waiting for another project's export: it starts, at 0, once none renders.
+        if (project.exportProgress?.queued) {
+          if (!this.exportingOther(stored)) project.exportProgress = { percent: 0 };
+          break;
+        }
         // Half the shots a look: 0 when asked, 50, then exported.
         const percent = (project.exportProgress?.percent ?? 0) + 50;
         if (percent < 100) {
@@ -425,6 +430,14 @@ export class VenusFake {
 
   private busy(stored: Stored): boolean {
     return [...this.stored.values()].some((s) => s !== stored && s.project.state === "generating");
+  }
+
+  // exportingOther is whether another project's export is rendering: exports
+  // go one at a time (PRD 3.4), the rest wait queued.
+  private exportingOther(stored: Stored): boolean {
+    return [...this.stored.values()].some(
+      (s) => s !== stored && s.project.state === "exporting" && !s.project.exportProgress?.queued,
+    );
   }
 
   // startMaking is where every selected file has arrived and been analysed:
@@ -1273,7 +1286,7 @@ export class VenusFake {
     stored.requestKeys.set(requestKey, request);
     stored.project.state = "exporting";
     stored.project.exportFailure = undefined;
-    stored.project.exportProgress = { percent: 0 };
+    stored.project.exportProgress = this.exportingOther(stored) ? { percent: 0, queued: true } : { percent: 0 };
     this.touch(stored);
     return stored.project;
   }

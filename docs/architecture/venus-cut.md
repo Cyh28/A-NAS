@@ -110,7 +110,7 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | `retryVideoCutProject` 的说明 | 第 4 次重试回 `too_many_retries`（409） | 去掉这一条，任何次数都能重试 | 同上 |
 | `VideoCutExportFailure` | 用生成失败的原因 | 自己的原因：`busy`、`no_space`、`render_failed`；`retries` 不设上限 | PRD M9-4 |
 | `VideoCutShot.fitted` 的说明 | 居中放、两侧模糊填充 | 居中裁切 | PRD M4-2 |
-| `VideoCutProject` | 没有导出进度 | 加 `exportProgress`（`percent`、`remainingSeconds`） | M9-2 的进度线与“约 N 分钟” |
+| `VideoCutProject` | 没有导出进度 | 加 `exportProgress`（`percent`、`remainingSeconds`，排在别的作品导出后面时 `queued`） | M9-2 的进度线与“约 N 分钟”；导出一次一个（PRD 3.4），排队时小字写“排队中·上一条完成后自动开始”（#850，待产品确认） |
 | `VideoCutProject` | 没有助手的{标签} | 加 `tag` | M8-1 开场白与提示句的填空 |
 | `VideoCutAssistantReply` | `text` + 多组、每组 12 张 | `id`、`kind`、可选的 `group`（标题与最多 6 张，每张带命中帧 `at`）、`answer`、`category` | 决策 4 |
 | 新增 `POST /projects/{id}/assistant/{messageId}/rating` | 没有 | `{rating: up | down | none, reasons?, text?}` | M8-7 |

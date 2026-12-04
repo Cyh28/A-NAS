@@ -9,27 +9,18 @@
 // (M9-1). An upload that does not move is (useUploadStallBanner).
 import { useEffect, useRef } from "react";
 
-import { filmURL, type Project } from "../api/client";
+import type { Project } from "../api/client";
 import { hasFilm } from "../lib/pages";
 import { megabytes } from "../lib/size";
 import { useBanner } from "../ui/Banner";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { useExport, useUploadStall } from "./features";
+import { downloadFilm } from "./media";
 import { toldList } from "./told";
 
 const making = new Set<Project["state"]>(["uploading", "queued", "generating"]);
 const { tell } = toldList("videocut-told");
-
-// download starts the exported film's download. A browser may block it
-// without saying so, and the page cannot know, so whatever tells of the
-// export offers it again (docs/specs/venus-cut.md#导出与反馈m9).
-function download(work: Project) {
-  const link = document.createElement("a");
-  link.href = filmURL(work.id);
-  link.download = "";
-  link.click();
-}
 
 export function useWorkEvents(work: Project | undefined) {
   const toast = useToast();
@@ -51,12 +42,12 @@ export function useWorkEvents(work: Project | undefined) {
     // by itself; 下载 in the top bar has it (docs/specs/venus-cut.md#导出与反馈m9).
     const film = work.film;
     if (work.state === "exported" && film?.exportedAt && tell(`exported:${work.id}:${film.exportedAt}`) && last) {
-      download(work);
+      downloadFilm(work.id);
       // The contract lets a film come without its size: then none is said, not 0 MB.
       // The size is in MB as the PRD writes it (lib/size.ts), not the desktop's MiB.
       toast(messages.exported(film.size === undefined ? undefined : megabytes(film.size)), {
         label: messages.downloadHere,
-        run: () => download(work),
+        run: () => downloadFilm(work.id),
       });
     }
   }, [work, toast]);

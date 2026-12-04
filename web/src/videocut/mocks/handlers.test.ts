@@ -583,6 +583,26 @@ describe("VenusFake for the film page", () => {
     expect(fake.failExport(id, "render_failed").exportFailure?.retries).toBe(0);
   });
 
+  it("exports one project at a time: the next waits queued at 0, and starts once the first is done", () => {
+    const fake = new VenusFake({ advanceOnRead: false });
+    const first = fake.made("q1", [file("q1.mp4")]).id;
+    const second = fake.made("q2", [file("q2.mp4")]).id;
+    expect(fake.export(first, "e1").exportProgress).toEqual({ percent: 0 });
+    expect(fake.export(second, "e2")).toMatchObject({
+      state: "exporting",
+      exportProgress: { percent: 0, queued: true },
+    });
+    // Still waiting while the first renders.
+    fake.step(first);
+    expect(fake.step(second).exportProgress).toEqual({ percent: 0, queued: true });
+    expect(fake.step(first).state).toBe("exported");
+    // Its turn: it starts at 0, then goes as any export.
+    expect(fake.step(second).exportProgress).toEqual({ percent: 0 });
+    expect(fake.step(second).exportProgress).toMatchObject({ percent: 50 });
+    // The sample's export queues nothing.
+    expect(fake.export(SAMPLE_ID, "e3").state).toBe("ready");
+  });
+
   it("answers each kind of sentence, every reply with an id", () => {
     const { fake, id } = madeOne("s7");
     const ask = (text: string, slot?: number) => fake.ask(id, text, slot);

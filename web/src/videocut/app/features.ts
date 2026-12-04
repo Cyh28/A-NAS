@@ -27,11 +27,13 @@ import {
   updateSelection,
   updateSettings,
 } from "../api/client";
+import { megabytes } from "../lib/size";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { heldUpload, photoAlbum } from "./album";
 import { awaitingReply, type ChatEntry, noHistory, useCutStore, useLocked } from "./cutStore";
 import { type LocalImport, localImport, missingFiles, noneHere, useEntryOf } from "./localImport";
+import { downloadFilm } from "./media";
 import { useNav } from "./nav";
 import { venusUpload } from "./venusUpload";
 import { keys, type SelectionChange, selected, selectionKey, useSetWork } from "./works";
@@ -464,21 +466,41 @@ export function useAssistant(workId: string) {
  * made, and the edits are locked from the click and stay locked once the
  * project is exporting (the shell turns the page read-only then, so there is
  * no moment between).
+ * The sample's film is rendered in advance (the contract's exportVideoCutFilm):
+ * its export changes nothing and locks nothing, so it is not held back as
+ * the sample's edits are; the download starts at once, and the toast offers
+ * it again, as after any export (app/events.ts).
  * start answers whether the export started; a refusal is told here, never
  * thrown. It stays the same function while the page does.
  */
 export function useExport(workId: string) {
   const locked = useLocked();
+  const store = useCutStore();
+  const toast = useToast();
   const setWork = useSetWork();
   const client = useQueryClient();
-  const start = useCallback(
-    () =>
-      locked(async () => {
-        setWork(await exportFilm(workId));
-        await client.invalidateQueries({ queryKey: keys.works });
-      }),
-    [locked, setWork, client, workId],
-  );
+  const start = useCallback(async () => {
+    if (store.get().sample) {
+      let sample: Project;
+      try {
+        sample = await exportFilm(workId);
+      } catch (error) {
+        toast(errorText(error, "videocut"));
+        return false;
+      }
+      downloadFilm(workId);
+      const size = sample.film?.size;
+      toast(messages.exported(size === undefined ? undefined : megabytes(size)), {
+        label: messages.downloadHere,
+        run: () => downloadFilm(workId),
+      });
+      return true;
+    }
+    return locked(async () => {
+      setWork(await exportFilm(workId));
+      await client.invalidateQueries({ queryKey: keys.works });
+    });
+  }, [locked, store, toast, setWork, client, workId]);
   return { start };
 }
 

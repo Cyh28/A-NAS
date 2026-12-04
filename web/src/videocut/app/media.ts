@@ -5,6 +5,17 @@ import { filmURL, projectSongURL, proxyURL, frameURL as served, songAudioURL } f
 
 export { filmURL, projectSongURL, proxyURL, songAudioURL };
 
+// downloadFilm starts the download of a project's exported film, named by
+// the server (作品名.mp4). A browser may block it without saying so, and the
+// page cannot know, so whatever starts it offers it again
+// (docs/specs/venus-cut.md#导出与反馈m9).
+export function downloadFilm(workId: string) {
+  const link = document.createElement("a");
+  link.href = filmURL(workId);
+  link.download = "";
+  link.click();
+}
+
 // In the Fake preview's build the stand-ins answer fetch, which an <img>
 // does not use, so a frame is drawn here instead: the video and the time it
 // shows, enough to tell one frame from another.

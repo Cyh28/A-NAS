@@ -1,4 +1,62 @@
-/* The film page's own features: 分镜 (M7) and the undo button. */
+/* The film page's own features: 分镜 (M7), the undo button, and the top
+   bar's export and feedback (M9). */
+
+/* The top bar's right end (M9), as the prototype draws it: the 导出中 line
+   in grey (.sec), 反馈 a ghost button, 下载 a link a step brighter than the
+   line beside it, 导出 the brand's primary button. 导出 keeps its width when
+   it reads 导出中 (PRD 5.x 布局稳定). */
+.exportingLine {
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+  white-space: nowrap;
+}
+
+.feedback,
+.download {
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.feedback {
+  padding: 0 var(--space-3);
+  background: none;
+  color: var(--vn-text);
+}
+
+.feedback:hover:not(:disabled) {
+  background: var(--vn-raised);
+}
+
+.download {
+  padding: 0;
+  background: none;
+  color: var(--vn-text);
+}
+
+.download:hover {
+  text-decoration: underline;
+}
+
+/* 导出 is an ActionButton (its minimum width keeps 导出 and 导出中 alike):
+   button.export outranks its .action for the brand's fill. */
+button.export {
+  border-color: transparent;
+  background: var(--vn-brand);
+  color: #fff;
+}
+
+button.export:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.feedback:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .thisShot {
   display: grid;
   grid-auto-rows: min-content;

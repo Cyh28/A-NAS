@@ -76,6 +76,21 @@ export const cut = {
   collapse: "收起",
   processing: "处理中",
   exportProgress: "导出进度",
+  // The top bar's 导出 (M9-1) and the line left of 反馈 while it exports
+  // (M9-2), spaced as the prototype writes them; from 约 on the line shows
+  // 1024 wide and more, 约 only once there is an estimate (用户 12-04).
+  export: "导出",
+  exporting: "导出中",
+  exportingLine: "正在导出 1080p",
+  exportMinutes: (minutes: number) => ` · 约 ${minutes} 分钟`,
+  exportReadOnly: " · 导出期间不能修改",
+  // 导出 greyed while a shot's own video is uploading (M7-4, A.5), as a tooltip.
+  footageUploading: "有素材在上传",
+  // 下载 left of 导出 once exported: its tooltip, and the toast a click shows (the prototype's).
+  downloadAgain: "重新下载已导出的文件",
+  downloading: (name: string) => `开始下载 ${name}.mp4`,
+  // Where 反馈 was opened from, filled in after the work's name (PRD M9-3).
+  cutFeedbackSource: "成片页",
   // A toast that always offers the download: a browser may block it without a word (M9-1).
   exported: (size?: string) => `已导出，正在下载到浏览器默认位置 · 1080p${size ? ` · ${size}` : ""}`,
   downloadHere: "点此下载",

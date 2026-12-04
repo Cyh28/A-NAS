@@ -20057,6 +20057,9 @@ components:
           type: integer
           minimum: 0
           description: The estimate; absent while there is none.
+        queued:
+          type: boolean
+          description: 'True while the export waits for another project''s to finish: exports go one at a time (PRD 3.4). percent is 0 then; the page says 排队中 · 上一条完成后自动开始 and its line does not move. Absent once rendering starts.'
     VideoCutSongSource:
       type: string
       enum:

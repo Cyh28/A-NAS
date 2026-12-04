@@ -9624,6 +9624,8 @@ export interface components {
             percent: number;
             /** @description The estimate; absent while there is none. */
             remainingSeconds?: number;
+            /** @description True while the export waits for another project's to finish: exports go one at a time (PRD 3.4). percent is 0 then; the page says 排队中 · 上一条完成后自动开始 and its line does not move. Absent once rendering starts. */
+            queued?: boolean;
         };
         /**
          * @description One of the catalog's songs, or a song imported to this project.
