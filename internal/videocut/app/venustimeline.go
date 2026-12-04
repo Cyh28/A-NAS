@@ -14,9 +14,12 @@ import (
 // (#883, GET .../timeline): the one generating wrote (#852, G4) and editing
 // changes (#884). ErrNotFound for a project owner does not have, also one
 // deleted while read; ErrProjectState for one whose film is not made yet:
-// any state before ready, and failed. The sample has none here (ErrNotFound):
-// its film is the sample's own, not made yet (#852, G7).
+// any state before ready, and failed. The sample's is the one installed
+// (#852 G7, venussample.go), every member's: ErrNotFound when none is.
 func (s *Store) VenusTimeline(ctx context.Context, owner, id string) (domain.VenusTimelineAnswer, error) {
+	if id == VenusSampleID {
+		return s.sampleTimelineAnswer()
+	}
 	kept, err := s.readVenusTimeline(ctx, s.db, owner, id, domain.VenusReady, domain.VenusExporting, domain.VenusExported)
 	if err != nil {
 		return domain.VenusTimelineAnswer{}, err
