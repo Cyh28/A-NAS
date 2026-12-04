@@ -109,8 +109,8 @@ export function PartOverview({ workId, making }: { workId: string; making: boole
         event.dataTransfer.dropEffect = "move";
         setOver(part.index);
       },
-      onDragLeave: () => {
-        turn.onDragLeave();
+      onDragLeave: (event: DragEvent) => {
+        turn.onDragLeave(event);
         setOver((now) => (now === part.index ? null : now));
       },
       onDrop: (event: DragEvent) => {

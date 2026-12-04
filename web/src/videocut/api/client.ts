@@ -82,10 +82,6 @@ export const importSong = (projectId: string, file: File) =>
 // songAudioURL is a catalog song, to listen to (试听) with Range.
 export const songAudioURL = (songId: string) => `/api/v1/videocut/songs/${encodeURIComponent(songId)}/audio`;
 
-// projectSongURL is the project's own song, to listen to.
-export const projectSongURL = (projectId: string) =>
-  `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/song/audio`;
-
 export const updateSettings = (projectId: string, change: SettingsChange) =>
   call(client.PATCH("/api/v1/videocut/projects/{projectId}/settings", { ...project(projectId), body: change }));
 

@@ -153,7 +153,9 @@ describe("导出完成 and 下载 (M9-1)", () => {
     expect(await screen.findByText(messages.downloading(work.name))).toBeInTheDocument();
 
     // A shot changed: 已完成 again, and 下载 goes.
-    await userEvent.click(within(screen.getByRole("region", { name: "M6-3" })).getByRole("button", { name: "主歌" }));
+    await userEvent.click(
+      within(screen.getByRole("region", { name: messages.parts })).getByRole("button", { name: "主歌" }),
+    );
     await userEvent.click(card(3));
     const panel = screen.getByRole("region", { name: messages.thisShot });
     await waitFor(() => expect(within(panel).getAllByRole("button", { name: /^候选 \d$/ })).toHaveLength(6));

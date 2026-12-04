@@ -31,7 +31,6 @@ export function useWorkEvents(work: Project | undefined) {
     const last = before.current?.id === work.id ? before.current : undefined;
     before.current = work;
 
-
     if (last && making.has(last.state) && work.state === "ready") toast(messages.generated);
     if (work.progress.skipped > 0 && hasFilm(work.state)) {
       if (tell(`skipped:${work.id}:${work.progress.skipped}`)) toast(messages.skipped(work.progress.skipped));
