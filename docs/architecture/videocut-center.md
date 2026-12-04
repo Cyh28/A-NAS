@@ -220,7 +220,7 @@ internal/videocutcompute/   计算工人的客户端与消息类型
 | 表 | 主要列 | 说明 |
 |---|---|---|
 | `batches` | id、owner_user_id、request_key、created_at | 一次主动导入；`(owner_user_id, request_key)` 唯一，重复提交返回第一次的结果 |
-| `projects` | id、owner_user_id、name、grant_id、state、song_id、song_track、song_start、song_selection、ask、chronological、chosen_version_id、created_at | `song_track` 是这首歌从音乐库的哪一首复制来的（接口的 `trackId`），配乐页只给这一首打勾，同名的其他歌不打勾；`song_selection` 是成员拖动起点后的选段；`chosen_version_id` 是成员确认的那一版（#596）。`state` 依次为 `registering`、`ready`、`deleting`。先写 `registering` 的行，再以项目 ID 为幂等键登记授权；登记要用会话，所以重启时停在 `registering` 的行无法补完，启动时撤销它的授权，并在同一个事务里删掉这一行与它的批次行 |
+| `projects` | id、owner_user_id、name、grant_id、state、song_id、song_track、song_start、song_selection、ask、chronological、chosen_version_id、created_at | `song_track` 是这首歌从音乐库的哪一首复制来的（首版接口的 `trackId`；Venus 初版不接音乐库，#770），配乐页只给这一首打勾，同名的其他歌不打勾；`song_selection` 是成员拖动起点后的选段；`chosen_version_id` 是成员确认的那一版（#596）。`state` 依次为 `registering`、`ready`、`deleting`。先写 `registering` 的行，再以项目 ID 为幂等键登记授权；登记要用会话，所以重启时停在 `registering` 的行无法补完，启动时撤销它的授权，并在同一个事务里删掉这一行与它的批次行 |
 | `project_assets` | project_id、asset_id、object_id、batch_id、added_at | 素材范围固定到内容对象 |
 | `jobs` | id、owner_user_id、project_id、request_key、settings_json、state、step、attempts、not_before、lease_until、heartbeat_at、cancel_requested、wait_reason、error_class、error、missing_json、save_started、plans、plan_wanted、plan_wanted_at、plan_epoch、kind、source_version_id、draft_id、draft_revision | `kind` 是 `generate`、`edit` 或 `recut`，后三列是 `edit`、`recut` 任务的来源（#596，见“出片后的二次编辑”）。`settings_json` 是任务开始时的歌、起点、要求与是否按拍摄时间，见“持久任务”。`save_started` 是存回栅栏：存回请求发出后置 1，结果确认前取消回答 409，重启后重放同一个版本键。`plans` 是这个任务出几个方案（最多 2；升级前开始的任务是 1，照开始时的样子做完）。`plan_wanted` 与 `plan_wanted_at` 表示等一轮规划及从何时起；`plan_epoch` 在重新规划、去掉素材时加一，旧轮次随之作废 |
 | `job_assets` | job_id、asset_id、object_id | 任务开始时的素材集合 |
@@ -511,7 +511,7 @@ videocut/
 - 配乐页用音乐功能现有的列表接口，列出成员在音乐库里能看到的歌，也可以上传一首。
 - 上传走现有的文件上传，存进本人个人空间的“音乐”文件夹。音乐库只在打开音乐窗口或点“重新扫描”时扫描，所以配乐页上传后自己调 `POST /api/v1/music/library/scan`，再轮询音乐库的状态，扫到后从列表里选。成员自定义过音乐文件夹、又没包含“音乐”时，上传的歌不会出现，页面提示去音乐里加上这个文件夹。
 
-**复制一份**
+**复制一份**（首版做法。Venus 初版不接成员音乐库，`PUT /projects/{id}/song` 与 anas-api 的复制已删除，[#770](https://github.com/zhongwater123/A-NAS/issues/770)；歌改由浏览器导入或从内置曲库选，见[开始页与准备页](venus-start-prepare.md#3-设置与曲库)）
 - 成员选定一首时（会话还在），页面调 `PUT /projects/{id}/song`，带上歌曲编号。评审人建议在点“开始”时复制；这里提前到选歌时，因为试听要先有分析结果，两者都在成员在场时。
 - 这条请求在 anas-api 里有自己的处理：它用音乐功能播放时的同一条路径，经文件代理以成员身份打开文件，流式交给剪辑中心。剪辑中心按内容摘要存成 `videocut/songs/<sha256>/audio`。
 - 音乐功能读文件要成员在线的会话（[ADR 0018](../adr/0018-index-music-in-place-through-the-file-broker.md)），所以在成员在场时复制。剪辑中心离线时不用再读成员的空间，文件代理也不用加新的授权路径。
@@ -746,8 +746,8 @@ videocut/
 | POST | `/jobs/{id}/retry` | 空间不足时腾出空间后，从停下的步骤重试 |
 | POST | `/jobs/{id}/replan` | 规划没有完成而失败（`plan_failed`）、或 VNAS 还没接手时重新规划；失败的任务只在是项目最新的、项目没有别的任务在跑时接着 |
 | GET | `/notices` | 桌面提示：等待规划与正在规划的任务、需要处理的任务、刚存进相册的成片、刚失败的任务 |
-| PUT | `/projects/{id}/song` | `{trackId}`：从音乐库复制这首歌并开始分析（见“配乐”） |
-| GET | `/projects/{id}/song`、`/projects/{id}/song/audio` | 分析进度、节拍、段落、副歌与默认选段，以及复制自音乐库的哪一首（`trackId`）；试听副本，支持 Range |
+| PUT | `/projects/{id}/song` | `{trackId}`：从音乐库复制这首歌并开始分析（见“配乐”）。Venus 初版已删（#770） |
+| GET | `/projects/{id}/song`、`/projects/{id}/song/audio` | 分析进度、节拍、段落、副歌与默认选段，以及复制自音乐库的哪一首（`trackId`，首版才有：Venus 初版不接音乐库，#770）；试听副本，支持 Range |
 | GET | `/hero`、`/hero/poster` | 设备上的主页背景片与封面（剪辑中心数据目录下的 `hero/hero.mp4`、`hero.jpg`），不属于软件；没有时回答 404，页面改为轮播成员自己的视频 |
 | POST | `/versions/{id}/confirm` | 确认这一版（#596，以下各行见“出片后的二次编辑”） |
 | POST | `/versions/{id}/recut` | `{requestKey, change}`：回答 202 与 `recut` 任务；项目已有进行中的任务时回答 409 |
@@ -762,7 +762,7 @@ videocut/
 
 成片是相册资产，播放与下载都走相册现有的接口。
 
-规划的领取与报告（`claim`、`started`、`abandon`、`end`）只在剪辑的助手套接字上，浏览器调不到。首版的 `generate`、`replan`、`drop-assets`、`retry-analysis` 与 `recut`（#596）这五条由 anas-api 先经文件代理登记规划授权再转发（Venus 里是 `POST /projects/{id}/generate`、`/resume` 与 `/retry` 三条，`internal/videocut/protocol` 的 `PlanningRoutes`；续传之后接着生成，而“开始生成”登记的授权到那时可能已超过 7 天）（见“规划授权”），登记不了时回答 503 `assistant_unavailable`，请求不转发；`PUT /projects/{id}/song` 由 anas-api 经文件代理读出歌曲再交给剪辑中心（见“配乐”）。所以这六条在 anas-api 里有自己的处理，不只是透传。
+规划的领取与报告（`claim`、`started`、`abandon`、`end`）只在剪辑的助手套接字上，浏览器调不到。首版的 `generate`、`replan`、`drop-assets`、`retry-analysis` 与 `recut`（#596）这五条由 anas-api 先经文件代理登记规划授权再转发（Venus 里是 `POST /projects/{id}/generate`、`/resume` 与 `/retry` 三条，`internal/videocut/protocol` 的 `PlanningRoutes`；续传之后接着生成，而“开始生成”登记的授权到那时可能已超过 7 天）（见“规划授权”），登记不了时回答 503 `assistant_unavailable`，请求不转发。所以这几条在 anas-api 里有自己的处理，不只是透传。首版还有 `PUT /projects/{id}/song` 由 anas-api 经文件代理读出歌曲再交给剪辑中心，Venus 初版不接成员音乐库，已删除（#770）。
 
 ## 网页
 
@@ -882,11 +882,11 @@ web/src/videocut/
 契约里定下、规格没写的做法：
 
 - **上传**：网页用相册现有的上传把勾选的文件传进成员的个人图库，再用 `POST /projects/{id}/assets` 带上 `fileId` 交给项目，服务端从这时开始分析这一段。成片页“添加素材 · 本机文件”走同一个接口，不带 `fileId`。上传是否沿用传输中心的 tus 断点续传（T4）待后端确认。
-- **配乐**：内置的三首在 `PATCH /projects/{id}/settings` 里选；音乐库的歌沿用首版的 `PUT /projects/{id}/song`，由 anas-api 经文件代理读出再交给剪辑中心；导入的歌用 `POST /projects/{id}/song/import` 直接上传。
+- **配乐**：内置曲库的歌在 `PATCH /projects/{id}/settings` 里选；导入的歌用 `POST /projects/{id}/song/import` 直接上传。初版不接成员音乐库，首版的 `PUT /projects/{id}/song` 已删除（[开始页与准备页](venus-start-prepare.md#3-设置与曲库)）。
 - **导出**（T8 的默认做法）：渲染好的文件存在项目里，`GET /projects/{id}/film` 带 `Content-Disposition: attachment` 下载，支持 Range。
 - **报到**：沿用规格的默认做法，每 30 秒一次，2 分钟收不到即判定。
 
-**还没实现时**：剪辑服务给还没实现的操作挂一个回答 501 `not_implemented` 的路由，因为产品服务的路由测试要求契约里的每个操作都有路由；契约里这些操作也声明了 501，生成的类型与契约测试才认得这个回答。“开始生成”与“重试”的路由仍先记下 anas-api 登记的规划授权，再回答 501。网页在测试里用 `web/src/videocut/mocks/` 的 MSW 替身应答：`VenusFake` 在内存里按状态机走，读一次项目就前进一步，轮询的页面能从上传一路走到已完成、导出。`handlers.test.ts` 核对替身正好是契约里声明了 501 的那些操作（开关与桌面提示不声明 501，由桌面自己的处理器应答）。后端每接好一个操作，就删掉对应的替身、501 路由和契约里的 501，测试随之认得。Fake 预览构建网页时设 `VITE_VIDEOCUT_STANDINS=1`，页面的 `fetch` 先问替身（`mocks/browser.ts`，用 MSW 的 `getResponse`），替身不答的才发给服务端；不用 Service Worker，因为桌面只发 `/assets/` 下的文件。别的构建不带替身。图片与视频由 `<img>`、`<video>` 直接请求，不经 `fetch`：首帧在预览构建里由 `app/media.ts` 画一张写着素材与时刻的占位图，代理片与成片仍然没有。
+**还没实现时**：剪辑服务给还没实现的操作挂一个回答 501 `not_implemented` 的路由，因为产品服务的路由测试要求契约里的每个操作都有路由；契约里这些操作也声明了 501，生成的类型与契约测试才认得这个回答。“开始生成”与“重试”的路由仍先记下 anas-api 登记的规划授权，再回答 501。网页在测试里用 `web/src/videocut/mocks/` 的 MSW 替身应答：`VenusFake` 在内存里按状态机走，读一次项目就前进一步，轮询的页面能从上传一路走到已完成、导出。`handlers.test.ts` 核对替身覆盖契约里的每个操作（开关与桌面提示由桌面自己的处理器应答），并核对 `handlers.ts` 的 `served` 正好是契约里不再声明 501 的那些。后端每接好一个操作，就删掉 501 路由和契约里的 501，把它加进 `served`；替身留着，网页的组件测试照样在替身上走完整流程（2026-12-01 起，[#771](https://github.com/zhongwater123/A-NAS/issues/771)：开始页、准备页的验收要求在替身上走通，删了替身就没法测）。Fake 预览构建网页时设 `VITE_VIDEOCUT_STANDINS=1`，页面的 `fetch` 先问还没实现的那些操作的替身（`mocks/browser.ts` 的 `standIns`，用 MSW 的 `getResponse`），其余发给服务端；不用 Service Worker，因为桌面只发 `/assets/` 下的文件。别的构建不带替身。图片与视频由 `<img>`、`<video>` 直接请求，不经 `fetch`：首帧在预览构建里由 `app/media.ts` 画一张写着素材与时刻的占位图，代理片与成片仍然没有。
 
 在后端接好“生成”与“导出”之前，`videocut-center` 上没有能出片的接口，首版出片的系统测试与 VNAS 规划的端到端测试也先跳过（`scripts/system-test.sh`、`ai/assistant-spike/system-test.sh` 里写明了原因）。这期间不要用 `videocut-center` 重新部署实验 NAS，需要成片时用设备上已经装好的版本出。
 
@@ -1012,7 +1012,7 @@ ADR 0038 的“未选择”列出了身份与归属层面的替代方案。实�
 - **一次 `filter_complex` 渲染整条成片**：FFmpeg 只运行一次，但要几十个输入描述符；内存和时间随镜头数增长；失败了要整条重来。逐段渲染每次只有一个输入，单段失败只重做那一段，第八版也是这样做的。
 - **预先按整张卡片算好镜头的无遮挡区间，填槽时不再取帧**：`picture.clear` 往前扫描时以 `lo` 为采样起点，提前算出的区间截取后与第八版不一致。
 - **`fill` 在同一个连接上一问一答地要帧**：第八版的计算同样不用改，但计算 Worker 是单实例，一次填槽要几十到上百次取帧，期间相册的 `cards`、`quality` 都得排队。
-- **上传改用 tus 断点续传**：业内传几 GB 的文件通常用 tus，主线的传输中心也在用；但相册的上传是 multipart，改它超出本次范围。首版接受单文件 4 GiB、断了要重传。
+- **上传改用 tus 断点续传**：业内传几 GB 的文件通常用 tus，主线的传输中心也在用；但相册的上传当时是 multipart，改它超出首版范围。首版接受单文件 4 GiB、断了要重传。相册后来加了断点续传（[#779](https://github.com/zhongwater123/A-NAS/issues/779)，[相册规格 · 断点续传](../specs/photo-library.md#断点续传)），Venus 的上传改用它（[#780](https://github.com/zhongwater123/A-NAS/issues/780)）。
 - **首版就出三版让用户挑**：原型是这么做的，但三版的耗时和费用都是三倍，还要处理部分失败。#514 要求默认出一条。
 
 ## 风险
@@ -1036,7 +1036,7 @@ ADR 0038 的“未选择”列出了身份与归属层面的替代方案。实�
 | 剪辑渲染与剪辑分析同时占着全机仅有的 2 个后台 FFmpeg 槽位 | 缩略图、影视与音乐扫描变慢 | 各自同一时刻只发 1 个；跟着 FFmpeg 槽位的决定调整 | 实施中验证 |
 | 黄金比对的样本来自真人素材，不能进公开仓库 | 新会话无法在仓库里复现比对 | 样本留在开发机，测试按环境变量读取、没有样本时跳过；PR 写明位置与摘要 | 不处理 |
 | 第八版代码在 PR #454 的分支上（2026-11-17） | 来源不稳定 | 固定从 `19f2d6db` 复制，PR 描述写明来源 | 不处理 |
-| 单文件 4 GiB、不能断点续传 | 大文件上传失败要重传 | 上传队列逐个重试；续传另开 issue | 不处理 |
+| 单文件 4 GiB、不能断点续传 | 大文件上传失败要重传 | 上传队列逐个重试。相册已有断点续传（[#779](https://github.com/zhongwater123/A-NAS/issues/779)），Venus 的上传在 [#780](https://github.com/zhongwater123/A-NAS/issues/780) 改用它；首版剪辑中心的上传不再改 | 不处理 |
 
 ## 验证
 

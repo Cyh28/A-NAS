@@ -1,4 +1,4 @@
-// 这一镜 (M7): the selected shot, its candidates (M7-1), and the slots of
+// 分镜 (M7): the selected shot, its candidates (M7-1), and the slots of
 // the shot's other operations. M7-1 is the sample the other operations
 // follow: read through a capability (useCandidates), change through
 // useEditor, and leave the lock, the replay and the toast to them.

@@ -3,8 +3,9 @@
 // until VideoCut serves Venus (#694). It follows the project state machine of
 // docs/specs/venus.md: a read of a project in a state that moves by itself
 // (uploading, queued, generating, exporting) moves it one step, so a page that
-// polls goes through them. Nothing here is a product rule to copy: films are
-// made of made-up beats.
+// polls goes through them. 报到 is kept by the fake's own clock: elapse()
+// moves it and sweeps as the server would every 30 seconds. Nothing here is
+// a product rule to copy: films are made of made-up beats.
 import type {
   VideoCutAssistantReply,
   VideoCutCandidate,
@@ -24,7 +25,7 @@ import type {
   VideoCutSongStructure,
   VideoCutTimeline,
 } from "../../api.generated";
-import { formatDate } from "../../lib/time";
+import { daysName } from "../lib/days";
 
 // FakeError is an answer other than success: its status and error code.
 export class FakeError extends Error {
@@ -39,24 +40,35 @@ export class FakeError extends Error {
 export const SAMPLE_ID = "sample";
 const MAX_FILES = 200;
 const MAX_STARS = 5;
+// 自定义's words at most (MaxVenusStyleText), counted in characters as the server does.
+const MAX_STYLE_TEXT = 100;
+// A member keeps this many projects at most, the sample aside.
+const MAX_PROJECTS = 999;
 const MAX_RETRIES = 3;
 const CANDIDATES = 6;
+// Two minutes without a 报到 (docs/specs/venus.md#网页报到).
+const REPORT_MS = 2 * 60 * 1000;
 
 export const catalog: VideoCutCatalog = {
   songs: [
-    { id: "builtin:summer", title: "夏日", duration: 96 },
-    { id: "builtin:road", title: "在路上", duration: 120 },
-    { id: "builtin:home", title: "回家", duration: 88 },
+    { id: "builtin:summer", title: "夏日", duration: 96, mood: "欢快", highlightStart: 42, pinned: true },
+    { id: "builtin:road", title: "在路上", duration: 120, mood: "轻松", highlightStart: 58, pinned: true },
+    { id: "builtin:home", title: "回家", duration: 88, mood: "静谧", highlightStart: 36, pinned: true },
+    { id: "builtin:waves", title: "海浪", duration: 104, mood: "自然", highlightStart: 47, pinned: false },
+    { id: "builtin:dusk", title: "黄昏", duration: 132, mood: "动感", highlightStart: 64, pinned: false },
+    { id: "builtin:snow", title: "初雪", duration: 110, mood: "静谧", highlightStart: 51, pinned: false },
   ],
   aspects: [
     { id: "16:9", label: "横屏 16:9" },
     { id: "9:16", label: "竖屏 9:16" },
   ],
   styles: [
-    { id: "natural", label: "自然" },
-    { id: "lively", label: "轻快" },
+    { id: "smart", label: "智能推荐" },
+    { id: "people", label: "人物优先" },
+    { id: "scenery", label: "风景优先" },
+    { id: "chronological", label: "时间顺序" },
   ],
-  defaults: { song: "builtin:summer", aspect: "16:9", style: "natural" },
+  defaults: { song: "builtin:summer", aspect: "16:9", style: "smart" },
 };
 
 // The film every song makes here: four parts of 2-second slots, 30 seconds.
@@ -98,12 +110,24 @@ interface Stored {
   undoReplaced?: Map<number, VideoCutCandidate[]>;
   // Retries made since the project last failed, kept once the failure clears.
   retries?: number;
+  // The fake's clock at the last 报到, or at a request that counts as one.
+  reportedAt: number;
+  // The catalog's song chosen before a song was imported: it takes the
+  // imported song's place when that is found unusable after generating.
+  before?: string;
 }
+
+// CUSTOM is the style of 自定义, which the catalog does not list.
+export const CUSTOM_STYLE = "custom";
 
 const sameFile = (a: VideoCutLocalFile, b: VideoCutLocalFile) =>
   a.name === b.name && a.size === b.size && Date.parse(a.modifiedAt) === Date.parse(b.modifiedAt);
 
 const isRead = (files: VideoCutProjectFile[]) => files.every((file) => file.read);
+
+// The states an imported song found unusable is replaced in: from asking
+// to generate until the film is made (PRD v0.5 3.4).
+const replaceable: VideoCutProject["state"][] = ["uploading", "upload_interrupted", "queued", "generating", "failed"];
 
 // What a create asks for, by its files as the browser tells them: the same
 // key with other files is another request.
@@ -121,6 +145,8 @@ export class VenusFake {
   private readonly stored = new Map<string, Stored>();
   private clock = Date.parse("2026-12-01T09:00:00Z");
   private ids = 0;
+  // The member deleted the sample: it is every member's, so it only leaves their list.
+  private sampleHidden = false;
   readonly options: Required<FakeOptions>;
 
   constructor(options: FakeOptions = {}) {
@@ -128,8 +154,10 @@ export class VenusFake {
     this.stored.set(SAMPLE_ID, this.makeSample());
   }
 
+  // now ticks a millisecond, so every change has a time of its own without
+  // moving the clock 报到 is kept by.
   private now(): string {
-    this.clock += 1000;
+    this.clock += 1;
     return new Date(this.clock).toISOString();
   }
 
@@ -141,7 +169,14 @@ export class VenusFake {
   private builtinSong(id: string): VideoCutProjectSong {
     const song = catalog.songs.find((s) => s.id === id);
     if (!song) throw new FakeError(400, "validation_failed");
-    return { source: "builtin", id: song.id, title: song.title, duration: song.duration, status: "ready" };
+    return {
+      source: "builtin",
+      id: song.id,
+      title: song.title,
+      duration: song.duration,
+      status: "ready",
+      highlightStart: song.highlightStart,
+    };
   }
 
   private makeSample(): Stored {
@@ -156,6 +191,7 @@ export class VenusFake {
       width: 1920,
       height: 1080,
       takenAt: at,
+      readFailed: false,
       selected: true,
       starred: false,
       upload: "done",
@@ -170,13 +206,21 @@ export class VenusFake {
       createdAt: at,
       updatedAt: at,
       fileCount: files.length,
+      filesRead: files.length,
       progress: { files: 8, uploaded: 8, analysed: 8, skipped: 0, percent: 100, slow: false },
       film: { duration: filmSeconds() },
       coverAssetId: "sample-asset:1",
-      settings: { song: this.builtinSong(catalog.defaults.song), aspect: "16:9", style: "natural", filmDuration: 30 },
+      coverAt: 0,
+      settings: {
+        song: this.builtinSong(catalog.defaults.song),
+        aspect: "16:9",
+        aspectMode: "auto",
+        style: catalog.defaults.style,
+        filmDuration: 30,
+      },
       files,
     };
-    const stored: Stored = { project, requestKeys: new Map(), assets: [] };
+    const stored: Stored = { project, requestKeys: new Map(), assets: [], reportedAt: this.clock };
     stored.timeline = this.makeTimeline(stored);
     return stored;
   }
@@ -184,14 +228,15 @@ export class VenusFake {
   // --- Reading
 
   // list moves on, as a read of each would, the projects whose work goes on
-  // by itself: the start page polls the list, not each project.
+  // by itself: the start page polls the list, not each project. The most
+  // recently changed come first.
   list(): VideoCutProjectList {
     if (this.options.advanceOnRead) for (const stored of this.stored.values()) this.advance(stored);
     const own = [...this.stored.values()]
       .filter((s) => !s.project.sample)
       .map((s) => s.project)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const sample = this.stored.get(SAMPLE_ID)?.project;
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const sample = this.sampleHidden ? undefined : this.stored.get(SAMPLE_ID)?.project;
     return { items: [...own, ...(sample ? [sample] : [])].map(summaryOf) };
   }
 
@@ -247,6 +292,9 @@ export class VenusFake {
     return project;
   }
 
+  // touch is a change the member made: updatedAt, which the list goes by,
+  // moves only with those. What the server goes on with by itself (advance,
+  // sweep, interrupt, fail) leaves it, so the cards keep their places.
   private touch(stored: Stored) {
     stored.project.updatedAt = this.now();
   }
@@ -254,6 +302,8 @@ export class VenusFake {
   private advance(stored: Stored) {
     const project = stored.project;
     const progress = project.progress;
+    // An imported song's analysis is done by the next step.
+    if (project.settings.song?.status === "analysing") this.songReady(project.id);
     switch (project.state) {
       case "uploading": {
         if (this.options.uploadsArrive) {
@@ -268,15 +318,12 @@ export class VenusFake {
         // Without them the page uploads each file (addVideo); the project
         // goes on once every selected one has arrived.
         if (project.files.some((file) => file.selected && file.upload !== "done")) return;
-        progress.uploaded = progress.files;
-        progress.analysed = progress.files;
-        const busy = [...this.stored.values()].some((s) => s !== stored && s.project.state === "generating");
-        project.state = busy ? "queued" : "generating";
-        progress.remainingSeconds = 60;
+        this.startMaking(stored);
         break;
       }
       case "queued":
-        if (![...this.stored.values()].some((s) => s.project.state === "generating")) project.state = "generating";
+        if (this.busy(stored)) return;
+        this.startMaking(stored);
         break;
       case "generating":
         progress.percent = Math.min(100, progress.percent + 50);
@@ -286,6 +333,7 @@ export class VenusFake {
           project.state = "ready";
           project.film = { duration: stored.timeline.duration };
           project.coverAssetId = stored.timeline.shots[0]?.assetId;
+          project.coverAt = stored.timeline.shots[0]?.from ?? 0;
         }
         break;
       case "exporting":
@@ -295,7 +343,65 @@ export class VenusFake {
       default:
         return;
     }
-    this.touch(stored);
+  }
+
+  private busy(stored: Stored): boolean {
+    return [...this.stored.values()].some((s) => s !== stored && s.project.state === "generating");
+  }
+
+  // startMaking is where every selected file has arrived and been analysed:
+  // the film is arranged now, or once the project generating ends.
+  private startMaking(stored: Stored) {
+    const { project } = stored;
+    const progress = project.progress;
+    progress.uploaded = progress.files;
+    progress.analysed = progress.files;
+    // Nothing of the film is arranged yet, whatever an earlier try got to.
+    progress.percent = 0;
+    project.state = this.busy(stored) ? "queued" : "generating";
+    progress.remainingSeconds = 60;
+  }
+
+  // --- 报到
+
+  private report(stored: Stored) {
+    stored.reportedAt = this.clock;
+  }
+
+  // elapse moves the fake's clock on, as time would, and does what the
+  // server's sweep does (docs/specs/venus.md#网页报到).
+  elapse(seconds: number) {
+    this.clock += seconds * 1000;
+    this.sweep();
+  }
+
+  // sweep: two minutes without a 报到, an importing project is dropped, a
+  // pending one loses the files not read yet, and an uploading one is
+  // interrupted.
+  sweep() {
+    for (const [id, stored] of this.stored) {
+      if (this.clock - stored.reportedAt < REPORT_MS) continue;
+      const project = stored.project;
+      switch (project.state) {
+        case "importing":
+          this.stored.delete(id);
+          continue;
+        case "pending": {
+          const read = project.files.filter((file) => file.read);
+          if (read.length === project.files.length) continue;
+          project.files = read;
+          project.fileCount = read.length;
+          project.filesRead = read.length;
+          this.followSelection(project);
+          break;
+        }
+        case "uploading":
+          project.state = "upload_interrupted";
+          break;
+        default:
+          continue;
+      }
+    }
   }
 
   // --- The start and prepare pages
@@ -304,25 +410,35 @@ export class VenusFake {
     const request = createRequest(files);
     const made = this.taken(requestKey, request);
     if (made) return { project: made.project, created: false };
+    const own = [...this.stored.values()].filter((stored) => !stored.project.sample).length;
+    if (own >= MAX_PROJECTS) throw new FakeError(422, "too_many_projects");
     const at = this.now();
     const project: VideoCutProject = {
       id: this.nextId("project"),
-      name: formatDate(at, { month: "long", day: "numeric" }),
+      // putFiles names it by its files' days.
+      name: "",
       sample: false,
       state: "importing",
       createdAt: at,
       updatedAt: at,
       fileCount: 0,
+      filesRead: 0,
       progress: { files: 0, uploaded: 0, analysed: 0, skipped: 0, percent: 0, slow: false },
       settings: {
         song: this.builtinSong(catalog.defaults.song),
         aspect: catalog.defaults.aspect,
+        aspectMode: "auto",
         style: catalog.defaults.style,
         filmDuration: filmSeconds(),
       },
       files: [],
     };
-    const stored: Stored = { project, requestKeys: new Map([[requestKey, request]]), assets: [] };
+    const stored: Stored = {
+      project,
+      requestKeys: new Map([[requestKey, request]]),
+      assets: [],
+      reportedAt: this.clock,
+    };
     this.putFiles(stored, files);
     this.stored.set(project.id, stored);
     return { project, created: true };
@@ -332,26 +448,37 @@ export class VenusFake {
     const stored = this.writable(id);
     this.inState(stored, "importing", "pending");
     this.putFiles(stored, files);
+    this.report(stored);
     this.touch(stored);
     return stored.project;
   }
 
-  // putFiles takes the whole list or, refusing it, changes nothing.
+  // putFiles takes the whole list or, refusing it, changes nothing. A file
+  // whose reading failed is read, and loses its 勾选 and 星标; read again, it
+  // stays unselected until the page selects it. A pending project stays
+  // pending whatever is added: generating waits for the new files instead.
   private putFiles(stored: Stored, files: VideoCutLocalFile[]) {
     const project = stored.project;
     const next = project.files.map((file) => ({ ...file }));
     for (const local of files) {
       if (local.size > 4 * 1024 ** 3) throw new FakeError(422, "file_too_large");
+      const readFailed = local.readFailed ?? false;
+      const read = local.read || readFailed;
       const known = next.find((file) => sameFile(file, local));
       if (known) {
-        Object.assign(known, local);
+        // Told again before it is read, as 继续选择 may: what was read stays.
+        if (known.read && !read) continue;
+        Object.assign(known, local, { read, readFailed });
+        if (readFailed) Object.assign(known, { selected: false, starred: false });
         continue;
       }
       if (next.length >= MAX_FILES) throw new FakeError(422, "too_many_files");
       next.push({
         ...local,
+        read,
+        readFailed,
         id: this.nextId("file"),
-        selected: true,
+        selected: !readFailed,
         starred: false,
         upload: "none",
         analysis: "none",
@@ -359,17 +486,65 @@ export class VenusFake {
     }
     project.files = next;
     project.fileCount = next.length;
-    project.state = isRead(next) ? "pending" : "importing";
+    project.filesRead = next.filter((file) => file.read).length;
+    if (project.state === "importing" && isRead(next)) project.state = "pending";
+    this.followSelection(project);
   }
 
-  removeFile(id: string, fileId: string): VideoCutProject {
+  // followSelection works out again what the selected files decide while
+  // importing or pending: the aspect, while automatic, and the name.
+  private followSelection(project: VideoCutProject) {
+    this.autoAspect(project);
+    this.rename(project);
+  }
+
+  // rename names the project by the days of its selected files read well,
+  // as the server does (domain.VenusName, UniqueVenusName): 11-02至11-07·2天
+  // counts the days with videos, 未知日期 without any, and a number follows
+  // a name another of the projects has.
+  private rename(project: VideoCutProject) {
+    const base = daysName(
+      project.files.filter((file) => file.selected && file.read && !file.readFailed).map((file) => file.takenAt),
+    );
+    const taken = new Set(
+      [...this.stored.values()].filter((s) => s.project.id !== project.id).map((s) => s.project.name),
+    );
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base}（${n}）`;
+    project.name = name;
+  }
+
+  // autoAspect sets the aspect by the selected files while it is automatic:
+  // landscape or portrait, whichever more are, landscape when as many.
+  private autoAspect(project: VideoCutProject) {
+    if (project.settings.aspectMode !== "auto") return;
+    let landscape = 0;
+    let portrait = 0;
+    for (const file of project.files) {
+      if (!file.selected || !file.width || !file.height) continue;
+      if (file.height > file.width) portrait += 1;
+      else landscape += 1;
+    }
+    if (landscape + portrait === 0) return;
+    project.settings.aspect = portrait > landscape ? "9:16" : "16:9";
+  }
+
+  // removeFile is 跳过; taking out the last file deletes the project, and
+  // it answers undefined then.
+  removeFile(id: string, fileId: string): VideoCutProject | undefined {
     const stored = this.writable(id);
     this.inState(stored, "importing", "pending");
     const files = stored.project.files.filter((file) => file.id !== fileId);
     if (files.length === stored.project.files.length) throw new FakeError(404, "not_found");
+    if (files.length === 0) {
+      this.stored.delete(id);
+      return undefined;
+    }
     stored.project.files = files;
     stored.project.fileCount = files.length;
-    stored.project.state = isRead(files) ? "pending" : "importing";
+    stored.project.filesRead = files.filter((file) => file.read).length;
+    if (stored.project.state === "importing" && isRead(files)) stored.project.state = "pending";
+    this.followSelection(stored.project);
     this.touch(stored);
     return stored.project;
   }
@@ -381,40 +556,118 @@ export class VenusFake {
     for (const change of changes) {
       const file = next.find((f) => f.id === change.fileId);
       if (!file) throw new FakeError(404, "not_found");
+      // A file the browser could not read is never chosen.
+      if (file.readFailed && (change.selected || change.starred)) throw new FakeError(400, "validation_failed");
+      if (change.starred && change.selected === false) throw new FakeError(400, "validation_failed");
       if (change.selected !== undefined) file.selected = change.selected;
       if (change.starred !== undefined) file.starred = change.starred;
+      // A star is within 勾选: starring selects, leaving out unstars.
+      if (change.starred) file.selected = true;
+      if (change.selected === false) file.starred = false;
     }
     if (next.filter((file) => file.starred).length > MAX_STARS) throw new FakeError(422, "too_many_stars");
     stored.project.files = next;
+    this.followSelection(stored.project);
     this.touch(stored);
     return stored.project;
   }
 
-  settings(id: string, change: { aspect?: string; style?: string; builtinSong?: string }): VideoCutProject {
+  settings(
+    id: string,
+    change: {
+      aspect?: string;
+      aspectMode?: "auto" | "manual";
+      style?: string;
+      styleText?: string;
+      builtinSong?: string;
+    },
+  ): VideoCutProject {
     const stored = this.writable(id);
+    const project = stored.project;
     this.inState(stored, "importing", "pending");
     // Every change is checked before any is made: a refused request changes nothing.
     if (change.aspect !== undefined && !catalog.aspects.some((a) => a.id === change.aspect)) {
       throw new FakeError(400, "validation_failed");
     }
-    if (change.style !== undefined && !catalog.styles.some((s) => s.id === change.style)) {
+    // Choosing an aspect is manual: with auto too, the request says both.
+    if (change.aspect !== undefined && change.aspectMode === "auto") throw new FakeError(400, "validation_failed");
+    if (
+      change.style !== undefined &&
+      change.style !== CUSTOM_STYLE &&
+      !catalog.styles.some((s) => s.id === change.style)
+    ) {
+      throw new FakeError(400, "validation_failed");
+    }
+    if (
+      change.styleText !== undefined &&
+      ([...change.styleText].length > MAX_STYLE_TEXT || change.styleText.includes("\0"))
+    ) {
       throw new FakeError(400, "validation_failed");
     }
     const song = change.builtinSong === undefined ? undefined : this.builtinSong(change.builtinSong);
-    const settings = stored.project.settings;
-    if (change.aspect !== undefined) settings.aspect = change.aspect;
+    const settings = project.settings;
+    if (change.aspect !== undefined) {
+      settings.aspect = change.aspect;
+      settings.aspectMode = "manual";
+    }
+    if (change.aspectMode !== undefined) settings.aspectMode = change.aspectMode;
+    this.autoAspect(project);
     if (change.style !== undefined) settings.style = change.style;
-    if (song) settings.song = song;
+    if (change.styleText !== undefined) settings.styleText = change.styleText;
+    if (song) {
+      settings.song = song;
+      stored.before = undefined;
+    }
+    this.touch(stored);
+    return project;
+  }
+
+  // chooseSong is an imported song, before generating. As on the server, it
+  // is analysed first: songReady or songUnusable says what the analysis
+  // found, and the next step finds it ready. The catalog's song before is
+  // remembered, over imports one after another; its default without one.
+  chooseSong(id: string, song: Omit<VideoCutProjectSong, "status">): VideoCutProject {
+    const stored = this.writable(id);
+    this.inState(stored, "importing", "pending");
+    const before = stored.project.settings.song;
+    if (before?.source === "builtin") stored.before = before.id;
+    else stored.before ??= catalog.defaults.song;
+    stored.project.settings.song = { ...song, status: "analysing" };
     this.touch(stored);
     return stored.project;
   }
 
-  chooseSong(id: string, song: Omit<VideoCutProjectSong, "status">): VideoCutProject {
-    const stored = this.writable(id);
-    this.inState(stored, "importing", "pending");
-    stored.project.settings.song = { ...song, status: "ready" };
-    this.touch(stored);
-    return stored.project;
+  // songReady is what the song's analysis finds in the background: a verse
+  // and chorus to cut to, and the highlight 试听 starts at (allin1).
+  songReady(id: string): VideoCutProject {
+    const { project } = this.find(id);
+    if (!project.settings.song) throw new FakeError(404, "not_found");
+    project.settings.song.status = "ready";
+    project.settings.song.highlightStart ??= 20;
+    return project;
+  }
+
+  // songUnusable is what the song's analysis finds in the background: no
+  // beats in it. Before generating only the song is marked: the page goes
+  // back itself. After, an imported song is replaced by the catalog's song
+  // before it, or the default when the catalog has no such song, and the
+  // project goes on (PRD v0.5 3.4).
+  songUnusable(id: string): VideoCutProject {
+    const stored = this.find(id);
+    const { project } = stored;
+    const song = project.settings.song;
+    if (!song) throw new FakeError(404, "not_found");
+    song.status = "unusable";
+    delete song.highlightStart;
+    if (song.source === "imported" && replaceable.includes(project.state)) {
+      const before = catalog.songs.some((s) => s.id === stored.before) ? stored.before : undefined;
+      project.settings.song = {
+        ...this.builtinSong(before ?? catalog.defaults.song),
+        replaced: { title: song.title },
+      };
+      stored.before = undefined;
+    }
+    return project;
   }
 
   songStructure(id: string): VideoCutSongStructure {
@@ -424,7 +677,7 @@ export class VenusFake {
   }
 
   heartbeat(id: string) {
-    this.find(id);
+    this.report(this.find(id));
   }
 
   generate(id: string, requestKey: string): VideoCutProject {
@@ -432,12 +685,15 @@ export class VenusFake {
     const request = `generate:${id}`;
     if (this.taken(requestKey, request)) return stored.project;
     this.inState(stored, "pending");
+    // Files added while pending: generating waits until they are read.
+    if (!isRead(stored.project.files)) throw new FakeError(409, "files_unread");
     const chosen = stored.project.files.filter((file) => file.selected).length;
     if (chosen === 0) throw new FakeError(422, "nothing_selected");
     if (stored.project.settings.song?.status === "unusable") throw new FakeError(422, "song_unusable");
     stored.requestKeys.set(requestKey, request);
     stored.project.state = "uploading";
     stored.project.progress = { files: chosen, uploaded: 0, analysed: 0, skipped: 0, percent: 0, slow: false };
+    this.report(stored);
     this.touch(stored);
     return stored.project;
   }
@@ -447,14 +703,18 @@ export class VenusFake {
     const stored = this.find(id);
     this.inState(stored, "uploading");
     stored.project.state = "upload_interrupted";
-    this.touch(stored);
     return stored.project;
   }
 
+  // resume is the only way back from upload_interrupted. Files given to the
+  // project while interrupted were kept: with every selected one there, it
+  // goes straight on.
   resume(id: string): VideoCutProject {
     const stored = this.writable(id);
     this.inState(stored, "upload_interrupted");
-    stored.project.state = "uploading";
+    if (stored.project.files.every((file) => !file.selected || file.upload === "done")) this.startMaking(stored);
+    else stored.project.state = "uploading";
+    this.report(stored);
     this.touch(stored);
     return stored.project;
   }
@@ -464,7 +724,6 @@ export class VenusFake {
     const stored = this.find(id);
     stored.project.state = "failed";
     stored.project.failure = { step, reason, retries: stored.retries ?? 0 };
-    this.touch(stored);
     return stored.project;
   }
 
@@ -474,10 +733,13 @@ export class VenusFake {
     const failure = stored.project.failure;
     if (!failure || failure.retries >= MAX_RETRIES) throw new FakeError(409, "too_many_retries");
     stored.retries = failure.retries + 1;
-    // Back to the step that failed; generating waits its turn like any other.
+    // Back to the step that failed; generating starts over and waits its
+    // turn like any other.
     stored.project.failure = undefined;
-    const busy = [...this.stored.values()].some((s) => s !== stored && s.project.state === "generating");
-    stored.project.state = failure.step === "upload" ? "uploading" : busy ? "queued" : "generating";
+    if (failure.step === "upload") stored.project.state = "uploading";
+    else this.startMaking(stored);
+    // Back to uploading, it is a 报到 too: the last was before it failed.
+    this.report(stored);
     this.touch(stored);
     return stored.project;
   }
@@ -510,6 +772,11 @@ export class VenusFake {
     };
     if (fileId) asset.fileId = fileId;
     stored.assets.push(asset);
+    // Until the film is made, the card shows the first video uploaded.
+    if (fileId && stored.project.coverAssetId === undefined) {
+      stored.project.coverAssetId = assetId;
+      stored.project.coverAt = 0;
+    }
     return asset;
   }
 
@@ -521,9 +788,17 @@ export class VenusFake {
     const repeated = this.taken(requestKey, request) && stored.assets.find((a) => a.assetId === assetId);
     if (repeated) return repeated;
     if (fileId) {
-      this.inState(stored, "uploading");
+      // While interrupted the video is kept; the state waits for resume.
+      this.inState(stored, "uploading", "upload_interrupted");
+      this.report(stored);
       const file = stored.project.files.find((f) => f.id === fileId);
       if (!file) throw new FakeError(404, "not_found");
+      // A file has one video: the same again is the one given, another a conflict.
+      const given = file.assetId && stored.assets.find((a) => a.fileId === fileId);
+      if (given) {
+        if (file.assetId !== assetId) throw new FakeError(409, "conflict");
+        return given;
+      }
       file.upload = "done";
       file.assetId = assetId;
       file.analysis = "done";
@@ -732,7 +1007,12 @@ export class VenusFake {
     if (this.find(id).project.film?.exportedAt === undefined) throw new FakeError(404, "not_found");
   }
 
+  // remove deletes a project; the sample stays, out of the list.
   remove(id: string) {
+    if (id === SAMPLE_ID) {
+      this.sampleHidden = true;
+      return;
+    }
     this.writable(id);
     this.stored.delete(id);
   }
@@ -769,6 +1049,21 @@ function reorder(parts: VideoCutPart[], shots: VideoCutShot[], from: number, to:
 }
 
 function summaryOf(project: VideoCutProject): VideoCutProjectSummary {
-  const { id, name, sample, state, createdAt, updatedAt, fileCount, progress, failure, film, coverAssetId } = project;
-  return { id, name, sample, state, createdAt, updatedAt, fileCount, progress, failure, film, coverAssetId };
+  const { id, name, sample, state, createdAt, updatedAt, fileCount, filesRead, progress, failure, film } = project;
+  const { coverAssetId, coverAt } = project;
+  return {
+    id,
+    name,
+    sample,
+    state,
+    createdAt,
+    updatedAt,
+    fileCount,
+    filesRead,
+    progress,
+    failure,
+    film,
+    coverAssetId,
+    coverAt,
+  };
 }

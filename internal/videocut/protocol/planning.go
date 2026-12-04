@@ -35,7 +35,7 @@ var PlanningRoutes = []apiroute.Endpoint{
 }
 
 // ProductEndpoints are the endpoints the Product Service forwards as they
-// are: all but the planning routes and the song's.
+// are: all but the planning routes.
 func ProductEndpoints() []apiroute.Endpoint {
 	return slices.DeleteFunc(Endpoints(), func(e apiroute.Endpoint) bool { return slices.Contains(PlanningRoutes, e) })
 }

@@ -43,6 +43,9 @@ const domains = {
     conflict: "名称已存在，或照片状态已经变化",
     validation_failed: "名称无效",
     not_found: "照片或相册已不存在",
+    unreadable_media: "视频无法读取，请选择未修改的原件",
+    invalid_motion_photo: "动态照片无效：视频须完整且不超过 30 秒",
+    interrupted: "相册服务重启，这个文件没有导入完，请重新上传",
   },
   shares: {
     request_id_unavailable: "浏览器无法生成请求标识，请更新浏览器后重试。",
@@ -119,8 +122,10 @@ const domains = {
     too_many_files: "一个作品最多 200 段素材",
     file_too_large: "单段素材不能超过 4 GB",
     too_many_stars: "最多星标 5 段",
-    nothing_selected: "先勾选要用的素材",
-    song_unusable: "这首歌没法用，换一首吧",
+    too_many_projects: "作品已满999个，请先删除一些不要的作品",
+    files_unread: "还有素材没读完，读完再开始生成",
+    nothing_selected: "至少勾选1段",
+    song_unusable: "配乐不可用，请换一首",
     too_many_retries: "多次失败，请联系我们",
     timeline_conflict: "成片在别处改过了，已重新读取",
     nothing_to_undo: "没有可以撤销的操作",
@@ -132,7 +137,6 @@ const domains = {
     song_length: "歌曲时长要在 30 秒到 8 分钟之间",
     song_not_ready: "这首歌还没分析完",
     not_audio: "这个文件不是音频",
-    forbidden: "你打不开这首歌",
     media_unavailable: "媒体服务暂不可用，请稍后重试",
   },
 
@@ -157,6 +161,20 @@ const domains = {
     changed: "别人刚改过这件事，已刷新，请再改一次",
     conflict: "这件事已经处理或忽略了，不能再推迟",
     not_found: "这件事已不存在",
+  },
+  eink: {
+    family_unavailable: "墨水屏暂时不可用（数据盘未就绪），请稍后再试",
+    validation_failed: "填写的内容不符合要求，名字要 1–6 个字",
+    conflict: "已经有一块屏叫这个名字",
+    not_found: "这块屏已经移除了",
+    forbidden: "只有管理员能管理墨水屏",
+  },
+  // Listing the screens finds no screen to have been removed: a not_found
+  // there means this NAS does not serve them.
+  einkList: {
+    family_unavailable: "墨水屏暂时不可用（数据盘未就绪），请稍后再试",
+    not_found: "这台 NAS 还没有墨水屏功能",
+    forbidden: "只有管理员能管理墨水屏",
   },
   webSearch: {
     web_search_disabled: "管理员已关闭网页搜索",

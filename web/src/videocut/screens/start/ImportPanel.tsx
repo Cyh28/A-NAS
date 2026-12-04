@@ -1,0 +1,222 @@
+// The import panel (M2-1) and 下一步 (M2-2): files dropped or chosen are
+// read in the browser, nothing is uploaded; the list shows each one as it
+// is read, and once one is read 下一步 makes the project and opens it. The
+// list stays the project's (继续选择 adds to it) until it is generated.
+import { type DragEvent, useEffect, useMemo, useState } from "react";
+
+import { carriesFiles, chooseFiles, pickedFromDrop } from "../../../lib/pickedFiles";
+import type { Project } from "../../api/client";
+import { leavePanel, useLocalImport } from "../../app/features";
+import { type Added, ListEmptied, type LocalEntry, projectFileKey } from "../../app/localImport";
+import { useNav } from "../../app/nav";
+import { isGone, limitText, useWork } from "../../app/works";
+import { daysName } from "../../lib/days";
+import { ACCEPT } from "../../lib/localRead";
+import { editable } from "../../lib/pages";
+import { clock } from "../../lib/time";
+import { messages } from "../../ui/messages";
+import { useToast } from "../../ui/Toast";
+import styles from "./start.module.css";
+
+// told is what add left, in the panel's words; nothing when it took all.
+function told(added: Added, given: number): string[] {
+  const said: string[] = [];
+  if (added.tooLarge) said.push(messages.skippedLarge(added.tooLarge));
+  if (added.format) said.push(messages.skippedFormat(added.format));
+  if (added.overLimit) said.push(messages.tookFirst200);
+  const refused = added.tooLarge + added.format + added.overLimit;
+  if (given > 0 && added.taken === 0 && refused === 0) said.push(messages.chosenAlready);
+  return said;
+}
+
+export function ImportPanel() {
+  const local = useLocalImport();
+  const toast = useToast();
+  const [over, setOver] = useState(false);
+  const take = (files: File[]) =>
+    local.add(files).then(
+      (added) => {
+        for (const sentence of told(added, files.length)) toast(sentence);
+      },
+      // Only adding to the list's project asks the server, and can fail.
+      () => toast(messages.addFailed),
+    );
+  const choose = () => chooseFiles({ accept: ACCEPT, multiple: true }, (files) => void take(files));
+  const drop = (event: DragEvent) => {
+    if (!carriesFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    setOver(false);
+    // Folders are walked for their files (pickedFromDrop).
+    void pickedFromDrop(event.dataTransfer).then((picked) => take(picked.map(({ file }) => file)));
+  };
+  // Leaving the panel, not moving onto one of its rows or buttons.
+  const dragLeave = (event: DragEvent) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+  };
+  const dragOver = (event: DragEvent) => {
+    if (!carriesFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    setOver(true);
+  };
+  return (
+    <section className={`${styles.panel} ${over ? styles.over : ""}`} aria-label={messages.importPanel}>
+      <h2 className={styles.headline}>
+        {messages.headline[0]}
+        <em>{messages.headline[1]}</em>
+        {messages.headline[2]}
+      </h2>
+      <p className={styles.subhead}>{messages.subhead}</p>
+      {/* Files may be dropped anywhere on the list or the empty panel. */}
+      <div className={styles.dropTarget} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={drop}>
+        {local.entries.length === 0 ? (
+          // The whole empty panel opens the picker, as its button does.
+          <button type="button" className={styles.dropZone} onClick={choose}>
+            <strong>{messages.dropHere}</strong>
+            <small>{messages.dropHint}</small>
+            <span className={styles.primary}>{messages.chooseVideos}</span>
+          </button>
+        ) : local.project ? (
+          <ProjectList workId={local.project} entries={local.entries} onChoose={choose} />
+        ) : (
+          <FileList entries={local.entries} onChoose={choose} />
+        )}
+      </div>
+    </section>
+  );
+}
+
+// ProjectList is the list once 下一步 made its project: × takes a file out
+// of the project, and the panel empties once the project is generated.
+function ProjectList({
+  workId,
+  entries,
+  onChoose,
+}: {
+  workId: string;
+  entries: readonly LocalEntry[];
+  onChoose: () => void;
+}) {
+  const work = useWork(workId);
+  const state = work.data?.state;
+  // Gone only by the server's not_found: a failed read may succeed the next time.
+  const gone = isGone(work.error);
+  useEffect(() => {
+    if (gone || (state && !editable(state))) leavePanel(workId);
+  }, [gone, state, workId]);
+  return <FileList entries={entries} onChoose={onChoose} project={work.data} />;
+}
+
+function FileList({
+  entries,
+  onChoose,
+  project,
+}: {
+  entries: readonly LocalEntry[];
+  onChoose: () => void;
+  project?: Project;
+}) {
+  const local = useLocalImport();
+  const nav = useNav();
+  const toast = useToast();
+  const read = entries.filter((entry) => entry.state === "read" || entry.state === "failed").length;
+  const ready = entries.filter((entry) => entry.state === "read").length;
+  const length = entries.reduce((sum, entry) => sum + (entry.metadata?.duration ?? 0), 0);
+  const days = daysName(entries.map((entry) => entry.metadata?.takenAt));
+  // Each entry's file in the project, by its key: one map, not a search a row.
+  const fileIds = useMemo(() => new Map(project?.files.map((file) => [projectFileKey(file), file.id])), [project]);
+  const fileIdOf = (key: string) => fileIds.get(key);
+  const next = () => {
+    if (local.project) return nav.openWork(local.project);
+    local.create().then(
+      (work) => nav.openWork(work.id),
+      // Every file was taken off while it was made: the list is empty, as
+      // asked. A limit, as the projects a member keeps, is said as it is.
+      (error: unknown) => {
+        if (!(error instanceof ListEmptied)) toast(limitText(error) ?? messages.createFailed);
+      },
+    );
+  };
+  return (
+    <div className={styles.list}>
+      <div className={styles.total} style={{ width: `${(read / entries.length) * 100}%` }} />
+      <header className={styles.listHead}>
+        <span>{messages.fileCount(entries.length)}</span>
+        <span className={styles.muted}>{`${clock(length)}·${days}`}</span>
+        <span className={styles.spacer} />
+        <span className={styles.muted}>{messages.importProgress(read, entries.length)}</span>
+        <button type="button" className={styles.link} onClick={onChoose}>
+          {messages.chooseMore}
+        </button>
+      </header>
+      <ul className={styles.files}>
+        {entries.map((entry) => {
+          const fileId = fileIdOf(entry.key);
+          // In the project, × waits until the server lists the file.
+          const onRemove = local.project && !fileId ? undefined : () => local.remove(entry.key, fileId);
+          return <FileRow key={entry.key} entry={entry} onRetry={() => local.retry(entry.key)} onRemove={onRemove} />;
+        })}
+      </ul>
+      <footer className={styles.listFoot}>
+        <span className={styles.muted}>{messages.readyCount(ready)}</span>
+        <button
+          type="button"
+          className={styles.primary}
+          disabled={!local.project && (ready === 0 || local.creating)}
+          onClick={next}
+        >
+          {messages.next}
+        </button>
+      </footer>
+    </div>
+  );
+}
+
+const SHARE: Record<LocalEntry["state"], number> = { waiting: 0, reading: 50, read: 100, failed: 100 };
+
+function FileRow({
+  entry,
+  onRetry,
+  onRemove,
+}: {
+  entry: LocalEntry;
+  onRetry: () => void;
+  onRemove?: () => Promise<unknown>;
+}) {
+  const failed = entry.state === "failed";
+  // One × at a time: a second click would ask to remove a file already gone.
+  const [removing, setRemoving] = useState(false);
+  const remove = () => {
+    if (!onRemove) return;
+    setRemoving(true);
+    void onRemove().finally(() => setRemoving(false));
+  };
+  return (
+    <li className={styles.file} data-state={entry.state}>
+      <span className={styles.name}>{entry.file.name}</span>
+      <span className={styles.muted}>{entry.metadata ? clock(entry.metadata.duration) : ""}</span>
+      <span className={styles.bar}>
+        <span style={{ width: `${SHARE[entry.state]}%` }} />
+      </span>
+      <span className={failed ? styles.failed : styles.muted}>
+        {messages.fileState[entry.state]}
+        {failed && (
+          <>
+            {"·"}
+            <button type="button" className={styles.link} onClick={onRetry}>
+              {messages.retryRead}
+            </button>
+          </>
+        )}
+      </span>
+      <button
+        type="button"
+        className={styles.remove}
+        aria-label={messages.removeFile(entry.file.name)}
+        disabled={!onRemove || removing}
+        onClick={remove}
+      >
+        ×
+      </button>
+    </li>
+  );
+}

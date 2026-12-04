@@ -22,7 +22,12 @@ const modes: Record<VideoCutProjectState, CutMode | null> = {
   exported: "ready",
 };
 
-export const pageOf = (state: VideoCutProjectState): Page => (modes[state] ? "cut" : "prepare");
+// An interrupted upload this tab still has the files of and goes on with
+// by itself (uploadingHere) stays on the film page, without a word: only
+// one the member must mend opens the prepare page
+// (docs/specs/venus.md#作品状态机, 上传中断).
+export const pageOf = (state: VideoCutProjectState, uploadingHere = false): Page =>
+  modes[state] || (state === "upload_interrupted" && uploadingHere) ? "cut" : "prepare";
 
 // cutModeOf is the film page's view of a project the film page shows.
 export const cutModeOf = (state: VideoCutProjectState): CutMode => modes[state] ?? "generating";
@@ -37,3 +42,7 @@ export const hasFilm = (state: VideoCutProjectState) => modes[state] === "ready"
 // The film page's status (顶栏的状态标签), which ui/messages words; none
 // while the film can be edited.
 export const statusOf = (mode: CutMode): Exclude<CutMode, "ready"> | undefined => (mode === "ready" ? undefined : mode);
+
+// editable is whether the project's list and settings still change: before
+// generating is asked for.
+export const editable = (state: VideoCutProjectState) => state === "importing" || state === "pending";

@@ -17,6 +17,8 @@ import (
 // editing a version renders and previews it with the song it was made
 // with (#596).
 const unusedSongs = `NOT EXISTS (SELECT 1 FROM projects WHERE song_id = songs.id)
+	AND NOT EXISTS (SELECT 1 FROM venus_projects WHERE owner_user_id = songs.owner_user_id
+		AND json_extract(settings_json, '$.song.source') = 'imported' AND json_extract(settings_json, '$.song.id') = songs.id)
 	AND NOT EXISTS (SELECT 1 FROM jobs WHERE owner_user_id = songs.owner_user_id AND ` + activeStateQuery + `
 		AND json_extract(CASE WHEN json_valid(settings_json) THEN settings_json END, '$.songId') = songs.id)
 	AND NOT EXISTS (SELECT 1 FROM versions v JOIN jobs j ON j.id = v.job_id WHERE j.owner_user_id = songs.owner_user_id

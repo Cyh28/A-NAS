@@ -2366,6 +2366,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/eink/screens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The paired e-ink screens, oldest first, with what each last reported. Administrators only */
+        get: operations["listEinkScreens"];
+        put?: never;
+        /** Pair a screen under a name of 1–6 characters, unique among the screens. The answer carries the screen's device token this once; the NAS keeps only its SHA-256. Administrators only */
+        post: operations["pairEinkScreen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/eink/screens/{screenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                screenId: components["parameters"]["ScreenID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unpair a screen; its device token stops working at once. Administrators only */
+        delete: operations["removeEinkScreen"];
+        options?: never;
+        head?: never;
+        /** Rename a paired screen, or set how long it waits between questions during the day; the name stays unique among the screens. Administrators only */
+        patch: operations["changeEinkScreen"];
+        trace?: never;
+    };
+    "/api/v1/eink/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A paired screen asks whether to redraw (docs/specs/eink-screens.md). It takes the screen's device token as a bearer token and never a session cookie; a request carrying Origin (a browser's) or reaching the internet entry is 403 forbidden, a missing, wrong or revoked token, or one of a screen away for more than 90 days, 401. A client whose tokens were refused 5 times in a row waits before each further try, from 30 seconds doubling up to 15 minutes, and gets 429 too_many_attempts with Retry-After meanwhile; these refusals count apart from sign-ins. The answer's names are the firmware's and fixed; times are the NAS's local time to the second, without a zone. Malformed report fields are ignored */
+        get: operations["askEinkNext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/eink/screen.bin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The screen's picture: 800×480 at one bit a pixel, rows top to bottom, pixels left to right, the high bit first, 1 white and 0 black; 48000 bytes, with its key in X-Content-Hash. 503 eink_unavailable when the NAS cannot draw (Noto Sans CJK missing). Device token as for askEinkNext */
+        get: operations["getEinkPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/eink/screen-bar.bin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The bar a screen pastes bottom left when it cannot reach the NAS: 592×80 in the picture's format, 5920 bytes, reading 停止更新 · 画面停在 M月D日 HH:MM. 503 eink_unavailable when the NAS cannot draw. Device token as for askEinkNext */
+        get: operations["getEinkBar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace": {
         parameters: {
             query?: never;
@@ -2693,7 +2782,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The three songs VideoCut has, the aspects and styles a film can take, and what a new project starts with (M4) */
+        /**
+         * The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4)
+         * @description The songs are installed on the NAS beside VideoCut's store (docs/runbooks/install-videocut-catalog.md); without them, or with a catalog VideoCut does not accept, it is catalog_unavailable (503), and a new project starts without a song.
+         */
         get: operations["getVideoCutCatalog"];
         put?: never;
         post?: never;
@@ -2727,10 +2819,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's projects, newest first, and last the sample every member has (M1-1) */
+        /** The caller's projects, the most recently changed first, and last the sample every member has, unless the caller deleted it (M1-1) */
         get: operations["listVideoCutProjects"];
         put?: never;
-        /** @description Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog's defaults as its settings. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422). */
+        /** @description Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog's defaults as its settings. A file whose reading failed (readFailed) counts as read and is not selected. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422). A member keeps 999 projects at most, the sample aside: one more is too_many_projects (422), and the page asks them to delete some first. Making it counts as the project's first 报到. */
         post: operations["createVideoCutProject"];
         delete?: never;
         options?: never;
@@ -2749,7 +2841,10 @@ export interface paths {
         get: operations["getVideoCutProject"];
         put?: never;
         post?: never;
-        /** Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041). The sample is sample_read_only (403) */
+        /**
+         * Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041)
+         * @description The sample is every member's and stays as it is: deleting it only takes it out of the caller's list, other members keep it, and its id still reads it. Deleting it again answers 204 as well.
+         */
         delete: operations["deleteVideoCutProject"];
         options?: never;
         head?: never;
@@ -2765,7 +2860,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Add files to the list, or what the browser has read of files already in it, told by name, size and modification time: 继续选择 on the start page, and each file as it is read. Only while importing or pending (project_state, 409); past 200 files is too_many_files (422). */
+        /** @description Add files to the list, or what the browser has read of files already in it, told by name, size and modification time: 继续选择 on the start page, 添加素材 on the prepare page, and each file as it is read or fails to be. An importing project is pending once every file is read; a pending one stays pending, though generating waits for the new files (files_unread). A file told with readFailed loses its 勾选 and 星标; told again without it, it is read and stays unselected until the page selects it. Only while importing or pending (project_state, 409); past 200 files is too_many_files (422). It counts as a 报到. */
         post: operations["addVideoCutProjectFiles"];
         delete?: never;
         options?: never;
@@ -2783,7 +2878,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Take a file out of the list, while importing or pending (project_state, 409) */
+        /** Take a file out of the list, while importing or pending (project_state, 409). Taking out the last one deletes the project (204) */
         delete: operations["deleteVideoCutProjectFile"];
         options?: never;
         head?: never;
@@ -2803,7 +2898,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422), and changes nothing */
+        /** 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A starred file is always selected: starring selects it, taking the star off leaves it selected, and leaving it out unstars it; asking for both a star and leaving it out is validation_failed (400). A sixth star is too_many_stars (422); selecting or starring a file whose reading failed is validation_failed (400). Either changes nothing */
         patch: operations["updateVideoCutSelection"];
         trace?: never;
     };
@@ -2820,7 +2915,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** The aspect, the style, or one of the catalog's songs (M4), saved as they change, while importing or pending (project_state, 409). An id the catalog does not have is validation_failed (400) */
+        /**
+         * The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)
+         * @description While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom; styleText follows any of them. Once generating was asked for the settings are its snapshot, and every change is project_state (409).
+         */
         patch: operations["updateVideoCutSettings"];
         trace?: never;
     };
@@ -2833,8 +2931,7 @@ export interface paths {
         };
         /** The film's parts and slots as the project's song makes them, before the timeline is made (M5-1, M6-3, M6-4). A song still being analysed is song_not_ready (409) */
         get: operations["getVideoCutSongStructure"];
-        /** @description Choose a track of the caller's music library as the project's song, while importing or pending. The Product Service opens the track through the File Broker as the caller and streams it to VideoCut, which keeps a copy and analyses it in the background. Another member's track answers not_found, as a missing one; one the caller may no longer open is forbidden (403). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422). */
-        put: operations["putVideoCutSong"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2851,7 +2948,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a song file from the browser as the project's song (M4-1 导入), while importing or pending. Limits as for a track of the music library; a file with no audio is not_audio (422) */
+        /**
+         * Import a song file from the browser as the project's song (M4-1 导入)
+         * @description While importing or pending (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422); a file with no audio is not_audio (422). The song is analysed in the background (song.status).
+         */
         post: operations["importVideoCutSong"];
         delete?: never;
         options?: never;
@@ -2885,7 +2985,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description 报到: the page that has an importing or uploading project open says so every 30 seconds (docs/specs/venus.md#网页报到). An importing project two minutes without it is dropped; an uploading one two minutes without it or an upload becomes upload_interrupted. Other states take it and change nothing. */
+        /** @description 报到 (docs/specs/venus.md#网页报到), every 30 seconds. While importing, or pending with files not read yet, the page reports only while its reading queue still has a file of the project: after a reload it has none and does not. While uploading, the desktop's upload of the project reports while a selected file has not been given to the project yet (POST .../assets), closed VideoCut window or not; the upload's own progress is not a report. Making the project, POST .../files, .../generate, .../resume, .../retry and .../assets count as one too. Two minutes without: an importing project is dropped; a pending one loses the files not read yet, and keeps the rest, its selection and settings; an uploading one becomes upload_interrupted. A report changes no state. */
         post: operations["reportVideoCutProject"];
         delete?: never;
         options?: never;
@@ -2902,7 +3002,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description 开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading. Only while pending (project_state, 409), with a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. The same requestKey again returns the project (200). */
+        /** @description 开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading, and its name is fixed. Only while pending (project_state, 409), with every file of the list read (files_unread, 409), a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. An imported song found unusable after is replaced by the server with the catalog's song chosen before it (song.replaced), and the project goes on. The same requestKey again returns the project (200). */
         post: operations["generateVideoCutFilm"];
         delete?: never;
         options?: never;
@@ -2920,8 +3020,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Go on uploading an upload_interrupted project once its files are chosen again; it is uploading again. Other states are project_state (409)
-         * @description Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.
+         * Go on uploading an upload_interrupted project; it is uploading again. Other states are project_state (409)
+         * @description Called once the files are chosen again after a reload, and by the tab that still has them once the network is back. Only this takes the project back to uploading: files given to it while interrupted were kept, and if every selected file has been, it goes straight on to queued or generating. Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.
          */
         post: operations["resumeVideoCutUpload"];
         delete?: never;
@@ -2939,7 +3039,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409) */
+        /**
+         * Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)
+         * @description Like .../resume it counts as a 报到: the last one was before the project failed.
+         */
         post: operations["retryVideoCutProject"];
         delete?: never;
         options?: never;
@@ -2957,7 +3060,7 @@ export interface paths {
         /** The project's videos in the photo library and how their analysis stands: 添加素材 · 已导入素材 (M7-4) lists the analysed ones */
         get: operations["listVideoCutProjectAssets"];
         put?: never;
-        /** @description Give the project a video the browser uploaded to the caller's photo library, and start its analysis. With fileId it is that file of the list, while uploading (project_state, 409); without, a video added on the film page (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed. The same requestKey again changes nothing more. A video the caller cannot see is assets_unavailable (422). */
+        /** @description Give the project a video the browser uploaded to the caller's photo library, and start its analysis. With fileId it is that file of the list, while uploading or upload_interrupted (project_state, 409): while interrupted the video is kept and the state waits for POST .../resume. Without, it is a video added on the film page (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed (not served yet: 501). The first video a project is given registers its photo grant with the caller's session; each after is added to it. The same requestKey again changes nothing more; a file already given a video answers it again for the same one and conflict (409) for another. A video the caller cannot see is assets_unavailable (422). It counts as a 报到. */
         post: operations["addVideoCutProjectAsset"];
         delete?: never;
         options?: never;
@@ -3093,7 +3196,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description One sentence to the assistant (M8): a search of the project's videos, answered with groups of beats to put in a slot, or a question, answered in words. With slot it is about that shot, as from the box under 这一镜 (M8-2, M8-3). Nothing changes until the page makes an edit. Searching that does not work now is search_unavailable (503). */
+        /** @description One sentence to the assistant (M8): a search of the project's videos, answered with groups of beats to put in a slot, or a question, answered in words. With slot it is about that shot, as from the box under 分镜 (M8-2, M8-3). Nothing changes until the page makes an edit. Searching that does not work now is search_unavailable (503). */
         post: operations["askVideoCutAssistant"];
         delete?: never;
         options?: never;
@@ -4003,6 +4106,71 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/photos/libraries/{libraryId}/asset-matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find the files about to be uploaded that the library already holds
+         * @description Matches each file by name, size and modification time against the available photos and videos of the library the caller sees; only resumable uploads (uploads) record the modification time. At most 200 files per request. items follows the order of files; an item without assetId has no match. Two different files with the same three may match each other: the montage center accepts that to save uploading again (docs/specs/photo-library.md#断点续传).
+         */
+        post: operations["matchPhotoAssets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/photos/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * tus 1.0 creation (ADR 0019): open a resumable upload of one photo or video original
+         * @description Upload-Metadata carries base64 values: filename, libraryId, directoryId (empty for the library root), lastModified (the file's modification time in milliseconds) and reuse (true returns a photo or video of the library with the same bytes instead of adding a duplicate, for the montage center). The caller must be able to add to the library, the length must be within the video limit (4 GiB) and fit in the volume reserve. The last part starts the same import as uploads does; ask GET /api/v1/photos/uploads/{uploadId} what it became. A member may have 64 uploads receiving parts at once (429 too_many_uploads) and keeps the newest 1000 results. A Live Photo's still and MOV chosen together still go through live-photos.
+         */
+        post: operations["createPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/photos/uploads/{uploadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Where a resumable upload stands and which photo or video it became
+         * @description Polled after the last part: state is importing until the photo library has checked, deduplicated and added the original. Kept for a week after it is done or failed; an upload no part arrived for in a day is dropped. Only the member who uploaded sees it.
+         */
+        get: operations["getPhotoUpload"];
+        put?: never;
+        post?: never;
+        /** tus termination: cancel an upload still receiving and discard its bytes, or forget a finished one's result */
+        delete: operations["terminatePhotoUpload"];
+        options?: never;
+        /** tus offset: where to resume an upload. One past receiving reports its full length, so a browser that missed the final response does not send it again; a lost one answers 404 and starts over. */
+        head: operations["getPhotoUploadOffset"];
+        /** tus append: write a part at Upload-Offset. The last part starts the import. */
+        patch: operations["appendPhotoUpload"];
         trace?: never;
     };
     "/api/v1/photos/libraries/{libraryId}/directories": {
@@ -7477,6 +7645,65 @@ export interface components {
          * @enum {string}
          */
         TodoCategory: "bill" | "medical" | "insurance" | "id_document" | "contract" | "other";
+        EinkScreenName: {
+            /** @description Where the screen hangs, such as 客厅; 1–6 characters after trimming spaces. */
+            name: string;
+        };
+        /** @description What the screen said about itself when it last asked; a field it did not send, or sent malformed, is absent. */
+        EinkScreenReport: {
+            battery?: number;
+            millivolt?: number;
+            charging?: boolean;
+            usb?: boolean;
+            firmware?: string;
+            rssi?: number;
+            awakeMs?: number;
+            wake?: string;
+            reset?: string;
+            /** @description Why the screen's previous wake failed, such as wifi or lowbat. */
+            fail?: string;
+            /** @description The screen's last few wakes as the firmware writes them, such as 0715k-wifi-11. */
+            history?: string;
+        };
+        EinkScreen: {
+            id: string;
+            name: string;
+            /** Format: date-time */
+            createdAt: string;
+            pollMinutes: components["schemas"]["EinkPollMinutes"];
+            /**
+             * Format: date-time
+             * @description When the screen last asked; absent before its first question.
+             */
+            seenAt?: string;
+            /**
+             * Format: date-time
+             * @description When the screen was told to ask again.
+             */
+            nextAt?: string;
+            report?: components["schemas"]["EinkScreenReport"];
+        };
+        EinkPairedScreen: {
+            screen: components["schemas"]["EinkScreen"];
+            /** @description The device token, shown this once; write it into the screen. */
+            token: string;
+        };
+        EinkAnswer: {
+            /** @enum {string} */
+            action: "none" | "full";
+            /** @description Why, for the screen's log, such as 开机 or 内容没变. */
+            reason: string;
+            /** @description The key of the picture the screen should show. */
+            key: string;
+            /** @description Where to fetch the picture; only when action is full. */
+            bin?: string;
+            /** @description Where to fetch the offline bar. */
+            bar: string;
+            /** @description The NAS's local time, YYYY-MM-DDTHH:MM:SS. */
+            server_time: string;
+            /** @description When to ask again, YYYY-MM-DDTHH:MM:SS local time; 07:00:00 at night. */
+            next_at: string;
+        };
         /**
          * @description shared: every active account sees and edits it; private: only the account it belongs to. To-dos added by hand are always shared.
          * @enum {string}
@@ -8026,6 +8253,40 @@ export interface components {
         PhotoImageSearch: {
             /** @description Lists the results under image-searches/{id}/assets. */
             id: string;
+        };
+        PhotoFileKey: {
+            name: string;
+            size: number;
+            /** @description The file's modification time in Unix milliseconds */
+            lastModified: number;
+        };
+        PhotoAssetMatch: {
+            /** @description The available photo or video with the file's name, size and modification time; absent when there is none. */
+            assetId?: string;
+        };
+        PhotoUploadStatus: {
+            id: string;
+            /**
+             * @description receiving: parts may follow; importing: the last part arrived and the photo library is adding the original; done and failed keep the result.
+             * @enum {string}
+             */
+            state: "receiving" | "importing" | "done" | "failed";
+            /** @description Bytes received; the full size once past receiving. */
+            offset: number;
+            size: number;
+            /** @description When done: the photo or video the upload became, or with reuse the one with the same bytes it returned. Absent for a Live Photo's MOV that completed stills. */
+            assetId?: string;
+            /** @description assetId was already in the library with the same bytes. */
+            reused: boolean;
+            /** @description assetId's photo while the caller still sees it. */
+            asset?: components["schemas"]["PhotoAsset"];
+            /** @description The Live Photos a MOV completed that the caller still sees. */
+            completed?: components["schemas"]["PhotoAsset"][];
+            /** @description When failed: the code a single-request upload answers, such as unsupported_media_type, too_large, insufficient_storage, unreadable_media, media_unavailable, or interrupted when the photo service stopped while importing. */
+            error?: {
+                code: string;
+                message: string;
+            };
         };
         PhotoAIStatus: {
             /**
@@ -8979,6 +9240,17 @@ export interface components {
         FamilyAssetIDs: {
             assetIds: string[];
         };
+        /**
+         * @description Minutes the screen waits between questions during the day: 15 on its battery, 5, or 1 when it is always plugged in.
+         * @enum {integer}
+         */
+        EinkPollMinutes: 15 | 5 | 1;
+        /** @description What to change; a field left out stays as it is. */
+        EinkScreenChange: {
+            /** @description Where the screen hangs, such as 客厅; 1–6 characters after trimming spaces. */
+            name?: string;
+            pollMinutes?: components["schemas"]["EinkPollMinutes"];
+        };
         WorkspaceAccess: {
             /** @description Administrators also choose who may use the workspace. */
             admin: boolean;
@@ -9147,15 +9419,22 @@ export interface components {
             id: string;
             title: string;
             duration: number;
+            /** @description 情绪, as shown: the 音乐库 dialog groups the songs by it. */
+            mood: string;
+            /** @description Seconds into the song its 15-second highlight starts at: 试听 plays from there, 整首 from the start. */
+            highlightStart: number;
+            /** @description Shown on the page without opening 音乐库: one fast, one middling and one slow. */
+            pinned: boolean;
         };
         VideoCutCatalogItem: {
             id: string;
             label: string;
         };
         VideoCutCatalog: {
-            /** @description The three songs VideoCut has (M4-1). */
+            /** @description The songs VideoCut has (M4-1), 10 to 20 once all are in. */
             songs: components["schemas"]["VideoCutCatalogSong"][];
             aspects: components["schemas"]["VideoCutCatalogItem"][];
+            /** @description The presets (M4-4): 智能推荐, 人物优先, 风景优先, 时间顺序. 自定义 is not one of them: its id is custom. */
             styles: components["schemas"]["VideoCutCatalogItem"][];
             /** @description What a new project starts with. */
             defaults: {
@@ -9166,7 +9445,7 @@ export interface components {
             };
         };
         /**
-         * @description 导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机). importing until every file of the list was read in the browser; pending once all were, until generating is asked for.
+         * @description 导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机). importing until every file of the list was read in the browser, or failed to be; pending once all were, until generating is asked for. Files added while pending leave it pending.
          * @enum {string}
          */
         VideoCutProjectState: "importing" | "pending" | "uploading" | "upload_interrupted" | "queued" | "generating" | "ready" | "exporting" | "exported" | "failed";
@@ -9220,17 +9499,24 @@ export interface components {
             state: components["schemas"]["VideoCutProjectState"];
             /** Format: date-time */
             createdAt: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the member last changed it: made it, its files, 勾选, 星标 or settings, asked for generating, resuming, a retry, an edit or an export. What the server goes on with by itself (uploading, analysing, generating, exporting, 报到) leaves it.
+             */
             updatedAt: string;
             fileCount: number;
+            /** @description Files of the list read, or failed to be: 导入中 38/112 on the card. */
+            filesRead: number;
             progress: components["schemas"]["VideoCutProgress"];
             failure?: components["schemas"]["VideoCutFailure"];
             film?: components["schemas"]["VideoCutFilm"];
             /** @description The video whose frame is the card's cover, once one is uploaded; before that the page shows the first frame it read. */
             coverAssetId?: string;
+            /** @description Seconds into coverAssetId of the cover's frame: 0, its first frame, until the film is made; then the film's first frame, where its first shot plays from. */
+            coverAt?: number;
         };
         VideoCutProjectList: {
-            /** @description The caller's projects, newest first, then the sample. */
+            /** @description The caller's projects, the most recently changed (updatedAt) first, then the sample. */
             items: components["schemas"]["VideoCutProjectSummary"][];
         };
         /** @description Unique per member: the same key again repeats the same request and nothing more; with another request it is a conflict. */
@@ -9242,8 +9528,10 @@ export interface components {
             size: number;
             /** Format: date-time */
             modifiedAt: string;
-            /** @description Whether the browser has read it; the rest is there once it has. */
+            /** @description Whether the browser has read it, or failed to: either way it counts as read. The rest is there once it has read it. */
             read: boolean;
+            /** @description The browser could not read it (读取失败). It is read too, but never selected, starred or uploaded; reading it again and telling it without readFailed undoes it. */
+            readFailed?: boolean;
             /** @description Seconds. */
             duration?: number;
             /** @description As shown, after rotation. */
@@ -9265,28 +9553,42 @@ export interface components {
             at: string;
         };
         /**
-         * @description One of the three songs VideoCut has, a track of the member's music library, or a song imported to this project.
+         * @description One of the catalog's songs, or a song imported to this project.
          * @enum {string}
          */
-        VideoCutSongSource: "builtin" | "library" | "imported";
+        VideoCutSongSource: "builtin" | "imported";
         VideoCutProjectSong: {
             source: components["schemas"]["VideoCutSongSource"];
             id: string;
             title: string;
             /** @description Seconds of the whole song. */
             duration?: number;
+            /** @description Seconds into the song its 15-second highlight starts at, once it is ready: 试听 plays from there, for an imported song by the same rule as the catalog's. */
+            highlightStart?: number;
             /**
-             * @description unusable: no beats in it. The page says to choose another and chooses the one before again.
+             * @description unusable: no beats in it, its analysis failed, or a song of the catalog the catalog installed no longer has. Before generating, the page says why and chooses the one before again, or the catalog's default for a song gone from it. An imported song found unusable after generating was asked for is not kept: the server puts the catalog's song chosen before the import in its place (replaced), and the project goes on in its state.
              * @enum {string}
              */
             status: "analysing" | "ready" | "unusable";
+            /** @description Present when the server put this song, one of the catalog's, in place of the imported song found unusable after generating was asked for: the song chosen before the import, or the catalog's default when the catalog no longer has it. While generating the page says 导入的歌识别不到节拍，已改用「」 with this song's title. */
+            replaced?: {
+                /** @description The imported song's title. */
+                title: string;
+            };
         };
         VideoCutSettings: {
             song?: components["schemas"]["VideoCutProjectSong"];
             /** @description An aspect's id from the catalog. */
             aspect: string;
-            /** @description A style's id from the catalog. */
+            /**
+             * @description auto: the server sets aspect by the selected files, landscape or portrait by which are more, landscape when as many. manual once the member chose an aspect: it is not changed for them again.
+             * @enum {string}
+             */
+            aspectMode: "auto" | "manual";
+            /** @description A style's id from the catalog, or custom: styleText then says what the member wants. */
             style: string;
+            /** @description The member's own words, put after the chosen preset's sentence whatever the style; with custom they are all the style says, and empty, it is as 智能推荐. */
+            styleText?: string;
             /** @description 长度 (M4-3), read only: the song's verse and chorus, once its analysis is done. */
             filmDuration?: number;
         };
@@ -9296,15 +9598,18 @@ export interface components {
             size: number;
             /** Format: date-time */
             modifiedAt: string;
+            /** @description Read in the browser, or failed to be. */
             read: boolean;
+            /** @description 读取失败: the browser could not read it. Never selected or starred while so; once read again it stays unselected until the page selects it. */
+            readFailed: boolean;
             duration?: number;
             width?: number;
             height?: number;
             /** Format: date-time */
             takenAt?: string;
-            /** @description 勾选: chosen to be uploaded and made a film of. New files are. */
+            /** @description 勾选: chosen to be uploaded and made a film of. New files are, unless reading them failed. */
             selected: boolean;
-            /** @description 星标: the film puts it in. Five at most. */
+            /** @description 星标: the film puts it in. Five at most, and always selected. */
             starred: boolean;
             /**
              * @description done once its video is in the photo library and the project has it.
@@ -9318,21 +9623,27 @@ export interface components {
         };
         VideoCutProject: {
             id: string;
+            /** @description From the selected files' days (11-02至11-07·6天), worked out again as they change and fixed once generating is asked for. */
             name: string;
             sample: boolean;
             state: components["schemas"]["VideoCutProjectState"];
             /** Format: date-time */
             createdAt: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description As in VideoCutProjectSummary: the member's last change.
+             */
             updatedAt: string;
             fileCount: number;
+            filesRead: number;
             progress: components["schemas"]["VideoCutProgress"];
             failure?: components["schemas"]["VideoCutFailure"];
             /** @description The last export's failure; the state is ready again. */
             exportFailure?: components["schemas"]["VideoCutExportFailure"];
             film?: components["schemas"]["VideoCutFilm"];
             coverAssetId?: string;
-            /** @description From uploading on, the snapshot taken when generating was asked for. */
+            coverAt?: number;
+            /** @description From uploading on, the snapshot taken when generating was asked for: the member changes it no more, and the server only puts the song before in place of an imported song found unusable (song.replaced). */
             settings: components["schemas"]["VideoCutSettings"];
             files: components["schemas"]["VideoCutProjectFile"][];
         };
@@ -9693,6 +10004,7 @@ export interface components {
         /** @description The `next` of the previous page. */
         FamilyCursor: string;
         TodoID: string;
+        ScreenID: string;
         ScoringBatchID: string;
         ScoringAnchorID: number;
         ScoringClaimToken: string;
@@ -9715,6 +10027,7 @@ export interface components {
         VideoCutAssetID: string;
         /** @description The music slot, from 1 to the film's last. */
         VideoCutSlot: number;
+        PhotoUploadID: string;
     };
     requestBodies: never;
     headers: never;
@@ -9872,6 +10185,11 @@ export type FamilyHint = components['schemas']['FamilyHint'];
 export type FamilyCatalog = components['schemas']['FamilyCatalog'];
 export type TodoDate = components['schemas']['TodoDate'];
 export type TodoCategory = components['schemas']['TodoCategory'];
+export type EinkScreenName = components['schemas']['EinkScreenName'];
+export type EinkScreenReport = components['schemas']['EinkScreenReport'];
+export type EinkScreen = components['schemas']['EinkScreen'];
+export type EinkPairedScreen = components['schemas']['EinkPairedScreen'];
+export type EinkAnswer = components['schemas']['EinkAnswer'];
 export type TodoScope = components['schemas']['TodoScope'];
 export type TodoStatus = components['schemas']['TodoStatus'];
 export type TodoStage = components['schemas']['TodoStage'];
@@ -9913,6 +10231,9 @@ export type PhotoTextChange = components['schemas']['PhotoTextChange'];
 export type PhotoTextHandleValue = components['schemas']['PhotoTextHandleValue'];
 export type PhotoSimilarResults = components['schemas']['PhotoSimilarResults'];
 export type PhotoImageSearch = components['schemas']['PhotoImageSearch'];
+export type PhotoFileKey = components['schemas']['PhotoFileKey'];
+export type PhotoAssetMatch = components['schemas']['PhotoAssetMatch'];
+export type PhotoUploadStatus = components['schemas']['PhotoUploadStatus'];
 export type PhotoAiStatus = components['schemas']['PhotoAIStatus'];
 export type PhotoDirectoryListing = components['schemas']['PhotoDirectoryListing'];
 export type MediaLibraryInput = components['schemas']['MediaLibraryInput'];
@@ -9986,6 +10307,8 @@ export type SystemUpdateImage = components['schemas']['SystemUpdateImage'];
 export type FamilyReactionName = components['schemas']['FamilyReactionName'];
 export type FamilyReaction = components['schemas']['FamilyReaction'];
 export type FamilyAssetIDs = components['schemas']['FamilyAssetIDs'];
+export type EinkPollMinutes = components['schemas']['EinkPollMinutes'];
+export type EinkScreenChange = components['schemas']['EinkScreenChange'];
 export type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 export type WorkspacePerson = components['schemas']['WorkspacePerson'];
 export type WorkspaceVia = components['schemas']['WorkspaceVia'];
@@ -10090,6 +10413,7 @@ export type ParameterFamilyRecordId = components['parameters']['FamilyRecordID']
 export type ParameterFamilyCommentId = components['parameters']['FamilyCommentID'];
 export type ParameterFamilyCursor = components['parameters']['FamilyCursor'];
 export type ParameterTodoId = components['parameters']['TodoID'];
+export type ParameterScreenId = components['parameters']['ScreenID'];
 export type ParameterScoringBatchId = components['parameters']['ScoringBatchID'];
 export type ParameterScoringAnchorId = components['parameters']['ScoringAnchorID'];
 export type ParameterScoringClaimToken = components['parameters']['ScoringClaimToken'];
@@ -10106,6 +10430,7 @@ export type ParameterVideoCutProjectId = components['parameters']['VideoCutProje
 export type ParameterVideoCutFileId = components['parameters']['VideoCutFileID'];
 export type ParameterVideoCutAssetId = components['parameters']['VideoCutAssetID'];
 export type ParameterVideoCutSlot = components['parameters']['VideoCutSlot'];
+export type ParameterPhotoUploadId = components['parameters']['PhotoUploadID'];
 export type $defs = Record<string, never>;
 export interface operations {
     getHealth: {
@@ -14771,6 +15096,221 @@ export interface operations {
             503: components["responses"]["ProductError"];
         };
     };
+    listEinkScreens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The screens */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["EinkScreen"][];
+                    };
+                };
+            };
+            403: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    pairEinkScreen: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EinkScreenName"];
+            };
+        };
+        responses: {
+            /** @description The screen and its token */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EinkPairedScreen"];
+                };
+            };
+            400: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            409: components["responses"]["ProductError"];
+            422: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    removeEinkScreen: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path: {
+                screenId: components["parameters"]["ScreenID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    changeEinkScreen: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path: {
+                screenId: components["parameters"]["ScreenID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EinkScreenChange"];
+            };
+        };
+        responses: {
+            /** @description The screen */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EinkScreen"];
+                };
+            };
+            400: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            409: components["responses"]["ProductError"];
+            422: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    askEinkNext: {
+        parameters: {
+            query?: {
+                /** @description Key of the picture the screen shows; empty after power-on */
+                shown?: string;
+                /** @description 1 when the screen pasted its own offline bar */
+                dirty?: "0" | "1";
+                /** @description Ignored: the first batch always redraws in full */
+                partial?: "0" | "1";
+                /** @description 手动 when someone pressed the power key */
+                force?: string;
+                bat?: number;
+                mv?: number;
+                chg?: "0" | "1";
+                usb?: "0" | "1";
+                fw?: string;
+                rssi?: number;
+                awake_ms?: number;
+                wake?: string;
+                reset?: string;
+                fail?: string;
+                hist?: string;
+                /** @description Ignored in the first batch */
+                tc?: number;
+                /** @description Ignored in the first batch */
+                rh?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What to do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EinkAnswer"];
+                };
+            };
+            401: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            429: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    getEinkPicture: {
+        parameters: {
+            query?: {
+                /** @description The key askEinkNext gave; only for logs */
+                h?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    /** @description The picture's key, without :bw */
+                    "X-Content-Hash"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            429: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
+    getEinkBar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bar */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            429: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
+        };
+    };
     getWorkspaceAccess: {
         parameters: {
             query?: never;
@@ -15469,7 +16009,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
+            503: components["responses"]["ProductError"];
         };
     };
     getVideoCutCatalogSongAudio: {
@@ -15503,6 +16043,13 @@ export interface operations {
                     "audio/*": string;
                 };
             };
+            /** @description The browser's copy, by its ETag, is still the song: asked again each time, as the file under the address may change. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: components["responses"]["ProductError"];
             /** @description The range is outside the song. */
             416: {
@@ -15511,7 +16058,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            501: components["responses"]["ProductError"];
         };
     };
     listVideoCutProjects: {
@@ -15533,7 +16079,6 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -15578,7 +16123,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -15603,7 +16147,6 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -15620,16 +16163,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted */
+            /** @description Deleted; the sample, taken out of the caller's list */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     addVideoCutProjectFiles: {
@@ -15666,7 +16207,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     deleteVideoCutProjectFile: {
@@ -15692,10 +16232,16 @@ export interface operations {
                     "application/json": components["schemas"]["VideoCutProject"];
                 };
             };
+            /** @description It was the last file; the project is deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     updateVideoCutSelection: {
@@ -15735,7 +16281,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     updateVideoCutSettings: {
@@ -15753,8 +16298,12 @@ export interface operations {
             content: {
                 "application/json": {
                     aspect?: string;
+                    /** @enum {string} */
+                    aspectMode?: "auto" | "manual";
                     style?: string;
-                    /** @description A song of the catalog; songs of the music library and imported ones have their own operations. */
+                    /** @description The member's own words; they follow whichever style is chosen. */
+                    styleText?: string;
+                    /** @description A song of the catalog; an imported one has its own operation. */
                     builtinSong?: string;
                 };
             };
@@ -15773,7 +16322,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     getVideoCutSongStructure: {
@@ -15799,45 +16347,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             501: components["responses"]["ProductError"];
-        };
-    };
-    putVideoCutSong: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-CSRF-Token": components["parameters"]["CSRFToken"];
-            };
-            path: {
-                projectId: components["parameters"]["VideoCutProjectID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @description A track of GET /api/v1/music/tracks. */
-                    trackId: string;
-                };
-            };
-        };
-        responses: {
-            /** @description The project with the song */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VideoCutProject"];
-                };
-            };
-            400: components["responses"]["ProductError"];
-            403: components["responses"]["ProductError"];
-            404: components["responses"]["ProductError"];
-            409: components["responses"]["ProductError"];
-            413: components["responses"]["ProductError"];
-            422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
-            503: components["responses"]["ProductError"];
         };
     };
     importVideoCutSong: {
@@ -15875,7 +16384,6 @@ export interface operations {
             409: components["responses"]["ProductError"];
             413: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     getVideoCutSongAudio: {
@@ -15909,6 +16417,13 @@ export interface operations {
                     "audio/*": string;
                 };
             };
+            /** @description The browser's copy, by its ETag, is still the song: asked again each time, as the file under the address may change. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: components["responses"]["ProductError"];
             /** @description The range is outside the song. */
             416: {
@@ -15917,7 +16432,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            501: components["responses"]["ProductError"];
         };
     };
     reportVideoCutProject: {
@@ -15941,7 +16455,6 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     generateVideoCutFilm: {
@@ -15977,7 +16490,6 @@ export interface operations {
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -16006,7 +16518,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
@@ -16457,6 +16968,7 @@ export interface operations {
                     "application/json": components["schemas"]["VideoCutNotices"];
                 };
             };
+            404: components["responses"]["ProductError"];
         };
     };
     listModules: {
@@ -18120,6 +18632,196 @@ export interface operations {
             415: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
+        };
+    };
+    matchPhotoAssets: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path: {
+                libraryId: components["parameters"]["PhotoLibraryID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    files: components["schemas"]["PhotoFileKey"][];
+                };
+            };
+        };
+        responses: {
+            /** @description One item per file, in order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["PhotoAssetMatch"][];
+                    };
+                };
+            };
+            400: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            422: components["responses"]["ProductError"];
+        };
+    };
+    createPhotoUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+                "Tus-Resumable": components["parameters"]["TusResumable"];
+                "Upload-Length": number;
+                "Upload-Metadata": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created; Location is the upload's path */
+            201: {
+                headers: {
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            413: components["responses"]["ProductError"];
+            422: components["responses"]["ProductError"];
+            429: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
+        };
+    };
+    getPhotoUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoUploadStatus"];
+                };
+            };
+            404: components["responses"]["ProductError"];
+        };
+    };
+    terminatePhotoUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+                "Tus-Resumable": components["parameters"]["TusResumable"];
+            };
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The upload is unknown */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["ProductError"];
+        };
+    };
+    getPhotoUploadOffset: {
+        parameters: {
+            query?: never;
+            header: {
+                "Tus-Resumable": components["parameters"]["TusResumable"];
+            };
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload's offset and length */
+            200: {
+                headers: {
+                    "Upload-Offset": number;
+                    "Upload-Length": number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The upload is unknown, canceled or expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    appendPhotoUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+                "Tus-Resumable": components["parameters"]["TusResumable"];
+                "Upload-Offset": number;
+            };
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/offset+octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Written; Upload-Offset is the new offset */
+            204: {
+                headers: {
+                    "Upload-Offset": number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["ProductError"];
+            /** @description The upload is unknown, canceled or expired: tus's own answer, as HEAD gives it, so the browser sends this file again from the start */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["ProductError"];
             507: components["responses"]["ProductError"];
         };
     };

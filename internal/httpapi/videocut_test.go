@@ -83,6 +83,10 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "videocut"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The demo catalog stands in for the licensed songs.
+	if err := app.WriteDemoCatalog(filepath.Join(dir, "videocut", app.CatalogDir)); err != nil {
+		t.Fatal(err)
+	}
 	// Jobs are queued and polled here; no job runs.
 	videoCutStore, err := app.Open(t.Context(), filepath.Join(dir, "videocut"),
 		app.Options{Grants: photoservice.LocalGrants(photoService, sessions, nil, logger), Logger: logger,
@@ -134,6 +138,97 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	if served != before || grants.registered != 0 {
 		t.Fatal("a request whose planning grant was not registered reached VideoCut")
 	}
+	grants.err = nil
+
+	// The start and prepare pages (#771): a project of the files the
+	// browser read, its list and state, checked against the contract.
+	file := func(name string, read bool) string {
+		if !read {
+			return `{"name":"` + name + `","size":1000,"modifiedAt":"2026-11-20T08:00:00Z","read":false}`
+		}
+		return `{"name":"` + name + `","size":1000,"modifiedAt":"2026-11-20T08:00:00Z","read":true,"duration":8,"width":1920,"height":1080,"takenAt":"2026-11-02T20:00:00+08:00"}`
+	}
+	var project struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		State string `json:"state"`
+		Files []struct {
+			ID string `json:"id"`
+		} `json:"files"`
+	}
+	decode(t, owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("a.mov", true)+`,`+file("b.mov", false)+`]}`, nil, http.StatusCreated).Body, &project)
+	if project.State != "importing" || project.Name != "11-02·1天" || len(project.Files) != 2 {
+		t.Fatalf("created %+v", project)
+	}
+	path := "/api/v1/videocut/projects/" + project.ID
+	// The catalog and the settings (#776, #777): 试听 by range.
+	owner.do(http.MethodGet, "/api/v1/videocut/catalog", "", nil, http.StatusOK)
+	// A catalog replaced may keep the id for another file: asked again each
+	// time, it is 304 while the file is the same.
+	catalogSong := owner.do(http.MethodGet, "/api/v1/videocut/songs/demo-slow/audio", "", map[string]string{"Range": "bytes=0-3"}, http.StatusPartialContent)
+	if got := catalogSong.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Fatalf("a catalog song's Cache-Control = %q", got)
+	}
+	owner.do(http.MethodGet, "/api/v1/videocut/songs/demo-slow/audio", "", map[string]string{"If-None-Match": catalogSong.Header().Get("ETag")}, http.StatusNotModified)
+	owner.do(http.MethodGet, "/api/v1/videocut/songs/other/audio", "", nil, http.StatusNotFound)
+	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"demo-slow","aspect":"9:16","style":"custom","styleText":"先风景后人物"}`, nil, http.StatusOK)
+	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"other"}`, nil, http.StatusBadRequest)
+	bob.do(http.MethodPatch, path+"/settings", `{"style":"smart"}`, nil, http.StatusNotFound)
+	// A song from the browser (#777), then the project's song to listen to.
+	octets := map[string]string{"Content-Type": "application/octet-stream"}
+	owner.do(http.MethodPost, path+"/song/import?name=%E6%88%91%E7%9A%84%E6%AD%8C.mp3", "two minutes of song", octets, http.StatusOK)
+	owner.do(http.MethodGet, path+"/song/audio", "", map[string]string{"Range": "bytes=0-3"}, http.StatusPartialContent)
+	// Back to a song of the catalog, kept before the imported one: the
+	// browser's copy of the imported song is not taken for it.
+	heard := owner.do(http.MethodGet, path+"/song/audio", "", nil, http.StatusOK)
+	owner.do(http.MethodPatch, path+"/settings", `{"builtinSong":"demo-fast"}`, nil, http.StatusOK)
+	owner.do(http.MethodGet, path+"/song/audio", "", map[string]string{
+		"If-None-Match": heard.Header().Get("ETag"), "If-Modified-Since": heard.Header().Get("Last-Modified"),
+	}, http.StatusOK)
+	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("a.mov", true)+`,`+file("b.mov", false)+`]}`, nil, http.StatusOK)
+	owner.do(http.MethodPost, "/api/v1/videocut/projects", `{"requestKey":"k1","files":[`+file("c.mov", true)+`]}`, nil, http.StatusConflict)
+	owner.do(http.MethodPost, path+"/generate", `{"requestKey":"g1"}`, nil, http.StatusConflict)
+	owner.do(http.MethodPost, path+"/heartbeat", "", nil, http.StatusNoContent)
+	failed := `{"name":"b.mov","size":1000,"modifiedAt":"2026-11-20T08:00:00Z","read":true,"readFailed":true}`
+	decode(t, owner.do(http.MethodPost, path+"/files", `{"files":[`+failed+`]}`, nil, http.StatusOK).Body, &project)
+	if project.State != "pending" {
+		t.Fatalf("after b failed: %+v", project)
+	}
+	owner.do(http.MethodPatch, path+"/selection", `{"files":[{"fileId":"`+project.Files[1].ID+`","selected":true}]}`, nil, http.StatusBadRequest)
+	owner.do(http.MethodPatch, path+"/selection", `{"files":[{"fileId":"`+project.Files[0].ID+`","starred":true}]}`, nil, http.StatusOK)
+	owner.do(http.MethodPost, path+"/files", `{"files":[{"name":"huge.mov","size":4294967297,"modifiedAt":"2026-11-20T08:00:00Z","read":false}]}`, nil, http.StatusUnprocessableEntity)
+	owner.do(http.MethodDelete, path+"/files/"+project.Files[1].ID, "", nil, http.StatusOK)
+	bob.do(http.MethodGet, path, "", nil, http.StatusNotFound)
+	decode(t, owner.do(http.MethodPost, path+"/generate", `{"requestKey":"g1"}`, nil, http.StatusOK).Body, &project)
+	if project.State != "uploading" || grants.registered == 0 {
+		t.Fatalf("generated %+v, grants %d", project, grants.registered)
+	}
+	owner.do(http.MethodPost, path+"/files", `{"files":[`+file("c.mov", true)+`]}`, nil, http.StatusConflict)
+	// Uploading, there is nothing to resume (#780); a video the member does
+	// not have is refused.
+	owner.do(http.MethodPost, path+"/resume", "", nil, http.StatusConflict)
+	owner.do(http.MethodPost, path+"/assets", `{"requestKey":"a1","assetId":"asset:none","fileId":"`+project.Files[0].ID+`"}`, nil, http.StatusUnprocessableEntity)
+	var list struct {
+		Items []struct {
+			ID     string `json:"id"`
+			Sample bool   `json:"sample"`
+		} `json:"items"`
+	}
+	decode(t, owner.do(http.MethodGet, "/api/v1/videocut/projects", "", nil, http.StatusOK).Body, &list)
+	if len(list.Items) != 2 || list.Items[0].ID != project.ID || !list.Items[1].Sample {
+		t.Fatalf("list = %+v", list)
+	}
+	// Deleting the sample takes it out of this member's list alone; its
+	// link still reads (PRD v0.5).
+	owner.do(http.MethodDelete, "/api/v1/videocut/projects/sample", "", nil, http.StatusNoContent)
+	decode(t, owner.do(http.MethodGet, "/api/v1/videocut/projects", "", nil, http.StatusOK).Body, &list)
+	if len(list.Items) != 1 || list.Items[0].ID != project.ID {
+		t.Fatalf("list after deleting the sample = %+v", list)
+	}
+	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample", "", nil, http.StatusOK)
+	owner.do(http.MethodDelete, path, "", nil, http.StatusNoContent)
+	owner.do(http.MethodGet, path, "", nil, http.StatusNotFound)
+
 	var notices struct {
 		Items []domain.Notice `json:"items"`
 	}

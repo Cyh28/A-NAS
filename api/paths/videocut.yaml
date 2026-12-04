@@ -1,11 +1,13 @@
 # 剪辑中心 as Venus (docs/specs/venus.md, ADR 0041). The contract came first
 # (#694): an operation VideoCut does not serve yet answers 501
 # not_implemented, which each such operation declares until it is served
-# (drop its 501 then), and the Web answers it from its MSW stand-ins
-# (web/src/videocut/mocks) until it does. Served only while
+# (drop its 501 then), and the Web's Fake preview answers it from its MSW
+# stand-ins (web/src/videocut/mocks) until it does; the Web's tests use the
+# stand-ins for every operation. Served only while
 # ANAS_VIDEOCUT_ENABLED is on; otherwise every path answers 404. A sample
 # project's id works on every read; anything that changes it is
-# sample_read_only (403).
+# sample_read_only (403), but deleting it, which only takes it out of the
+# caller's list.
 /api/v1/videocut:
   get:
     operationId: getVideoCut
@@ -16,11 +18,14 @@
 /api/v1/videocut/catalog:
   get:
     operationId: getVideoCutCatalog
-    summary: "The three songs VideoCut has, the aspects and styles a film can take, and what a new project starts with (M4)"
+    summary: "The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4)"
+    description: >-
+      The songs are installed on the NAS beside VideoCut's store (docs/runbooks/install-videocut-catalog.md); without them, or
+      with a catalog VideoCut does not accept, it is catalog_unavailable (503), and a new project starts without a song.
     responses:
       "200": { description: The catalog, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutCatalog" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "503": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/songs/{songId}/audio:
   get:
     operationId: getVideoCutCatalogSongAudio
@@ -31,26 +36,27 @@
     responses:
       "200": { description: Audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
       "206": { description: Partial audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
+      "304": { description: "The browser's copy, by its ETag, is still the song: asked again each time, as the file under the address may change." }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "416": { description: The range is outside the song. }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects:
   get:
     operationId: listVideoCutProjects
-    summary: "The caller's projects, newest first, and last the sample every member has (M1-1)"
+    summary: "The caller's projects, the most recently changed first, and last the sample every member has, unless the caller deleted it (M1-1)"
     responses:
       "200": { description: The projects, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProjectList" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
   post:
     operationId: createVideoCutProject
     description: >-
       Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件).
       It is importing while a file of the list is not read yet, and pending once all are, with the catalog's defaults
-      as its settings. The same requestKey again returns the same project (200); the key of another request is a
-      conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over
-      4 GB file_too_large (422).
+      as its settings. A file whose reading failed (readFailed) counts as read and is not selected. The same requestKey
+      again returns the same project (200); the key of another request is a conflict. The same file twice in the list
+      counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422). A member keeps
+      999 projects at most, the sample aside: one more is too_many_projects (422), and the page asks them to delete some
+      first. Making it counts as the project's first 报到.
     parameters: [{ $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -71,7 +77,6 @@
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}:
   get:
     operationId: getVideoCutProject
@@ -81,23 +86,26 @@
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
   delete:
     operationId: deleteVideoCutProject
-    summary: "Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041). The sample is sample_read_only (403)"
+    summary: "Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041)"
+    description: >-
+      The sample is every member's and stays as it is: deleting it only takes it out of the caller's list, other members
+      keep it, and its id still reads it. Deleting it again answers 204 as well.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     responses:
-      "204": { description: Deleted }
-      "403": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "204": { description: "Deleted; the sample, taken out of the caller's list" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/files:
   post:
     operationId: addVideoCutProjectFiles
     description: >-
       Add files to the list, or what the browser has read of files already in it, told by name, size and modification
-      time: 继续选择 on the start page, and each file as it is read. Only while importing or pending (project_state,
-      409); past 200 files is too_many_files (422).
+      time: 继续选择 on the start page, 添加素材 on the prepare page, and each file as it is read or fails to be. An
+      importing project is pending once every file is read; a pending one stays pending, though generating waits for
+      the new files (files_unread). A file told with readFailed loses its 勾选 and 星标; told again without it, it is
+      read and stays unselected until the page selects it. Only while importing or pending (project_state, 409); past
+      200 files is too_many_files (422). It counts as a 报到.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -116,25 +124,24 @@
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/files/{fileId}:
   delete:
     operationId: deleteVideoCutProjectFile
-    summary: "Take a file out of the list, while importing or pending (project_state, 409)"
+    summary: "Take a file out of the list, while importing or pending (project_state, 409). Taking out the last one deletes the project (204)"
     parameters:
       - { $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }
       - { $ref: "../components/videocut.yaml#/parameters/VideoCutFileID" }
       - { $ref: "../components/common.yaml#/parameters/CSRFToken" }
     responses:
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }
+      "204": { description: It was the last file; the project is deleted }
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/selection:
   patch:
     operationId: updateVideoCutSelection
-    summary: "勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422), and changes nothing"
+    summary: "勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A starred file is always selected: starring selects it, taking the star off leaves it selected, and leaving it out unstars it; asking for both a star and leaving it out is validation_failed (400). A sixth star is too_many_stars (422); selecting or starring a file whose reading failed is validation_failed (400). Either changes nothing"
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -165,11 +172,16 @@
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/settings:
   patch:
     operationId: updateVideoCutSettings
-    summary: "The aspect, the style, or one of the catalog's songs (M4), saved as they change, while importing or pending (project_state, 409). An id the catalog does not have is validation_failed (400)"
+    summary: "The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)"
+    description: >-
+      While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode
+      auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed
+      (400). style is a preset of the catalog or custom;
+      styleText follows any of them. Once generating was asked for the settings are its snapshot, and every change is
+      project_state (409).
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -181,45 +193,17 @@
             minProperties: 1
             properties:
               aspect: { type: string, minLength: 1 }
+              aspectMode: { type: string, enum: [auto, manual] }
               style: { type: string, minLength: 1 }
-              builtinSong: { type: string, minLength: 1, description: "A song of the catalog; songs of the music library and imported ones have their own operations." }
+              styleText: { type: string, maxLength: 100, description: "The member's own words; they follow whichever style is chosen." }
+              builtinSong: { type: string, minLength: 1, description: "A song of the catalog; an imported one has its own operation." }
     responses:
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }
       "400": { $ref: "../components/common.yaml#/responses/ProductError" }
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/song:
-  put:
-    operationId: putVideoCutSong
-    description: >-
-      Choose a track of the caller's music library as the project's song, while importing or pending. The Product
-      Service opens the track through the File Broker as the caller and streams it to VideoCut, which keeps a copy and
-      analyses it in the background. Another member's track answers not_found, as a missing one; one the caller may no
-      longer open is forbidden (403). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than
-      8 minutes is song_length (422).
-    parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
-    requestBody:
-      required: true
-      content:
-        application/json:
-          schema:
-            type: object
-            additionalProperties: false
-            required: [trackId]
-            properties:
-              trackId: { type: string, minLength: 1, maxLength: 256, description: "A track of GET /api/v1/music/tracks." }
-    responses:
-      "200": { description: The project with the song, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }
-      "400": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "403": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "404": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "409": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "413": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "422": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
   get:
     operationId: getVideoCutSongStructure
     summary: "The film's parts and slots as the project's song makes them, before the timeline is made (M5-1, M6-3, M6-4). A song still being analysed is song_not_ready (409)"
@@ -232,7 +216,11 @@
 /api/v1/videocut/projects/{projectId}/song/import:
   post:
     operationId: importVideoCutSong
-    summary: "Import a song file from the browser as the project's song (M4-1 导入), while importing or pending. Limits as for a track of the music library; a file with no audio is not_audio (422)"
+    summary: "Import a song file from the browser as the project's song (M4-1 导入)"
+    description: >-
+      While importing or pending (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or
+      longer than 8 minutes is song_length (422); a file with no audio is not_audio (422). The song is analysed in the
+      background (song.status).
     parameters:
       - { $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }
       - { $ref: "../components/common.yaml#/parameters/CSRFToken" }
@@ -249,7 +237,6 @@
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "413": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/song/audio:
   get:
     operationId: getVideoCutSongAudio
@@ -260,29 +247,34 @@
     responses:
       "200": { description: Audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
       "206": { description: Partial audio content, content: { audio/*: { schema: { type: string, format: binary } } } }
+      "304": { description: "The browser's copy, by its ETag, is still the song: asked again each time, as the file under the address may change." }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "416": { description: The range is outside the song. }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/heartbeat:
   post:
     operationId: reportVideoCutProject
     description: >-
-      报到: the page that has an importing or uploading project open says so every 30 seconds
-      (docs/specs/venus.md#网页报到). An importing project two minutes without it is dropped; an uploading one two
-      minutes without it or an upload becomes upload_interrupted. Other states take it and change nothing.
+      报到 (docs/specs/venus.md#网页报到), every 30 seconds. While importing, or pending with files not read yet, the
+      page reports only while its reading queue still has a file of the project: after a reload it has none and does
+      not. While uploading, the desktop's upload of the project reports while a selected file has not been given to
+      the project yet (POST .../assets), closed VideoCut window or not; the upload's own progress is not a report.
+      Making the project, POST .../files, .../generate, .../resume, .../retry and .../assets count as one too. Two minutes
+      without: an importing project is dropped; a pending one loses the files not read yet, and keeps the rest, its
+      selection and settings; an uploading one becomes upload_interrupted. A report changes no state.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     responses:
       "204": { description: Noted }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/generate:
   post:
     operationId: generateVideoCutFilm
     description: >-
       开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is
-      uploading. Only while pending (project_state, 409), with a file selected (nothing_selected, 422) and a song that
-      is not unusable (song_unusable, 422); a song still being analysed does not wait. The same requestKey again
-      returns the project (200).
+      uploading, and its name is fixed. Only while pending (project_state, 409), with every file of the list read
+      (files_unread, 409), a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable,
+      422); a song still being analysed does not wait. An imported song found unusable after is replaced by the
+      server with the catalog's song chosen before it (song.replaced), and the project goes on. The same requestKey
+      again returns the project (200).
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -302,15 +294,17 @@
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/resume:
   post:
     operationId: resumeVideoCutUpload
-    summary: "Go on uploading an upload_interrupted project once its files are chosen again; it is uploading again. Other states are project_state (409)"
+    summary: "Go on uploading an upload_interrupted project; it is uploading again. Other states are project_state (409)"
     description: >-
-      Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one
-      开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered
-      is assistant_unavailable (503), and the project stays as it was.
+      Called once the files are chosen again after a reload, and by the tab that still has them once the network is
+      back. Only this takes the project back to uploading: files given to it while interrupted were kept, and if
+      every selected file has been, it goes straight on to queued or generating. Generating follows once the files
+      have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than
+      the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and
+      the project stays as it was.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     responses:
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }
@@ -318,11 +312,12 @@
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/retry:
   post:
     operationId: retryVideoCutProject
     summary: "Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)"
+    description: >-
+      Like .../resume it counts as a 报到: the last one was before the project failed.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     responses:
       "200": { description: The project, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProject" } } } }
@@ -345,9 +340,13 @@
     operationId: addVideoCutProjectAsset
     description: >-
       Give the project a video the browser uploaded to the caller's photo library, and start its analysis. With fileId
-      it is that file of the list, while uploading (project_state, 409); without, a video added on the film page
-      (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed. The same
-      requestKey again changes nothing more. A video the caller cannot see is assets_unavailable (422).
+      it is that file of the list, while uploading or upload_interrupted (project_state, 409): while interrupted the
+      video is kept and the state waits for POST .../resume. Without, it is a video added on the film page (M7-4),
+      while ready or exported, which the page puts in a slot with a place edit once analysed (not served yet: 501).
+      The first video a project is given registers its photo grant with the caller's session; each after is added to
+      it. The same requestKey again changes nothing more; a file already given a video answers it again for the same
+      one and conflict (409) for another. A video the caller cannot see is assets_unavailable (422).
+      It counts as a 报到.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -482,7 +481,7 @@
     operationId: askVideoCutAssistant
     description: >-
       One sentence to the assistant (M8): a search of the project's videos, answered with groups of beats to put in a
-      slot, or a question, answered in words. With slot it is about that shot, as from the box under 这一镜 (M8-2,
+      slot, or a question, answered in words. With slot it is about that shot, as from the box under 分镜 (M8-2,
       M8-3). Nothing changes until the page makes an edit. Searching that does not work now is search_unavailable
       (503).
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
@@ -552,3 +551,4 @@
     summary: "The desktop's notices of the caller's jobs: waiting for VNAS to plan them (with why, when there is a reason), being planned by a round of VNAS, needing the member, and films saved or jobs failed in the last day"
     responses:
       "200": { description: "The notices, newest first", content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutNotices" } } } }
+      "404": { $ref: "../components/common.yaml#/responses/ProductError" }

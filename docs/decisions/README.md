@@ -71,6 +71,7 @@
 - [2026-11-06：虚拟伙伴（大肥鱼）V1 的形象、实现方式与 VNAS 的控制](2026-11-06-companion-v1.md)
 - [2026-11-06：虚拟伙伴 V1 是否不含待办与专注计时](2026-11-06-companion-v1-no-todo-focus.md)（pending）
 - [2026-11-06：虚拟伙伴旧分支中的第三方素材怎么清除](2026-11-06-companion-old-branches.md)（pending）
+- [2026-11-26：虚拟伙伴停在成员放的地方、点它和 VNAS 说话、自己的开关菜单](2026-11-26-companion-stays-and-talks.md)
 
 ### 家庭中心
 
@@ -85,11 +86,13 @@
 - [2026-11-25：规划没有完成时自动重来，到上限仍失败就让任务失败并通知](2026-11-25-montage-planning-retries.md)
 - [2026-11-27：Venus PRD v3 没写清或前后矛盾的四处怎么做](2026-11-27-venus-prd-gaps.md)
 - [2026-12-02：Venus 成片页的窗口下限、示例作品与下载被拦截](2026-12-02-venus-cut-page.md)
+- [2026-11-30：Venus 开始页与准备页：PRD 前后矛盾和没写清的地方怎么做](2026-11-30-venus-start-prepare.md)
+- [2026-12-03：Venus 的剪辑风格中，哪些按拍摄时间排镜头，自定义的字怎样和风格一起用](2026-12-03-venus-style-shot-order.md)
 
 ### 家庭待办
 
 - [2026-11-16：家庭待办是不是本体能力、按什么分范围、先做哪一步](2026-11-16-family-todos-first-step.md)
-- [2026-11-17：家庭待办规格中补充的默认规则](2026-11-17-family-todos-default-rules.md)（pending）
+- [2026-11-17：家庭待办规格中补充的默认规则](2026-11-17-family-todos-default-rules.md)
 
 ### 墨水屏
 

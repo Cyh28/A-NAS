@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb"
 	"github.com/zhongwater123/A-NAS/internal/sqlitedb/sqlitedbtest"
@@ -75,5 +76,36 @@ func TestGoingBackBeforeJobKindsForgetsEditsAndRecuts(t *testing.T) {
 		if err := db.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
 			t.Errorf("%s = %d, %v; want %d", query, got, err, want)
 		}
+	}
+}
+
+// A build from before the hidden sample (#771) drops who deleted it, and
+// lists the sample for them again; the step applied again starts empty.
+func TestGoingBackBeforeTheHiddenSampleListsItAgain(t *testing.T) {
+	ctx := t.Context()
+	d, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	if err := d.HideVenusSample(ctx, "user:alice", at); err != nil {
+		t.Fatal(err)
+	}
+	if hidden, err := d.VenusSampleHidden(ctx, "user:alice"); err != nil || !hidden {
+		t.Fatalf("hidden = %v, %v", hidden, err)
+	}
+	before := schema
+	before.Steps = schema.Steps[:len(schema.Steps)-1]
+	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), before); err != nil {
+		t.Fatalf("going back: %v", err)
+	}
+	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), schema); err != nil {
+		t.Fatalf("going forward again: %v", err)
+	}
+	if hidden, err := d.VenusSampleHidden(ctx, "user:alice"); err != nil || hidden {
+		t.Fatalf("hidden after going back and forward = %v, %v", hidden, err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1,0 +1,263 @@
+/* The start page (PRD M1-1, M2-1): centred, at most 960 wide. */
+.panel,
+.works {
+  width: 100%;
+  max-width: 960px;
+  justify-self: center;
+}
+
+.panel {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+}
+
+.headline {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+}
+
+.headline em {
+  color: var(--vn-brand);
+  font-style: normal;
+}
+
+.subhead,
+.muted {
+  margin: 0;
+  color: var(--vn-muted);
+}
+
+.dropZone {
+  display: grid;
+  gap: var(--space-2);
+  place-items: center;
+  align-content: center;
+  height: 240px;
+  border: 1px dashed var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: var(--vn-surface);
+  color: var(--vn-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.over .dropZone,
+.over .list {
+  border-color: var(--vn-brand);
+}
+
+.dropZone small {
+  color: var(--vn-muted);
+}
+
+.primary {
+  padding: 6px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--vn-brand);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.primary:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.list {
+  position: relative;
+  display: grid;
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: var(--vn-surface);
+  overflow: hidden;
+}
+
+/* The 2px line along the top: how many are read. */
+.total {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  background: var(--vn-brand);
+}
+
+.listHead,
+.listFoot {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+}
+
+.listFoot {
+  justify-content: space-between;
+  border-top: 1px solid var(--vn-line);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vn-brand);
+  font: inherit;
+  cursor: pointer;
+}
+
+.files {
+  max-height: 324px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px 160px 112px 24px;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 4px var(--space-3);
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar,
+.cardBar {
+  display: block;
+  height: 2px;
+  background: var(--vn-line);
+}
+
+.bar span,
+.cardBar span {
+  display: block;
+  height: 100%;
+  background: var(--vn-brand);
+}
+
+.file[data-state="failed"] .bar span {
+  background: var(--vn-danger);
+}
+
+.failed,
+.danger {
+  color: var(--vn-danger);
+}
+
+.remove {
+  border: 0;
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.works h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--vn-text-14);
+}
+
+/* Four cards a row; two below 900 (PRD M1-1). */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+@container venus (max-width: 898px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .headline {
+    font-size: 20px;
+  }
+}
+
+.card {
+  position: relative;
+}
+
+.open {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  background: var(--vn-raised);
+  object-fit: cover;
+}
+
+.cardName {
+  font-weight: 600;
+}
+
+.cardState {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.cardBar {
+  width: 48px;
+}
+
+/* 反馈 and 删除 on hover, at the cover's top right. */
+.cardActions {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  display: flex;
+  gap: var(--space-1);
+  opacity: 0;
+}
+
+.card:hover .cardActions,
+.card:focus-within .cardActions {
+  opacity: 1;
+}
+
+.cardActions button {
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.6);
+  color: var(--vn-text);
+  font: inherit;
+  font-size: var(--vn-text-12);
+  cursor: pointer;
+}
+
+.cardActions .danger {
+  color: var(--vn-danger);
+}
+
+.dropTarget {
+  display: grid;
+}

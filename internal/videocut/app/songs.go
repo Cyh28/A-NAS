@@ -32,16 +32,17 @@ import (
 // Worker's music operation picks the excerpt and its slots from them
 // (MusicComputer).
 
-// Limits of a song (docs/specs/videocut-center.md, 本稿补充的默认规则).
+// Limits of a song (docs/specs/videocut-center.md, 本稿补充的默认规则): the
+// same for one imported and one of Venus's catalog, so the domain's.
 const (
-	MaxSongBytes   = 100 << 20
-	MinSongSeconds = 30.0
-	MaxSongSeconds = 8 * 60.0
+	MaxSongBytes   = domain.VenusMaxSongBytes
+	MinSongSeconds = domain.VenusMinSongSeconds
+	MaxSongSeconds = domain.VenusMaxSongSeconds
 	// SongTarget is how long the film aims to be, as in the eighth version
 	// (domain.options.Case.target); the excerpt follows the music from it.
 	SongTarget = 90.0
 	// maxTitleRunes bounds a song's title as the music library reports it.
-	maxTitleRunes = 200
+	maxTitleRunes = domain.VenusMaxSongTitle
 )
 
 // Where the copies live under the store's root: songs/<sha256>/audio, and
@@ -109,9 +110,7 @@ type keptSelection struct {
 }
 
 // SongTitle is a song's title as VideoCut keeps it: trimmed, and
-// at most maxTitleRunes long. The Product Service cuts a title the same way
-// before it sends it (protocol.CopySong), so that a long one fits the
-// header it travels in.
+// at most maxTitleRunes long.
 func SongTitle(title string) string {
 	title = strings.TrimSpace(title)
 	if runes := []rune(title); len(runes) > maxTitleRunes {
@@ -280,12 +279,13 @@ func (s *Store) songRowFor(ctx context.Context, tx *db.Tx, owner, sha, title, co
 	return id, err
 }
 
-// releaseSong removes a finished job's song when its last reference goes.
+// releaseSong removes owner's songs nothing uses any more: a finished job's,
+// or the one a Venus project imported and let go of.
 func (s *Store) releaseSong(ctx context.Context, owner string) {
 	s.songs.Lock()
 	defer s.songs.Unlock()
 	if err := s.db.ForgetUnusedSongs(ctx, owner); err != nil {
-		s.logger.WarnContext(ctx, "releasing a finished job's song failed", "error", err)
+		s.logger.WarnContext(ctx, "releasing unused songs failed", "error", err)
 		return
 	}
 	s.removeUnusedCopies(ctx)
@@ -361,10 +361,15 @@ func (s *Store) song(ctx context.Context, q queryer, id string) (songRow, error)
 	if err != nil {
 		return songRow{}, err
 	}
+	return decodeSong(kept)
+}
+
+// decodeSong is a kept song row with its analysis read.
+func decodeSong(kept db.SongRow) (songRow, error) {
 	row := songRow{SongRow: kept}
 	if analysis := kept.Analysis; analysis.Valid {
 		if err := json.Unmarshal([]byte(analysis.String), &row.analysis); err != nil {
-			return songRow{}, fmt.Errorf("song %s: %w", id, err)
+			return songRow{}, fmt.Errorf("song %s: %w", kept.ID, err)
 		}
 	}
 	return row, nil

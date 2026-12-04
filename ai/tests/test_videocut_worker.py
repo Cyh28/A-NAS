@@ -14,6 +14,7 @@ import struct
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 RUNTIME = bool(importlib.util.find_spec("numpy") and importlib.util.find_spec("PIL"))
 
@@ -290,6 +291,23 @@ class BriefTest(unittest.TestCase):
                                          "段落2": {"画面1": {"beats": ["v2-0/1"], "shows": "人", "link": "走近"}}}}
         turned = worker.op_shots_answer({"answer": answer, "pictures": shots["pictures"], "picked": picked}, {})
         self.assertEqual(turned["answer"]["parts"][1]["pictures"][0]["beats"], ["v2-0/1"])
+
+    def test_a_venus_style_reaches_the_planning_model(self):
+        # The sample VideoCut's domain test checks VenusPlanning against (#778): the style's sentence and the member's
+        # words are the ask, after the default instruction and a ；, and only 时间顺序 keeps the shooting order.
+        sample = Path(__file__).resolve().parents[2] / "internal/videocut/domain/testdata/venus-style-planning.json"
+        cards = [described("v1-0", "photo:a", 0.0, 10.0), described("v2-0", "photo:b", 0.0, 12.0)]
+        for entry in json.loads(sample.read_text(encoding="utf-8")):
+            planning = entry["planning"]
+            with self.subTest(settings=entry["settings"]):
+                data = worker.op_plan_brief({"step": "pick", "cards": cards, "music": brief_music(), **planning}, {})["data"]
+                if planning["ask"]:
+                    self.assertTrue(data["instruction"].endswith("的短片；" + planning["ask"]), data["instruction"])
+                else:
+                    self.assertTrue(data["instruction"].endswith("的短片"), data["instruction"])
+                self.assertEqual(data["order"], "shooting" if planning["chronological"] else "free")
+                self.assertEqual("按拍摄时间顺序" in data["instruction"], planning["chronological"])
+                self.assertTrue(data["instruction"].startswith(("按拍摄时间顺序，把", "把")), data["instruction"])
 
     def test_a_recuts_briefs_carry_its_sentence_and_the_plan_it_starts_from(self):
         from anas_videocut.ops import brief

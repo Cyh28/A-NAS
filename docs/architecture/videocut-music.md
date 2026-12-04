@@ -8,10 +8,7 @@
 ## 数据流
 
 ```text
-浏览器 ──PUT /projects/{id}/song {trackId}──▶ anas-api
-                                               │ 音乐功能播放的同一条路径：经文件代理以成员身份打开文件
-                                               ▼
-                                     anas-videocut（流式收下）
+浏览器 ──POST /projects/{id}/song/import（歌曲文件）──▶ anas-videocut（流式收下）
    songs/<sha256>/audio ◀── 按内容摘要存一份；FFmpeg Worker probe：要有音频，30 秒到 8 分钟
         │ 后台，一次一首
         ├─ FFmpeg Worker audio PCM：立体声 44.1 kHz ─┐  两条管道，依次写
@@ -22,7 +19,7 @@
    剪辑计算 Worker 的 music：第八版的选段与小节槽 → songs 行：ready 或 unusable（原因）
 ```
 
-- **复制**：`protocol.CopySong` 是 anas-api 对 `PUT /api/v1/videocut/projects/{id}/song` 的专门处理（[`internal/videocut/protocol/song.go`](../../internal/videocut/protocol/song.go)）。它调 `music.Service.OpenTrack`，与音乐播放相同，看不到的曲目（包括别人个人空间里的）回答 404；音乐库已知的大小与时长先挡掉超限的，不复制。文件在扫描之后被删回答 404，成员已无权打开回答 403，与音乐功能播放这首歌时相同。歌曲经 `X-A-NAS-Song` 头带上标题与能否直接播放（音乐功能的 `Transcode`）；标题先截到剪辑中心保存的 200 个字符（`app.SongTitle`），再长的标签也放得进这个头。这个头只由 anas-api 设置：转发代理先去掉浏览器发来的所有 `X-A-NAS-` 头，再放上 anas-api 生成的这一个（[`serviceproxy.WithInternalHeader`](../../internal/serviceproxy/serviceproxy.go)）。
+- **复制**（已删除）：Venus 初版不接成员音乐库，`PUT /projects/{id}/song` 与下面说的 `protocol.CopySong` 已于 2026-12-01 删除（[#770](https://github.com/zhongwater123/A-NAS/issues/770)），歌改由浏览器导入（`POST /projects/{id}/song/import`）。原来的做法：`protocol.CopySong` 是 anas-api 对 `PUT /api/v1/videocut/projects/{id}/song` 的专门处理（原在 `internal/videocut/protocol/song.go`）。它调 `music.Service.OpenTrack`，与音乐播放相同，看不到的曲目（包括别人个人空间里的）回答 404；音乐库已知的大小与时长先挡掉超限的，不复制。文件在扫描之后被删回答 404，成员已无权打开回答 403，与音乐功能播放这首歌时相同。歌曲经 `X-A-NAS-Song` 头带上标题与能否直接播放（音乐功能的 `Transcode`）；标题先截到剪辑中心保存的 200 个字符（`app.SongTitle`），再长的标签也放得进这个头。这个头只由 anas-api 设置：转发代理先去掉浏览器发来的所有 `X-A-NAS-` 头，再放上 anas-api 生成的这一个（[`serviceproxy.WithInternalHeader`](../../internal/serviceproxy/serviceproxy.go)）。
 - **收下**：剪辑服务边收边算 SHA-256，超过 100 MiB 回答 413；再请 FFmpeg Worker probe，没有音频或时长不在 30 秒到 8 分钟回答 422（上限见“用时与内存”）（[`internal/videocut/app/songs.go`](../../internal/videocut/app/songs.go)）。副本按内容存成 `songs/<sha256>/audio`，几位成员选同一首共用一份。
 - **表**：`videocut.db` 第 2 步加 `songs`（每位成员一行：摘要、标题、时长、状态、不可用的原因、等待的原因、分析结果与响度）与 `projects.song_id`、`song_start`、`song_selection`，带 Down（[`internal/videocut/app/store.go`](../../internal/videocut/app/store.go)）。`song_selection` 是成员拖动起点后那一段的选段，连同计算 Worker 的领域代码读的那份数据：读项目不用再算，任务也直接用成员看到的这一段，不再找计算 Worker。
 - **回收**：删除项目、换歌、删除账号后，删掉没有项目再用的 `songs` 行，再删掉没有行引用的副本目录；存储打开时对一次账，清掉没收完的 `songs/.incoming/`，再开始分析（`Store.StartWorkers`）。进行中的任务开始时记下的那首歌也算引用：项目换了歌，原来的副本留到这个任务结束或取消（`unusedSongs`，[`internal/videocut/app/songs.go`](../../internal/videocut/app/songs.go)）。
@@ -155,7 +152,7 @@
 - ADR：[0016](../adr/0016-ship-photo-ai-as-a-built-in-offline-capability.md)、[0034](../adr/0034-release-as-signed-debian-packages-and-update-devices-with-sysupdate.md)（运行环境与模型的交付做法）
 - 手册：[在实验 NAS 上启用配乐分析](../runbooks/enable-videocut-music.md)
 - 代码：
-  - 选歌、副本与回收、试听、起点：[`internal/videocut/protocol/song.go`](../../internal/videocut/protocol/song.go)、[`internal/videocut/app/songs.go`](../../internal/videocut/app/songs.go)
+  - 副本与回收、试听、起点：[`internal/videocut/app/songs.go`](../../internal/videocut/app/songs.go)
   - 分析、等待与失败：[`internal/videocut/app/analysis.go`](../../internal/videocut/app/analysis.go)、[`internal/videocut/external/music.go`](../../internal/videocut/external/music.go)
   - 任务取选段：[`internal/videocut/app/jobmusic.go`](../../internal/videocut/app/jobmusic.go)
   - 选段：[`ai/anas_videocut/ops/music.py`](../../ai/anas_videocut/ops/music.py)、[`ai/anas_videocut/algo/music.py`](../../ai/anas_videocut/algo/music.py)、[`internal/videocutcompute/music.go`](../../internal/videocutcompute/music.go)
@@ -163,7 +160,7 @@
   - 运行环境与打包：[`scripts/build-videocut-music-runtime.sh`](../../scripts/build-videocut-music-runtime.sh)、[`scripts/build-content-packages.sh`](../../scripts/build-content-packages.sh)、[`scripts/build-packages.sh`](../../scripts/build-packages.sh)
   - 仓库与软件包不含歌曲的检查：[`scripts/check-no-songs.sh`](../../scripts/check-no-songs.sh)
 - 测试：
-  - Go：[`internal/videocut/app/songs_test.go`](../../internal/videocut/app/songs_test.go)、[`internal/videocut/app/jobmusic_test.go`](../../internal/videocut/app/jobmusic_test.go)、[`internal/videocut/external/music_test.go`](../../internal/videocut/external/music_test.go)、[`internal/videocut/protocol/song_test.go`](../../internal/videocut/protocol/song_test.go)、[`internal/httpapi/videocut_song_test.go`](https://github.com/zhongwater123/A-NAS/blob/e38b03f1f53a72ce8ce0df31e950d30d7acf44cb/internal/httpapi/videocut_song_test.go)、[`internal/videocutcompute/music_test.go`](../../internal/videocutcompute/music_test.go)
+  - Go：[`internal/videocut/app/songs_test.go`](../../internal/videocut/app/songs_test.go)、[`internal/videocut/app/jobmusic_test.go`](../../internal/videocut/app/jobmusic_test.go)、[`internal/videocut/external/music_test.go`](../../internal/videocut/external/music_test.go)、[`internal/httpapi/videocut_song_test.go`](https://github.com/zhongwater123/A-NAS/blob/e38b03f1f53a72ce8ce0df31e950d30d7acf44cb/internal/httpapi/videocut_song_test.go)、[`internal/videocutcompute/music_test.go`](../../internal/videocutcompute/music_test.go)
   - Python：[`ai/tests/test_videocut_music_ops.py`](../../ai/tests/test_videocut_music_ops.py)、[`ai/tests/test_videocut_music_worker.py`](../../ai/tests/test_videocut_music_worker.py)
   - 对照：[`ai/eval/videocut_music_golden.py`](../../ai/eval/videocut_music_golden.py)、[`ai/eval/videocut_music_allin1.py`](../../ai/eval/videocut_music_allin1.py)
   - 系统测试的选歌一节：[`scripts/system-test.sh`](../../scripts/system-test.sh)

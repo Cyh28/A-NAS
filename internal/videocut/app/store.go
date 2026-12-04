@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/capacity"
 	"github.com/zhongwater123/A-NAS/internal/keylock"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
 
 // Store is VideoCut's database. Every record names the member it
@@ -57,6 +59,9 @@ type Store struct {
 	// markers are the planning markers, one per member with a job wanting
 	// a round; nil leaves none.
 	markers Markers
+	// catalog is the built-in songs (venussongs.go), nil when none is
+	// installed.
+	catalog *domain.VenusSongs
 	// opened is when the store was opened: rounds that stopped short of
 	// planning before it do not hold a job back (retryWait).
 	opened time.Time
@@ -156,6 +161,14 @@ func Open(ctx context.Context, root string, options Options) (*Store, error) {
 	if store.logger == nil {
 		store.logger = slog.Default()
 	}
+	switch catalog, err := loadCatalog(filepath.Join(root, CatalogDir)); {
+	case err != nil:
+		store.logger.ErrorContext(ctx, "the song catalog is not served", "error", err)
+	case catalog == nil:
+		store.logger.InfoContext(ctx, "no song catalog is installed", "dir", filepath.Join(root, CatalogDir))
+	default:
+		store.catalog = catalog
+	}
 	store.base, store.stop = context.WithCancel(context.Background())
 	return store, nil
 }
@@ -171,6 +184,7 @@ func (s *Store) StartWorkers(ctx context.Context) error {
 	}
 	s.soon(s.AnalyzeSongs)
 	s.soon(s.RunJobs)
+	s.soon(s.sweepVenusEvery)
 	return nil
 }
 

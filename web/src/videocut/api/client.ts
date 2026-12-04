@@ -1,9 +1,9 @@
 // The VideoCut API (api/paths/videocut.yaml), called only from app/. Until
 // VideoCut serves an operation it answers 501, and tests and the preview
 // answer it from ../mocks.
-import { call, client } from "../../api/client";
+import { APIError, call, client, rawBody } from "../../api/client";
 import { requestKey } from "../../api/requestKey";
-import type { components } from "../../api.generated";
+import type { components, operations } from "../../api.generated";
 
 type Schemas = components["schemas"];
 export type VideoCutNotice = Schemas["VideoCutNotice"];
@@ -20,6 +20,15 @@ export type AssistantReply = Schemas["VideoCutAssistantReply"];
 export type Catalog = Schemas["VideoCutCatalog"];
 
 const project = (projectId: string) => ({ params: { path: { projectId } } });
+
+// isGone is whether an answer says the project is gone: only the server's
+// not_found does; a failed request may succeed the next time. Of a request
+// naming a file, it may mean only the file is gone.
+export const isGone = (error: unknown) => error instanceof APIError && error.code === "not_found";
+
+// isPastImport is whether an answer says the project's list takes no more
+// changes: it was generated (project_state), so asking again gets the same.
+export const isPastImport = (error: unknown) => error instanceof APIError && error.code === "project_state";
 
 export async function listNotices(signal?: AbortSignal): Promise<VideoCutNotice[]> {
   return (await call(client.GET("/api/v1/videocut/notices", { signal }))).items;
@@ -40,15 +49,43 @@ export const createProject = (files: LocalFile[]) =>
 export const addFiles = (projectId: string, files: LocalFile[]) =>
   call(client.POST("/api/v1/videocut/projects/{projectId}/files", { ...project(projectId), body: { files } }));
 
+/** 跳过; undefined when it was the last file and the project is deleted. */
+export const removeFile = async (projectId: string, fileId: string): Promise<Project | undefined> =>
+  call(
+    client.DELETE("/api/v1/videocut/projects/{projectId}/files/{fileId}", {
+      params: { path: { projectId, fileId } },
+    }),
+  );
+
 export const deleteProject = (projectId: string) =>
   call(client.DELETE("/api/v1/videocut/projects/{projectId}", project(projectId)));
 
-export const updateSelection = (
-  projectId: string,
-  files: { fileId: string; selected?: boolean; starred?: boolean }[],
-) => call(client.PATCH("/api/v1/videocut/projects/{projectId}/selection", { ...project(projectId), body: { files } }));
+// The bodies of PATCH .../selection and .../settings, as the contract has them.
+export type SelectionChange =
+  operations["updateVideoCutSelection"]["requestBody"]["content"]["application/json"]["files"][number];
+export type SettingsChange = operations["updateVideoCutSettings"]["requestBody"]["content"]["application/json"];
 
-export const updateSettings = (projectId: string, change: { aspect?: string; style?: string; builtinSong?: string }) =>
+export const updateSelection = (projectId: string, files: SelectionChange[]) =>
+  call(client.PATCH("/api/v1/videocut/projects/{projectId}/selection", { ...project(projectId), body: { files } }));
+
+// importSong sends a song file from the browser as the project's song (M4-1 导入).
+export const importSong = (projectId: string, file: File) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/song/import", {
+      params: { path: { projectId }, query: { name: file.name } },
+      ...rawBody(file),
+      headers: { "Content-Type": "application/octet-stream" },
+    }),
+  );
+
+// songAudioURL is a catalog song, to listen to (试听) with Range.
+export const songAudioURL = (songId: string) => `/api/v1/videocut/songs/${encodeURIComponent(songId)}/audio`;
+
+// projectSongURL is the project's own song, to listen to.
+export const projectSongURL = (projectId: string) =>
+  `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/song/audio`;
+
+export const updateSettings = (projectId: string, change: SettingsChange) =>
   call(client.PATCH("/api/v1/videocut/projects/{projectId}/settings", { ...project(projectId), body: change }));
 
 export const report = (projectId: string) =>
@@ -64,6 +101,16 @@ export const generate = (projectId: string) =>
 
 export const resumeUpload = (projectId: string) =>
   call(client.POST("/api/v1/videocut/projects/{projectId}/resume", project(projectId)));
+
+// giveVideo gives the project the video uploaded from its file fileId
+// (POST .../assets with fileId); key repeats the request when sent again.
+export const giveVideo = (projectId: string, fileId: string, assetId: string, key: string) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/assets", {
+      ...project(projectId),
+      body: { requestKey: key, assetId, fileId },
+    }),
+  );
 
 export const retry = (projectId: string) =>
   call(client.POST("/api/v1/videocut/projects/{projectId}/retry", project(projectId)));

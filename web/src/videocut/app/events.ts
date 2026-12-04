@@ -3,10 +3,10 @@
 // finished export and the files analysis left out are told once on this
 // device, whether the page saw the work go on or opens the project later:
 // "told" is remembered by the event itself (exportedAt, the files skipped).
-// An interrupted upload shows in the banner while it lasts, and goes when the
-// member leaves the project. Queueing is not the banner's: M5-1's estimate
-// line says it. Nor is a download to start by hand: the film page's top bar
-// has 下载 beside 导出 (M9-1).
+// No project state is the banner's: an interrupted upload is said where the
+// page shows its progress (PRD A.2), queueing in M5-1's estimate line, and a
+// download to start by hand is 下载 beside 导出 in the film page's top bar
+// (M9-1). An upload that does not move is (useUploadStallBanner).
 import { useEffect, useRef } from "react";
 
 import { formatBytes } from "../../lib/bytes";
@@ -15,7 +15,7 @@ import { hasFilm } from "../lib/pages";
 import { useBanner } from "../ui/Banner";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
-import { useExport } from "./features";
+import { useExport, useUploadStall } from "./features";
 import { toldList } from "./told";
 
 const making = new Set<Project["state"]>(["uploading", "queued", "generating"]);
@@ -33,20 +33,13 @@ function download(work: Project) {
 
 export function useWorkEvents(work: Project | undefined) {
   const toast = useToast();
-  const banner = useBanner();
   const before = useRef<Project | undefined>(undefined);
-  const workId = work?.id;
-
-  // The project's banner is its own: it goes when the member leaves it.
-  useEffect(() => () => banner.hide("upload"), [banner, workId]);
 
   useEffect(() => {
     if (!work) return;
     const last = before.current?.id === work.id ? before.current : undefined;
     before.current = work;
 
-    if (work.state === "upload_interrupted") banner.show({ key: "upload", text: messages.uploadInterrupted });
-    else banner.hide("upload");
 
     if (last && making.has(last.state) && work.state === "ready") toast(messages.generated);
     if (work.progress.skipped > 0 && hasFilm(work.state)) {
@@ -65,7 +58,19 @@ export function useWorkEvents(work: Project | undefined) {
         run: () => download(work),
       });
     }
-  }, [work, toast, banner]);
+  }, [work, toast]);
+}
+
+// useUploadStallBanner says why the project's upload does not move, while
+// it does not (useUploadStall), on whichever page the project shows.
+export function useUploadStallBanner(workId: string) {
+  const banner = useBanner();
+  const stall = useUploadStall(workId);
+  useEffect(() => {
+    if (stall) banner.show({ key: "stall", text: stall });
+    else banner.hide("stall");
+  }, [banner, stall]);
+  useEffect(() => () => banner.hide("stall"), [banner, workId]);
 }
 
 // CONTACT_FROM is from which failure in a row a failed export also says to

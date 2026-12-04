@@ -18,14 +18,20 @@ export const cut = {
   shotCount: (n: number) => `${n} 个镜头`,
   musicTrack: "音乐",
   slow: "比预计慢，仍在处理",
+  // 生成中 (M5-1), in magenta, for an upload interrupted that wants its files
+  // chosen again (PRD A.2): not a banner.
+  uploadInterrupted: "上传中断·重新选择文件继续",
   generated: "成片已生成",
   skipped: (count: number) => `${count} 段无法分析，已跳过`,
   pickShotFirst: "先在时间轴上点一个镜头",
+  // 生成中 once the server put the song before in place of an unusable
+  // imported one (PRD v0.5 3.4).
+  songReplaced: (title: string) => `导入的歌识别不到节拍，已改用「${title}」`,
   notMade: "成片生成后才能修改",
   status: { generating: "生成中", failed: "生成失败", exporting: "导出中" },
   undone: "已撤销",
   undo: "撤销",
-  thisShot: "这一镜",
+  thisShot: "分镜",
   candidates: "候选片段",
   candidate: (n: number) => `候选 ${n}`,
   noCandidates: "这一镜没有可替换的片段",

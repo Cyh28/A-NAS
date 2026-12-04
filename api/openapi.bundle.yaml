@@ -3,7 +3,7 @@ openapi: 3.1.0
 info:
   title: A-NAS Product API
   version: 1.0.1-rc.1
-  description: 'Local-only authenticated product API for A-NAS storage, files, accounts, recycle bin, manual and scheduled snapshots, the managed photo library, the media center, the in-place music library, the shared feedback list, family to-dos, resumable uploads and followed downloads (the transfer center), an opt-in administrator terminal, container lifecycle actions that go through the separate container agent, and each member''s AI assistant (ADR 0024). Every operation that takes a JSON body bounds it and answers 413 request_too_large above the bound: 1 MiB for most, 256 KiB for shares, the family center and family to-dos, 64 KiB for VideoCut, 65 KiB for assistant requests, and 1 KiB for small fixed requests such as container actions, app installs and marking feedback resolved. The shared workspace (ADR 0040) takes pages of up to 20 MiB as text/html and MCP requests of up to 4 MiB from members'' agents.'
+  description: 'Local-only authenticated product API for A-NAS storage, files, accounts, recycle bin, manual and scheduled snapshots, the managed photo library, the media center, the in-place music library, the shared feedback list, family to-dos, e-ink screens, resumable uploads and followed downloads (the transfer center), an opt-in administrator terminal, container lifecycle actions that go through the separate container agent, and each member''s AI assistant (ADR 0024). Every operation that takes a JSON body bounds it and answers 413 request_too_large above the bound: 1 MiB for most, 256 KiB for shares, the family center and family to-dos, 64 KiB for VideoCut, 65 KiB for assistant requests, and 1 KiB for small fixed requests such as container actions, app installs and marking feedback resolved. The shared workspace (ADR 0040) takes pages of up to 20 MiB as text/html and MCP requests of up to 4 MiB from members'' agents.'
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: http://127.0.0.1:8080
@@ -4120,6 +4120,280 @@ paths:
           $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
+  /api/v1/eink/screens:
+    get:
+      operationId: listEinkScreens
+      summary: The paired e-ink screens, oldest first, with what each last reported. Administrators only
+      x-anas-posture: admin
+      responses:
+        '200':
+          description: The screens
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EinkScreen'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '503':
+          $ref: '#/components/responses/ProductError'
+    post:
+      operationId: pairEinkScreen
+      summary: Pair a screen under a name of 1–6 characters, unique among the screens. The answer carries the screen's device token this once; the NAS keeps only its SHA-256. Administrators only
+      x-anas-posture: admin
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EinkScreenName'
+      responses:
+        '201':
+          description: The screen and its token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EinkPairedScreen'
+        '400':
+          $ref: '#/components/responses/ProductError'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '409':
+          $ref: '#/components/responses/ProductError'
+        '422':
+          $ref: '#/components/responses/ProductError'
+        '503':
+          $ref: '#/components/responses/ProductError'
+  /api/v1/eink/screens/{screenId}:
+    parameters:
+      - $ref: '#/components/parameters/ScreenID'
+    patch:
+      operationId: changeEinkScreen
+      summary: Rename a paired screen, or set how long it waits between questions during the day; the name stays unique among the screens. Administrators only
+      x-anas-posture: admin
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EinkScreenChange'
+      responses:
+        '200':
+          description: The screen
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EinkScreen'
+        '400':
+          $ref: '#/components/responses/ProductError'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '404':
+          $ref: '#/components/responses/ProductError'
+        '409':
+          $ref: '#/components/responses/ProductError'
+        '422':
+          $ref: '#/components/responses/ProductError'
+        '503':
+          $ref: '#/components/responses/ProductError'
+    delete:
+      operationId: removeEinkScreen
+      summary: Unpair a screen; its device token stops working at once. Administrators only
+      x-anas-posture: admin
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+      responses:
+        '204':
+          description: Removed
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '404':
+          $ref: '#/components/responses/ProductError'
+        '503':
+          $ref: '#/components/responses/ProductError'
+  /api/v1/eink/next:
+    get:
+      operationId: askEinkNext
+      summary: A paired screen asks whether to redraw (docs/specs/eink-screens.md). It takes the screen's device token as a bearer token and never a session cookie; a request carrying Origin (a browser's) or reaching the internet entry is 403 forbidden, a missing, wrong or revoked token, or one of a screen away for more than 90 days, 401. A client whose tokens were refused 5 times in a row waits before each further try, from 30 seconds doubling up to 15 minutes, and gets 429 too_many_attempts with Retry-After meanwhile; these refusals count apart from sign-ins. The answer's names are the firmware's and fixed; times are the NAS's local time to the second, without a zone. Malformed report fields are ignored
+      security:
+        - deviceAuth: []
+      x-anas-posture: device
+      parameters:
+        - name: shown
+          in: query
+          schema:
+            type: string
+          description: Key of the picture the screen shows; empty after power-on
+        - name: dirty
+          in: query
+          schema:
+            type: string
+            enum:
+              - '0'
+              - '1'
+          description: 1 when the screen pasted its own offline bar
+        - name: partial
+          in: query
+          schema:
+            type: string
+            enum:
+              - '0'
+              - '1'
+          description: 'Ignored: the first batch always redraws in full'
+        - name: force
+          in: query
+          schema:
+            type: string
+          description: 手动 when someone pressed the power key
+        - name: bat
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100
+        - name: mv
+          in: query
+          schema:
+            type: integer
+        - name: chg
+          in: query
+          schema:
+            type: string
+            enum:
+              - '0'
+              - '1'
+        - name: usb
+          in: query
+          schema:
+            type: string
+            enum:
+              - '0'
+              - '1'
+        - name: fw
+          in: query
+          schema:
+            type: string
+            maxLength: 31
+        - name: rssi
+          in: query
+          schema:
+            type: integer
+        - name: awake_ms
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: wake
+          in: query
+          schema:
+            type: string
+        - name: reset
+          in: query
+          schema:
+            type: string
+        - name: fail
+          in: query
+          schema:
+            type: string
+            maxLength: 23
+        - name: hist
+          in: query
+          schema:
+            type: string
+            maxLength: 127
+        - name: tc
+          in: query
+          schema:
+            type: integer
+          description: Ignored in the first batch
+        - name: rh
+          in: query
+          schema:
+            type: integer
+          description: Ignored in the first batch
+      responses:
+        '200':
+          description: What to do
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EinkAnswer'
+        '401':
+          $ref: '#/components/responses/ProductError'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '429':
+          $ref: '#/components/responses/ProductError'
+        '503':
+          $ref: '#/components/responses/ProductError'
+  /api/v1/eink/screen.bin:
+    get:
+      operationId: getEinkPicture
+      summary: 'The screen''s picture: 800×480 at one bit a pixel, rows top to bottom, pixels left to right, the high bit first, 1 white and 0 black; 48000 bytes, with its key in X-Content-Hash. 503 eink_unavailable when the NAS cannot draw (Noto Sans CJK missing). Device token as for askEinkNext'
+      security:
+        - deviceAuth: []
+      x-anas-posture: device
+      parameters:
+        - name: h
+          in: query
+          schema:
+            type: string
+          description: The key askEinkNext gave; only for logs
+      responses:
+        '200':
+          description: The picture
+          headers:
+            X-Content-Hash:
+              schema:
+                type: string
+              description: The picture's key, without :bw
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/ProductError'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '429':
+          $ref: '#/components/responses/ProductError'
+        '503':
+          $ref: '#/components/responses/ProductError'
+  /api/v1/eink/screen-bar.bin:
+    get:
+      operationId: getEinkBar
+      summary: 'The bar a screen pastes bottom left when it cannot reach the NAS: 592×80 in the picture''s format, 5920 bytes, reading 停止更新 · 画面停在 M月D日 HH:MM. 503 eink_unavailable when the NAS cannot draw. Device token as for askEinkNext'
+      security:
+        - deviceAuth: []
+      x-anas-posture: device
+      responses:
+        '200':
+          description: The bar
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/ProductError'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '429':
+          $ref: '#/components/responses/ProductError'
+        '503':
+          $ref: '#/components/responses/ProductError'
   /api/v1/workspace:
     get:
       operationId: getWorkspaceAccess
@@ -4661,7 +4935,8 @@ paths:
   /api/v1/videocut/catalog:
     get:
       operationId: getVideoCutCatalog
-      summary: The three songs VideoCut has, the aspects and styles a film can take, and what a new project starts with (M4)
+      summary: The songs VideoCut has, the aspects and style presets a film can take, and what a new project starts with (M4)
+      description: The songs are installed on the NAS beside VideoCut's store (docs/runbooks/install-videocut-catalog.md); without them, or with a catalog VideoCut does not accept, it is catalog_unavailable (503), and a new project starts without a song.
       responses:
         '200':
           description: The catalog
@@ -4671,7 +4946,7 @@ paths:
                 $ref: '#/components/schemas/VideoCutCatalog'
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
+        '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/songs/{songId}/audio:
     get:
@@ -4698,16 +4973,16 @@ paths:
               schema:
                 type: string
                 format: binary
+        '304':
+          description: 'The browser''s copy, by its ETag, is still the song: asked again each time, as the file under the address may change.'
         '404':
           $ref: '#/components/responses/ProductError'
         '416':
           description: The range is outside the song.
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects:
     get:
       operationId: listVideoCutProjects
-      summary: The caller's projects, newest first, and last the sample every member has (M1-1)
+      summary: The caller's projects, the most recently changed first, and last the sample every member has, unless the caller deleted it (M1-1)
       responses:
         '200':
           description: The projects
@@ -4717,13 +4992,11 @@ paths:
                 $ref: '#/components/schemas/VideoCutProjectList'
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
     post:
       operationId: createVideoCutProject
-      description: 'Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog''s defaults as its settings. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422).'
+      description: 'Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog''s defaults as its settings. A file whose reading failed (readFailed) counts as read and is not selected. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422). A member keeps 999 projects at most, the sample aside: one more is too_many_projects (422), and the page asks them to delete some first. Making it counts as the project''s first 报到.'
       parameters:
         - $ref: '#/components/parameters/CSRFToken'
       requestBody:
@@ -4766,8 +5039,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}:
@@ -4785,29 +5056,24 @@ paths:
                 $ref: '#/components/schemas/VideoCutProject'
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
     delete:
       operationId: deleteVideoCutProject
-      summary: 'Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041). The sample is sample_read_only (403)'
+      summary: 'Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041)'
+      description: 'The sample is every member''s and stays as it is: deleting it only takes it out of the caller''s list, other members keep it, and its id still reads it. Deleting it again answers 204 as well.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
       responses:
         '204':
-          description: Deleted
-        '403':
-          $ref: '#/components/responses/ProductError'
+          description: Deleted; the sample, taken out of the caller's list
         '404':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/files:
     post:
       operationId: addVideoCutProjectFiles
-      description: 'Add files to the list, or what the browser has read of files already in it, told by name, size and modification time: 继续选择 on the start page, and each file as it is read. Only while importing or pending (project_state, 409); past 200 files is too_many_files (422).'
+      description: 'Add files to the list, or what the browser has read of files already in it, told by name, size and modification time: 继续选择 on the start page, 添加素材 on the prepare page, and each file as it is read or fails to be. An importing project is pending once every file is read; a pending one stays pending, though generating waits for the new files (files_unread). A file told with readFailed loses its 勾选 and 星标; told again without it, it is read and stays unselected until the page selects it. Only while importing or pending (project_state, 409); past 200 files is too_many_files (422). It counts as a 报到.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -4844,12 +5110,10 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/files/{fileId}:
     delete:
       operationId: deleteVideoCutProjectFile
-      summary: Take a file out of the list, while importing or pending (project_state, 409)
+      summary: Take a file out of the list, while importing or pending (project_state, 409). Taking out the last one deletes the project (204)
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/VideoCutFileID'
@@ -4861,18 +5125,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VideoCutProject'
+        '204':
+          description: It was the last file; the project is deleted
         '403':
           $ref: '#/components/responses/ProductError'
         '404':
           $ref: '#/components/responses/ProductError'
         '409':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/selection:
     patch:
       operationId: updateVideoCutSelection
-      summary: 勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A sixth star is too_many_stars (422), and changes nothing
+      summary: '勾选 and 星标 (M3-3), saved as they change, while importing or pending (project_state, 409). A starred file is always selected: starring selects it, taking the star off leaves it selected, and leaving it out unstars it; asking for both a star and leaving it out is validation_failed (400). A sixth star is too_many_stars (422); selecting or starring a file whose reading failed is validation_failed (400). Either changes nothing'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -4921,12 +5185,11 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/settings:
     patch:
       operationId: updateVideoCutSettings
-      summary: The aspect, the style, or one of the catalog's songs (M4), saved as they change, while importing or pending (project_state, 409). An id the catalog does not have is validation_failed (400)
+      summary: The aspect, the style, or one of the catalog's songs (M4), saved as they change. An id the catalog does not have is validation_failed (400)
+      description: While importing or pending (project_state, 409 otherwise). Choosing an aspect makes aspectMode manual; aspectMode auto has the server set it by the selected files again, so an aspect with aspectMode auto is validation_failed (400). style is a preset of the catalog or custom; styleText follows any of them. Once generating was asked for the settings are its snapshot, and every change is project_state (409).
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -4942,13 +5205,22 @@ paths:
                 aspect:
                   type: string
                   minLength: 1
+                aspectMode:
+                  type: string
+                  enum:
+                    - auto
+                    - manual
                 style:
                   type: string
                   minLength: 1
+                styleText:
+                  type: string
+                  maxLength: 100
+                  description: The member's own words; they follow whichever style is chosen.
                 builtinSong:
                   type: string
                   minLength: 1
-                  description: A song of the catalog; songs of the music library and imported ones have their own operations.
+                  description: A song of the catalog; an imported one has its own operation.
       responses:
         '200':
           description: The project
@@ -4964,53 +5236,7 @@ paths:
           $ref: '#/components/responses/ProductError'
         '409':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/song:
-    put:
-      operationId: putVideoCutSong
-      description: Choose a track of the caller's music library as the project's song, while importing or pending. The Product Service opens the track through the File Broker as the caller and streams it to VideoCut, which keeps a copy and analyses it in the background. Another member's track answers not_found, as a missing one; one the caller may no longer open is forbidden (403). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422).
-      parameters:
-        - $ref: '#/components/parameters/VideoCutProjectID'
-        - $ref: '#/components/parameters/CSRFToken'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required:
-                - trackId
-              properties:
-                trackId:
-                  type: string
-                  minLength: 1
-                  maxLength: 256
-                  description: A track of GET /api/v1/music/tracks.
-      responses:
-        '200':
-          description: The project with the song
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/VideoCutProject'
-        '400':
-          $ref: '#/components/responses/ProductError'
-        '403':
-          $ref: '#/components/responses/ProductError'
-        '404':
-          $ref: '#/components/responses/ProductError'
-        '409':
-          $ref: '#/components/responses/ProductError'
-        '413':
-          $ref: '#/components/responses/ProductError'
-        '422':
-          $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
-        '503':
-          $ref: '#/components/responses/ProductError'
     get:
       operationId: getVideoCutSongStructure
       summary: The film's parts and slots as the project's song makes them, before the timeline is made (M5-1, M6-3, M6-4). A song still being analysed is song_not_ready (409)
@@ -5032,7 +5258,8 @@ paths:
   /api/v1/videocut/projects/{projectId}/song/import:
     post:
       operationId: importVideoCutSong
-      summary: Import a song file from the browser as the project's song (M4-1 导入), while importing or pending. Limits as for a track of the music library; a file with no audio is not_audio (422)
+      summary: Import a song file from the browser as the project's song (M4-1 导入)
+      description: While importing or pending (project_state, 409 otherwise). More than 100 MiB is song_too_large (413); shorter than 30 seconds or longer than 8 minutes is song_length (422); a file with no audio is not_audio (422). The song is analysed in the background (song.status).
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5070,8 +5297,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/song/audio:
     get:
       operationId: getVideoCutSongAudio
@@ -5097,16 +5322,16 @@ paths:
               schema:
                 type: string
                 format: binary
+        '304':
+          description: 'The browser''s copy, by its ETag, is still the song: asked again each time, as the file under the address may change.'
         '404':
           $ref: '#/components/responses/ProductError'
         '416':
           description: The range is outside the song.
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/heartbeat:
     post:
       operationId: reportVideoCutProject
-      description: '报到: the page that has an importing or uploading project open says so every 30 seconds (docs/specs/venus.md#网页报到). An importing project two minutes without it is dropped; an uploading one two minutes without it or an upload becomes upload_interrupted. Other states take it and change nothing.'
+      description: '报到 (docs/specs/venus.md#网页报到), every 30 seconds. While importing, or pending with files not read yet, the page reports only while its reading queue still has a file of the project: after a reload it has none and does not. While uploading, the desktop''s upload of the project reports while a selected file has not been given to the project yet (POST .../assets), closed VideoCut window or not; the upload''s own progress is not a report. Making the project, POST .../files, .../generate, .../resume, .../retry and .../assets count as one too. Two minutes without: an importing project is dropped; a pending one loses the files not read yet, and keeps the rest, its selection and settings; an uploading one becomes upload_interrupted. A report changes no state.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5115,12 +5340,10 @@ paths:
           description: Noted
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/generate:
     post:
       operationId: generateVideoCutFilm
-      description: '开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading. Only while pending (project_state, 409), with a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. The same requestKey again returns the project (200).'
+      description: '开始生成 (M4-5): take a snapshot of the settings and start uploading the selected files; the project is uploading, and its name is fixed. Only while pending (project_state, 409), with every file of the list read (files_unread, 409), a file selected (nothing_selected, 422) and a song that is not unusable (song_unusable, 422); a song still being analysed does not wait. An imported song found unusable after is replaced by the server with the catalog''s song chosen before it (song.replaced), and the project goes on. The same requestKey again returns the project (200).'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5153,15 +5376,13 @@ paths:
           $ref: '#/components/responses/ProductError'
         '422':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/resume:
     post:
       operationId: resumeVideoCutUpload
-      summary: Go on uploading an upload_interrupted project once its files are chosen again; it is uploading again. Other states are project_state (409)
-      description: 'Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.'
+      summary: Go on uploading an upload_interrupted project; it is uploading again. Other states are project_state (409)
+      description: 'Called once the files are chosen again after a reload, and by the tab that still has them once the network is back. Only this takes the project back to uploading: files given to it while interrupted were kept, and if every selected file has been, it goes straight on to queued or generating. Generating follows once the files have arrived, so like 开始生成 it registers a planning grant first: the one 开始生成 registered may be older than the seven days a grant plans for by then. A grant that cannot be registered is assistant_unavailable (503), and the project stays as it was.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5178,14 +5399,13 @@ paths:
           $ref: '#/components/responses/ProductError'
         '409':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/retry:
     post:
       operationId: retryVideoCutProject
       summary: Go back to the step a failed project failed at. Other states are project_state (409); a fourth retry is too_many_retries (409)
+      description: 'Like .../resume it counts as a 报到: the last one was before the project failed.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5227,7 +5447,7 @@ paths:
           $ref: '#/components/responses/ProductError'
     post:
       operationId: addVideoCutProjectAsset
-      description: Give the project a video the browser uploaded to the caller's photo library, and start its analysis. With fileId it is that file of the list, while uploading (project_state, 409); without, a video added on the film page (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed. The same requestKey again changes nothing more. A video the caller cannot see is assets_unavailable (422).
+      description: 'Give the project a video the browser uploaded to the caller''s photo library, and start its analysis. With fileId it is that file of the list, while uploading or upload_interrupted (project_state, 409): while interrupted the video is kept and the state waits for POST .../resume. Without, it is a video added on the film page (M7-4), while ready or exported, which the page puts in a slot with a place edit once analysed (not served yet: 501). The first video a project is given registers its photo grant with the caller''s session; each after is added to it. The same requestKey again changes nothing more; a file already given a video answers it again for the same one and conflict (409) for another. A video the caller cannot see is assets_unavailable (422). It counts as a 报到.'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5473,7 +5693,7 @@ paths:
   /api/v1/videocut/projects/{projectId}/assistant:
     post:
       operationId: askVideoCutAssistant
-      description: 'One sentence to the assistant (M8): a search of the project''s videos, answered with groups of beats to put in a slot, or a question, answered in words. With slot it is about that shot, as from the box under 这一镜 (M8-2, M8-3). Nothing changes until the page makes an edit. Searching that does not work now is search_unavailable (503).'
+      description: 'One sentence to the assistant (M8): a search of the project''s videos, answered with groups of beats to put in a slot, or a question, answered in words. With slot it is about that shot, as from the box under 分镜 (M8-2, M8-3). Nothing changes until the page makes an edit. Searching that does not work now is search_unavailable (503).'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5596,6 +5816,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VideoCutNotices'
+        '404':
+          $ref: '#/components/responses/ProductError'
   /api/v1/modules:
     get:
       operationId: listModules
@@ -7126,6 +7348,177 @@ paths:
         '503':
           $ref: '#/components/responses/ProductError'
         '507':
+          $ref: '#/components/responses/ProductError'
+  /api/v1/photos/libraries/{libraryId}/asset-matches:
+    post:
+      operationId: matchPhotoAssets
+      summary: Find the files about to be uploaded that the library already holds
+      description: 'Matches each file by name, size and modification time against the available photos and videos of the library the caller sees; only resumable uploads (uploads) record the modification time. At most 200 files per request. items follows the order of files; an item without assetId has no match. Two different files with the same three may match each other: the montage center accepts that to save uploading again (docs/specs/photo-library.md#断点续传).'
+      parameters:
+        - $ref: '#/components/parameters/PhotoLibraryID'
+        - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - files
+              properties:
+                files:
+                  type: array
+                  maxItems: 200
+                  items:
+                    $ref: '#/components/schemas/PhotoFileKey'
+      responses:
+        '200':
+          description: One item per file, in order
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PhotoAssetMatch'
+        '400':
+          $ref: '#/components/responses/ProductError'
+        '404':
+          $ref: '#/components/responses/ProductError'
+        '422':
+          $ref: '#/components/responses/ProductError'
+  /api/v1/photos/uploads:
+    post:
+      operationId: createPhotoUpload
+      summary: 'tus 1.0 creation (ADR 0019): open a resumable upload of one photo or video original'
+      description: 'Upload-Metadata carries base64 values: filename, libraryId, directoryId (empty for the library root), lastModified (the file''s modification time in milliseconds) and reuse (true returns a photo or video of the library with the same bytes instead of adding a duplicate, for the montage center). The caller must be able to add to the library, the length must be within the video limit (4 GiB) and fit in the volume reserve. The last part starts the same import as uploads does; ask GET /api/v1/photos/uploads/{uploadId} what it became. A member may have 64 uploads receiving parts at once (429 too_many_uploads) and keeps the newest 1000 results. A Live Photo''s still and MOV chosen together still go through live-photos.'
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+        - $ref: '#/components/parameters/TusResumable'
+        - name: Upload-Length
+          in: header
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+        - name: Upload-Metadata
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Created; Location is the upload's path
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/ProductError'
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '404':
+          $ref: '#/components/responses/ProductError'
+        '413':
+          $ref: '#/components/responses/ProductError'
+        '422':
+          $ref: '#/components/responses/ProductError'
+        '429':
+          $ref: '#/components/responses/ProductError'
+        '507':
+          $ref: '#/components/responses/ProductError'
+  /api/v1/photos/uploads/{uploadId}:
+    parameters:
+      - $ref: '#/components/parameters/PhotoUploadID'
+    get:
+      operationId: getPhotoUpload
+      summary: Where a resumable upload stands and which photo or video it became
+      description: 'Polled after the last part: state is importing until the photo library has checked, deduplicated and added the original. Kept for a week after it is done or failed; an upload no part arrived for in a day is dropped. Only the member who uploaded sees it.'
+      responses:
+        '200':
+          description: The upload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhotoUploadStatus'
+        '404':
+          $ref: '#/components/responses/ProductError'
+    head:
+      operationId: getPhotoUploadOffset
+      summary: 'tus offset: where to resume an upload. One past receiving reports its full length, so a browser that missed the final response does not send it again; a lost one answers 404 and starts over.'
+      parameters:
+        - $ref: '#/components/parameters/TusResumable'
+      responses:
+        '200':
+          description: The upload's offset and length
+          headers:
+            Upload-Offset:
+              required: true
+              schema:
+                type: integer
+                minimum: 0
+            Upload-Length:
+              required: true
+              schema:
+                type: integer
+                minimum: 0
+        '404':
+          description: The upload is unknown, canceled or expired
+    patch:
+      operationId: appendPhotoUpload
+      summary: 'tus append: write a part at Upload-Offset. The last part starts the import.'
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+        - $ref: '#/components/parameters/TusResumable'
+        - name: Upload-Offset
+          in: header
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: Written; Upload-Offset is the new offset
+          headers:
+            Upload-Offset:
+              required: true
+              schema:
+                type: integer
+                minimum: 0
+        '403':
+          $ref: '#/components/responses/ProductError'
+        '404':
+          description: 'The upload is unknown, canceled or expired: tus''s own answer, as HEAD gives it, so the browser sends this file again from the start'
+        '409':
+          $ref: '#/components/responses/ProductError'
+        '507':
+          $ref: '#/components/responses/ProductError'
+    delete:
+      operationId: terminatePhotoUpload
+      summary: 'tus termination: cancel an upload still receiving and discard its bytes, or forget a finished one''s result'
+      parameters:
+        - $ref: '#/components/parameters/CSRFToken'
+        - $ref: '#/components/parameters/TusResumable'
+      responses:
+        '204':
+          description: Canceled
+        '404':
+          description: The upload is unknown
+        '409':
           $ref: '#/components/responses/ProductError'
   /api/v1/photos/libraries/{libraryId}/directories:
     post:
@@ -10434,6 +10827,10 @@ components:
       type: http
       scheme: bearer
       description: A member's agent token (ADR 0040), only on operations marked x-anas-posture agent.
+    deviceAuth:
+      type: http
+      scheme: bearer
+      description: An e-ink screen's device token (docs/specs/eink-screens.md), only on operations marked x-anas-posture device.
   parameters:
     CSRFToken:
       name: X-CSRF-Token
@@ -10646,6 +11043,13 @@ components:
       schema:
         type: string
         minLength: 1
+    ScreenID:
+      name: screenId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
     ScoringBatchID:
       name: batchId
       in: path
@@ -10763,6 +11167,12 @@ components:
         type: integer
         minimum: 1
         maximum: 10000
+    PhotoUploadID:
+      name: uploadId
+      in: path
+      required: true
+      schema:
+        type: string
   responses:
     ProductError:
       description: Product operation error.
@@ -14822,6 +15232,124 @@ components:
         - contract
         - other
       description: What kind of matter it is; pages name the action from it, such as paying a bill. Shared screens show only the category of a medical one.
+    EinkScreenName:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 6
+          description: Where the screen hangs, such as 客厅; 1–6 characters after trimming spaces.
+    EinkScreenReport:
+      type: object
+      additionalProperties: false
+      description: What the screen said about itself when it last asked; a field it did not send, or sent malformed, is absent.
+      properties:
+        battery:
+          type: integer
+          minimum: 0
+          maximum: 100
+        millivolt:
+          type: integer
+        charging:
+          type: boolean
+        usb:
+          type: boolean
+        firmware:
+          type: string
+        rssi:
+          type: integer
+        awakeMs:
+          type: integer
+          minimum: 0
+        wake:
+          type: string
+        reset:
+          type: string
+        fail:
+          type: string
+          description: Why the screen's previous wake failed, such as wifi or lowbat.
+        history:
+          type: string
+          description: The screen's last few wakes as the firmware writes them, such as 0715k-wifi-11.
+    EinkScreen:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - createdAt
+        - pollMinutes
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        pollMinutes:
+          $ref: '#/components/schemas/EinkPollMinutes'
+        seenAt:
+          type: string
+          format: date-time
+          description: When the screen last asked; absent before its first question.
+        nextAt:
+          type: string
+          format: date-time
+          description: When the screen was told to ask again.
+        report:
+          $ref: '#/components/schemas/EinkScreenReport'
+    EinkPairedScreen:
+      type: object
+      additionalProperties: false
+      required:
+        - screen
+        - token
+      properties:
+        screen:
+          $ref: '#/components/schemas/EinkScreen'
+        token:
+          type: string
+          description: The device token, shown this once; write it into the screen.
+    EinkAnswer:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+        - reason
+        - key
+        - bar
+        - server_time
+        - next_at
+      properties:
+        action:
+          type: string
+          enum:
+            - none
+            - full
+        reason:
+          type: string
+          description: Why, for the screen's log, such as 开机 or 内容没变.
+        key:
+          type: string
+          pattern: ^[0-9a-f]{16}:bw$
+          description: The key of the picture the screen should show.
+        bin:
+          type: string
+          description: Where to fetch the picture; only when action is full.
+        bar:
+          type: string
+          description: Where to fetch the offline bar.
+        server_time:
+          type: string
+          description: The NAS's local time, YYYY-MM-DDTHH:MM:SS.
+        next_at:
+          type: string
+          description: When to ask again, YYYY-MM-DDTHH:MM:SS local time; 07:00:00 at night.
     TodoScope:
       type: string
       enum:
@@ -16156,6 +16684,82 @@ components:
         id:
           type: string
           description: Lists the results under image-searches/{id}/assets.
+    PhotoFileKey:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - size
+        - lastModified
+      properties:
+        name:
+          type: string
+        size:
+          type: integer
+          minimum: 0
+        lastModified:
+          type: integer
+          description: The file's modification time in Unix milliseconds
+    PhotoAssetMatch:
+      type: object
+      additionalProperties: false
+      properties:
+        assetId:
+          type: string
+          description: The available photo or video with the file's name, size and modification time; absent when there is none.
+    PhotoUploadStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - state
+        - offset
+        - size
+        - reused
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+          enum:
+            - receiving
+            - importing
+            - done
+            - failed
+          description: 'receiving: parts may follow; importing: the last part arrived and the photo library is adding the original; done and failed keep the result.'
+        offset:
+          type: integer
+          minimum: 0
+          description: Bytes received; the full size once past receiving.
+        size:
+          type: integer
+          minimum: 0
+        assetId:
+          type: string
+          description: 'When done: the photo or video the upload became, or with reuse the one with the same bytes it returned. Absent for a Live Photo''s MOV that completed stills.'
+        reused:
+          type: boolean
+          description: assetId was already in the library with the same bytes.
+        asset:
+          $ref: '#/components/schemas/PhotoAsset'
+          description: assetId's photo while the caller still sees it.
+        completed:
+          type: array
+          items:
+            $ref: '#/components/schemas/PhotoAsset'
+          description: The Live Photos a MOV completed that the caller still sees.
+        error:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          description: 'When failed: the code a single-request upload answers, such as unsupported_media_type, too_large, insufficient_storage, unreadable_media, media_unavailable, or interrupted when the photo service stopped while importing.'
+          properties:
+            code:
+              type: string
+            message:
+              type: string
     PhotoAIStatus:
       type: object
       additionalProperties: false
@@ -18576,6 +19180,26 @@ components:
           maxItems: 500
           items:
             type: string
+    EinkPollMinutes:
+      type: integer
+      enum:
+        - 15
+        - 5
+        - 1
+      description: 'Minutes the screen waits between questions during the day: 15 on its battery, 5, or 1 when it is always plugged in.'
+    EinkScreenChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: What to change; a field left out stays as it is.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 6
+          description: Where the screen hangs, such as 客厅; 1–6 characters after trimming spaces.
+        pollMinutes:
+          $ref: '#/components/schemas/EinkPollMinutes'
     WorkspaceAccess:
       type: object
       additionalProperties: false
@@ -18986,6 +19610,9 @@ components:
         - id
         - title
         - duration
+        - mood
+        - highlightStart
+        - pinned
       properties:
         id:
           type: string
@@ -18995,6 +19622,17 @@ components:
         duration:
           type: number
           minimum: 0
+        mood:
+          type: string
+          minLength: 1
+          description: '情绪, as shown: the 音乐库 dialog groups the songs by it.'
+        highlightStart:
+          type: number
+          minimum: 0
+          description: 'Seconds into the song its 15-second highlight starts at: 试听 plays from there, 整首 from the start.'
+        pinned:
+          type: boolean
+          description: 'Shown on the page without opening 音乐库: one fast, one middling and one slow.'
     VideoCutCatalogItem:
       type: object
       additionalProperties: false
@@ -19018,8 +19656,9 @@ components:
       properties:
         songs:
           type: array
-          maxItems: 3
-          description: The three songs VideoCut has (M4-1).
+          minItems: 1
+          maxItems: 20
+          description: The songs VideoCut has (M4-1), 10 to 20 once all are in.
           items:
             $ref: '#/components/schemas/VideoCutCatalogSong'
         aspects:
@@ -19030,6 +19669,7 @@ components:
         styles:
           type: array
           minItems: 1
+          description: 'The presets (M4-4): 智能推荐, 人物优先, 风景优先, 时间顺序. 自定义 is not one of them: its id is custom.'
           items:
             $ref: '#/components/schemas/VideoCutCatalogItem'
         defaults:
@@ -19061,7 +19701,7 @@ components:
         - exporting
         - exported
         - failed
-      description: 导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机). importing until every file of the list was read in the browser; pending once all were, until generating is asked for.
+      description: 导入中, 待生成, 上传中, 上传中断, 排队中, 生成中, 已完成, 导出中, 已导出, 失败 (docs/specs/venus.md#作品状态机). importing until every file of the list was read in the browser, or failed to be; pending once all were, until generating is asked for. Files added while pending leave it pending.
     VideoCutProgress:
       type: object
       additionalProperties: false
@@ -19164,6 +19804,7 @@ components:
         - createdAt
         - updatedAt
         - fileCount
+        - filesRead
         - progress
       properties:
         id:
@@ -19182,10 +19823,16 @@ components:
         updatedAt:
           type: string
           format: date-time
+          description: 'When the member last changed it: made it, its files, 勾选, 星标 or settings, asked for generating, resuming, a retry, an edit or an export. What the server goes on with by itself (uploading, analysing, generating, exporting, 报到) leaves it.'
         fileCount:
           type: integer
           minimum: 0
           maximum: 200
+        filesRead:
+          type: integer
+          minimum: 0
+          maximum: 200
+          description: 'Files of the list read, or failed to be: 导入中 38/112 on the card.'
         progress:
           $ref: '#/components/schemas/VideoCutProgress'
         failure:
@@ -19195,6 +19842,10 @@ components:
         coverAssetId:
           type: string
           description: The video whose frame is the card's cover, once one is uploaded; before that the page shows the first frame it read.
+        coverAt:
+          type: number
+          minimum: 0
+          description: 'Seconds into coverAssetId of the cover''s frame: 0, its first frame, until the film is made; then the film''s first frame, where its first shot plays from.'
     VideoCutProjectList:
       type: object
       additionalProperties: false
@@ -19203,7 +19854,7 @@ components:
       properties:
         items:
           type: array
-          description: The caller's projects, newest first, then the sample.
+          description: The caller's projects, the most recently changed (updatedAt) first, then the sample.
           maxItems: 1000
           items:
             $ref: '#/components/schemas/VideoCutProjectSummary'
@@ -19236,7 +19887,10 @@ components:
           format: date-time
         read:
           type: boolean
-          description: Whether the browser has read it; the rest is there once it has.
+          description: 'Whether the browser has read it, or failed to: either way it counts as read. The rest is there once it has read it.'
+        readFailed:
+          type: boolean
+          description: The browser could not read it (读取失败). It is read too, but never selected, starred or uploaded; reading it again and telling it without readFailed undoes it.
         duration:
           type: number
           minimum: 0
@@ -19274,9 +19928,8 @@ components:
       type: string
       enum:
         - builtin
-        - library
         - imported
-      description: One of the three songs VideoCut has, a track of the member's music library, or a song imported to this project.
+      description: One of the catalog's songs, or a song imported to this project.
     VideoCutProjectSong:
       type: object
       additionalProperties: false
@@ -19297,18 +19950,33 @@ components:
           type: number
           minimum: 0
           description: Seconds of the whole song.
+        highlightStart:
+          type: number
+          minimum: 0
+          description: 'Seconds into the song its 15-second highlight starts at, once it is ready: 试听 plays from there, for an imported song by the same rule as the catalog''s.'
         status:
           type: string
           enum:
             - analysing
             - ready
             - unusable
-          description: 'unusable: no beats in it. The page says to choose another and chooses the one before again.'
+          description: 'unusable: no beats in it, its analysis failed, or a song of the catalog the catalog installed no longer has. Before generating, the page says why and chooses the one before again, or the catalog''s default for a song gone from it. An imported song found unusable after generating was asked for is not kept: the server puts the catalog''s song chosen before the import in its place (replaced), and the project goes on in its state.'
+        replaced:
+          type: object
+          additionalProperties: false
+          required:
+            - title
+          description: 'Present when the server put this song, one of the catalog''s, in place of the imported song found unusable after generating was asked for: the song chosen before the import, or the catalog''s default when the catalog no longer has it. While generating the page says 导入的歌识别不到节拍，已改用「」 with this song''s title.'
+          properties:
+            title:
+              type: string
+              description: The imported song's title.
     VideoCutSettings:
       type: object
       additionalProperties: false
       required:
         - aspect
+        - aspectMode
         - style
       properties:
         song:
@@ -19316,9 +19984,19 @@ components:
         aspect:
           type: string
           description: An aspect's id from the catalog.
+        aspectMode:
+          type: string
+          enum:
+            - auto
+            - manual
+          description: 'auto: the server sets aspect by the selected files, landscape or portrait by which are more, landscape when as many. manual once the member chose an aspect: it is not changed for them again.'
         style:
           type: string
-          description: A style's id from the catalog.
+          description: 'A style''s id from the catalog, or custom: styleText then says what the member wants.'
+        styleText:
+          type: string
+          maxLength: 100
+          description: The member's own words, put after the chosen preset's sentence whatever the style; with custom they are all the style says, and empty, it is as 智能推荐.
         filmDuration:
           type: number
           minimum: 0
@@ -19332,6 +20010,7 @@ components:
         - size
         - modifiedAt
         - read
+        - readFailed
         - selected
         - starred
         - upload
@@ -19350,6 +20029,10 @@ components:
           format: date-time
         read:
           type: boolean
+          description: Read in the browser, or failed to be.
+        readFailed:
+          type: boolean
+          description: '读取失败: the browser could not read it. Never selected or starred while so; once read again it stays unselected until the page selects it.'
         duration:
           type: number
           minimum: 0
@@ -19364,10 +20047,10 @@ components:
           format: date-time
         selected:
           type: boolean
-          description: '勾选: chosen to be uploaded and made a film of. New files are.'
+          description: '勾选: chosen to be uploaded and made a film of. New files are, unless reading them failed.'
         starred:
           type: boolean
-          description: '星标: the film puts it in. Five at most.'
+          description: '星标: the film puts it in. Five at most, and always selected.'
         upload:
           type: string
           enum:
@@ -19395,6 +20078,7 @@ components:
         - createdAt
         - updatedAt
         - fileCount
+        - filesRead
         - progress
         - settings
         - files
@@ -19404,6 +20088,7 @@ components:
           minLength: 1
         name:
           type: string
+          description: From the selected files' days (11-02至11-07·6天), worked out again as they change and fixed once generating is asked for.
         sample:
           type: boolean
         state:
@@ -19414,7 +20099,12 @@ components:
         updatedAt:
           type: string
           format: date-time
+          description: 'As in VideoCutProjectSummary: the member''s last change.'
         fileCount:
+          type: integer
+          minimum: 0
+          maximum: 200
+        filesRead:
           type: integer
           minimum: 0
           maximum: 200
@@ -19429,9 +20119,12 @@ components:
           $ref: '#/components/schemas/VideoCutFilm'
         coverAssetId:
           type: string
+        coverAt:
+          type: number
+          minimum: 0
         settings:
           $ref: '#/components/schemas/VideoCutSettings'
-          description: From uploading on, the snapshot taken when generating was asked for.
+          description: 'From uploading on, the snapshot taken when generating was asked for: the member changes it no more, and the server only puts the song before in place of an imported song found unusable (song.replaced).'
         files:
           type: array
           maxItems: 200

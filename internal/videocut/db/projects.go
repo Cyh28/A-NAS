@@ -218,14 +218,20 @@ func (d *DB) SetProjectGrant(ctx context.Context, projectID, grantID string) err
 	return err
 }
 
-// KnownProject is what reconciling needs of a project.
+// KnownProject is what reconciling needs of a project. A Venus project's
+// state starts with VenusPrefix.
 type KnownProject struct {
 	State, GrantID string
 }
 
-// MemberProjects are owner's projects, by id.
+// VenusPrefix starts a Venus project's state in KnownProject.
+const VenusPrefix = "venus:"
+
+// MemberProjects are owner's projects, first version's and Venus's, by id.
 func (d *DB) MemberProjects(ctx context.Context, owner string) (map[string]KnownProject, error) {
-	rows, err := d.db.QueryContext(ctx, "SELECT id, state, COALESCE(grant_id, '') FROM projects WHERE owner_user_id = ?", owner)
+	// Venus's projects hold grants too (#780); their state is Venus's.
+	rows, err := d.db.QueryContext(ctx, `SELECT id, state, COALESCE(grant_id, '') FROM projects WHERE owner_user_id = ?
+		UNION ALL SELECT id, 'venus:' || state, grant_id FROM venus_projects WHERE owner_user_id = ?`, owner, owner)
 	if err != nil {
 		return nil, err
 	}

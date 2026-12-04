@@ -1,0 +1,141 @@
+// The import's progress (M3-1) and its failures (M3-2), under the top bar:
+// how many files are read here and about how long the rest will take; the
+// files that failed, with 重试 and 跳过; after a reload, the files not
+// found in this tab, with 重新选择文件; and once the upload was interrupted,
+// in the place of the import's progress, which is done by then: 继续上传
+// with the files this tab has, and 选择文件 for the others (PRD A.2, not a
+// banner).
+import { chooseFiles } from "../../../lib/pickedFiles";
+import type { Project } from "../../api/client";
+import { useProjectFiles, useUpload } from "../../app/features";
+import { ACCEPT } from "../../lib/localRead";
+import { editable as isEditable } from "../../lib/pages";
+import { messages } from "../../ui/messages";
+import { useToast } from "../../ui/Toast";
+import styles from "./prepare.module.css";
+
+export function ImportStatus({ work }: { work: Project }) {
+  const files = useProjectFiles(work);
+  const upload = useUpload(work.id);
+  const toast = useToast();
+  const total = work.fileCount;
+  const read = work.filesRead;
+  const minutes = files.minutesLeft;
+  const failed = work.files.filter((file) => file.readFailed);
+  // 重试 reads again what this tab has; a failed file it does not have is chosen again.
+  const retryable = failed.filter((file) => files.entryOf(file)?.state === "failed");
+  const missing = files.missing;
+  const noneHere = files.noneHere;
+  const editable = isEditable(work.state);
+  // A failed file this tab does not have is chosen again here, unless a
+  // line below asks for the files already.
+  const chooseFailed = !noneHere && missing.length === 0 && failed.some((file) => !files.entryOf(file));
+  // Interrupted: the selected files without a video yet, and those of them
+  // this tab has. Going on resumes the project with them, or on to
+  // generating when every one was given meanwhile; a file chosen again that
+  // the list does not have is not its own.
+  const interrupted = work.state === "upload_interrupted";
+  const unsent = work.files.filter((file) => file.selected && !file.readFailed && file.upload !== "done");
+  const sendable = unsent.filter((file) => files.entryOf(file)).length;
+  const canGoOn = sendable > 0 || unsent.length === 0;
+  const needsFiles = sendable < unsent.length;
+  const goOn = upload.resume;
+  const chooseToGoOn = () =>
+    chooseFiles({ accept: ACCEPT, multiple: true }, (chosen) => {
+      if (files.rechoose(chosen).matched > 0 || canGoOn) void goOn();
+    });
+
+  const rechoose = () =>
+    chooseFiles({ accept: ACCEPT, multiple: true }, (chosen) => {
+      const { left } = files.rechoose(chosen);
+      if (left > 0) toast(messages.notInWork(left));
+    });
+  const retryAll = () =>
+    Promise.all(
+      retryable.map(async (file) => {
+        const entry = files.entryOf(file);
+        if (entry && !(await files.retry(entry.key))) toast(messages.unreadable(file.name));
+      }),
+    );
+  // One at a time; the first refused stops the rest, and is said once.
+  const skipAll = async (list: Project["files"]) => {
+    for (const file of list) if (!(await files.skip(file.id, files.entryOf(file)?.key))) return;
+  };
+
+  return (
+    <section className={styles.status} aria-label={messages.importing(read, total)}>
+      <div className={styles.progress}>
+        <span style={{ width: `${total ? (read / total) * 100 : 100}%` }} />
+      </div>
+      {interrupted ? (
+        <p className={styles.statusLine}>
+          <span className={styles.danger}>{needsFiles ? messages.uploadNeedsFiles : messages.uploadStopped}</span>
+          {needsFiles && (
+            <button type="button" className={styles.link} onClick={chooseToGoOn} disabled={upload.resuming}>
+              {messages.chooseFiles}
+            </button>
+          )}
+          {canGoOn && (
+            <button type="button" className={styles.link} onClick={() => void goOn()} disabled={upload.resuming}>
+              {messages.resumeUpload}
+            </button>
+          )}
+          {upload.state?.failure && (
+            <span className={styles.muted}>{messages.uploadFailure(upload.state.failure)}</span>
+          )}
+        </p>
+      ) : (
+        <p className={styles.statusLine}>
+          {read < total ? (
+            <span>
+              {[messages.importing(read, total), minutes && messages.minutesLeft(minutes), messages.readHere]
+                .filter(Boolean)
+                .join("·")}
+            </span>
+          ) : (
+            <span>{messages.imported(total)}</span>
+          )}
+          <span className={styles.muted}>{messages.uploadLater}</span>
+        </p>
+      )}
+      {editable && failed.length > 0 && (
+        <p className={styles.statusLine}>
+          <span className={styles.danger}>{messages.failedCount(failed.length)}</span>
+          {retryable.length > 0 && (
+            <button type="button" className={styles.link} onClick={() => void retryAll()}>
+              {messages.retryFailed}
+            </button>
+          )}
+          {chooseFailed && (
+            <button type="button" className={styles.link} onClick={rechoose}>
+              {messages.chooseAgain}
+            </button>
+          )}
+          <button type="button" className={styles.link} onClick={() => void skipAll(failed)}>
+            {messages.skipFailed}
+          </button>
+          <span className={styles.muted}>{messages.skippedNote}</span>
+        </p>
+      )}
+      {editable && missing.length > 0 && (
+        <p className={styles.statusLine}>
+          <span className={styles.danger}>{messages.missingCount(missing.length)}</span>
+          <button type="button" className={styles.link} onClick={rechoose}>
+            {messages.chooseAgain}
+          </button>
+          <button type="button" className={styles.link} onClick={() => void skipAll(missing)}>
+            {messages.skip}
+          </button>
+        </p>
+      )}
+      {editable && noneHere && missing.length === 0 && (
+        <p className={styles.statusLine}>
+          <span className={styles.muted}>{messages.notHere}</span>
+          <button type="button" className={styles.link} onClick={rechoose}>
+            {messages.chooseAgainToGo}
+          </button>
+        </p>
+      )}
+    </section>
+  );
+}

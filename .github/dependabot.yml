@@ -79,7 +79,7 @@ updates:
       # The 0.x packages get a pull request each.
       web:
         patterns: ["*"]
-        exclude-patterns: ["@xterm/addon-fit", "dom-accessibility-api", "openapi-fetch"]
+        exclude-patterns: ["@xterm/addon-fit", "dom-accessibility-api", "mediainfo.js", "openapi-fetch"]
         update-types: [minor, patch]
 
   # The contract's generators (Makefile, api). openapi-typescript uses
@@ -112,6 +112,15 @@ updates:
     groups:
       ai:
         update-types: [minor, patch]
+
+  # Schemathesis for the contract's test; how an update is checked is in
+  # tools/schemathesis/requirements.in.
+  - package-ecosystem: uv
+    directory: /tools/schemathesis
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: github-actions
     directory: /

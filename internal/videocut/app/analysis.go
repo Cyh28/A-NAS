@@ -288,6 +288,9 @@ func (s *Store) keepStructure(ctx context.Context, sha string, analysis songAnal
 }
 
 // finish records the analysis in every row of the content still waiting.
+// A Venus project that asked to generate with the song, found unusable now,
+// goes on at once with the song before (replaceUnusableSongs), rather than
+// at the next sweep: the page says so while it generates.
 func (s *Store) finish(ctx context.Context, sha, state, reason string, analysis songAnalysis, loudness []float32) {
 	encoded, err := json.Marshal(analysis)
 	if err == nil {
@@ -296,6 +299,11 @@ func (s *Store) finish(ctx context.Context, sha, state, reason string, analysis 
 	if err != nil {
 		s.logger.WarnContext(ctx, "recording a song's analysis failed", "error", err)
 		s.wait(ctx, sha, WaitAnalyzer)
+		return
+	}
+	if err := s.replaceUnusableSongs(ctx); err != nil && ctx.Err() == nil {
+		// The sweep tries again.
+		s.logger.WarnContext(ctx, "replacing unusable Venus songs failed", "error", err)
 	}
 }
 
