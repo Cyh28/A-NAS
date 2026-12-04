@@ -841,7 +841,13 @@ func TestRealFFmpegPortraitFilm(t *testing.T) {
 		_ = body.Close()
 		offset += piece.request.Frames
 	}
-	film, err := local.Assemble(ctx, joined, song, AssembleRequest{Frames: offset, Created: "2026-08-04T18:30:00+08:00"})
+	// Read-only, as the worker takes its inputs (ADR 0017).
+	video, err := os.Open(joined.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = video.Close() }()
+	film, err := local.Assemble(ctx, video, song, AssembleRequest{Frames: offset, Created: "2026-08-04T18:30:00+08:00"})
 	if err != nil {
 		t.Fatalf("Assemble() error = %v", err)
 	}
