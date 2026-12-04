@@ -14,6 +14,7 @@ import { select, useCut, useCutStore } from "../../app/cutStore";
 import { carriesCandidate, droppedCandidate } from "../../app/drag";
 import { useEditor } from "../../app/editor";
 import { useTimeline } from "../../app/features";
+import { useFootageHost, useLocalFootage } from "../../app/localFootage";
 import { frameURL } from "../../app/media";
 import { shotAt } from "../../app/player";
 import { clock, duration } from "../../lib/time";
@@ -46,6 +47,10 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
   const busy = useCut((state) => state.busy);
   const locked = exporting || busy;
   const editor = useEditor(workId);
+  // Videos from this computer waiting for their slots (M7-4) live as long
+  // as the track does: the made film's page.
+  useFootageHost(workId);
+  const footage = useLocalFootage();
   const row = useFollowPlaying(timeline?.shots);
   // The drag going on, ended when the track goes (the film made again) or the
   // film starts exporting under it: neither lets go of the pointer, and
@@ -168,6 +173,25 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
               <span className={styles.index}>{shot.slot}</span>
               <span className={styles.length}>{duration(shot.end - shot.start)}</span>
             </button>
+            {/* A video from this computer on its way to the slot (M7-4): 上传中,
+                then 分析中, over the shot it keeps meanwhile, and × to give up
+                (the prototype's .clip .up). */}
+            {footage.waiting[shot.slot] && (
+              <>
+                <span className={styles.waiting}>
+                  {footage.waiting[shot.slot] === "uploading" ? messages.shotUploading : messages.shotAnalysing}
+                </span>
+                <button
+                  type="button"
+                  className={styles.cancelWaiting}
+                  aria-label={messages.cancelUpload(shot.slot)}
+                  title={messages.cancelUpload(shot.slot)}
+                  onClick={() => footage.cancel(shot.slot)}
+                >
+                  ×
+                </button>
+              </>
+            )}
             <Playhead shot={shot} last={shot.slot === lastSlot} />
           </div>
         ))}

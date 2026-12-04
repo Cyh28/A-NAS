@@ -70,9 +70,23 @@ export const cut = {
   noCandidates: { before: "没有更多候选，试试", search: "搜索", after: "或添加素材" },
   candidatesFailed: "没能读取候选片段",
   // 添加素材 (M7-4): the button under the candidates and its dialog, in the
-  // prototype's words (#dlg-add, renderAddLib); 已导入素材 names the list (no
-  // tabs: 本机文件 is left out for now).
+  // prototype's words (#dlg-add, renderAddLib); its two tabs are 已导入素材
+  // and 本机文件.
   addFootage: "添加素材",
+  // 本机文件 (M7-4): the prototype's drop zone and hint (#add-file), what
+  // the shot card shows meanwhile, its ×, and PRD A.3's line for an upload
+  // interrupted.
+  localFiles: "本机文件",
+  dropFootage: "拖放视频或文件夹到此处，或点击选择",
+  placeAfterUpload: "上传并分析后自动放进镜头",
+  shotUploading: "上传中",
+  shotAnalysing: "分析中",
+  cancelUpload: (slot: number) => `取消镜头 ${slot} 的上传`,
+  footageInterrupted: "素材上传中断，已恢复原镜头",
+  // The slot was changed while the video uploaded: it is not put in, and
+  // stays in 已导入素材 (docs/specs/venus.md#镜头操作, 默认做法; the words
+  // are 待产品确认: PRD A.3 has no line).
+  footageKept: (slot: number) => `镜头 ${slot} 已改过，新素材留在已导入素材里`,
   placeInto: (slot: number, part: string) => `放进镜头 ${slot} · ${part}`,
   close: "关闭",
   importedFootage: "已导入素材",
