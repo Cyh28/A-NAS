@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,7 +23,9 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/photoservice"
 	"github.com/zhongwater123/A-NAS/internal/serviceproxy"
+	"github.com/zhongwater123/A-NAS/internal/sqlitedb"
 	"github.com/zhongwater123/A-NAS/internal/videocut/app"
+	videocutdb "github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 	"github.com/zhongwater123/A-NAS/internal/videocut/external"
 	"github.com/zhongwater123/A-NAS/internal/videocut/protocol"
@@ -227,6 +230,27 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 		t.Fatalf("list after deleting the sample = %+v", list)
 	}
 	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample", "", nil, http.StatusOK)
+
+	// The film page's timeline (#883): none while the film is not made; once
+	// it is, the one generating wrote, with nothing to undo yet. No job runs
+	// here, so the project is finished as generating finishes it. The
+	// sample's is not served yet (#852, G7).
+	owner.do(http.MethodGet, path+"/timeline", "", nil, http.StatusConflict)
+	bob.do(http.MethodGet, path+"/timeline", "", nil, http.StatusNotFound)
+	finishVenus(t, filepath.Join(dir, "videocut"), project.ID)
+	var timeline struct {
+		Revision int  `json:"revision"`
+		CanUndo  bool `json:"canUndo"`
+		Shots    []struct {
+			AssetID string `json:"assetId"`
+		} `json:"shots"`
+	}
+	decode(t, owner.do(http.MethodGet, path+"/timeline", "", nil, http.StatusOK).Body, &timeline)
+	if timeline.Revision != 1 || timeline.CanUndo || len(timeline.Shots) != 2 || timeline.Shots[1].AssetID != "asset:b" {
+		t.Fatalf("timeline = %+v", timeline)
+	}
+	bob.do(http.MethodGet, path+"/timeline", "", nil, http.StatusNotFound)
+	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/timeline", "", nil, http.StatusNotImplemented)
 	owner.do(http.MethodDelete, path, "", nil, http.StatusNoContent)
 	owner.do(http.MethodGet, path, "", nil, http.StatusNotFound)
 
@@ -277,6 +301,43 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 		if recorder.Code != http.StatusNotFound {
 			t.Fatalf("switched off, %s: %d %s", path, recorder.Code, recorder.Body)
 		}
+	}
+}
+
+// finishVenus makes Venus project id ready with a timeline of two shots, as
+// generating's last transaction does (db.Tx.FinishVenus), in the database
+// under root.
+func finishVenus(t *testing.T, root, id string) {
+	t.Helper()
+	shot := func(slot int, asset string) domain.VenusShot {
+		start := float64(slot-1) * 2
+		return domain.VenusShot{Slot: slot, Part: 1, Start: start, End: start + 2, Bars: 1, Beat: "card:" + asset + "#1",
+			AssetID: asset, SourceDuration: 8, From: 1, To: 3, Speed: 1}
+	}
+	timeline, err := json.Marshal(domain.VenusTimeline{Revision: 1, Duration: 4,
+		Parts: []domain.VenusPart{{Index: 1, Label: "段落 1", Section: "verse", Start: 0, End: 4,
+			Slots: []domain.VenusSlotSpan{{Slot: 1, Start: 0, End: 2}, {Slot: 2, Start: 2, End: 4}}}},
+		Shots:      []domain.VenusShot{shot(1, "asset:a"), shot(2, "asset:b")},
+		Candidates: [][]domain.VenusShot{{}, {}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, err := sqlitedb.Open(filepath.Join(root, videocutdb.DatabaseName), sqlitedb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	err = sqlitedb.WithTx(t.Context(), database, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), "UPDATE venus_projects SET state = 'ready' WHERE id = ?", id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO venus_timelines(project_id, revision, timeline_json, created_at, updated_at)
+			VALUES(?, 1, ?, '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z')`, id, string(timeline))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
