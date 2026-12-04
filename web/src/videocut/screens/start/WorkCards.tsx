@@ -95,7 +95,7 @@ function Card({
       </button>
       <div className={styles.cardActions}>
         {feedback.available && (
-          <button type="button" onClick={() => feedback.open(messages.feedbackSource)}>
+          <button type="button" onClick={() => feedback.open({ text: work.name, source: messages.feedbackSource })}>
             {messages.feedback}
           </button>
         )}
