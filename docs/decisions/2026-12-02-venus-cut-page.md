@@ -155,11 +155,24 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 | 5 | 候选换到长度不同的卡位 | 按原窗口的中点重新取段，原片比卡位短就放慢填满（PRD 3.1，不算改规则） |
 | 6 | 改过镜头后“下载”链接怎么消失（PRD M9-1）：导出失败也回已完成并保留上次成片，光看状态分不出来 | 编辑、撤销、重做成功时清掉作品上导出成片的几列（`exported_at`、`film_size`、`film_duration`），读作品不再给 `film`，`GET .../film` 回 404；成片文件留在盘上，下次导出覆盖，删作品时照常删。不改契约、不加迁移。撤销回到导出时那版，链接也不回来，要重新导出（接受） |
 
+## 埋点的网页部分（#877，12-05）
+
+做成片页用户侧埋点（[#877](https://github.com/zhongwater123/A-NAS/issues/877)）时，规格与 PRD 3.6 没写、原型也没有埋点的几处，用户（陈信）12-05 都按推荐定（从第 28 条编起：第 24–27 条留给 #848 的添加素材）：
+
+| # | 问题 | 选项 | 决定 | 谁定的 |
+|---|---|---|---|---|
+| 28 | 心跳与发送节奏 | 30 秒心跳、有操作 2 秒内发；照 demo 10 秒；60 秒、只在心跳和离开时发 | 页面可见时每 30 秒一次心跳，带这段可见了几秒，心跳到点就发（连同当时攒着的事件），所以开着的成片页每 30 秒至少一个请求；有操作 2 秒内发出，攒满 50 条立刻发；切走或离开时用 `keepalive` 把剩下的发完 | 用户 12-05 |
+| 29 | 上报失败 | 断网与服务忙重发、其余丢掉；一律不重试 | 断网、服务忙（429、5xx）留着，下次用同一个去重键再发，最多攒 500 条，超了丢最早的；服务端拒收（4xx）或还没实现（501）直接丢，不提示 | 用户 12-05 |
+| 30 | 搜索的“查询词” | 原话和关键词都记；只记关键词；只记原话 | 都记：成员发的原话和服务端抽出的关键词（结果组标题），另记返回数、回复种类、没选就改写了几次；选中结果时另记一条“点了第几个”。“未点即改写”按“看到一组结果、一个没选就又发了一句”算 | 用户 12-05 |
+| 31 | 埋点改骨架文件 | 在 `app/editor.ts` 统一修改入口与 `app/features.ts` 加调用、新加 `app/track.ts`；或放在接口层 | 改骨架，每处只加一两行、不改签名，PR 里写明请骨架负责人审 | 用户 12-05 |
+| 32 | 导出的“第几次导出”按什么数（第 1 轮评审） | 按这次打开页面数；按作品累计 | 按作品累计。网页拿不到累计数，所以网页不发，由服务端存事件时按这个作品已有的导出补上 | 用户 12-05（“全部按评审的推荐改”，此条选按作品累计） |
+
 ## 关联
 
 - 契约：`api/components/videocut.yaml`、`api/paths/videocut.yaml`；替身 `web/src/videocut/mocks/fake.ts` 与 `handlers.test.ts`（#842）
 - 规格：[Venus 成片页](../specs/venus-cut.md)（不一致表第 10 条、“待定”下的“已定”）、[Venus](../specs/venus.md)（窗口大小、示例作品，随成片页方案合入后改）
 - 技术设计：[Venus 成片页](../architecture/venus-cut.md)（实施顺序第 2 步改骨架的窗口下限）
 - 被部分取代：[2026-11-27 的决定](2026-11-27-venus-prd-gaps.md)第 3 条（窗口下限）、第 4 条（埋点，12-04）
-- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#886](https://github.com/zhongwater123/A-NAS/issues/886)（导出的默认做法，代码在 [`app/venusexport.go`](../../internal/videocut/app/venusexport.go)）
+- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#877](https://github.com/zhongwater123/A-NAS/issues/877)、[#886](https://github.com/zhongwater123/A-NAS/issues/886)（导出的默认做法，代码在 [`app/venusexport.go`](../../internal/videocut/app/venusexport.go)）
+- 埋点（第 28–32 条）：[`app/track.ts`](../../web/src/videocut/app/track.ts)，测试 [`app/track.test.ts`](../../web/src/videocut/app/track.test.ts)、[`screens/cut/Tracking.test.tsx`](../../web/src/videocut/screens/cut/Tracking.test.tsx)
 - 代码：预览的空格、结尾、配乐失败、加载失败与自动滚动在 [`app/player.ts`](../../web/src/videocut/app/player.ts)、[`app/shortcuts.ts`](../../web/src/videocut/app/shortcuts.ts)、[`screens/cut/ShotTrack.tsx`](../../web/src/videocut/screens/cut/ShotTrack.tsx)，测试在 [`screens/cut/Player.test.tsx`](../../web/src/videocut/screens/cut/Player.test.tsx)；断网的判断在 [`app/network.ts`](../../web/src/videocut/app/network.ts)；顶栏、窄窗口检查器与生成中的段落块在 [`screens/cut/CutPage.tsx`](../../web/src/videocut/screens/cut/CutPage.tsx)；文案在 [`ui/messages/cut.ts`](../../web/src/videocut/ui/messages/cut.ts)
