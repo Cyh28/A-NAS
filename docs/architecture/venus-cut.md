@@ -52,7 +52,7 @@ M6-1 要求点镜头半秒内开播、连续播 10 条无黑场、音乐不断�
 
 ### 3. 导出中只在顶栏显示（要改骨架）
 
-PRD 12-02 版去掉导出中的横幅。顶栏的状态由外壳按项目状态写，所以由骨架在顶栏留一个固定位置：`M9-1` 插槽里放“下载”链接、导出中的小字和“导出”按钮（固定最小宽度），顶栏下沿的 2 px 进度线由 `CutPage` 按项目的导出进度画；去掉 `mode === "exporting"` 时的覆盖层与 `M9-2` 插槽，检查器、时间轴、右侧栏的变灰由 `ActionLock` 和页面状态做。
+PRD 12-02 版去掉导出中的横幅。顶栏的状态由外壳按项目状态写，所以由骨架在顶栏留固定位置，按原型的顺序“小字·反馈·下载·导出”：`M9-2` 插槽放导出中的小字，`M9-3` 放“反馈”，`M9-1` 放“下载”链接和“导出”按钮（固定最小宽度）。小字原来也放在 `M9-1` 里，那样排不出原型的顺序，12-04 用户定小字单独一个插槽；顶栏下沿的 2 px 进度线由 `CutPage` 按项目的导出进度画；去掉 `mode === "exporting"` 时的覆盖层（原来盖在页面上的那个 `M9-2` 插槽；现在的 `M9-2` 在顶栏里），检查器、时间轴、右侧栏的变灰由 `ActionLock` 和页面状态做。
 
 骨架 `app/events.ts` 里另外几处提示条也按 PRD 12-02 版改，[剪辑中心技术设计](videocut-center.md#venus-改版的网页结构)“提示条”一节同步改：
 
@@ -161,7 +161,7 @@ M8-7 要一张反馈表（作品 id、消息 id、赞或踩、原因、文字、
 | M6-5 | `UndoButton.tsx`（已有，补提示） | `useEditor` |
 | M7 | `ThisShot.tsx`（已有，界面上叫“分镜”）、`InPoint.tsx`、`AddFootage.tsx` | `useCandidates`、`useImported`、`useEditor`、`useUpload` |
 | M8 | `Assistant.tsx`、`Reply.tsx`、`Rating.tsx` | `useAssistant`（补全）、`useEditor` |
-| M9-1、M9-3 | `ExportButton.tsx`、`FeedbackButton.tsx` | `useExport`、`useFeedback` |
+| M9-1、M9-2、M9-3 | `ExportButton.tsx`（下载、导出）、导出中小字的组件、`FeedbackButton.tsx` | `useExport`、`useFeedback` |
 
 服务端在 `internal/videocut/`：时间线、候选池、锚点与黑名单、编辑与撤销放 `app/` 与 `domain/`，按 ADR 0041；助手的意图规则放 `app/` 的单独文件，检索走相册已有的向量检索；赞踩的两张表放 `db/`。
 
