@@ -442,5 +442,14 @@ ALTER TABLE venus_files ADD COLUMN asset_added_at TEXT NOT NULL DEFAULT '';
 ALTER TABLE venus_files DROP COLUMN asset_added_at;
 ALTER TABLE venus_projects DROP COLUMN grant_id;
 `},
+		// The members who deleted Venus's sample (#771): every member
+		// shares the one sample, so deleting it only takes it out of that
+		// member's list. A release from before lists it for them again.
+		{Up: `
+CREATE TABLE venus_hidden_samples (
+    owner_user_id TEXT PRIMARY KEY,
+    hidden_at TEXT NOT NULL
+);
+`, Down: "DROP TABLE venus_hidden_samples"},
 	},
 }

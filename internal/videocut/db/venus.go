@@ -233,6 +233,28 @@ func (tx *Tx) DeleteOwnerVenusProjects(ctx context.Context, owner string) error 
 	return err
 }
 
+// HideVenusSample notes that owner deleted the sample, so that their list
+// leaves it out; noted already, it stays as it was.
+func (c *conn) HideVenusSample(ctx context.Context, owner string, at time.Time) error {
+	_, err := c.q.ExecContext(ctx, `INSERT INTO venus_hidden_samples(owner_user_id, hidden_at) VALUES(?, ?)
+		ON CONFLICT(owner_user_id) DO NOTHING`, owner, sqlitedb.FormatTime(at))
+	return err
+}
+
+// VenusSampleHidden reports whether owner deleted the sample.
+func (c *conn) VenusSampleHidden(ctx context.Context, owner string) (bool, error) {
+	var hidden bool
+	err := queryRow(ctx, c.q, "SELECT EXISTS (SELECT 1 FROM venus_hidden_samples WHERE owner_user_id = ?)", owner).Scan(&hidden)
+	return hidden, err
+}
+
+// ForgetVenusSampleHidden forgets that owner deleted the sample: their
+// account goes, and the name may be another member's later.
+func (tx *Tx) ForgetVenusSampleHidden(ctx context.Context, owner string) error {
+	_, err := tx.tx.ExecContext(ctx, "DELETE FROM venus_hidden_samples WHERE owner_user_id = ?", owner)
+	return err
+}
+
 // VenusUnreported are the projects waiting for a 报到 whose last was at
 // cutoff or before, as owner and id: importing or uploading ones, and
 // pending ones with a file not read yet. A pending one with every file

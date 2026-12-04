@@ -402,11 +402,52 @@ func TestTheSampleReadsOnly(t *testing.T) {
 	if !sample.Sample || sample.State != domain.VenusReady || sample.Film == nil || sample.Film.Duration != 30 {
 		t.Fatalf("sample = %+v", sample)
 	}
-	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", app.VenusSampleID); !errors.Is(err, domain.ErrSampleReadOnly) {
-		t.Fatalf("deleting the sample: %v", err)
-	}
 	if _, err := e.store.AddVenusFiles(t.Context(), "user:alice", app.VenusSampleID, []domain.VenusLocalFile{localFile("a.mov", 2)}); !errors.Is(err, domain.ErrSampleReadOnly) {
 		t.Fatalf("adding to the sample: %v", err)
+	}
+}
+
+// Every member shares the one sample: deleting it takes it out of that
+// member's list alone (PRD v0.5), and leaves it as it is.
+func TestDeletingTheSampleHidesItFromThatMemberAlone(t *testing.T) {
+	e := newVenusEnv(t)
+	listed := func(owner string) []string {
+		t.Helper()
+		items, err := e.store.VenusProjects(t.Context(), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, item := range items {
+			out = append(out, item.ID)
+		}
+		return out
+	}
+	own := e.create("user:alice", "k", localFile("a.mov", 2))
+	for range 2 { // deleting it again is no different
+		if err := e.store.DeleteVenusProject(t.Context(), "user:alice", app.VenusSampleID); err != nil {
+			t.Fatalf("deleting the sample: %v", err)
+		}
+	}
+	if got := listed("user:alice"); !slices.Equal(got, []string{own.ID}) {
+		t.Fatalf("alice's list = %v", got)
+	}
+	if got := listed("user:bob"); !slices.Equal(got, []string{app.VenusSampleID}) {
+		t.Fatalf("bob's list = %v", got)
+	}
+	// Its link still opens it, and it is still read only.
+	if sample := e.project("user:alice", app.VenusSampleID); !sample.Sample || sample.Film == nil {
+		t.Fatalf("sample = %+v", sample)
+	}
+	if _, err := e.store.AddVenusFiles(t.Context(), "user:alice", app.VenusSampleID, []domain.VenusLocalFile{localFile("b.mov", 2)}); !errors.Is(err, domain.ErrSampleReadOnly) {
+		t.Fatalf("adding to the sample: %v", err)
+	}
+	// The account goes, and with it that they deleted it.
+	if err := e.store.RemoveAccount(t.Context(), "user:alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed("user:alice"); !slices.Equal(got, []string{app.VenusSampleID}) {
+		t.Fatalf("after removing the account: %v", got)
 	}
 }
 

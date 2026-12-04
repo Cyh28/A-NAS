@@ -29,7 +29,7 @@ const (
 )
 
 // VenusSampleID is the sample every member has, read only and last in the
-// list.
+// list until they delete it: deleting it takes it out of their list alone.
 const VenusSampleID = "sample"
 
 const (
@@ -162,9 +162,13 @@ func venusFile(file db.VenusFileRow) domain.VenusFile {
 }
 
 // VenusProjects are owner's projects, the most recently changed first,
-// then the sample.
+// then the sample unless they deleted it.
 func (s *Store) VenusProjects(ctx context.Context, owner string) ([]domain.VenusSummary, error) {
 	rows, err := s.db.VenusProjects(ctx, owner, domain.MaxVenusProjects)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := s.db.VenusSampleHidden(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -175,10 +179,15 @@ func (s *Store) VenusProjects(ctx context.Context, owner string) ([]domain.Venus
 		}
 		out = append(out, venusSummary(row.VenusProjectRow, row.VenusCounts))
 	}
+	if hidden {
+		return out, nil
+	}
 	return append(out, venusSample().VenusSummary), nil
 }
 
-// VenusProject is owner's project id, or the sample.
+// VenusProject is owner's project id, or the sample, also once they
+// deleted it: deleting it only takes it out of their list, and a page
+// still open on it, or its link, goes on reading it.
 func (s *Store) VenusProject(ctx context.Context, owner, id string) (domain.VenusProject, error) {
 	if id == VenusSampleID {
 		return venusSample(), nil
@@ -663,10 +672,12 @@ func (s *Store) GenerateVenus(ctx context.Context, owner, id, requestKey string)
 
 // DeleteVenusProject deletes owner's project id (M1-2): its work stops, and
 // its film, timeline and imported song go with it; the videos it uploaded
-// stay in the photo library (ADR 0041).
+// stay in the photo library (ADR 0041). The sample is every member's:
+// deleting it takes it out of owner's list alone, and again changes
+// nothing (PRD v0.5).
 func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error {
 	if id == VenusSampleID {
-		return domain.ErrSampleReadOnly
+		return s.db.HideVenusSample(ctx, owner, s.now())
 	}
 	unlock, err := s.members.Lock(ctx, owner)
 	if err != nil {

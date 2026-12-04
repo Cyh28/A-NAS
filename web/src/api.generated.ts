@@ -2819,7 +2819,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's projects, the most recently changed first, and last the sample every member has (M1-1) */
+        /** The caller's projects, the most recently changed first, and last the sample every member has, unless the caller deleted it (M1-1) */
         get: operations["listVideoCutProjects"];
         put?: never;
         /** @description Make a project of the files the browser has (M2-2): their list only, no video (docs/specs/venus.md#本机文件). It is importing while a file of the list is not read yet, and pending once all are, with the catalog's defaults as its settings. A file whose reading failed (readFailed) counts as read and is not selected. The same requestKey again returns the same project (200); the key of another request is a conflict. The same file twice in the list counts once. More than 200 files is too_many_files (422), a file over 4 GB file_too_large (422). A member keeps 999 projects at most, the sample aside: one more is too_many_projects (422), and the page asks them to delete some first. Making it counts as the project's first 报到. */
@@ -2841,7 +2841,10 @@ export interface paths {
         get: operations["getVideoCutProject"];
         put?: never;
         post?: never;
-        /** Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041). The sample is sample_read_only (403) */
+        /**
+         * Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041)
+         * @description The sample is every member's and stays as it is: deleting it only takes it out of the caller's list, other members keep it, and its id still reads it. Deleting it again answers 204 as well.
+         */
         delete: operations["deleteVideoCutProject"];
         options?: never;
         head?: never;
@@ -16160,14 +16163,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted */
+            /** @description Deleted; the sample, taken out of the caller's list */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
         };
     };

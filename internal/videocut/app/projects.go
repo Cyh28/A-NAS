@@ -797,6 +797,9 @@ func (s *Store) RemoveAccount(ctx context.Context, userID string) error {
 		if err := tx.DeleteOwnerVenusProjects(ctx, userID); err != nil {
 			return err
 		}
+		if err := tx.ForgetVenusSampleHidden(ctx, userID); err != nil {
+			return err
+		}
 		// A project of theirs that was generating leaves its place (让位).
 		if err := tx.StartQueuedVenus(ctx); err != nil {
 			return err

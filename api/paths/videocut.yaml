@@ -6,7 +6,8 @@
 # stand-ins for every operation. Served only while
 # ANAS_VIDEOCUT_ENABLED is on; otherwise every path answers 404. A sample
 # project's id works on every read; anything that changes it is
-# sample_read_only (403).
+# sample_read_only (403), but deleting it, which only takes it out of the
+# caller's list.
 /api/v1/videocut:
   get:
     operationId: getVideoCut
@@ -41,7 +42,7 @@
 /api/v1/videocut/projects:
   get:
     operationId: listVideoCutProjects
-    summary: "The caller's projects, the most recently changed first, and last the sample every member has (M1-1)"
+    summary: "The caller's projects, the most recently changed first, and last the sample every member has, unless the caller deleted it (M1-1)"
     responses:
       "200": { description: The projects, content: { application/json: { schema: { $ref: "../components/videocut.yaml#/schemas/VideoCutProjectList" } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
@@ -87,11 +88,13 @@
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
   delete:
     operationId: deleteVideoCutProject
-    summary: "Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041). The sample is sample_read_only (403)"
+    summary: "Delete the project, stopping its work first: its film, timeline, candidates, anchors and imported song go with it; the videos uploaded stay in the photo library (ADR 0041)"
+    description: >-
+      The sample is every member's and stays as it is: deleting it only takes it out of the caller's list, other members
+      keep it, and its id still reads it. Deleting it again answers 204 as well.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     responses:
-      "204": { description: Deleted }
-      "403": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "204": { description: "Deleted; the sample, taken out of the caller's list" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/files:
   post:
