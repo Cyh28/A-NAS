@@ -261,13 +261,16 @@
 
 /* While the network is down: 网络中断，请重试 and 重试 in a line that hangs
    under the top bar over the page, so nothing moves when it comes or goes
-   (PRD A.2; 5.x 布局稳定). */
+   (PRD A.2; 5.x 布局稳定). It covers the player's column only, leaving the
+   inspector's head (its tabs, or 收起) clear: right of it is the inspector,
+   and under 1200 wide the rail, with the panel opened over the player
+   drawn above it. */
 .offline {
   position: absolute;
   top: 100%;
-  right: 0;
+  right: 320px;
   left: 0;
-  z-index: 6;
+  z-index: 4;
   display: flex;
   gap: var(--space-3);
   align-items: center;
@@ -380,6 +383,9 @@
 @container venus (max-width: 1197px) {
   .cutMain {
     grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .offline {
+    right: 44px;
   }
   .rail {
     display: grid;

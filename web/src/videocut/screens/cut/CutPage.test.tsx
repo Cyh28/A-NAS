@@ -276,6 +276,8 @@ describe("the top bar (M6-6, M9, PRD A.2)", () => {
       // It hangs under the bar: it takes no room in the page. Its 重试 is
       // 刷新 (useRefresh, #847's); the reads it asks for wait for the network.
       expect(getComputedStyle(line).position).toBe("absolute");
+      // Over the player's column only: the inspector's head stays clear.
+      expect(getComputedStyle(line).right).toBe("320px");
       expect(within(line).getByRole("button", { name: messages.retry })).toBeEnabled();
       // Back up, the project read again on its own: the line goes.
       const reads = countReads(`/projects/${encodeURIComponent(workId)}`);
