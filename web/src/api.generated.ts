@@ -4074,6 +4074,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/photos/libraries/{libraryId}/asset-matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find the files about to be uploaded that the library already holds
+         * @description Matches each file by name, size and modification time against the available photos and videos of the library the caller sees; only resumable uploads (uploads) record the modification time. At most 200 files per request. items follows the order of files; an item without assetId has no match. Two different files with the same three may match each other: the montage center accepts that to save uploading again (docs/specs/photo-library.md#断点续传).
+         */
+        post: operations["matchPhotoAssets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/photos/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * tus 1.0 creation (ADR 0019): open a resumable upload of one photo or video original
+         * @description Upload-Metadata carries base64 values: filename, libraryId, directoryId (empty for the library root), lastModified (the file's modification time in milliseconds) and reuse (true returns a photo or video of the library with the same bytes instead of adding a duplicate, for the montage center). The caller must be able to add to the library, the length must be within the video limit (4 GiB) and fit in the volume reserve. The last part starts the same import as uploads does; ask GET /api/v1/photos/uploads/{uploadId} what it became. A member may have 64 uploads receiving parts at once (429 too_many_uploads) and keeps the newest 1000 results. A Live Photo's still and MOV chosen together still go through live-photos.
+         */
+        post: operations["createPhotoUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/photos/uploads/{uploadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Where a resumable upload stands and which photo or video it became
+         * @description Polled after the last part: state is importing until the photo library has checked, deduplicated and added the original. Kept for a week after it is done or failed; an upload no part arrived for in a day is dropped. Only the member who uploaded sees it.
+         */
+        get: operations["getPhotoUpload"];
+        put?: never;
+        post?: never;
+        /** tus termination: cancel an upload still receiving and discard its bytes, or forget a finished one's result */
+        delete: operations["terminatePhotoUpload"];
+        options?: never;
+        /** tus offset: where to resume an upload. One past receiving reports its full length, so a browser that missed the final response does not send it again; a lost one answers 404 and starts over. */
+        head: operations["getPhotoUploadOffset"];
+        /** tus append: write a part at Upload-Offset. The last part starts the import. */
+        patch: operations["appendPhotoUpload"];
+        trace?: never;
+    };
     "/api/v1/photos/libraries/{libraryId}/directories": {
         parameters: {
             query?: never;
@@ -8155,6 +8220,40 @@ export interface components {
             /** @description Lists the results under image-searches/{id}/assets. */
             id: string;
         };
+        PhotoFileKey: {
+            name: string;
+            size: number;
+            /** @description The file's modification time in Unix milliseconds */
+            lastModified: number;
+        };
+        PhotoAssetMatch: {
+            /** @description The available photo or video with the file's name, size and modification time; absent when there is none. */
+            assetId?: string;
+        };
+        PhotoUploadStatus: {
+            id: string;
+            /**
+             * @description receiving: parts may follow; importing: the last part arrived and the photo library is adding the original; done and failed keep the result.
+             * @enum {string}
+             */
+            state: "receiving" | "importing" | "done" | "failed";
+            /** @description Bytes received; the full size once past receiving. */
+            offset: number;
+            size: number;
+            /** @description When done: the photo or video the upload became, or with reuse the one with the same bytes it returned. Absent for a Live Photo's MOV that completed stills. */
+            assetId?: string;
+            /** @description assetId was already in the library with the same bytes. */
+            reused: boolean;
+            /** @description assetId's photo while the caller still sees it. */
+            asset?: components["schemas"]["PhotoAsset"];
+            /** @description The Live Photos a MOV completed that the caller still sees. */
+            completed?: components["schemas"]["PhotoAsset"][];
+            /** @description When failed: the code a single-request upload answers, such as unsupported_media_type, too_large, insufficient_storage, unreadable_media, media_unavailable, or interrupted when the photo service stopped while importing. */
+            error?: {
+                code: string;
+                message: string;
+            };
+        };
         PhotoAIStatus: {
             /**
              * @description unavailable: the AI Worker is not installed or not running; paused: waiting for the device to be idle
@@ -9855,6 +9954,7 @@ export interface components {
         MontageJobID: string;
         MontageVersionID: string;
         MontageDraftID: string;
+        PhotoUploadID: string;
     };
     requestBodies: never;
     headers: never;
@@ -10058,6 +10158,9 @@ export type PhotoTextChange = components['schemas']['PhotoTextChange'];
 export type PhotoTextHandleValue = components['schemas']['PhotoTextHandleValue'];
 export type PhotoSimilarResults = components['schemas']['PhotoSimilarResults'];
 export type PhotoImageSearch = components['schemas']['PhotoImageSearch'];
+export type PhotoFileKey = components['schemas']['PhotoFileKey'];
+export type PhotoAssetMatch = components['schemas']['PhotoAssetMatch'];
+export type PhotoUploadStatus = components['schemas']['PhotoUploadStatus'];
 export type PhotoAiStatus = components['schemas']['PhotoAIStatus'];
 export type PhotoDirectoryListing = components['schemas']['PhotoDirectoryListing'];
 export type MediaLibraryInput = components['schemas']['MediaLibraryInput'];
@@ -10246,6 +10349,7 @@ export type ParameterMontageProjectId = components['parameters']['MontageProject
 export type ParameterMontageJobId = components['parameters']['MontageJobID'];
 export type ParameterMontageVersionId = components['parameters']['MontageVersionID'];
 export type ParameterMontageDraftId = components['parameters']['MontageDraftID'];
+export type ParameterPhotoUploadId = components['parameters']['PhotoUploadID'];
 export type $defs = Record<string, never>;
 export interface operations {
     getHealth: {
@@ -18389,6 +18493,190 @@ export interface operations {
             415: components["responses"]["ProductError"];
             422: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
+        };
+    };
+    matchPhotoAssets: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+            };
+            path: {
+                libraryId: components["parameters"]["PhotoLibraryID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    files: components["schemas"]["PhotoFileKey"][];
+                };
+            };
+        };
+        responses: {
+            /** @description One item per file, in order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["PhotoAssetMatch"][];
+                    };
+                };
+            };
+            400: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            422: components["responses"]["ProductError"];
+        };
+    };
+    createPhotoUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+                "Tus-Resumable": components["parameters"]["TusResumable"];
+                "Upload-Length": number;
+                "Upload-Metadata": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created; Location is the upload's path */
+            201: {
+                headers: {
+                    Location: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ProductError"];
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            413: components["responses"]["ProductError"];
+            422: components["responses"]["ProductError"];
+            429: components["responses"]["ProductError"];
+            507: components["responses"]["ProductError"];
+        };
+    };
+    getPhotoUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoUploadStatus"];
+                };
+            };
+            404: components["responses"]["ProductError"];
+        };
+    };
+    terminatePhotoUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+                "Tus-Resumable": components["parameters"]["TusResumable"];
+            };
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The upload is unknown */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["ProductError"];
+        };
+    };
+    getPhotoUploadOffset: {
+        parameters: {
+            query?: never;
+            header: {
+                "Tus-Resumable": components["parameters"]["TusResumable"];
+            };
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload's offset and length */
+            200: {
+                headers: {
+                    "Upload-Offset": number;
+                    "Upload-Length": number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The upload is unknown, canceled or expired */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    appendPhotoUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": components["parameters"]["CSRFToken"];
+                "Tus-Resumable": components["parameters"]["TusResumable"];
+                "Upload-Offset": number;
+            };
+            path: {
+                uploadId: components["parameters"]["PhotoUploadID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/offset+octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Written; Upload-Offset is the new offset */
+            204: {
+                headers: {
+                    "Upload-Offset": number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["ProductError"];
+            404: components["responses"]["ProductError"];
+            409: components["responses"]["ProductError"];
             507: components["responses"]["ProductError"];
         };
     };
