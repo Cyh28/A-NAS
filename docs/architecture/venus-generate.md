@@ -107,7 +107,9 @@
 - **段落类型**：契约 `VideoCutPart.section` 只有 `intro`、`verse`、`chorus`、`outro`。allin1 另有 `bridge`、`inst`、`solo`、`break`，首版还会把一段改名成 `build`；映射为：`intro`、`start` → `intro`；`chorus` → `chorus`；`outro`、`end` → `outro`；其余（`verse`、`bridge`、`inst`、`solo`、`break`、`build`）→ `verse`。卡位的疏密按映射后的类型。成片区间从主歌起、到副歌止，多数歌只会出现 `verse` 与 `chorus`。
 - `GET /projects/{id}/song`（`getVideoCutSongStructure`）用同一个函数，生成中态据此画空段落块；`energy`、`beats` 从同一份结构取。
 - 规划读到的音乐数据形状照首版（各段的起止、强度、卡位），Go 与 Python 两边的测试读同一份样例（`internal/videocut/domain/testdata/`）。
-- **歌仍不可用**：导入的歌不可用、而曲库也没有可换的歌时（曲库没装或不合格，开始页决定第 22 条的“留给编排”），任务失败，原因 `service_down`。只有这一种情况。
+- **内置歌在开始生成后被移出曲库**（比如系统更新换了曲库；[决定记录](../decisions/2026-12-04-venus-generate.md)“内置歌被移出曲库”，开发定）：照导入歌的做法，自动换成曲库的默认歌（`catalog.Initial()`），带 `song.replaced`，作品不进失败态。现在作品读出时按曲库核对、把这种歌标 `unusable`，开始生成之后“留给编排处理（待定）”（[开始页与准备页技术设计](venus-start-prepare.md)第 91 行）；做法是把 #719 的 `replaceUnusable`（`app/venussongs.go`）放宽到内置歌，同一处、同样的时机（分析结束、每次清扫）换，这一部分请建树确认（[J4](#j4-内置歌在开始生成后被移出曲库)）。`venus-song` 读到还没换掉的这种歌时，先调同一个函数换掉再往下走，不等下一次清扫。
+  - 契约 `VideoCutSongRef.replaced` 加 `from`（`imported` 或 `builtin`），网页据此选文案；内置歌被换时的文案 PRD 没写，暂定“原来选的歌已不在曲库，已改用「歌名」”（作者自定，可改），由成片页 M5（#845）显示，组件仍是 `SongReplaced`。契约归成片页，随 G2 改。
+- **歌仍不可用**：导入的歌不可用、或内置歌被移出曲库，而曲库也没有可换的歌时（曲库没装或不合格，开始页决定第 22 条的“留给编排”），任务失败，原因 `service_down`。只有这一种情况。
 
 ### 3. Venus 的规划模板
 
@@ -278,6 +280,14 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
   - #852 正文第 3 节“上传整体失败…作品转‘失败’，步骤是上传”→ 删去；第 4 节“开始页卡片显示上传失败的原因”→“开始页卡片显示分析或生成失败的原因”；验收“上传、分析、生成各失败一次”→“分析、生成各失败一次，上传中断一次”；
   - 建树 12-03 在 #852 的评论“失败在上传那一步的作品照常可以重试，回到上传中”→ 不再适用，请他在 #852 回一句。
 - **为什么**：PRD 3.3 的状态表没有上传失败；`failure.step` 只会是 `analysis` 或 `generate`（决策 6）。留着 `upload` 会让网页和测试去覆盖一个走不到的分支。
+
+### J4 内置歌在开始生成后被移出曲库
+
+- **改什么**：
+  - [开始页与准备页技术设计](venus-start-prepare.md)第 91 行“之后留给编排处理（待定）”→“开始生成之后照导入歌的做法，服务端换成曲库的默认歌，带 `song.replaced`（`from: builtin`），作品状态不变”；
+  - `app/venussongs.go` 的 `replaceUnusable` 现在只接 `Source == imported`，放宽到内置歌：内置歌标了 `unusable`（曲库里没有了）时换成 `catalog.Initial()`，`replaced.title` 记被移出的那首；`venusSongReplaceable` 的状态不变；清扫里找待换作品的查询（`db` 的 `VenusImportedAfterGenerating`）也要带上内置歌；
+  - 契约 `VideoCutSongRef.status` 与 `replaced` 的说明补上内置歌这一种，`replaced` 加 `from`。
+- **为什么**：开始生成后成员不能换歌（PRD v0.5 3.4），留给编排只能失败；导入歌已经是自动换回、不进失败态，内置歌被系统更新移出曲库同样不是成员的错，照同样的做法最一致（[决定记录](../decisions/2026-12-04-venus-generate.md)，开发定，产品授权）。这是建树的待定项和代码，请他来做或点头由本方案改。
 
 ## 考虑过的替代方案
 
