@@ -158,6 +158,10 @@ func (s *Store) batch(ctx context.Context, owner, requestKey, kind, projectID, n
 	return row, err
 }
 
+// grantAvailable reports whether a granted video is still the owner's to
+// use (Venus's uploads, venusassets.go).
+func grantAvailable(asset photos.GrantedAsset) bool { return asset.Status == photos.GrantAvailable }
+
 // register grants a registering batch's videos to its project, with the
 // member's session, and records them. A refusal undoes the batch at once.
 // A batch the photo library did not answer for stays registering: the
@@ -731,6 +735,11 @@ func (s *Store) reconcileMember(ctx context.Context, owner string, grants []phot
 			if err := s.queueRevocation(ctx, s.db, grant.ID); err != nil {
 				return err
 			}
+		case strings.HasPrefix(project.State, db.VenusPrefix) && project.GrantID != grant.ID:
+			s.logger.InfoContext(ctx, "a Venus project takes the grant registered for it again", "project", grant.ProjectID, "grant", grant.ID)
+			if err := s.db.SetVenusGrant(ctx, grant.ProjectID, grant.ID); err != nil {
+				return err
+			}
 		case project.State == projectReady && project.GrantID != grant.ID:
 			s.logger.InfoContext(ctx, "a project takes the grant registered for it again", "project", grant.ProjectID, "grant", grant.ID)
 			if err := s.db.SetProjectGrant(ctx, grant.ProjectID, grant.ID); err != nil {
@@ -783,6 +792,16 @@ func (s *Store) RemoveAccount(ctx context.Context, userID string) error {
 			return err
 		}
 		if err := tx.DeleteOwnerProjects(ctx, userID); err != nil {
+			return err
+		}
+		if err := tx.DeleteOwnerVenusProjects(ctx, userID); err != nil {
+			return err
+		}
+		if err := tx.ForgetVenusSampleHidden(ctx, userID); err != nil {
+			return err
+		}
+		// A project of theirs that was generating leaves its place (让位).
+		if err := tx.StartQueuedVenus(ctx); err != nil {
 			return err
 		}
 		// Their planning grant goes too: the name may be another member's later.

@@ -1,0 +1,170 @@
+// Reading a video in the browser (docs/architecture/venus-start-prepare.md,
+// 本机导入): its length, size, rotation and when it was shot, with
+// mediainfo.js, which reads only the parts of the file it needs
+// (docs/research/venus-local-import.md, 读拍摄时间的库); and its first
+// frame, drawn from a <video>. Nothing here is sent anywhere.
+import type { MediaInfo } from "mediainfo.js";
+
+import { inLocalOffset } from "./time";
+
+// The formats Venus takes (docs/specs/venus-start-prepare.md, 素材): the
+// photo library takes more, but the browser cannot draw their frames.
+const EXTENSIONS = ["mp4", "mov", "m4v"];
+const FORMATS = new RegExp(`\\.(${EXTENSIONS.join("|")})$`, "i");
+export const MAX_FILE_BYTES = 4 * 1024 ** 3;
+
+/** What a file picker offers for Venus: the formats it takes. */
+export const ACCEPT = ["video/mp4", "video/quicktime", ...EXTENSIONS.map((ext) => `.${ext}`)].join(",");
+
+export type Refusal = "format" | "too_large";
+
+/**
+ * Why a file is not one Venus takes, or undefined when it is. An empty file
+ * is no video, and the server refuses a list that tells one (size at least 1).
+ */
+export function refusal(file: Pick<File, "name" | "size">): Refusal | undefined {
+  if (!FORMATS.test(file.name) || file.size < 1) return "format";
+  if (file.size > MAX_FILE_BYTES) return "too_large";
+  return undefined;
+}
+
+export interface Metadata {
+  duration: number;
+  width: number;
+  height: number;
+  // When it was shot, with the offset where it was: the day is that
+  // place's. Absent when the file says neither when it was shot nor when it
+  // was changed.
+  takenAt?: string;
+}
+
+// What mediainfo.js says of a file, as much as is read here.
+export interface Tracks {
+  general?: { Duration?: number | string; Recorded_Date?: string; Encoded_Date?: string; Tagged_Date?: string };
+  video?: { Width?: number | string; Height?: number | string; Rotation?: number | string; Duration?: number | string };
+}
+
+// A time with its offset, as iPhone writes it (com.apple.quicktime.creationdate).
+const WITH_OFFSET = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(?:\.\d+)?([+-]\d\d):?(\d\d)$/;
+// A time in UTC, as most cameras write it.
+const IN_UTC = /^(?:UTC )?(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(?:\.\d+)?(?: UTC|Z)?$/;
+
+/**
+ * When the file was shot: in the offset it was shot at where the file says
+ * it, else its UTC time in the browser's offset, else when it was changed.
+ * A camera's empty date (1904 or 1970) is no date.
+ */
+export function takenAt(general: Tracks["general"], modified: Date): string {
+  const recorded = general?.Recorded_Date?.trim().match(WITH_OFFSET);
+  if (recorded) return `${recorded[1]}T${recorded[2]}${recorded[3]}:${recorded[4]}`;
+  for (const text of [general?.Recorded_Date, general?.Encoded_Date, general?.Tagged_Date]) {
+    const utc = text?.trim().match(IN_UTC);
+    if (!utc) continue;
+    const at = new Date(`${utc[1]}T${utc[2]}Z`);
+    if (!Number.isNaN(at.getTime()) && at.getUTCFullYear() > 1970) return inLocalOffset(at);
+  }
+  return inLocalOffset(modified);
+}
+
+const number = (value: number | string | undefined) => (value === undefined ? Number.NaN : Number(value));
+
+/** The file's metadata from what mediainfo.js read, or undefined when it is no video. */
+export function metadataOf(tracks: Tracks, modified: Date): Metadata | undefined {
+  const width = number(tracks.video?.Width);
+  const height = number(tracks.video?.Height);
+  const duration = number(tracks.general?.Duration ?? tracks.video?.Duration);
+  if (!(width > 0 && height > 0 && duration >= 0)) return undefined;
+  // As shown: a quarter turn swaps the sides.
+  const turned = Math.abs(number(tracks.video?.Rotation) || 0) % 180 === 90;
+  return {
+    duration,
+    width: turned ? height : width,
+    height: turned ? width : height,
+    takenAt: takenAt(tracks.general, modified),
+  };
+}
+
+let mediaInfo: Promise<MediaInfo<"object">> | undefined;
+
+// The library and its 2.6 MB of WebAssembly load on the first file read;
+// a load that failed is tried again by the next.
+function loadMediaInfo(): Promise<MediaInfo<"object">> {
+  if (mediaInfo) return mediaInfo;
+  const loading = Promise.all([import("mediainfo.js"), import("mediainfo.js/MediaInfoModule.wasm?url")]).then(
+    ([{ default: factory }, { default: wasm }]) => factory({ format: "object", locateFile: () => wasm }),
+  );
+  mediaInfo = loading;
+  loading.catch(() => {
+    if (mediaInfo === loading) mediaInfo = undefined;
+  });
+  return loading;
+}
+
+/** The file's metadata; it rejects when the file is not a video the library can read. */
+export async function readMetadata(file: File): Promise<Metadata> {
+  const reader = await loadMediaInfo();
+  // One file at a time per instance: the queue's four readers take turns
+  // on it, each read being only the parts the library asks for.
+  const result = await queued(() =>
+    reader.analyzeData(
+      file.size,
+      async (size, offset) => new Uint8Array(await file.slice(offset, offset + size).arrayBuffer()),
+    ),
+  );
+  const tracks = result.media?.track ?? [];
+  const general = tracks.find((track) => track["@type"] === "General") as Tracks["general"] | undefined;
+  const video = tracks.find((track) => track["@type"] === "Video") as Tracks["video"] | undefined;
+  const metadata = metadataOf({ general, video }, new Date(file.lastModified));
+  if (!metadata) throw new Error(`${file.name} is not a video`);
+  return metadata;
+}
+
+let turn: Promise<unknown> = Promise.resolve();
+function queued<T>(run: () => Promise<T>): Promise<T> {
+  const next = turn.then(run, run);
+  turn = next.catch(() => undefined);
+  return next;
+}
+
+// FRAME_SIDE is the longer side of a first frame: the prepare page's
+// thumbnails are about 200 wide, at twice the pixels on a sharp screen.
+const FRAME_SIDE = 480;
+const FRAME_TIMEOUT = 15_000;
+
+/** The file's first frame as a JPEG, from 0.1 second in; it rejects when the browser cannot decode it. */
+export function readFirstFrame(file: File): Promise<Blob> {
+  const video = document.createElement("video");
+  video.preload = "metadata";
+  video.muted = true;
+  video.playsInline = true;
+  const url = URL.createObjectURL(file);
+  const done = () => {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  };
+  const frame = new Promise<Blob>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${file.name}: no frame in time`)), FRAME_TIMEOUT);
+    const fail = () => {
+      clearTimeout(timer);
+      reject(new Error(`${file.name}: the browser cannot decode it`));
+    };
+    video.onerror = fail;
+    video.onloadedmetadata = () => {
+      video.currentTime = Math.min(0.1, (video.duration || 0) / 2);
+    };
+    video.onseeked = () => {
+      clearTimeout(timer);
+      const scale = Math.min(1, FRAME_SIDE / Math.max(video.videoWidth, video.videoHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const context = canvas.getContext("2d");
+      if (!context || canvas.width < 2) return fail();
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => (blob ? resolve(blob) : fail()), "image/jpeg", 0.8);
+    };
+  });
+  video.src = url;
+  return frame.finally(done);
+}

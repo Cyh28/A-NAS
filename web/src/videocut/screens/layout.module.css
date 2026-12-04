@@ -45,9 +45,11 @@
 }
 
 /* Start: the import panel in the middle, the cards below. */
+/* The import panel's row is at least as tall as the panel: with many files
+   its list would otherwise spill over 作品 below, and the page scrolls instead. */
 .start {
   display: grid;
-  grid-template-rows: minmax(160px, 1fr) auto;
+  grid-template-rows: minmax(min-content, 1fr) auto;
   gap: var(--space-4);
   padding: var(--space-4);
   overflow: auto;
@@ -224,7 +226,7 @@
     font-size: var(--vn-text-11);
   }
   .prepareBody {
-    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-columns: minmax(0, 1fr) 320px;
   }
 }
 

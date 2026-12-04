@@ -44,11 +44,11 @@ check "a member cannot open the key's page" test "$(status_of -b /tmp/alice.jar 
 # The requests that may lead to planning in VideoCut register a planning grant for
 # the member behind them first (docs/architecture/videocut-center.md, 规划授权): the File Broker
 # writes it into the Host Agent's own state, for root's planner alone. VideoCut answers 501 once
-# the Product Service has passed the request on, as Venus's generating is not served yet (#694);
-# without VNAS it passes it on with no grant.
-replan() { # JAR CSRF: the status of asking to generate a film
-  status_of -b "$1" -H "X-CSRF-Token: $2" -H 'Content-Type: application/json' -d '{"requestKey":"system-test-grant"}' \
-    -X POST "$api/api/v1/videocut/projects/project:AAAAAAAAAAAAAAAAAAAAAAAA/generate" || true
+# the Product Service has passed the request on, as retrying a failed Venus project is not
+# served yet; without VNAS it passes it on with no grant.
+replan() { # JAR CSRF: the status of asking to retry a film
+  status_of -b "$1" -H "X-CSRF-Token: $2" \
+    -X POST "$api/api/v1/videocut/projects/project:AAAAAAAAAAAAAAAAAAAAAAAA/retry" || true
 }
 plans=/var/lib/a-nas-host/assistant/plans
 check "without VNAS a planning request reaches VideoCut, and leaves no planning grant" \

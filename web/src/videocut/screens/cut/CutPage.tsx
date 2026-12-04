@@ -111,7 +111,7 @@ function Clock() {
   return <output aria-label={messages.playhead}>{text}</output>;
 }
 
-// The inspector shows 这一镜 while a shot is selected, the assistant
+// The inspector shows 分镜 while a shot is selected, the assistant
 // otherwise, and the settings read only while the film is being made.
 function Inspector({ mode, workId }: { mode: CutMode; workId: string }) {
   const selected = useCut((state) => state.selectedSlot);

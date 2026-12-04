@@ -1,5 +1,20 @@
 // Sentences more than one page says, and the shell's own.
 export const shared = {
+  // The transfer center's name for Venus's uploads (#780).
+  uploadLabel: "剪辑 · 素材",
+  noLibrary: "没有找到你的个人图库",
+  uploadCanceled: "素材的上传已取消",
+  uploadFailed: "素材没能传进相册",
+  // Why the upload does not move while it waits on its own: the transfer
+  // queue's holds, or the member paused it (#719 review).
+  uploadHeld: {
+    space: "相册所在的硬盘空间不足，素材上传已暂停，腾出空间后自动继续",
+    volume: "相册所在的硬盘暂时不可用，恢复后自动继续上传素材",
+    offline: "网络已断开，恢复后自动继续上传素材",
+    session: "登录已过期，重新登录后自动继续上传素材",
+    paused: "素材的上传已在传输中心暂停，点“继续”后接着传",
+  },
+  uploadRetrying: (why: string) => `素材上传遇到问题，正在重试：${why}`,
   title: "剪辑中心",
   back: "返回",
   download: "下载",
@@ -13,8 +28,12 @@ export const shared = {
   cancel: "取消",
   loading: "正在读取…",
   tooManyRetries: "多次失败，请联系我们",
-  uploadInterrupted: "上传中断，重新选择文件继续",
   queued: "排队中 · 上一条完成后自动开始",
+  // The days of a trip (lib/days.ts, the prepare page's days). The server
+  // names projects in the same words (domain.VenusName): change both.
+  unknownDay: "未知日期",
+  dayCount: (n: number) => `${n}天`,
+  dayRange: (first: string, last: string) => `${first}至${last}`,
   failure: {
     network: "网络中断",
     corrupt_file: "文件损坏",

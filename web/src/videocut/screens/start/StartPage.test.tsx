@@ -1,0 +1,328 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { http, server } from "../../../test/server";
+import { localImport } from "../../app/localImport";
+import { venusUpload } from "../../app/venusUpload";
+import { SAMPLE_ID, VenusFake } from "../../mocks/fake";
+import { videocutHandlers } from "../../mocks/handlers";
+import { VideoCutPanel } from "../../VideoCutPanel";
+
+// The browser's reading stands in here: jsdom decodes no video. A held
+// file waits until let go.
+const reading = vi.hoisted(() => ({ held: new Set<string>(), waiting: [] as (() => void)[] }));
+vi.mock("../../lib/localRead", async (actual) => ({
+  ...(await actual<typeof import("../../lib/localRead")>()),
+  readMetadata: async (file: File) => {
+    if (reading.held.has(file.name)) await new Promise<void>((go) => reading.waiting.push(go));
+    return { duration: 8, width: 1920, height: 1080, takenAt: "2026-11-02T20:00:00+08:00" };
+  },
+  readFirstFrame: async () => new Blob(["jpeg"], { type: "image/jpeg" }),
+}));
+
+const modified = Date.parse("2026-11-20T08:00:00Z");
+const video = (name: string) => new File([new Uint8Array(10)], name, { lastModified: modified });
+
+// drop drops files on the import panel, as from the system's file manager.
+function drop(files: File[]) {
+  const target = within(screen.getByRole("region", { name: "导入" })).getByRole("button", { name: /选择视频|下一步/ })
+    .parentElement as HTMLElement;
+  fireEvent.drop(target.closest("[class*=dropTarget]") ?? target, {
+    dataTransfer: { types: ["Files"], items: [], files },
+  });
+}
+
+let fake: VenusFake;
+let startUpload: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  fake = new VenusFake({ advanceOnRead: false });
+  server.use(...videocutHandlers(fake, http));
+  // A project generated in another tab is uploaded from this one when it
+  // has the files: venusUpload's, tested there.
+  startUpload = vi.spyOn(venusUpload, "start").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  localImport.clear();
+  reading.held.clear();
+  startUpload.mockRestore();
+});
+
+describe("the start page", () => {
+  it("reads the files dropped, makes a project of them on 下一步 and keeps the list (M2-1, M2-2)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov"), video("b.mov"), video("c.mkv")]);
+    expect(await screen.findByText("跳过1个不支持的文件")).toBeInTheDocument();
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getAllByText("已导入")).toHaveLength(2));
+    expect(within(panel).getByText("2段")).toBeInTheDocument();
+    expect(within(panel).getByText("0:16·11-02·1天")).toBeInTheDocument();
+    expect(within(panel).getByText("2段已就绪")).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    // The prepare page, of a project made of the list.
+    expect(await screen.findByRole("region", { name: "按天概览" })).toBeInTheDocument();
+    const [made] = fake.list().items;
+    expect(made).toMatchObject({ state: "pending", fileCount: 2, filesRead: 2 });
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+    expect(within(back).getByText("2段")).toBeInTheDocument();
+    expect(within(back).getAllByText("已导入")).toHaveLength(2);
+  });
+
+  it("opens the prepare page once one file is read, the rest read there (读了一部分就能进准备页)", async () => {
+    reading.held.add("b.mov");
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov"), video("b.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    const next = await within(panel).findByRole("button", { name: "下一步" });
+    await waitFor(() => expect(next).toBeEnabled());
+    expect(within(panel).getByText("导入1/2")).toBeInTheDocument();
+    await userEvent.click(next);
+    await screen.findByRole("region", { name: "按天概览" });
+    expect(fake.list().items[0]).toMatchObject({ state: "importing", filesRead: 1, fileCount: 2 });
+    for (const go of reading.waiting.splice(0)) go();
+    await waitFor(() => expect(fake.list().items[0]).toMatchObject({ state: "pending", filesRead: 2 }));
+  });
+
+  it("takes files off the list with ×, out of the project after 下一步, and adds more to it (M2-1, M2-2)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov"), video("b.mov"), video("c.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getAllByText("已导入")).toHaveLength(3));
+    await userEvent.click(within(panel).getByRole("button", { name: "去掉 c.mov" }));
+    expect(within(panel).getByText("2段")).toBeInTheDocument();
+
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    await screen.findByRole("region", { name: "按天概览" });
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+    const remove = within(back).getByRole("button", { name: "去掉 b.mov" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    // × asks once while its answer is on the way: a second ask would find
+    // the file gone and say it could not remove it.
+    let removals = 0;
+    let answer = () => {};
+    const answered = new Promise<void>((go) => (answer = go));
+    server.use(
+      http.delete("/api/v1/videocut/projects/{projectId}/files/{fileId}", async ({ params, response }) => {
+        removals += 1;
+        await answered;
+        const left = fake.removeFile(params.projectId, params.fileId);
+        return left ? response(200).json(left) : response(204).empty();
+      }),
+    );
+    await userEvent.click(remove);
+    await userEvent.click(remove);
+    answer();
+    await waitFor(() => expect(within(back).getByText("1段")).toBeInTheDocument());
+    expect(removals).toBe(1);
+    expect(screen.queryByText("没能去掉这段，请重试")).not.toBeInTheDocument();
+    expect(fake.list().items[0]).toMatchObject({ fileCount: 1 });
+
+    // 继续选择 adds to the project, not to a new list.
+    drop([video("d.mov")]);
+    await waitFor(() => expect(fake.list().items[0]).toMatchObject({ fileCount: 2, filesRead: 2 }));
+    expect(within(back).getByText("2段")).toBeInTheDocument();
+    expect(fake.list().items.filter((item) => item.id !== SAMPLE_ID)).toHaveLength(1);
+  });
+
+  it("tells when × fails, and keeps the file", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov"), video("b.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getAllByText("已导入")).toHaveLength(2));
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    await screen.findByRole("region", { name: "按天概览" });
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+    server.use(
+      http.delete("/api/v1/videocut/projects/{projectId}/files/{fileId}", ({ response }) =>
+        response(403).json({ error: { code: "forbidden", message: "x" } }),
+      ),
+    );
+    const remove = within(back).getByRole("button", { name: "去掉 b.mov" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    await userEvent.click(remove);
+    expect(await screen.findByText("没能去掉这段，请重试")).toBeInTheDocument();
+    expect(within(back).getByText("2段")).toBeInTheDocument();
+  });
+
+  it("says × is too late once the project is generated, and lets the list go", async () => {
+    render(<VideoCutPanel poll={60_000} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov"), video("b.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getAllByText("已导入")).toHaveLength(2));
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    await screen.findByRole("region", { name: "按天概览" });
+    const [made] = fake.list().items;
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+    // Generated in another tab: this one has not read it again yet.
+    fake.generate(made.id, "g");
+    await userEvent.click(within(back).getByRole("button", { name: "去掉 b.mov" }));
+    expect(await screen.findByText("作品已开始生成，不能再去掉")).toBeInTheDocument();
+    expect(screen.queryByText("没能去掉这段，请重试")).not.toBeInTheDocument();
+    expect(await within(back).findByText("把这趟旅行的视频拖到这里")).toBeInTheDocument();
+    // Read as uploading, this tab uploads the files it has.
+    await waitFor(() => expect(startUpload).toHaveBeenCalledWith(expect.objectContaining({ id: made.id })));
+  });
+
+  it("keeps the project's list through a failed read and empties once it is generated (M2-2)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    await waitFor(() => expect(within(panel).getByText("1段已就绪")).toBeInTheDocument());
+    await userEvent.click(within(panel).getByRole("button", { name: "下一步" }));
+    await screen.findByRole("region", { name: "按天概览" });
+    const [made] = fake.list().items;
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    const back = await screen.findByRole("region", { name: "导入" });
+
+    // A read that fails may succeed the next time: the list stays. The
+    // third failed read comes after the query has given up once (its one
+    // retry), so the panel has seen the error by then.
+    let failed = 0;
+    server.use(
+      http.get("/api/v1/videocut/projects/{projectId}", ({ response }) => {
+        failed += 1;
+        return response(503).json({ error: { code: "videocut_unavailable", message: "x" } });
+      }),
+    );
+    await waitFor(() => expect(failed).toBeGreaterThanOrEqual(3), { timeout: 5_000 });
+    expect(within(back).getByText("1段")).toBeInTheDocument();
+    server.resetHandlers();
+    server.use(...videocutHandlers(fake, http));
+
+    // Generated, the project is no longer the list's.
+    fake.generate(made.id, "g");
+    expect(await within(back).findByText("把这趟旅行的视频拖到这里")).toBeInTheDocument();
+  });
+
+  it("adds as many as the project's count on the server leaves room for, files another tab added counted (继续选择)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov")]);
+    const next = await within(screen.getByRole("region", { name: "导入" })).findByRole("button", { name: "下一步" });
+    await waitFor(() => expect(next).toBeEnabled());
+    await userEvent.click(next);
+    await screen.findByRole("region", { name: "按天概览" });
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    await screen.findByRole("region", { name: "导入" });
+    const [made] = fake.list().items;
+    // Another tab added 198 more.
+    fake.addFiles(
+      made.id,
+      Array.from({ length: 198 }, (_, i) => ({
+        name: `other-${i}.mov`,
+        size: 10,
+        modifiedAt: new Date(modified).toISOString(),
+        read: true,
+        duration: 8,
+        width: 1920,
+        height: 1080,
+      })),
+    );
+    // The panel reads its project again before more are chosen.
+    let reads = 0;
+    const read = ({ request }: { request: Request }) => {
+      if (request.method === "GET" && new URL(request.url).pathname.endsWith(encodeURIComponent(made.id))) reads += 1;
+    };
+    server.events.on("response:mocked", read);
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+    server.events.removeListener("response:mocked", read);
+    drop([video("b.mov"), video("c.mov")]);
+    expect(await screen.findByText("已取前200段")).toBeInTheDocument();
+    await waitFor(() => expect(fake.project(made.id).fileCount).toBe(200));
+  });
+
+  it("says what it left of a drop: past 4 GiB, other formats and past 200 (不支持的格式和超限)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    const huge = video("huge.mp4");
+    Object.defineProperty(huge, "size", { value: 5 * 1024 ** 3 });
+    const many = Array.from({ length: 204 }, (_, i) => video(`${i}.mp4`));
+    drop([...many.slice(0, 100), huge, video("x.mkv"), video("y.mkv"), ...many.slice(100)]);
+    expect(await screen.findByText("跳过1个超过4GiB的文件")).toBeInTheDocument();
+    expect(screen.getByText("跳过2个不支持的文件")).toBeInTheDocument();
+    expect(screen.getByText("已取前200段")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "导入" })).getByText("200段")).toBeInTheDocument();
+  });
+
+  it("asks to delete some first when the member keeps 999 projects already (作品已满)", async () => {
+    const kept = { name: "kept.mov", size: 1000, modifiedAt: "2026-11-20T08:00:00Z", read: true, duration: 8 };
+    for (let i = 0; i < 999; i++) fake.create(`kept-${i}`, [kept]);
+    render(<VideoCutPanel poll={30} />);
+    await screen.findByText("把这趟旅行的视频拖到这里");
+    drop([video("a.mov")]);
+    const panel = screen.getByRole("region", { name: "导入" });
+    const next = await within(panel).findByRole("button", { name: "下一步" });
+    await waitFor(() => expect(next).toBeEnabled());
+    await userEvent.click(next);
+    expect(await screen.findByText("作品已满999个，请先删除一些不要的作品")).toBeInTheDocument();
+    // Still on the start page, the list kept for after deleting some.
+    expect(within(panel).getByText("1段")).toBeInTheDocument();
+  });
+
+  it("shows the projects newest first with their state, the sample last, and deletes one after asking (M1-1, M1-2)", async () => {
+    const older = fake.create("k1", [
+      { name: "a.mp4", size: 1, modifiedAt: "2026-11-20T08:00:00Z", read: true },
+    ]).project;
+    const newer = fake.create("k2", [
+      { name: "b.mp4", size: 1, modifiedAt: "2026-11-20T08:00:00Z", read: false },
+    ]).project;
+    fake.generate(older.id, "g");
+    render(<VideoCutPanel poll={30} />);
+    const works = await screen.findByRole("region", { name: "作品" });
+    await waitFor(() =>
+      expect(
+        within(works)
+          .getAllByRole("button", { name: /./ })
+          .filter((b) => b.getAttribute("aria-describedby")),
+      ).toHaveLength(3),
+    );
+    const cards = within(works)
+      .getAllByRole("button")
+      .filter((button) => button.getAttribute("aria-describedby"));
+    // The generated one changed last; the sample is last.
+    expect(cards.map((card) => card.getAttribute("aria-describedby"))).toEqual([
+      `state-${older.id}`,
+      `state-${newer.id}`,
+      `state-${SAMPLE_ID}`,
+    ]);
+    expect(cards[0]).toHaveAccessibleDescription("上传中 0/1");
+    expect(cards[1]).toHaveAccessibleDescription("导入中 0/1");
+    expect(cards[2]).toHaveAccessibleDescription("已完成 · 0:30");
+
+    await userEvent.click(within(cards[0].closest("article") as HTMLElement).getByRole("button", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(`删除「${older.name}」？`);
+    expect(dialog).toHaveTextContent("成片和编排会删除，不可恢复。正在处理的任务会停止。");
+    await userEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    expect(await screen.findByText("已删除")).toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById(`state-${older.id}`)).toBeNull());
+    expect(fake.list().items.map((item) => item.id)).toEqual([newer.id, SAMPLE_ID]);
+  });
+
+  it("deletes the sample from this member's list after asking, as any project (PRD v0.5)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    const works = await screen.findByRole("region", { name: "作品" });
+    const sample = await within(works).findByRole("button", { name: "示例" });
+    await userEvent.click(within(sample.closest("article") as HTMLElement).getByRole("button", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("删除示例作品？");
+    expect(dialog).toHaveTextContent("只是不再显示，不影响其他人。");
+    await userEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    expect(await screen.findByText("已删除")).toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById(`state-${SAMPLE_ID}`)).toBeNull());
+    expect(fake.list().items).toEqual([]);
+    // Still there to read, for whoever opens it.
+    expect(fake.project(SAMPLE_ID).sample).toBe(true);
+  });
+});

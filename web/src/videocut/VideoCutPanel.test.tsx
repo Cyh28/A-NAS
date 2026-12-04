@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../test/server";
 import { getTimeline, type Project } from "./api/client";
@@ -10,6 +10,8 @@ import { CutProvider, type CutStore, createCutStore } from "./app/cutStore";
 import { useEditor } from "./app/editor";
 import { useExportFailure } from "./app/events";
 import { useExport } from "./app/features";
+import { localImport } from "./app/localImport";
+import { venusUpload } from "./app/venusUpload";
 import { keys } from "./app/works";
 import { VenusFake } from "./mocks/fake";
 import { videocutHandlers } from "./mocks/handlers";
@@ -23,6 +25,22 @@ beforeEach(() => {
   fake = new VenusFake();
   server.use(...videocutHandlers(fake, http));
 });
+
+afterEach(() => {
+  localImport.clear();
+  vi.restoreAllMocks();
+});
+
+// chosenHere gives this tab a project's files, as choosing them again
+// after a reload does: 开始生成 wants them for the upload. The upload
+// itself is venusUpload's, tested there.
+function chosenHere(project: Project) {
+  vi.spyOn(venusUpload, "start").mockImplementation(() => undefined);
+  localImport.rechoose(
+    project,
+    project.files.map((f) => new File([new Uint8Array(f.size)], f.name, { lastModified: Date.parse(f.modifiedAt) })),
+  );
+}
 
 // madeFilm is a project whose film has been made.
 function madeFilm(key: string) {
@@ -55,12 +73,12 @@ function countRequests(match: (request: Request) => boolean) {
 describe("Venus's shell", () => {
   it("goes from the start page to the prepare page, and to the film page as the film is made", async () => {
     const { project } = fake.create("k1", [file("a.mp4"), file("b.mp4")]);
+    chosenHere(project);
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
 
-    // Pending: the prepare page, with its slots.
-    expect(await screen.findByRole("region", { name: "M4-5" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "M3-3" })).toBeInTheDocument();
+    // Pending: the prepare page.
+    expect(await screen.findByRole("region", { name: "按天概览" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "开始生成" }));
 
     // Being made: the film page's 生成中, the parts drawn from the song and no shots yet.
@@ -84,7 +102,7 @@ describe("Venus's shell", () => {
     await userEvent.click(await screen.findByRole("button", { name: "示例" }));
     await userEvent.click(await screen.findByRole("button", { name: "镜头 3" }));
     expect(screen.getByRole("button", { name: "镜头 3" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(screen.getByRole("region", { name: "这一镜" })).getByText("镜头 3")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "分镜" })).getByText("镜头 3")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "M8" })).toBeNull();
     // Slot 3 starts 4 seconds in: two 2-second slots of 前奏 before it.
     expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent(/^00:04$/);
@@ -108,16 +126,30 @@ describe("what the shell tells once", () => {
   });
 
   it("takes a project's banner away when the member leaves it", async () => {
-    const { project } = fake.create("k4", [file("f.mp4")]);
+    const first = fake.create("k4", [file("f.mp4")]).project;
+    fake.generate(first.id, "g");
+    expect(fake.step(first.id).state).toBe("generating");
+    const { project } = fake.create("k6", [file("g.mp4")]);
+    fake.generate(project.id, "g6");
+    expect(fake.step(project.id).state).toBe("queued");
+    fake.options.advanceOnRead = false;
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: project.name }));
+    expect(await screen.findByText("排队中 · 上一条完成后自动开始")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    await screen.findByRole("region", { name: "导入" });
+    expect(screen.queryByText("排队中 · 上一条完成后自动开始")).toBeNull();
+  });
+
+  it("says an interrupted upload on the page, not in a banner (PRD A.2)", async () => {
+    const { project } = fake.create("k7", [file("f.mp4")]);
     fake.options.advanceOnRead = false;
     fake.generate(project.id, "g");
     fake.interrupt(project.id);
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
-    expect(await screen.findByText("上传中断，重新选择文件继续")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "返回" }));
-    await screen.findByRole("region", { name: "M2-1" });
-    expect(screen.queryByText("上传中断，重新选择文件继续")).toBeNull();
+    expect(await screen.findByText("文件在本机，重新选择文件继续")).toBeInTheDocument();
+    expect(document.querySelector("[class*=banners]")).toBeNull();
   });
 
   it("says a project is gone only when the server says not found", async () => {
@@ -151,6 +183,7 @@ describe("what the shell tells once", () => {
 describe("starting a film", () => {
   it("says why generating was refused", async () => {
     const { project } = fake.create("k9", [file("h.mp4")]);
+    chosenHere(project);
     server.use(
       http.post("/api/v1/videocut/projects/{projectId}/generate", ({ response }) =>
         response(503).json({ error: { code: "videocut_unavailable", message: "x" } }),

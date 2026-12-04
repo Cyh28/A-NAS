@@ -112,32 +112,17 @@ GET /api/v1/web-search/source
 # serves them, and none has a test with a checked success yet. Each comes off
 # with the test its feature brings.
 GET /api/v1/videocut/assistant
-GET /api/v1/videocut/catalog
-POST /api/v1/videocut/projects
-GET /api/v1/videocut/projects
-GET /api/v1/videocut/projects/{projectId}
-DELETE /api/v1/videocut/projects/{projectId}
 GET /api/v1/videocut/projects/{projectId}/assets
 POST /api/v1/videocut/projects/{projectId}/assets
 GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/frame
 GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy
 POST /api/v1/videocut/projects/{projectId}/assistant
 POST /api/v1/videocut/projects/{projectId}/export
-POST /api/v1/videocut/projects/{projectId}/files
-DELETE /api/v1/videocut/projects/{projectId}/files/{fileId}
 GET /api/v1/videocut/projects/{projectId}/film
-POST /api/v1/videocut/projects/{projectId}/generate
-POST /api/v1/videocut/projects/{projectId}/heartbeat
 POST /api/v1/videocut/projects/{projectId}/resume
 POST /api/v1/videocut/projects/{projectId}/retry
-PATCH /api/v1/videocut/projects/{projectId}/selection
-PATCH /api/v1/videocut/projects/{projectId}/settings
 GET /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates
-PUT /api/v1/videocut/projects/{projectId}/song
 GET /api/v1/videocut/projects/{projectId}/song
-GET /api/v1/videocut/projects/{projectId}/song/audio
-POST /api/v1/videocut/projects/{projectId}/song/import
 GET /api/v1/videocut/projects/{projectId}/timeline
 POST /api/v1/videocut/projects/{projectId}/timeline/edits
 POST /api/v1/videocut/projects/{projectId}/timeline/undo
-GET /api/v1/videocut/songs/{songId}/audio

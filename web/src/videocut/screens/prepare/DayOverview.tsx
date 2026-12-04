@@ -1,0 +1,275 @@
+// 按天概览 (M3-3): the files by the day they were shot, each day's first
+// frames side by side. A file or a whole day is selected or not (去掉的段不上传),
+// at most five are starred (a star selects its file), and 横拍 or 竖拍 puts
+// that kind first in each day. Every change is saved as it is made
+// (useSelection). Hovering a frame half a second plays the file, muted.
+import { useEffect, useRef, useState } from "react";
+
+import type { Project } from "../../api/client";
+import { useProjectFiles, useSelection } from "../../app/features";
+import type { LocalEntry } from "../../app/localImport";
+import { useObjectURL, usePreview } from "../../app/resources";
+import type { SelectionChange } from "../../app/works";
+import { dayOf } from "../../lib/days";
+import { editable as isEditable } from "../../lib/pages";
+import { clock } from "../../lib/time";
+import { messages } from "../../ui/messages";
+import { useToast } from "../../ui/Toast";
+import styles from "./prepare.module.css";
+
+type ProjectFile = Project["files"][number];
+type Orientation = "landscape" | "portrait";
+
+const MAX_STARS = 5;
+const PREVIEW_AFTER = 500;
+const weekday = new Intl.DateTimeFormat("zh-CN", { weekday: "short", timeZone: "UTC" });
+
+const orientationOf = (file: ProjectFile): Orientation | undefined =>
+  file.width && file.height ? (file.height > file.width ? "portrait" : "landscape") : undefined;
+
+// days groups the files by day, in the order they were shot, 未知日期 last.
+function days(files: ProjectFile[]): { day?: string; files: ProjectFile[] }[] {
+  const byDay = new Map<string | undefined, ProjectFile[]>();
+  const sorted = [...files].sort((a, b) => (a.takenAt ?? "").localeCompare(b.takenAt ?? ""));
+  for (const file of sorted) {
+    const day = file.readFailed ? undefined : dayOf(file.takenAt);
+    byDay.set(day, [...(byDay.get(day) ?? []), file]);
+  }
+  return [...byDay.entries()]
+    .sort(([a], [b]) => (a === undefined ? 1 : b === undefined ? -1 : a.localeCompare(b)))
+    .map(([day, list]) => ({ day, files: list }));
+}
+
+const dayLabel = (day: string | undefined) =>
+  day ? `${day.slice(5)} ${weekday.format(new Date(`${day}T00:00:00Z`))}` : messages.unknownDay;
+
+export function DayOverview({ work }: { work: Project }) {
+  const selection = useSelection(work.id);
+  const files = useProjectFiles(work);
+  const toast = useToast();
+  const [first, setFirst] = useState<Orientation>();
+  const editable = isEditable(work.state);
+  // The files not found here, once a draw rather than searched for each thumbnail.
+  const notHere = new Set(files.missing);
+  const usable = work.files.filter((file) => !file.readFailed);
+  const length = usable.reduce((sum, file) => sum + (file.duration ?? 0), 0);
+  const groups = days(work.files);
+  const counts = { landscape: 0, portrait: 0 };
+  for (const file of usable) {
+    const orientation = orientationOf(file);
+    if (orientation) counts[orientation] += 1;
+  }
+  const stars = work.files.filter((file) => file.starred).length;
+
+  const save = (changes: SelectionChange[]) => selection.change(changes);
+  const star = (file: ProjectFile) => {
+    if (!file.starred && stars >= MAX_STARS) return toast(messages.tooManyStars);
+    // The server selects a file it stars, and unstars one left out (星标自动勾选).
+    void save([{ fileId: file.id, starred: !file.starred }]);
+  };
+  const toggle = (orientation: Orientation) => setFirst((now) => (now === orientation ? undefined : orientation));
+
+  return (
+    <section className={styles.overview} aria-label={messages.overviewLabel}>
+      <header className={styles.overviewHead}>
+        <h2>{messages.overview(groups.filter((g) => g.day).length, work.fileCount, clock(length))}</h2>
+        <button type="button" aria-pressed={first === "landscape"} onClick={() => toggle("landscape")}>
+          {messages.landscape(counts.landscape)}
+        </button>
+        <button type="button" aria-pressed={first === "portrait"} onClick={() => toggle("portrait")}>
+          {messages.portrait(counts.portrait)}
+        </button>
+      </header>
+      {groups.map(({ day, files: list }) => {
+        const choosable = list.filter((file) => !file.readFailed);
+        const chosen = choosable.filter((file) => file.selected).length;
+        const ordered = first
+          ? [...list].sort((a, b) => Number(orientationOf(b) === first) - Number(orientationOf(a) === first))
+          : list;
+        return (
+          <div key={day ?? "unknown"} className={styles.day} data-excluded={chosen === 0 || undefined}>
+            <div className={styles.dayHead}>
+              <DayBox
+                label={messages.selectDay(dayLabel(day))}
+                checked={chosen > 0 && chosen === choosable.length}
+                mixed={chosen > 0 && chosen < choosable.length}
+                disabled={!editable || choosable.length === 0}
+                onChange={(on) => void save(choosable.map((file) => ({ fileId: file.id, selected: on })))}
+              />
+              <span>{dayLabel(day)}</span>
+              <span className={styles.muted}>
+                {chosen === 0 ? messages.dayExcluded(list.length) : messages.dayFiles(list.length)}
+              </span>
+            </div>
+            <div className={styles.thumbs}>
+              {ordered.map((file) => (
+                <Thumb
+                  key={file.id}
+                  file={file}
+                  entry={files.entryOf(file)}
+                  missing={notHere.has(file)}
+                  dimmed={first !== undefined && orientationOf(file) !== first}
+                  editable={editable}
+                  onSelect={() => void save([{ fileId: file.id, selected: !file.selected }])}
+                  onStar={() => star(file)}
+                  onRetry={(key) =>
+                    void files.retry(key).then((ok) => {
+                      if (!ok) toast(messages.unreadable(file.name));
+                    })
+                  }
+                  onSkip={() => void files.skip(file.id, files.entryOf(file)?.key)}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function DayBox({
+  label,
+  checked,
+  mixed,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  mixed: boolean;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (box.current) box.current.indeterminate = mixed;
+  }, [mixed]);
+  return (
+    <input
+      ref={box}
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      disabled={disabled}
+      onChange={() => onChange(!checked)}
+    />
+  );
+}
+
+function Thumb({
+  file,
+  entry,
+  missing,
+  dimmed,
+  editable,
+  onSelect,
+  onStar,
+  onRetry,
+  onSkip,
+}: {
+  file: ProjectFile;
+  entry?: LocalEntry;
+  missing: boolean;
+  dimmed: boolean;
+  editable: boolean;
+  onSelect: () => void;
+  onStar: () => void;
+  onRetry: (key: string) => void;
+  onSkip: () => void;
+}) {
+  const frame = useObjectURL(entry?.frame);
+  const failed = file.readFailed;
+  return (
+    <div className={styles.thumb} data-dimmed={dimmed || undefined} data-off={!file.selected || undefined}>
+      {entry && !failed ? <Preview entry={entry} frame={frame} /> : <span className={styles.blank}>{file.name}</span>}
+      <input
+        type="checkbox"
+        className={styles.select}
+        aria-label={messages.selectFile(file.name)}
+        checked={file.selected}
+        disabled={!editable || failed}
+        onChange={onSelect}
+      />
+      <button
+        type="button"
+        className={styles.star}
+        aria-label={messages.starFile(file.name)}
+        aria-pressed={file.starred}
+        disabled={!editable || failed}
+        onClick={onStar}
+      >
+        ★
+      </button>
+      {failed && editable && (
+        <span className={styles.overlay}>
+          {messages.readFailed}
+          {entry?.state === "failed" && (
+            <button type="button" onClick={() => onRetry(entry.key)}>
+              {messages.retryFailed}
+            </button>
+          )}
+          <button type="button" onClick={onSkip}>
+            {messages.skip}
+          </button>
+        </span>
+      )}
+      {missing && editable && (
+        <span className={styles.overlay}>
+          {messages.notFound}
+          <button type="button" onClick={onSkip}>
+            {messages.skip}
+          </button>
+        </span>
+      )}
+      {file.duration !== undefined && <span className={styles.length}>{clock(file.duration)}</span>}
+    </div>
+  );
+}
+
+// Preview shows the first frame, a grey block where the browser could not
+// decode one; hovered half a second, it plays the file from the start,
+// muted, looping, with a 2px line of how far it is; leaving stops it.
+// Chrome without an HEVC decoder still plays such a file with no picture
+// (videoWidth 0), so the line moves only once there is something to see.
+function Preview({ entry, frame }: { entry: LocalEntry; frame?: string }) {
+  const player = usePreview("hover");
+  const video = useRef<HTMLVideoElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [playing, setPlaying] = useState(false);
+  const [share, setShare] = useState(0);
+  const source = useObjectURL(playing ? entry.file : undefined);
+  useEffect(() => {
+    if (playing && source && video.current) void player.play(video.current);
+  }, [playing, source, player]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const enter = () => {
+    timer.current = setTimeout(() => setPlaying(true), PREVIEW_AFTER);
+  };
+  const leave = () => {
+    clearTimeout(timer.current);
+    player.stop();
+    setPlaying(false);
+    setShare(0);
+  };
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: hovering only previews; the frame stays as it was without it
+    <span className={styles.preview} onMouseEnter={enter} onMouseLeave={leave}>
+      {frame ? <img src={frame} alt="" /> : <span className={styles.blank}>{entry.file.name}</span>}
+      {playing && source && (
+        <video
+          ref={video}
+          src={source}
+          muted
+          loop
+          playsInline
+          onTimeUpdate={(event) => {
+            const { videoWidth, duration, currentTime } = event.currentTarget;
+            setShare(videoWidth > 0 && duration ? currentTime / duration : 0);
+          }}
+        />
+      )}
+      {playing && <span className={styles.played} style={{ width: `${share * 100}%` }} />}
+    </span>
+  );
+}
