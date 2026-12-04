@@ -47,6 +47,9 @@ export const partlyServed = new Set([
   "POST /api/v1/videocut/projects/{projectId}/assets",
   // A project's own timeline (#883); the sample's, made with the sample (#852 G7), is 501.
   "GET /api/v1/videocut/projects/{projectId}/timeline",
+  // A project's own export and film (#886); the sample's, rendered in advance (#852 G7), are 501.
+  "POST /api/v1/videocut/projects/{projectId}/export",
+  "GET /api/v1/videocut/projects/{projectId}/film",
 ]);
 
 // served are the operations VideoCut serves, as "METHOD path": the Fake
