@@ -66,7 +66,7 @@
 
 作品已经有任务（失败后重试）时不另建，`venusJobFor` 把那个任务改回 `queued`（`attempts` 清零、开新的规划 epoch，决策 6），已完成的步骤得以复用。这一轮作品的素材从上传中起是快照、不会变（J5 不做），所以失败的任务一律复用；素材能变以后（J5）要加“快照对不上就删掉旧任务重建”，随 J5 另做（见 [J5](#j5-素材不足时回准备页再勾选p1-照-prd)）。
 
-**补建漏掉的任务**：上面都在同一个事务里，正常不会有“生成中却没有任务”。仍可能漏的是：本方案上线前就已经停在生成中的作品（实验 NAS、预览），和 J1 加列前已上传、`object_id` 为空的作品（见 [J1](#j1-venus_files-加-object_id)）。所以清扫（`sweepVenusEvery`，每 30 秒；服务启动时也先跑一次）在让位之后再查一遍：生成中、却没有未结束（`queued`、`running`、`waiting`）任务的作品，经 `venusJobFor` 补建，不只在启动时查。
+**补建漏掉的任务**：上面都在同一个事务里，正常不会有“生成中却没有任务”。仍可能漏的是：本方案上线前就已经停在生成中的作品（实验 NAS、预览），和 J1 加列前已上传、`object_id` 为空的作品（见 [J1](#j1-venus_files-加-object_id)）。所以清扫（`sweepVenusEvery`，每 30 秒）在让位之后再查一遍：生成中、却没有未结束（`queued`、`running`、`waiting`）任务的作品，经 `venusJobFor` 补建，不只在启动时查。现在 `sweepVenusEvery`（`app/venus.go`）要等第一个 30 秒才跑，`app/store.go` 只是把它启动起来；本方案让 `sweepVenusEvery` 进循环前先跑一次 `SweepVenus`，服务一启动就补建，不用等 30 秒。
 
 **排队顺序用 `queued_at`**：现在 `StartQueuedVenus` 按 `ORDER BY updated_at, id` 取排队最久的，开始页列表也按 `updated_at` 排（`db/venus.go` 的 `VenusProjects`）。本方案新加的系统写入只要顺手改了 `updated_at`，队列和列表都会乱。所以：
 
@@ -265,7 +265,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | 结构自检不通过 | `arrange` | 失败 `busy`，记日志 |
 | 连续失败 3 次起 | 写失败时 | 记警告日志 |
 | 服务在两步之间重启 | 启动时 | 首版：从第一个没完成的步骤接着做 |
-| 作品生成中却没有任务（上线前的旧作品、`object_id` 刚补齐） | 每 30 秒的清扫（启动时也跑） | 经 `venusJobFor` 补建 |
+| 作品生成中却没有任务（上线前的旧作品、`object_id` 刚补齐） | 每 30 秒的清扫（`sweepVenusEvery` 进循环前先跑一次） | 经 `venusJobFor` 补建 |
 | 旧数据补 `object_id` 时相册报这段不可用 | 清扫 | 那段标 `skipped`，照常建任务 |
 | 旧数据补 `object_id` 时相册一直查不通 | 清扫 | 满 15 分钟失败 `service_down`（用户 12-05 定），让位 |
 | 作品在生成中被删除 | 删除请求 | 先取消任务，再级联删除 |
@@ -278,7 +278,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | `internal/videocut/app/steps.go`、`runner.go` | `venus` 种类的步骤表；各步骤与 `checkAssets` 按种类不停下等成员；`settleJob` 对 `venus` 种类翻译失败、跳过 `releaseSong` |
 | `internal/videocut/app/planning.go`、`briefs.go` | `templateOf` 给 `venus` 种类 `plan-v4`；模板校验认它 |
 | 新 `internal/videocut/app/venusjob.go` | 建任务（`venusJobFor`）、让位并建任务（`startQueuedVenus`）、清扫补建、收尾、结局翻译、`POST /retry`（新写，参照 `Replan`） |
-| `internal/videocut/db/venus.go` 的 `StartQueuedVenus`；`app/venus.go` 的 `DeleteVenusProject`、`SweepVenus`；`app/projects.go` 的 `RemoveAccount` | `StartQueuedVenus` 返回被启动的作品 id、按 `queued_at` 取；三处调用改调 `startQueuedVenus`；清扫加补建；`app/venusassets.go` 的 `arrived` 转排队中时写 `queued_at` |
+| `internal/videocut/db/venus.go` 的 `StartQueuedVenus`；`app/venus.go` 的 `DeleteVenusProject`、`SweepVenus`、`sweepVenusEvery`；`app/projects.go` 的 `RemoveAccount` | `StartQueuedVenus` 返回被启动的作品 id、按 `queued_at` 取；三处调用改调 `startQueuedVenus`；清扫加补建；`sweepVenusEvery` 进循环前先跑一次 `SweepVenus`；`app/venusassets.go` 的 `arrived` 转排队中时写 `queued_at` |
 | 新 `internal/videocut/app/venusmusic.go` | 歌的步骤与 `GET /song` |
 | 新 `internal/videocut/domain/venusfill.go`、`venuscandidates.go` | 填卡位、取段、候选（纯函数） |
 | 新 `internal/videocut/app/venusestimate.go`，`app/venus.go` 的 `venusSummary` | 生成百分比与估时，读作品时填进 `progress` |
@@ -305,7 +305,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 - **改什么**：`internal/videocut/db/schema.go` 的 `venus_files` 加 `object_id TEXT NOT NULL DEFAULT ''`（新迁移，带 `Down`）；`app/venusassets.go` 的 `AddVenusAsset` 在已经查到的 `looked[0]` 里取 `ObjectID`，和 `asset_id`、`asset_added_at` 一起存；`db/venus.go` 读写这一列。[开始页与准备页技术设计](venus-start-prepare.md)的数据一节补一行。
 - **为什么**：任务的资产表 `job_assets.object_id` 是 `NOT NULL`（`db/schema.go`），分析步骤的 `analysisKey` 与 `checkAssets` 都按 `ObjectID` 比对（`app/steps.go`）。建任务在 `arrived` 的事务里，那时拿不到 `object_id`；临时去相册查又要在事务里发网络请求。`AddVenusAsset` 本来就查到了，只是没存。不改的话 G1 建不起任务。
 - **旧数据**：加列以前已上传的段（实验 NAS、预览上的作品）`object_id` 是空的，建任务会失败。选**由清扫向相册补齐**：
-  - 清扫（每 30 秒，服务启动时也跑）找出上传中、上传中断、排队中、生成中、失败的作品里 `asset_id` 不空、`object_id` 为空的段，按作品用它的 `grant_id` 向相册 `Lookup`（在事务外），再用一个短事务写回 `object_id`，不改 `updated_at`（决策 1）。
+  - 清扫（每 30 秒，`sweepVenusEvery` 进循环前先跑一次）找出上传中、上传中断、排队中、生成中、失败的作品里 `asset_id` 不空、`object_id` 为空的段，按作品用它的 `grant_id` 向相册 `Lookup`（在事务外），再用一个短事务写回 `object_id`，不改 `updated_at`（决策 1）。
   - **相册确认这段已不可用**（被删、进回收站）：`object_id` 不填，在同一个短事务里把这段的 `venus_files.analysis` 写成 `'skipped'`（现有的列，读作品时的跳过计数已经会算），同决策 1 原因表“素材在相册被删”。这样“已确认不可用”和“还没查到”在库里分得开。
   - `venusJobFor` 只把“`object_id` 为空且 `analysis = 'skipped'`”的段当跳过、照常建任务；快照里还有别的 `object_id` 为空的段时先不建任务，作品留在生成中。清扫补齐（或标了跳过）后，同一次清扫的补建（决策 1“补建漏掉的任务”）把任务建上。最多晚一次清扫，只有旧数据会走到。
   - **相册一直查不通**（连不上、授权没了，`Lookup` 报错而不是回答“不可用”）：用户 12-05 定，和 U1 同一个规则，等满 15 分钟按 `service_down` 失败。`venus_projects` 加 `backfill_failing_since`：生成中、因为补不齐还没有任务的作品，`Lookup` 第一次失败时写下当时的时间，查通了就清空；清扫发现距它满 15 分钟，就在一个事务里把作品写成失败（`generate`、`service_down`，不改 `updated_at`）、清空这一列、经 `startQueuedVenus` 让位，不让全 NAS 的队列跟着卡住。成员可以重试：照决策 6 `generate` 那一行回生成中，`venusJobFor` 再等补齐，计时重新开始。上传中、排队中的作品查不通只是下次清扫再查，不计时。
