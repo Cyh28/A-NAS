@@ -471,6 +471,29 @@ describe("VenusFake for the film page", () => {
     expect(fake.candidates(id, 1).items[0].beat).toBe(beat);
   });
 
+  it("says whether a video's proxy is made, and refuses it until it is", async () => {
+    const fake = new VenusFake();
+    const { id } = fake.made("p1", [file("p1.mp4")]);
+    server.use(...videocutHandlers(fake, http));
+    const proxyOf = (assetId: string) =>
+      fetch(`${window.location.origin}/api/v1/videocut/projects/${id}/assets/${encodeURIComponent(assetId)}/proxy`);
+    // Uploaded from the list: its proxy is made by the time it is analysed.
+    const [uploaded] = fake.assetsOf(id);
+    expect(uploaded.proxy).toBe("ready");
+    expect((await proxyOf(uploaded.assetId)).status).toBe(200);
+    // Added on the film page: not yet, until the next look.
+    expect(fake.addVideo(id, "a2", "asset:late").proxy).toBe("pending");
+    const early = await proxyOf("asset:late");
+    expect(early.status).toBe(409);
+    expect((await early.json()).error.code).toBe("proxy_not_ready");
+    expect(fake.assetsOf(id).find((a) => a.assetId === "asset:late")?.proxy).toBe("pending");
+    expect(fake.assetsOf(id).find((a) => a.assetId === "asset:late")?.proxy).toBe("ready");
+    expect((await proxyOf("asset:late")).status).toBe(200);
+    fake.setProxy(id, "asset:late", "failed");
+    expect((await (await proxyOf("asset:late")).json()).error.code).toBe("proxy_failed");
+    expect((await proxyOf("asset:other")).status).toBe(404);
+  });
+
   it("downloads the sample's film at once: its export changes nothing", async () => {
     server.use(...videocutHandlers(new VenusFake(), http));
     const base = `${window.location.origin}/api/v1/videocut`;

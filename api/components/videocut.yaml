@@ -414,11 +414,17 @@ schemas:
   VideoCutProjectAsset:
     type: object
     additionalProperties: false
-    required: [assetId, analysis, addedAt]
+    required: [assetId, analysis, proxy, addedAt]
     properties:
       assetId: { type: string }
       fileId: { type: string, description: "The file of the list it was uploaded from; absent for one added on the film page." }
       analysis: { type: string, enum: [running, done, skipped] }
+      proxy:
+        type: string
+        enum: [pending, ready, failed]
+        description: >-
+          Its preview proxy (getVideoCutProxy): pending until it is made, ready once it can be played, failed when it
+          could not be made. A shot whose video's proxy is not ready shows 加载中 (M6-1).
       duration: { type: number, minimum: 0 }
       width: { type: integer, minimum: 1 }
       height: { type: integer, minimum: 1 }

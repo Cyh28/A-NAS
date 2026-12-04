@@ -837,9 +837,12 @@ export class VenusFake {
 
   assetsOf(id: string): VideoCutProjectAsset[] {
     const stored = this.find(id);
-    // An added video's analysis ends by the next look.
+    // An added video's analysis and proxy end by the next look.
     const listed = stored.assets.map((asset) => ({ ...asset }));
-    for (const asset of stored.assets) if (asset.analysis === "running") asset.analysis = "done";
+    for (const asset of stored.assets) {
+      if (asset.analysis === "running") asset.analysis = "done";
+      if (asset.proxy === "pending") asset.proxy = "ready";
+    }
     return listed;
   }
 
@@ -854,6 +857,9 @@ export class VenusFake {
     const asset: VideoCutProjectAsset = {
       assetId,
       analysis,
+      // Made in advance (decision 1): a video uploaded from the list has its
+      // proxy by the time it is analysed; one added on the film page waits a look.
+      proxy: analysis === "done" ? "ready" : "pending",
       addedAt: this.now(),
       duration: 12,
       width: 1920,
@@ -911,6 +917,23 @@ export class VenusFake {
       stored.assets.some((asset) => asset.assetId === assetId) ||
       (stored.timeline?.shots.some((shot) => shot.assetId === assetId) ?? false);
     if (!own) throw new FakeError(404, "not_found");
+  }
+
+  // proxy says whether a video's proxy can be played: not made yet is
+  // proxy_not_ready, never made proxy_failed (409). A shot's video the fake
+  // has no asset for, as the sample's, has its proxy.
+  proxy(id: string, assetId: string) {
+    this.media(id, assetId);
+    const asset = this.find(id).assets.find((a) => a.assetId === assetId);
+    if (asset?.proxy === "pending") throw new FakeError(409, "proxy_not_ready");
+    if (asset?.proxy === "failed") throw new FakeError(409, "proxy_failed");
+  }
+
+  // setProxy is the server finishing, or failing, a proxy, for the tests.
+  setProxy(id: string, assetId: string, proxy: VideoCutProjectAsset["proxy"]) {
+    const asset = this.find(id).assets.find((a) => a.assetId === assetId);
+    if (!asset) throw new FakeError(404, "not_found");
+    asset.proxy = proxy;
   }
 
   // songAudio says whether the project has a song to play.

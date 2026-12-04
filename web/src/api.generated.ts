@@ -3075,7 +3075,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The video's proxy, for the film page's preview, which plays the shots' proxies one after another, with Range support */
+        /**
+         * The video's proxy, for the film page's preview, which plays the shots' proxies one after another, with Range support
+         * @description Every video a project is given is made into a proxy in advance: 720p, H.264, 30 frames a second, no sound, MP4 (docs/architecture/venus-cut.md, decision 1, measured in #841). A <video> cannot read why a request failed, so whether a proxy is there is said by the asset's proxy (listVideoCutProjectAssets), which the page reads to show a shot as 加载中 until it is ready (M6-1). Asked before it is made, the proxy is proxy_not_ready (409); one that could not be made is proxy_failed (409); a video not the project's is not_found (404).
+         */
         get: operations["getVideoCutProxy"];
         put?: never;
         post?: never;
@@ -9762,6 +9765,11 @@ export interface components {
             fileId?: string;
             /** @enum {string} */
             analysis: "running" | "done" | "skipped";
+            /**
+             * @description Its preview proxy (getVideoCutProxy): pending until it is made, ready once it can be played, failed when it could not be made. A shot whose video's proxy is not ready shows 加载中 (M6-1).
+             * @enum {string}
+             */
+            proxy: "pending" | "ready" | "failed";
             duration?: number;
             width?: number;
             height?: number;
@@ -16814,6 +16822,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["ProductError"];
+            409: components["responses"]["ProductError"];
             /** @description The range is outside the proxy. */
             416: {
                 headers: {

@@ -165,7 +165,7 @@ export function videocutHandlers(fake: VenusFake, http: OpenApiHttpHandlers<path
     ),
     http.get("/api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy", ({ params }) =>
       answer(() => {
-        fake.media(params.projectId, params.assetId);
+        fake.proxy(params.projectId, params.assetId);
         return binary("video/mp4");
       }),
     ),

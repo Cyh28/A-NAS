@@ -374,6 +374,12 @@
   get:
     operationId: getVideoCutProxy
     summary: "The video's proxy, for the film page's preview, which plays the shots' proxies one after another, with Range support"
+    description: >-
+      Every video a project is given is made into a proxy in advance: 720p, H.264, 30 frames a second, no sound, MP4
+      (docs/architecture/venus-cut.md, decision 1, measured in #841). A <video> cannot read why a request failed, so
+      whether a proxy is there is said by the asset's proxy (listVideoCutProjectAssets), which the page reads to show
+      a shot as 加载中 until it is ready (M6-1). Asked before it is made, the proxy is proxy_not_ready (409); one that
+      could not be made is proxy_failed (409); a video not the project's is not_found (404).
     parameters:
       - { $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }
       - { $ref: "../components/videocut.yaml#/parameters/VideoCutAssetID" }
@@ -382,6 +388,7 @@
       "200": { description: The proxy, content: { video/mp4: { schema: { type: string, format: binary } } } }
       "206": { description: Part of the proxy, content: { video/mp4: { schema: { type: string, format: binary } } } }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "416": { description: The range is outside the proxy. }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
       "501": { $ref: "../components/common.yaml#/responses/ProductError" }
