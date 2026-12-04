@@ -15,10 +15,14 @@ import (
 // changes none.
 
 // babyHealthWords mark a milestone title about health, which stays off a
-// screen in a shared room, as medical to-dos do. Roots, so 打预防针, 发高烧
-// and 身长 75 厘米 are all caught; a few harmless titles may be kept off too.
-var babyHealthWords = []string{"针", "苗", "接种", "烧", "发热", "病", "药", "医", "院", "诊", "感冒", "咳", "疹", "手术",
-	"儿保", "体检", "身高", "身长", "体重", "厘米", "公斤", "斤", "过敏", "输液"}
+// screen in a shared room, as medical to-dos do. Words rather than single
+// characters where a character alone is common in other titles: 疫苗 and
+// not 苗 (a baby called 苗苗), 发烧 and not 烧 (烧麦), 住院 and 医院 and
+// not 院 (电影院, 院子), 呕吐 and not 吐 (吐泡泡), 受伤 and not 伤 (伤心).
+// Latin letters are matched in lower case, so 9KG is caught as 9kg.
+var babyHealthWords = []string{"针", "疫苗", "打苗", "接种", "发烧", "高烧", "低烧", "退烧", "发热", "体温", "病", "药", "医",
+	"住院", "诊", "感冒", "咳", "疹", "炎", "泻", "拉肚子", "呕吐", "吐奶", "黄疸", "摔", "受伤", "伤口", "骨折", "手术",
+	"儿保", "体检", "身高", "身长", "体重", "厘米", "公斤", "斤", "cm", "kg", "过敏", "输液"}
 
 // The words of a baby screen without a baby.
 const (
@@ -146,15 +150,18 @@ func babyAge(birth, today time.Time) string {
 	return strings.Join(parts, " ")
 }
 
-// nextMilestone is the first automatic milestone after birth on or after
-// today: 满月, 百天, 周岁 or a birthday, up to the hundredth.
+// nextMilestone is the first of the family center's automatic milestones
+// (autoMilestones) on or after today, birth itself left out: 满月, 百天,
+// 周岁 or a birthday. A baby not born yet gets the first after birth too:
+// autoMilestones stops at the first after the day it is given, which for
+// such a baby would be birth itself.
 func nextMilestone(birth, today time.Time) (AutoMilestone, bool) {
-	keys := []string{"month-1", "day-100", "year-1"}
-	for years := 2; years <= 100; years++ {
-		keys = append(keys, "birthday-"+strconv.Itoa(years))
+	from := today
+	if birth.After(today) {
+		from = birth
 	}
-	for _, key := range keys {
-		if milestone, _ := autoMilestone(birth, key); !milestone.Date.Before(today) {
+	for _, milestone := range autoMilestones(birth, from) {
+		if milestone.Key != "birth" && !milestone.Date.Before(today) {
 			return milestone, true
 		}
 	}
@@ -214,6 +221,7 @@ func yearsAgo(years int) string {
 }
 
 func babyHealth(title string) bool {
+	title = strings.ToLower(title)
 	for _, word := range babyHealthWords {
 		if strings.Contains(title, word) {
 			return true

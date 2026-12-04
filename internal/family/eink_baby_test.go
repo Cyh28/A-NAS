@@ -45,6 +45,30 @@ func TestBabyPage(t *testing.T) {
 	}
 }
 
+// What is about health stays off the screen; a title that only shares a
+// character with such a word does not.
+func TestBabyHealthWords(t *testing.T) {
+	for title, health := range map[string]bool{
+		"打第二针疫苗":    true,
+		"肺炎住院三天":    true,
+		"第一次拉肚子":    true,
+		"吐奶好多":      true,
+		"从床上摔下来":    true,
+		"体重 9KG":    true,
+		"身长 75 厘米":  true,
+		"发高烧到 39 度": true,
+		"苗苗第一次走路":   false,
+		"第一次吃烧麦":    false,
+		"第一次去电影院":   false,
+		"在院子里学走路":   false,
+		"第一次吐泡泡":    false,
+	} {
+		if got := babyHealth(title); got != health {
+			t.Errorf("babyHealth(%q) = %v, want %v", title, got, health)
+		}
+	}
+}
+
 // A store with no baby says so; with several it shows one a day in turn,
 // the one whose milestone is today first, and never a deleted one.
 func TestScreenBaby(t *testing.T) {
