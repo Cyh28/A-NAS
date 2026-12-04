@@ -131,9 +131,9 @@
 - **读哪首歌**：每次跑这一步都读作品**当前**设置里的歌，不读任务快照：开始生成后导入的歌被判不可用时，#719 会把作品设置里的歌换回导入前那首（`app/venussongs.go`，由 `app/analysis.go` 的 `finish` 触发）。歌的 id 与分析版本放进这一步的 `input_key`，歌换了就重跑，后面的规划随之重跑。
 - **等歌分析完**：导入的歌还在分析中时，这一步 `stepWait`（不计次），PRD 3.4“生成等这首歌分析完再开始编排”（[Venus 规格“排队”](../specs/venus.md#排队)）。
 - 取结构：内置歌读曲库里的结构，导入歌读它的分析结果；用 `domain.VenusFilmSpan` 定起止。
-- 切段落与卡位：区间内的每个 allin1 段落是一个段落；副歌每 1 小节一个卡位，其余每 2 小节一个，从段落开头数第 2、4…条小节线，最后一段从结尾往回数，最后一个镜头完整（同首版 `algo/music.py` 的 `parts`）。和首版不同的是**卡位首尾相接、正好铺满成片区间**：首版遇到在区间里不到 1 秒的段落就丢掉、不到 0.5 秒的卡位也丢掉，时间线上会留空洞，PRD 3.0 的结构硬约束是“时长 = 卡位、总时长 = 主歌 + 副歌”。所以不到 1 秒的段落并进前一段（第一段并进后一段），不到 0.5 秒的卡位并进相邻的卡位，不丢。
+- 切段落与卡位：区间内的每个 allin1 段落是一个段落，段落边界挪到最近的重拍上（首版 `music.py` 的 `sections` 同样这样做；决策 4 的结构自检要求镜头起止在小节线上，写代码时补明）；副歌每 1 小节一个卡位，其余每 2 小节一个，从段落开头数第 2、4…条小节线，最后一段从结尾往回数，最后一个镜头完整（同首版 `algo/music.py` 的 `parts`）。和首版不同的是**卡位首尾相接、正好铺满成片区间**：首版遇到在区间里不到 1 秒的段落就丢掉、不到 0.5 秒的卡位也丢掉，时间线上会留空洞，PRD 3.0 的结构硬约束是“时长 = 卡位、总时长 = 主歌 + 副歌”。所以不到 1 秒的段落并进前一段（第一段并进后一段），不到 0.5 秒的卡位并进相邻的卡位，不丢。
 - **段落类型**：契约 `VideoCutPart.section` 只有 `intro`、`verse`、`chorus`、`outro`。allin1 另有 `bridge`、`inst`、`solo`、`break`，首版还会把一段改名成 `build`；映射为：`intro`、`start` → `intro`；`chorus` → `chorus`；`outro`、`end` → `outro`；其余（`verse`、`bridge`、`inst`、`solo`、`break`、`build`）→ `verse`。卡位的疏密按映射后的类型。成片区间从主歌起、到副歌止，多数歌只会出现 `verse` 与 `chorus`。
-- `GET /projects/{id}/song`（`getVideoCutSongStructure`）用同一个函数，生成中态据此画空段落块；`energy`、`beats` 从同一份结构取。
+- `GET /projects/{id}/song`（`getVideoCutSongStructure`）用同一个函数，生成中态据此画空段落块；`beats` 从同一份结构取。`energy` 这一轮不给（契约允许缺省，曲库没有响度数据），之后补。
 - 规划读到的音乐数据形状照首版（各段的起止、强度、卡位），Go 与 Python 两边的测试读同一份样例（`internal/videocut/domain/testdata/`）。
 - **内置歌在开始生成后被移出曲库**（比如系统更新换了曲库）：**这次不换歌**（建树 12-04，[J4](#j4-内置歌在开始生成后被移出曲库)）。作品读出时按曲库核对、把这种歌标 `unusable`（[开始页与准备页技术设计](venus-start-prepare.md)第 91 行），`venus-song` 读到它就按下一条“歌仍不可用”失败 `service_down`；重试时歌还是不在曲库，会再失败，成员只能新建作品，这次接受。`replaced` 不加 `from`，`SongReplaced` 只有导入歌一种。自动换成曲库默认歌（原先的 A 方案）12-08 之后另开 issue 做。
 - **歌仍不可用**：导入的歌不可用而曲库也没有可换的歌时（曲库没装或不合格，开始页决定第 22 条的“留给编排”），或所选的内置歌已被移出曲库（上一条），任务失败，原因 `service_down`。
@@ -143,6 +143,7 @@
 - 新加 `ai/anas_videocut/prompts/plan-v4.md`，照 `plan-v2.md` 的规则、只出一版（`plan-v3.md` 是重剪的模板，不照它）。任务种类 `venus` 用它：`app/planning.go` 的 `templateOf` 按种类给 `plan-v4`，`app/briefs.go` 的模板校验认它。规划发起方按领取回答里的模板名加载，只认 `plan-v[0-9]+`（`ai/assistant/videocut-planner.py` 的 `TEMPLATE`），所以不叫 `venus-v1`，正则不改。规则只在模板里（[`internal/videocut/AGENTS.md`](../../internal/videocut/AGENTS.md)）。
 - 与 `plan-v2.md` 不同的规则：一个卡位放一个片段；片段从中间取；每个画面列出的节拍不少于它分到的卡位数，再多列两个备用；高潮段不合并卡位；星标素材的卡片标明“必须用”。
 - 第二步的卡位分配（`algo/music.py` 的 `slotted`）加一个不合并的开关，Venus 打开，首版不变，第八版黄金比对不受影响。
+- **简报请求怎样标明 Venus**（用户 12-05 选 A）：`internal/videocutcompute` 的 `PlanBriefRequest` 加两个可省略的字段 `venus`（布尔）与 `starred`（星标素材的卡片 id）。带 `venus` 的请求按 `plan-v4` 出简报、`slotted` 不合并、每个画面的节拍下限是镜头数加 2、星标卡片标“必须用”；首版的请求不带这两个字段，Worker 收到的内容与之前完全相同。没选的 B：把这两项放进 Go 传给 Python 的 `music` 里，不改那个包，但语义不对。两边的测试读 `internal/videocut/domain/testdata/venus-plan-brief.json`，带与不带这两个字段各测一次。这个包主要由 Mr-Trizzy 写，PR 说明里单列。
 - 风格仍经 `VenusPlanning` 进 `ask` 与 `chronological`。
 - 质量：三套评测素材各出一条，人工对比（提示词改了，不在黄金比对之内）；验收数字见[验收](#验收)。
 
@@ -241,9 +242,9 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 
 ## 数据
 
-- `jobs`：重建，加 `venus_project_id`、`project_id` 可空、`kind` 放开 `venus`；领取、`JobGrant` 跟着改，`SaveReplay`、`Notices` 不改（决策 1）。另加 `vnas_waited`（秒，等 VNAS 的累计时间，U1），重试时清零。
+- `jobs`：重建，加 `venus_project_id`、`project_id` 可空、`kind` 放开 `venus`；领取、`JobGrant` 跟着改，`SaveReplay`、`Notices` 不改（决策 1）。另加 `vnas_waited`（秒，等 VNAS 的累计时间，U1）与 `vnas_since`（这一段等待从何时起，写代码时补：累计要知道正在进行的这段从哪里算起），重试时都清零。
 - `venus_projects`：加 `queued_at`（排队顺序，决策 1；迁移给排队中的作品填 `updated_at`）、`failure_step`、`failure_reason`、`failure_retries`、`few_assets`、`starred_left_out`（P3）、`filled_slots`（决策 7）、`backfill_failing_since`（J1 旧数据补 `object_id` 时相册第一次查不通的时间）；这些列都由系统写，不改 `updated_at`（决策 1“排队顺序用 `queued_at`”）；估时加 `upload_started_at`、`estimate_seconds`、`estimate_at`（上次给出的值与时间）、`estimate_first`、`estimate_started_at`（第一次的值与时间，判断“比预计慢”）。跳过的段数不另加列，按 `venus_files.analysis = 'skipped'` 算（`db/venus.go` 已有）。
-- `venus_files`：加 `analysed_at`（决策 7）；`object_id` 见 [J1](#j1-venus_files-加-object_id)。
+- `venus_files`：加 `analysed_at`（决策 7）；`object_id` 见 [J1](#j1-venus_files-加-object_id)；`analysis_retried`（J2 的“失败再请一次”要在两次清扫之间记住，写代码时补）。
 - `venus_timelines`：`project_id`（主键，外键 `venus_projects` 级联删除）、`revision`、`timeline_json`（段落、卡位、镜头，以及每个卡位的候选、黑名单与锚点）、`created_at`、`updated_at`。编排写入修订 1；读时间线、编辑与撤销重做的修订记录由成片页第 9a、9b 步加。
 - 迁移都带 `Down`。
 
@@ -259,7 +260,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | 导入的歌还在分析 | `venus-song` | 等待，不计次 |
 | 导入的歌不可用且曲库没有可换的，或内置歌已被移出曲库 | `venus-song` | 失败 `service_down` |
 | 缺本地模型、空间不足 | 任意步骤 | 失败 `service_down` |
-| 计算 Worker、相册暂时连不上 | 任意步骤 | 首版的可重试故障，3 次后失败 `busy` |
+| 计算 Worker、相册暂时连不上 | 任意步骤 | 首版的可重试故障，3 次后失败 `busy`；相册回答暂不可用或成员已停用（首版的 `WaitPhotos`，一直等）对 Venus 同样按可重试故障算，不无限等（写代码时补） |
 | VNAS 没开、没人接、连不上 | `pick`、`shots` | 等待，累计满 15 分钟失败 `service_down` |
 | 规划 3 轮没有交回，或交回未知、不合格 | `pick`、`shots` | 每次按一轮计，自动重来；3 轮后失败 `busy` |
 | 结构自检不通过 | `arrange` | 失败 `busy`，记日志 |
@@ -283,7 +284,8 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 | 新 `internal/videocut/domain/venusfill.go`、`venuscandidates.go` | 填卡位、取段、候选（纯函数） |
 | 新 `internal/videocut/app/venusestimate.go`，`app/venus.go` 的 `venusSummary` | 生成百分比与估时，读作品时填进 `progress` |
 | `internal/videocut/protocol/handler.go` | `GET /song`、`POST /retry` 不再回 501 |
-| `ai/anas_videocut/prompts/plan-v4.md`、`algo/music.py`、`ops/brief.py` | 模板、不合并的开关、星标 |
+| `ai/anas_videocut/prompts/plan-v4.md`、`algo/music.py`、`algo/plan.py`、`ops/brief.py` | 模板、不合并的开关、备用节拍、星标 |
+| `internal/videocutcompute/messages.go` | `PlanBriefRequest` 加 `venus`、`starred`（用户 12-05 选 A，见决策 3） |
 | `internal/videocut/domain/testdata/` | Go 与 Python 共读的样例 |
 
 `venus.go`、`venusassets.go`、`db/venus.go` 与开始页卡片是建树负责的代码，改动在 PR 里单列，请他审。下面 J1、J2 会让这份清单变长。
