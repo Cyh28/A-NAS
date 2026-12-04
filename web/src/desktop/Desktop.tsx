@@ -53,6 +53,7 @@ import {
 import { DesktopGrid } from "./DesktopGrid";
 import { Dock } from "./Dock";
 import styles from "./desktop.module.css";
+import { publishFocusedWindow } from "./focusedWindow";
 import { NotificationCenter } from "./NotificationCenter";
 import { StatusBar } from "./StatusBar";
 import { DesktopView, SystemRail } from "./SystemRail";
@@ -349,6 +350,9 @@ export function Desktop({
   const visible = windows.filter((window) => window.open && !window.minimized);
   const focusedWindow = visible.length ? visible.reduce((top, window) => (window.z > top.z ? window : top)) : undefined;
   const focusedID = focusedWindow?.id;
+  // What acts only while its window is on top, 剪辑中心's shortcuts, reads it (focusedWindow.ts).
+  useEffect(() => publishFocusedWindow(focusedID ? { id: focusedID } : null), [focusedID]);
+  useEffect(() => () => publishFocusedWindow(null), []);
   // Windows hidden by "show desktop" come back on the next press, as long as
   // nothing was reopened in between; windows minimized by hand stay down.
   const [revealed, setRevealed] = useState<WindowID[]>([]);
