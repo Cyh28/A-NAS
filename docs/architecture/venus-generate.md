@@ -58,7 +58,7 @@
 
 **什么时候建任务**：凡是把作品写成 `generating` 的地方，在同一个事务里经同一个函数建任务（`app/venusjob.go` 的 `venusJobFor`，本方案的代码）。作品转成生成中只有两条路：
 
-- **素材交齐**（`arrived`，`app/venusassets.go`）：没有别的作品在生成时直接转生成中，`arrived` 所在的事务里调 `venusJobFor`。
+- **素材交齐**（`arrived`，`app/venusassets.go`）：没有别的作品在生成时直接转生成中，`arrived` 所在的事务里调 `venusJobFor`。**注意先后**：`arrived` 只在内存里改 `project.row.State`，最后交上来的那一段的 `asset_id`（以及 J1 的 `object_id`）要等它返回后由 `keepVenus` 才写进库（`AddVenusAsset`；`ResumeVenus` 经 `changeVenus` 同样最后才 `keepVenus`）。所以 `venusJobFor` 放在 `keepVenus` 写库之后、同一个事务里调，不放进 `arrived` 函数里；否则从 `venus_files` 读快照会漏掉触发生成的那一段，每个作品少一段、也不报错。（另一种写法是用内存里的 project 建快照，效果相同；选在 `keepVenus` 之后，让快照与别处一样从库里读。）G1 的测试断言快照里有全部勾选的段，包括最后交上来的那一段。
 - **让位**（`StartQueuedVenus`，`db/venus.go`）：现在它只是一条把排队最久的作品改成 `generating` 的 SQL，不说启动了哪个。改成返回被启动的作品 id（没有就是空），并加一个本方案的包装 `startQueuedVenus(ctx, tx)`（`app/venusjob.go`）：调 `tx.StartQueuedVenus`，拿到 id 就在同一个事务里调 `venusJobFor`。所有让位的地方都改调这个包装，不再直接调 `tx.StartQueuedVenus`：
   - 现有的三处：删作品（`app/venus.go` 的 `DeleteVenusProject`）、删账号（`app/projects.go` 的 `RemoveAccount`）、每次清扫（`app/venus.go` 的 `SweepVenus`）；
   - 本方案新加的两处：完成（`arrange` 收尾，见下面“收尾”）、失败（任务转 `failed` 时，见下面“收尾”）。
