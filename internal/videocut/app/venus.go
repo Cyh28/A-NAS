@@ -305,8 +305,9 @@ func (s *Store) keepVenus(ctx context.Context, tx *db.Tx, project *venusProject)
 			return err
 		}
 		project.row.Name = domain.UniqueVenusName(base, func(name string) bool { return taken[name] })
-		// While automatic, the aspect follows the selection (M4-2).
-		if project.settings.AspectMode == domain.VenusAspectAuto && len(sides) > 0 {
+		// While automatic, the aspect follows the selection (M4-2); with no
+		// sides to go by it is landscape, not the aspect chosen before.
+		if project.settings.AspectMode == domain.VenusAspectAuto {
 			project.settings.Aspect = domain.VenusAspect(sides)
 		}
 	}

@@ -455,6 +455,21 @@ func TestAnAutomaticAspectFollowsTheSelectionUntilGenerating(t *testing.T) {
 	}
 }
 
+func TestBackToAnAutomaticAspectWithNoSidesIsLandscape(t *testing.T) {
+	e := newVenusEnv(t)
+	project := e.create("user:alice", "k", localFile("a.mov", 0))
+	portrait := domain.VenusPortrait
+	project, err := e.store.SetVenusSettings(t.Context(), "user:alice", project.ID, app.VenusSettingsChange{Aspect: &portrait})
+	if err != nil || project.Settings.Aspect != domain.VenusPortrait {
+		t.Fatalf("chosen by hand: %v %+v", err, project.Settings)
+	}
+	auto := domain.VenusAspectAuto
+	project, err = e.store.SetVenusSettings(t.Context(), "user:alice", project.ID, app.VenusSettingsChange{AspectMode: &auto})
+	if err != nil || project.Settings.Aspect != domain.VenusLandscape || project.Settings.AspectMode != domain.VenusAspectAuto {
+		t.Fatalf("back to automatic, nothing read: %v %+v", err, project.Settings)
+	}
+}
+
 func TestSkippingTheLastFileDeletesTheProject(t *testing.T) {
 	e := newVenusEnv(t)
 	project := e.create("user:alice", "k", localFile("a.mov", 0), localFile("b.mov", 0))
