@@ -484,7 +484,7 @@ export function useExport(workId: string) {
 
 /**
  * 刷新 (M6-5): reads the whole work again, as the server has it: the
- * project, its timeline, its song and the slots' candidates, and the
+ * project, its timeline, its song, the slots' candidates and its videos, and the
  * preview loads every picture anew and stops (the player reads reloads).
  * Not the page loaded again: what was saved stays, and so do the selection
  * and the inspector's tab. Nothing is left to undo or redo. Once the
@@ -504,6 +504,8 @@ export function useRefresh(workId: string) {
       client.invalidateQueries({ queryKey: keys.timeline(workId), exact: true }),
       client.invalidateQueries({ queryKey: keys.song(workId), exact: true }),
       client.invalidateQueries({ queryKey: keys.allCandidates(workId) }),
+      // 已导入素材 (M7-4) and each video's proxy state.
+      client.invalidateQueries({ queryKey: keys.imported(workId) }),
     ]);
     if (client.getQueryState(keys.timeline(workId))?.status === "success") toast(messages.refreshed);
   }, [client, store, toast, workId]);

@@ -166,6 +166,7 @@ describe("段落总览 (M6-3)", () => {
     const blocks = await within(parts).findAllByRole("button");
     expect(blocks[1]).toBeEnabled();
     expect(blocks[1]).toHaveAttribute("draggable", "false");
+    expect(screen.queryByText(messages.dragPartsHint)).toBeNull();
   });
 });
 

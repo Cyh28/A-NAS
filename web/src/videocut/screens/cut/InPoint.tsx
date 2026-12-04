@@ -21,7 +21,8 @@ const tenths = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
 const KEY_STEP = 1;
 
 // Where an in point lands: within the video, to the hundredth of a second.
-const within = (from: number, latest: number) => Math.round(Math.min(Math.max(from, 0), latest) * 100) / 100;
+// Rounded down, so the window never ends past the video.
+const within = (from: number, latest: number) => Math.floor(Math.min(Math.max(from, 0), latest) * 100) / 100;
 
 export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
   const editor = useEditor(workId);

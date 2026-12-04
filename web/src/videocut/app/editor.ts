@@ -51,6 +51,7 @@ export function useEditor(workId: string) {
     done: string | undefined,
     after: History,
     call: (revision: number) => Promise<Timeline>,
+    swapped = false,
   ): Promise<boolean> => {
     // No timeline read yet: there is nothing on the page to edit.
     const revision = client.getQueryData<Timeline>(keys.timeline(workId))?.revision;
@@ -67,9 +68,10 @@ export function useEditor(workId: string) {
         if (done) toast(done);
         // A swap of parts that found no new beat for some slots filled them
         // from another part of their videos: the member may replace them
-        // (spec M6-3; the user's decision of 12-03, 待产品确认).
+        // (spec M6-3; the user's decision of 12-03, 待产品确认). Said of the
+        // swap only, not again when it is redone.
         const unfilled = timeline.unfilledSlots?.length ?? 0;
-        if (unfilled > 0) toast(messages.unfilled(unfilled));
+        if (swapped && unfilled > 0) toast(messages.unfilled(unfilled));
         freshCandidates();
       },
       async (error) => {
@@ -91,7 +93,7 @@ export function useEditor(workId: string) {
   };
 
   const edit = (done: string | undefined, change: Edit) =>
-    run(done, afterEdit, (revision) => editTimeline(workId, revision, change));
+    run(done, afterEdit, (revision) => editTimeline(workId, revision, change), change.kind === "reorder_parts");
   const undo = () => run(messages.undone, afterUndo, (revision) => undoTimeline(workId, revision));
   const redo = () => run(messages.redone, afterEdit, (revision) => redoTimeline(workId, revision));
 

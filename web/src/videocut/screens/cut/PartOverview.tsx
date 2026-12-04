@@ -185,8 +185,14 @@ export function PartChips({ workId }: { workId: string }) {
   );
 }
 
-/** The tool row's hint, on its right (the prototype's line 519): at every width, once the film is made. */
+/**
+ * The tool row's hint, on its right (the prototype's line 519): at every
+ * width once the film is made, as the prototype; not for the sample, whose
+ * parts are never dragged.
+ */
 export function DragPartsHint() {
+  const sample = useCut((state) => state.sample);
+  if (sample) return null;
   return (
     <span className={styles.hint} data-parts>
       {messages.dragPartsHint}
