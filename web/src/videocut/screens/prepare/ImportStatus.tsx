@@ -2,7 +2,9 @@
 // how many files are read here and about how long the rest will take; the
 // files that failed, with 重试 and 跳过; after a reload, the files not
 // found in this tab, with 重新选择文件; and once the upload was interrupted,
-// 继续上传 with the files this tab has, or 重新选择文件继续 for the others.
+// in the place of the import's progress, which is done by then: 继续上传
+// with the files this tab has, and 选择文件 for the others (PRD A.2, not a
+// banner).
 import { chooseFiles } from "../../../lib/pickedFiles";
 import type { Project } from "../../api/client";
 import { useProjectFiles, useUpload } from "../../app/features";
@@ -36,6 +38,7 @@ export function ImportStatus({ work }: { work: Project }) {
   const unsent = work.files.filter((file) => file.selected && !file.readFailed && file.upload !== "done");
   const sendable = unsent.filter((file) => files.entryOf(file)).length;
   const canGoOn = sendable > 0 || unsent.length === 0;
+  const needsFiles = sendable < unsent.length;
   const goOn = upload.resume;
   const chooseToGoOn = () =>
     chooseFiles({ accept: ACCEPT, multiple: true }, (chosen) => {
@@ -64,36 +67,35 @@ export function ImportStatus({ work }: { work: Project }) {
       <div className={styles.progress}>
         <span style={{ width: `${total ? (read / total) * 100 : 100}%` }} />
       </div>
-      <p className={styles.statusLine}>
-        {read < total ? (
-          <span>
-            {[messages.importing(read, total), minutes && messages.minutesLeft(minutes), messages.readHere]
-              .filter(Boolean)
-              .join("·")}
-          </span>
-        ) : (
-          <span>{messages.imported(total)}</span>
-        )}
-        <span className={styles.muted}>{messages.uploadLater}</span>
-      </p>
-      {interrupted && (
+      {interrupted ? (
         <p className={styles.statusLine}>
-          <span className={styles.danger}>
-            {sendable === unsent.length ? messages.uploadStopped : messages.uploadNeedsFiles(unsent.length - sendable)}
-          </span>
-          {upload.state?.failure && (
-            <span className={styles.muted}>{messages.uploadFailure(upload.state.failure)}</span>
+          <span className={styles.danger}>{needsFiles ? messages.uploadNeedsFiles : messages.uploadStopped}</span>
+          {needsFiles && (
+            <button type="button" className={styles.link} onClick={chooseToGoOn} disabled={upload.resuming}>
+              {messages.chooseFiles}
+            </button>
           )}
           {canGoOn && (
             <button type="button" className={styles.link} onClick={() => void goOn()} disabled={upload.resuming}>
               {messages.resumeUpload}
             </button>
           )}
-          {sendable < unsent.length && (
-            <button type="button" className={styles.link} onClick={chooseToGoOn} disabled={upload.resuming}>
-              {messages.chooseAgainToGo}
-            </button>
+          {upload.state?.failure && (
+            <span className={styles.muted}>{messages.uploadFailure(upload.state.failure)}</span>
           )}
+        </p>
+      ) : (
+        <p className={styles.statusLine}>
+          {read < total ? (
+            <span>
+              {[messages.importing(read, total), minutes && messages.minutesLeft(minutes), messages.readHere]
+                .filter(Boolean)
+                .join("·")}
+            </span>
+          ) : (
+            <span>{messages.imported(total)}</span>
+          )}
+          <span className={styles.muted}>{messages.uploadLater}</span>
         </p>
       )}
       {editable && failed.length > 0 && (

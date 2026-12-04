@@ -17,7 +17,10 @@ export const prepare = {
   notInWork: (n: number) => `${n}个文件不在这个作品里，没有加入`,
   notHere: "这个标签页没有这些文件，开始生成前要重新选择",
   uploadStopped: "上传中断",
-  uploadNeedsFiles: (n: number) => `上传中断·${n}段要重新选择文件`,
+  // In the place of the import's progress, while the upload waits for files
+  // this tab does not have (PRD A.2).
+  uploadNeedsFiles: "文件在本机，重新选择文件继续",
+  chooseFiles: "选择文件",
   uploadFailure: (why: string) => `原因：${why}`,
   resumeUpload: "继续上传",
   skip: "跳过",

@@ -383,22 +383,41 @@ describe("the prepare page's files", () => {
     // It resumes by itself once it can: no page change, no banner.
     await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
     expect(screen.getByText("生成中")).toBeInTheDocument();
-    expect(screen.queryByText("上传中断，重新选择文件继续")).toBeNull();
+    expect(screen.queryByText(/上传中断|重新选择文件继续/)).toBeNull();
     expect(screen.queryByRole("region", { name: "按天概览" })).toBeNull();
     venusUpload.stop(project.id);
   });
 
-  it("goes on after a reload once the files are chosen again (重新选择文件继续)", async () => {
+  it("goes on after a reload once the files are chosen again, asked on the progress line and not in a banner (PRD A.2)", async () => {
     const project = await prepare(["a.mov", "b.mov"]);
     fake.generate(project.id, "g");
     fake.interrupt(project.id);
     // The reload: this tab's files are gone, and its upload with them.
     localImport.clear();
     venusUpload.stop(project.id);
-    expect(await screen.findByText("上传中断·2段要重新选择文件")).toBeInTheDocument();
+    // In the place of the import's progress, which is done.
+    const line = (await screen.findByText("文件在本机，重新选择文件继续")).parentElement as HTMLElement;
+    expect(within(line).queryByText(/导入完成/)).toBeNull();
+    expect(document.querySelector("[class*=banners]")).toBeNull();
     expect(screen.queryByRole("button", { name: "继续上传" })).toBeNull();
     picked.files = [video("a.mov"), video("b.mov")];
-    await userEvent.click(screen.getByRole("button", { name: "重新选择文件继续" }));
+    await userEvent.click(within(line).getByRole("button", { name: "选择文件" }));
+    await waitFor(() => expect(fake.project(project.id).state).toBe("uploading"));
+  });
+
+  it("goes on with the files this tab has, or asks for the rest, after an upload was interrupted", async () => {
+    const project = await prepare(["a.mov", "b.mov"]);
+    fake.generate(project.id, "g");
+    fake.interrupt(project.id);
+    venusUpload.stop(project.id);
+    // This tab has a.mov only.
+    localImport.clear();
+    picked.files = [video("a.mov")];
+    localImport.rechoose(fake.project(project.id), picked.files);
+    const line = (await screen.findByText("文件在本机，重新选择文件继续")).parentElement as HTMLElement;
+    expect(within(line).getByRole("button", { name: "继续上传" })).toBeInTheDocument();
+    picked.files = [video("b.mov")];
+    await userEvent.click(within(line).getByRole("button", { name: "选择文件" }));
     await waitFor(() => expect(fake.project(project.id).state).toBe("uploading"));
   });
 });

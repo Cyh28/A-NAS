@@ -1,6 +1,7 @@
 // Banner is the one channel above the content (PRD A.2): it overlays the
 // page and never pushes the layout. Exporting (M9-2), a blocked download, a
-// lost network, an interrupted upload and queueing all use it, in any state.
+// lost network and queueing all use it, in any state; an interrupted upload
+// does not, and is said on the page (PRD A.2).
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 
 import styles from "./venus.module.css";

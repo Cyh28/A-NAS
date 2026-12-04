@@ -80,7 +80,7 @@ function LocalAnswers() {
 function WorkRoute({ workId }: { workId: string }) {
   const work = useWork(workId);
   const uploadingHere = useUploadingHere(workId);
-  useWorkEvents(work.data, uploadingHere);
+  useWorkEvents(work.data);
   useUploadStallBanner(workId);
   // A failed read that is not isGone keeps what was read before, or offers
   // to read again.

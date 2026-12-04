@@ -126,16 +126,30 @@ describe("what the shell tells once", () => {
   });
 
   it("takes a project's banner away when the member leaves it", async () => {
-    const { project } = fake.create("k4", [file("f.mp4")]);
+    const first = fake.create("k4", [file("f.mp4")]).project;
+    fake.generate(first.id, "g");
+    expect(fake.step(first.id).state).toBe("generating");
+    const { project } = fake.create("k6", [file("g.mp4")]);
+    fake.generate(project.id, "g6");
+    expect(fake.step(project.id).state).toBe("queued");
+    fake.options.advanceOnRead = false;
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: project.name }));
+    expect(await screen.findByText("排队中 · 上一条完成后自动开始")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "返回" }));
+    await screen.findByRole("region", { name: "导入" });
+    expect(screen.queryByText("排队中 · 上一条完成后自动开始")).toBeNull();
+  });
+
+  it("says an interrupted upload on the page, not in a banner (PRD A.2)", async () => {
+    const { project } = fake.create("k7", [file("f.mp4")]);
     fake.options.advanceOnRead = false;
     fake.generate(project.id, "g");
     fake.interrupt(project.id);
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
-    expect(await screen.findByText("上传中断，重新选择文件继续")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "返回" }));
-    await screen.findByRole("region", { name: "导入" });
-    expect(screen.queryByText("上传中断，重新选择文件继续")).toBeNull();
+    expect(await screen.findByText("文件在本机，重新选择文件继续")).toBeInTheDocument();
+    expect(document.querySelector("[class*=banners]")).toBeNull();
   });
 
   it("says a project is gone only when the server says not found", async () => {

@@ -5,6 +5,9 @@ export const cut = {
   shot: (slot: number) => `镜头 ${slot}`,
   shotsAfterGenerating: "生成完成后出现",
   slow: "比预计慢，仍在处理",
+  // 生成中 (M5-1), in magenta, for an upload interrupted that wants its files
+  // chosen again (PRD A.2): not a banner.
+  uploadInterrupted: "上传中断·重新选择文件继续",
   generated: "成片已生成",
   skipped: (count: number) => `${count} 段无法分析，已跳过`,
   pickShotFirst: "先在时间轴上点一个镜头",

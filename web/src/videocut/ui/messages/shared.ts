@@ -28,7 +28,6 @@ export const shared = {
   cancel: "取消",
   loading: "正在读取…",
   tooManyRetries: "多次失败，请联系我们",
-  uploadInterrupted: "上传中断，重新选择文件继续",
   queued: "排队中 · 上一条完成后自动开始",
   // The days of a trip (lib/days.ts, the prepare page's days). The server
   // names projects in the same words (domain.VenusName): change both.
