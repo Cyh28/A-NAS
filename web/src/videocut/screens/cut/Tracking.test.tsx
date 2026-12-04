@@ -201,4 +201,18 @@ describe("埋点 (PRD 3.6): the film page's user side", () => {
     expect(done.data).toHaveProperty("bytes", fake.project(workId).film?.size);
     expect(failed.data).toMatchObject({ nth: 2, seconds: expect.any(Number), reason: "render_failed", retries: 0 });
   }, 30_000);
+
+  it("keeps an export's start before its end, even when the next read finds it done (review round 1)", async () => {
+    // Every read moves the export on: the read after starting may find it done.
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
+    await screen.findByRole("button", { name: messages.shot(1) });
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${messages.export}`) }));
+    await waitFor(() => expect(fake.project(workId).state).toBe("exported"));
+    await userEvent.click(button(messages.back));
+    await waitFor(() => expect(named("page.leave")).toHaveLength(1));
+    const exports = kept().filter((event) => event.name.startsWith("export."));
+    expect(exports.map((event) => event.name)).toEqual(["export.start", "export.done"]);
+    expect(exports[1].data).toMatchObject({ seconds: expect.any(Number) });
+  });
 });

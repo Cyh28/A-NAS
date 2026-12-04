@@ -502,12 +502,14 @@ export function useExport(workId: string) {
       exportEnded(workId, "export.done", { bytes: size });
       return true;
     }
-    const started = await locked(async () => {
-      setWork(await exportFilm(workId));
+    return locked(async () => {
+      const exporting = await exportFilm(workId);
+      // Kept before anything reads the project again, which may already
+      // find the export done or failed (useTracking).
+      exportStarted(workId);
+      setWork(exporting);
       await client.invalidateQueries({ queryKey: keys.works });
     });
-    if (started) exportStarted(workId);
-    return started;
   }, [locked, store, toast, setWork, client, workId]);
   return { start };
 }
