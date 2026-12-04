@@ -1,18 +1,50 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
+import { footageTiming } from "../../app/localFootage";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
 import { messages } from "../../ui/messages";
 import { VideoCutPanel } from "../../VideoCutPanel";
 import { byDay } from "./AddFootage";
 
+// The photo library stands in for #780's upload (album.ts): it has none of
+// the files, and each upload waits until the test settles it.
+const album = vi.hoisted(() => ({
+  uploads: [] as { file: File; resolve: (assetId: string) => void; reject: (error: Error) => void }[],
+  canceled: [] as File[],
+}));
+vi.mock("../../app/album", () => ({
+  photoAlbum: {
+    known: async (files: File[]) => files.map(() => undefined),
+    upload: (files: File[]) =>
+      files.map((file) => new Promise<string>((resolve, reject) => album.uploads.push({ file, resolve, reject }))),
+    cancel: (files: File[]) => album.canceled.push(...files),
+  },
+  heldUpload: () => undefined,
+}));
+
+// The picker opens with chooseFiles; here it hands over chosen.
+const picked = vi.hoisted(() => ({ files: [] as File[] }));
+vi.mock("../../../lib/pickedFiles", async (actual) => ({
+  ...(await actual<typeof import("../../../lib/pickedFiles")>()),
+  chooseFiles: (_options: unknown, onChosen: (files: File[]) => void) => onChosen(picked.files),
+}));
+
 // 添加素材 · 已导入素材 (M7-4), on the stand-ins: a video of the project put in
 // the selected shot, undone, and held back for the sample and an export.
 let fake: VenusFake;
+const poll = footageTiming.poll;
+
+afterEach(() => {
+  footageTiming.poll = poll;
+  album.uploads.length = 0;
+  album.canceled.length = 0;
+  picked.files = [];
+});
 let workId: string;
 
 const file = (name: string, takenAt: string) => ({
@@ -195,6 +227,158 @@ describe("添加素材 · 已导入素材 (M7-4)", () => {
     await waitFor(() => expect(add).toBeDisabled());
     finish();
     await waitFor(() => expect(add).toBeEnabled());
+  });
+});
+
+describe("添加素材 · 本机文件 (M7-4, #880)", () => {
+  const local = (name = "new.mp4") => new File([new Uint8Array(10)], name, { type: "video/mp4" });
+  const track = () => screen.getByRole("region", { name: messages.shotTrack });
+  const card = (slot: number) =>
+    within(track()).getByRole("button", { name: messages.shot(slot) }).parentElement as HTMLElement;
+  const exportButton = () => screen.getByRole("button", { name: messages.export });
+
+  beforeEach(() => {
+    footageTiming.poll = 10;
+  });
+  // The network back: TanStack Query's online manager heard it go down too.
+  afterEach(() => {
+    window.dispatchEvent(new Event("online"));
+  });
+
+  // chooseLocal picks a file in the 本机文件 tab for the selected shot.
+  async function chooseLocal(panel: HTMLElement, file = local()) {
+    picked.files = [file];
+    await userEvent.click(within(panel).getByRole("button", { name: messages.addFootage }));
+    const dialog = await screen.findByRole("dialog", { name: messages.addFootage });
+    await userEvent.click(within(dialog).getByRole("tab", { name: messages.localFiles }));
+    const tab = within(dialog).getByRole("region", { name: messages.localFiles });
+    expect(tab).toHaveTextContent(messages.placeAfterUpload);
+    await userEvent.click(within(tab).getByRole("button", { name: messages.dropFootage }));
+    return file;
+  }
+
+  it("uploads, says 上传中 then 分析中, and puts it in while other shots change (Venus 规格场景)", async () => {
+    const edits = sentEdits();
+    const panel = await openShot(3);
+    const file = await chooseLocal(panel);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: messages.addFootage })).toBeNull());
+    expect(card(3)).toHaveTextContent(messages.shotUploading);
+    // 导出 is greyed while it uploads, and says why on hover.
+    expect(exportButton()).toBeDisabled();
+    expect(exportButton()).toHaveAttribute("title", messages.footageUploading);
+    // Not an edit: nothing to undo yet.
+    expect(screen.getByRole("button", { name: messages.undo })).toBeDisabled();
+
+    // Meanwhile shot 4, of the same part, is replaced at once.
+    await userEvent.click(within(track()).getByRole("button", { name: messages.shot(4) }));
+    const candidates = await within(screen.getByRole("region", { name: messages.thisShot })).findAllByRole("button", {
+      name: /^候选 \d$/,
+    });
+    await userEvent.click(candidates[0]);
+    expect(await screen.findByText(messages.done.replace(4))).toBeInTheDocument();
+    expect(card(3)).toHaveTextContent(messages.shotUploading);
+
+    await waitFor(() => expect(album.uploads).toHaveLength(1));
+    expect(album.uploads[0].file).toBe(file);
+    act(() => album.uploads[0].resolve("photo:new"));
+    await waitFor(() => expect(card(3)).toHaveTextContent(messages.shotAnalysing));
+    expect(fake.assetsOf(workId).find((asset) => asset.assetId === "photo:new")).toMatchObject({
+      assetId: "photo:new",
+    });
+
+    expect(await screen.findByText(messages.done.place(3))).toBeInTheDocument();
+    expect(edits.at(-1)).toMatchObject({ edit: { kind: "place", slot: 3, assetId: "photo:new" } });
+    expect(fake.timeline(workId).shots.find((s) => s.slot === 3)).toMatchObject({ assetId: "photo:new", anchor: true });
+    await waitFor(() => expect(card(3)).not.toHaveTextContent(messages.shotAnalysing));
+    expect(exportButton()).toBeEnabled();
+
+    // Put in, it is one step to undo.
+    const undo = screen.getByRole("button", { name: messages.undo });
+    await waitFor(() => expect(undo).toBeEnabled());
+    await userEvent.click(undo);
+    expect(await screen.findByText(messages.undone)).toBeInTheDocument();
+    await waitFor(() => expect(fake.timeline(workId).shots.find((s) => s.slot === 3)?.assetId).not.toBe("photo:new"));
+  });
+
+  it("keeps the shot when the network goes down while uploading (规格场景：断网)", async () => {
+    const edits = sentEdits();
+    const panel = await openShot(3);
+    const before = fake.timeline(workId).shots.find((s) => s.slot === 3);
+    const file = await chooseLocal(panel);
+    await waitFor(() => expect(card(3)).toHaveTextContent(messages.shotUploading));
+    expect(exportButton()).toBeDisabled();
+
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(await screen.findByText(messages.footageInterrupted)).toBeInTheDocument();
+    expect(card(3)).not.toHaveTextContent(messages.shotUploading);
+    expect(album.canceled).toContain(file);
+    expect(fake.timeline(workId).shots.find((s) => s.slot === 3)).toEqual(before);
+    expect(edits).toHaveLength(0);
+    await waitFor(() => expect(exportButton()).toBeEnabled());
+  });
+
+  it("says the upload was interrupted when the library fails it", async () => {
+    const panel = await openShot(3);
+    await chooseLocal(panel);
+    await waitFor(() => expect(album.uploads).toHaveLength(1));
+    act(() => album.uploads[0].reject(new Error("failed")));
+    expect(await screen.findByText(messages.footageInterrupted)).toBeInTheDocument();
+    expect(card(3)).not.toHaveTextContent(messages.shotUploading);
+  });
+
+  it("gives up on the card's ×, saying nothing", async () => {
+    const edits = sentEdits();
+    const panel = await openShot(3);
+    const file = await chooseLocal(panel);
+    await userEvent.click(within(card(3)).getByRole("button", { name: messages.cancelUpload(3) }));
+    expect(card(3)).not.toHaveTextContent(messages.shotUploading);
+    expect(album.canceled).toContain(file);
+    expect(screen.queryByText(messages.footageInterrupted)).toBeNull();
+    expect(exportButton()).toBeEnabled();
+    // Settled after all, nothing more is done.
+    act(() => album.uploads[0]?.resolve("photo:late"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(edits).toHaveLength(0);
+    expect(fake.assetsOf(workId).some((asset) => asset.assetId === "photo:late")).toBe(false);
+  });
+
+  it("leaves a slot changed meanwhile as it is, the video in 已导入素材 (默认做法)", async () => {
+    const edits = sentEdits();
+    const panel = await openShot(3);
+    await chooseLocal(panel);
+    const candidates = await within(screen.getByRole("region", { name: messages.thisShot })).findAllByRole("button", {
+      name: /^候选 \d$/,
+    });
+    await userEvent.click(candidates[0]);
+    expect(await screen.findByText(messages.done.replace(3))).toBeInTheDocument();
+    await waitFor(() => expect(album.uploads).toHaveLength(1));
+    act(() => album.uploads[0].resolve("photo:new"));
+    expect(await screen.findByText(messages.footageKept(3))).toBeInTheDocument();
+    expect(edits.some((body) => (body.edit as { kind: string }).kind === "place")).toBe(false);
+    expect(fake.assetsOf(workId).find((asset) => asset.assetId === "photo:new")?.analysis).toBe("done");
+    expect(card(3)).not.toHaveTextContent(messages.shotAnalysing);
+  });
+
+  it("says the upload was interrupted when the page is left", async () => {
+    const panel = await openShot(3);
+    const file = await chooseLocal(panel);
+    await userEvent.click(screen.getByRole("button", { name: messages.back }));
+    expect(await screen.findByText(messages.footageInterrupted)).toBeInTheDocument();
+    expect(album.canceled).toContain(file);
+  });
+
+  it("does not take a file Venus cannot use, as the start page says it", async () => {
+    const panel = await openShot(3);
+    await chooseLocal(panel, new File(["x"], "notes.txt", { type: "text/plain" }));
+    expect(await screen.findByText(messages.skippedFormat(1))).toBeInTheDocument();
+    expect(album.uploads).toHaveLength(0);
+    // The dialog stays open for another file.
+    const dialog = screen.getByRole("dialog", { name: messages.addFootage });
+    await userEvent.click(within(dialog).getByRole("button", { name: messages.close }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(card(3)).not.toHaveTextContent(messages.shotUploading);
   });
 });
 

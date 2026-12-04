@@ -11,19 +11,28 @@
 // A.5). The button is in 分镜, which shows only with a shot selected, so
 // there is always a slot to put the video in.
 //
-// 本机文件 (upload, then put in) is left out for now, tab and all (the user's
-// decision of 12-04: its edge cases wait on the product manager, and the
-// 12-06 checkpoint may cut it; #848).
-import { Dialog } from "radix-ui";
-import { useState } from "react";
+// 本机文件 (#880), the second tab: the prototype's drop zone opens the
+// system's picker, or takes a video dropped on it; the dialog closes and the
+// video uploads, is analysed and goes in the slot by itself
+// (app/localFootage.ts), the shot card saying 上传中, then 分析中. One video
+// for a slot: of several dropped, the first that can be uploaded (the
+// prototype's addLocalFile puts one in, however many were picked; 待产品确认).
+// One that cannot (not a video Venus takes, over 4 GiB) is said as the start
+// page says it.
+import { Dialog, Tabs } from "radix-ui";
+import { type DragEvent, useState } from "react";
 
+import { carriesFiles, chooseFiles, pickedFromDrop } from "../../../lib/pickedFiles";
 import { useEditor } from "../../app/editor";
 import { useImported } from "../../app/features";
+import { useLocalFootage } from "../../app/localFootage";
 import { frameURL } from "../../app/media";
 import { dayOf } from "../../lib/days";
+import { ACCEPT, refusal } from "../../lib/localRead";
 import { ActionButton } from "../../ui/ActionButton";
 import { Empty } from "../../ui/Empty";
 import { messages } from "../../ui/messages";
+import { useToast } from "../../ui/Toast";
 import venus from "../../ui/venus.module.css";
 import { useWindowRoot } from "../../ui/windowRoot";
 import styles from "./cut.module.css";
@@ -59,10 +68,23 @@ export function byDay(videos: readonly Video[]): { day?: string; videos: Video[]
 export function AddFootage({ workId, slot, part }: { workId: string; slot: number; part: string }) {
   const [open, setOpen] = useState(false);
   const editor = useEditor(workId);
+  const footage = useLocalFootage();
+  const toast = useToast();
   const root = useWindowRoot();
   const place = (assetId: string) => {
     setOpen(false);
     void editor.place(slot, assetId);
+  };
+  const upload = (files: File[]) => {
+    const file = files.find((f) => refusal(f) === undefined);
+    if (!file) {
+      const why = files.map(refusal);
+      if (why.includes("format")) toast(messages.skippedFormat(why.filter((r) => r === "format").length));
+      if (why.includes("too_large")) toast(messages.skippedLarge(why.filter((r) => r === "too_large").length));
+      return;
+    }
+    setOpen(false);
+    footage.add(slot, file);
   };
   return (
     <>
@@ -81,11 +103,61 @@ export function AddFootage({ workId, slot, part }: { workId: string; slot: numbe
                 ×
               </Dialog.Close>
             </div>
-            <Imported workId={workId} onPick={place} />
+            {/* 已导入素材 first, each time it opens (the prototype's openAdd). */}
+            <Tabs.Root defaultValue="imported">
+              <Tabs.List className={styles.addTabs} aria-label={messages.addFootage}>
+                <Tabs.Trigger value="imported" className={styles.addTab}>
+                  {messages.importedFootage}
+                </Tabs.Trigger>
+                <Tabs.Trigger value="local" className={styles.addTab}>
+                  {messages.localFiles}
+                </Tabs.Trigger>
+              </Tabs.List>
+              <Tabs.Content value="imported">
+                <Imported workId={workId} onPick={place} />
+              </Tabs.Content>
+              <Tabs.Content value="local">
+                <LocalFiles onPick={upload} />
+              </Tabs.Content>
+            </Tabs.Root>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
     </>
+  );
+}
+
+// LocalFiles: the prototype's drop zone (拖放视频或文件夹到此处，或点击选择)
+// and its hint; a click opens the system's picker for one video, and a drop
+// takes files and folders (pickedFromDrop walks them).
+function LocalFiles({ onPick }: { onPick: (files: File[]) => void }) {
+  const [over, setOver] = useState(false);
+  const dragOver = (event: DragEvent) => {
+    if (!carriesFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    setOver(true);
+  };
+  const drop = (event: DragEvent) => {
+    if (!carriesFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    setOver(false);
+    void pickedFromDrop(event.dataTransfer).then((picked) => onPick(picked.map(({ file }) => file)));
+  };
+  return (
+    <section className={styles.localFiles} aria-label={messages.localFiles}>
+      <button
+        type="button"
+        className={styles.localDrop}
+        data-over={over}
+        onClick={() => chooseFiles({ accept: ACCEPT }, onPick)}
+        onDragOver={dragOver}
+        onDragLeave={() => setOver(false)}
+        onDrop={drop}
+      >
+        {messages.dropFootage}
+      </button>
+      <p className={styles.importedHint}>{messages.placeAfterUpload}</p>
+    </section>
   );
 }
 
