@@ -194,6 +194,21 @@ describe("AI 助手 (M8-1)", () => {
     expect(asked[0]).toEqual({ text: "这段是哪天拍的", slot: 1 });
   });
 
+  it("gives a square video's resolution without 横 or 竖", async () => {
+    server.use(
+      http.post("/api/v1/videocut/projects/{projectId}/assistant", ({ response }) =>
+        response(200).json({
+          id: "r1",
+          kind: "answer",
+          answer: { slot: 3, sourceDuration: 12, width: 1080, height: 1080, description: "海边" },
+        }),
+      ),
+    );
+    await openFilm();
+    await say("这段拍的什么");
+    expect(await within(log()).findByText("第 3 镜：源素材 12 秒，1080p，画面是海边")).toBeInTheDocument();
+  });
+
   it("answers only the date and the length without a description", async () => {
     server.use(
       http.post("/api/v1/videocut/projects/{projectId}/assistant", ({ response }) =>

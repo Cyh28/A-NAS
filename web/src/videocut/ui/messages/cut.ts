@@ -112,7 +112,9 @@ export const cut = {
     answer: (slot: number, facts: string[]) => `第 ${slot} 镜：${facts.join("，")}`,
     takenAt: (month: string, day: string, time: string) => `${month} 月 ${day} 日 ${time} 拍`,
     sourceLength: (seconds: number) => `源素材 ${seconds} 秒`,
-    picture: (height: number, landscape: boolean) => `${height}p ${landscape ? "横屏" : "竖屏"}`,
+    // Square, it has no 横 or 竖: the resolution alone.
+    picture: (height: number, landscape?: boolean) =>
+      landscape === undefined ? `${height}p` : `${height}p ${landscape ? "横屏" : "竖屏"}`,
     shows: (description: string) => `画面是${description}`,
     // 赞 and 踩 (M8-7), named as the prototype names them.
     up: "有用",

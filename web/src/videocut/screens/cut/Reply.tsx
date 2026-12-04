@@ -97,7 +97,9 @@ function answerOf(answer: NonNullable<AssistantReply["answer"]>): string | undef
     facts.push(chat.sourceLength(length < 1 ? Math.max(0.1, Math.round(length * 10) / 10) : Math.round(length)));
   if (answer.description) {
     const { width, height } = answer;
-    if (width && height && width !== height) facts.push(chat.picture(Math.min(width, height), width > height));
+    if (width && height) {
+      facts.push(chat.picture(Math.min(width, height), width === height ? undefined : width > height));
+    }
     facts.push(chat.shows(answer.description));
   }
   return facts.length > 0 ? chat.answer(answer.slot, facts) : undefined;

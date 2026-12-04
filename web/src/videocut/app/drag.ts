@@ -29,25 +29,43 @@ export const HOVER_TO_TURN = 500;
 /**
  * Turning to a part while a candidate is dragged over its block (M8-2):
  * over(turn) gives a block's drag handlers, and turn runs once the drag has
- * stayed on it HOVER_TO_TURN. One timer for all the blocks, stopped when the
- * drag leaves, drops, or the blocks go. The part blocks of M6-3 (#847) put
- * it on; the skeleton's stand-in blocks are left as they are (用户 12-04).
+ * stayed on it HOVER_TO_TURN. One timer for all the blocks, kept by the block
+ * that started it, stopped when the drag leaves that block, drops, or the
+ * blocks go. The browser tells of entering the next element before leaving
+ * the last, and both bubble: leaving another block, or moving onto a child
+ * of this one, does not stop it. The part blocks of M6-3 (#847) put it on;
+ * the skeleton's stand-in blocks are left as they are (用户 12-04).
  */
 export function useTurnWhileDragging() {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const owner = useRef<EventTarget | null>(null);
   const stop = useCallback(() => {
     clearTimeout(timer.current);
     timer.current = undefined;
+    owner.current = null;
   }, []);
   useEffect(() => stop, [stop]);
   return useCallback(
     (turn: () => void) => ({
       onDragEnter: (event: ReactDragEvent) => {
         if (!carriesCandidate(event.dataTransfer)) return;
+        // Entering a child of the block timing already: it goes on.
+        if (owner.current === event.currentTarget) return;
         stop();
-        timer.current = setTimeout(turn, HOVER_TO_TURN);
+        owner.current = event.currentTarget;
+        timer.current = setTimeout(() => {
+          timer.current = undefined;
+          owner.current = null;
+          turn();
+        }, HOVER_TO_TURN);
       },
-      onDragLeave: stop,
+      onDragLeave: (event: ReactDragEvent) => {
+        // Another block's leave, or a move within this one, is not this one's end.
+        if (event.currentTarget !== owner.current) return;
+        const to = event.relatedTarget;
+        if (to instanceof Node && event.currentTarget.contains(to)) return;
+        stop();
+      },
       onDrop: stop,
     }),
     [stop],

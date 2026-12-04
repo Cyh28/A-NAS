@@ -1,5 +1,5 @@
-import { renderHook } from "@testing-library/react";
-import type { DragEvent } from "react";
+import { createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { carriesCandidate, dragCandidate, droppedCandidate, HOVER_TO_TURN, useTurnWhileDragging } from "./drag";
@@ -47,41 +47,85 @@ describe("dragging a candidate onto a shot card (M8-2)", () => {
 describe("turning to a part while a candidate is held over its block (M8-2)", () => {
   afterEach(() => vi.useRealTimers());
 
-  // block renders the hook and gives one block's handlers, with its turns counted.
-  function block() {
-    vi.useFakeTimers();
-    const turned = vi.fn();
-    const { result, unmount } = renderHook(() => useTurnWhileDragging());
-    const handlers = result.current(turned);
-    const event = (data: ReturnType<typeof transfer>) => ({ dataTransfer: data }) as unknown as DragEvent;
-    return { handlers, turned, unmount, event };
+  // Blocks are two part blocks, each with its name in a child, as M6-3's will
+  // be: the hook's handlers on real elements, so React bubbles as in the page.
+  function Blocks({ turned }: { turned: (part: number) => void }) {
+    const over = useTurnWhileDragging();
+    return createElement(
+      "div",
+      null,
+      [1, 2].map((part) =>
+        createElement(
+          "button",
+          { key: part, type: "button", "aria-label": `段落 ${part}`, ...over(() => turned(part)) },
+          createElement("span", null, `段落 ${part}`),
+        ),
+      ),
+    );
   }
 
-  it("turns once the candidate has stayed half a second", () => {
-    const { handlers, turned, event } = block();
+  function blocks() {
+    vi.useFakeTimers();
+    const turned = vi.fn();
+    const view = render(createElement(Blocks, { turned }));
+    const [first, second] = screen.getAllByRole("button");
     const data = transfer();
     dragCandidate(data, { beat: "a/3" });
-    handlers.onDragEnter(event(data));
+    return { turned, view, first, second, data };
+  }
+
+  // The browser's order: dragenter on the element moved onto, then dragleave
+  // on the one left, which names the one entered as its relatedTarget.
+  const move = (from: Element, to: Element, data: ReturnType<typeof transfer>) => {
+    fireEvent.dragEnter(to, { dataTransfer: data });
+    const leave = createEvent.dragLeave(from, { dataTransfer: data });
+    Object.defineProperty(leave, "relatedTarget", { value: to });
+    fireEvent(from, leave);
+  };
+
+  it("turns once the candidate has stayed half a second", () => {
+    const { turned, first, data } = blocks();
+    fireEvent.dragEnter(first, { dataTransfer: data });
     vi.advanceTimersByTime(HOVER_TO_TURN - 1);
     expect(turned).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
-    expect(turned).toHaveBeenCalledTimes(1);
+    expect(turned.mock.calls).toEqual([[1]]);
   });
 
-  it("does not turn for a drag that leaves, drops, carries no candidate, or outlives the blocks", () => {
-    const data = transfer();
-    dragCandidate(data, { beat: "a/3" });
+  it("turns to the next block when the drag moves straight onto it", () => {
+    const { turned, first, second, data } = blocks();
+    fireEvent.dragEnter(first, { dataTransfer: data });
+    vi.advanceTimersByTime(200);
+    move(first, second, data);
+    vi.advanceTimersByTime(HOVER_TO_TURN);
+    expect(turned.mock.calls).toEqual([[2]]);
+  });
+
+  it("goes on timing while the drag moves onto the block's name and back", () => {
+    const { turned, first, data } = blocks();
+    const name = first.querySelector("span") as HTMLElement;
+    fireEvent.dragEnter(first, { dataTransfer: data });
+    vi.advanceTimersByTime(300);
+    move(first, name, data);
+    move(name, first, data);
+    vi.advanceTimersByTime(HOVER_TO_TURN - 300);
+    expect(turned.mock.calls).toEqual([[1]]);
+  });
+
+  it("does not turn for a drag that leaves the blocks, drops, carries no candidate, or outlives them", () => {
     for (const end of ["leave", "drop", "unmount"] as const) {
-      const { handlers, turned, unmount, event } = block();
-      handlers.onDragEnter(event(data));
-      if (end === "leave") handlers.onDragLeave();
-      if (end === "drop") handlers.onDrop();
-      if (end === "unmount") unmount();
+      const { turned, view, first, data } = blocks();
+      fireEvent.dragEnter(first, { dataTransfer: data });
+      if (end === "leave") move(first, document.body, data);
+      if (end === "drop") fireEvent.drop(first, { dataTransfer: data });
+      if (end === "unmount") view.unmount();
       vi.advanceTimersByTime(HOVER_TO_TURN);
       expect(turned).not.toHaveBeenCalled();
+      if (end !== "unmount") view.unmount();
+      vi.useRealTimers();
     }
-    const { handlers, turned, event } = block();
-    handlers.onDragEnter(event(transfer()));
+    const { turned, first } = blocks();
+    fireEvent.dragEnter(first, { dataTransfer: transfer() });
     vi.advanceTimersByTime(HOVER_TO_TURN);
     expect(turned).not.toHaveBeenCalled();
   });
