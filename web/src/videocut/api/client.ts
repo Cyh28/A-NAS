@@ -138,6 +138,14 @@ export const undoTimeline = (projectId: string, baseRevision: number) =>
     }),
   );
 
+export const redoTimeline = (projectId: string, baseRevision: number) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/timeline/redo", {
+      ...project(projectId),
+      body: { baseRevision },
+    }),
+  );
+
 export const listCandidates = (projectId: string, slot: number, signal?: AbortSignal) =>
   call(
     client.GET("/api/v1/videocut/projects/{projectId}/slots/{slot}/candidates", {

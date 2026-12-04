@@ -46,7 +46,7 @@ async function openShot(slot: number, wrapper?: typeof inWindow) {
   // The shot track shows one part at a time (M6-2): the slot's part first.
   const part = fake.timeline(workId).parts.find((p) => p.slots.some((s) => s.slot === slot));
   if (part) {
-    const parts = await screen.findByRole("region", { name: "M6-3" });
+    const parts = await screen.findByRole("region", { name: "段落" });
     await userEvent.click(await within(parts).findByRole("button", { name: part.label }));
   }
   await userEvent.click(await screen.findByRole("button", { name: `镜头 ${slot}` }));

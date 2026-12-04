@@ -18,6 +18,7 @@ import { frameURL } from "../../app/media";
 import { shotAt } from "../../app/player";
 import { clock, duration } from "../../lib/time";
 import { messages } from "../../ui/messages";
+import { DragPartsHint, PartChips } from "./PartOverview";
 import styles from "./tracks.module.css";
 
 // A drag stops just short of the part's end, so the playhead stays in it.
@@ -111,11 +112,14 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
 
   return (
     <section className={styles.shotTrack} aria-label={messages.shotTrack} data-exporting={exporting}>
-      <p className={styles.tools}>
+      <div className={styles.tools}>
         <span className={styles.partName}>{part.label}</span>
         <span>{`${clock(part.start)}–${clock(part.end)}`}</span>
         <span>{messages.shotCount(shots.length)}</span>
-      </p>
+        {/* M6-3's: the parts' names where their blocks give way, and its hint (#847). */}
+        <PartChips workId={workId} />
+        <DragPartsHint />
+      </div>
       <div ref={row} className={styles.cards} onPointerDown={press}>
         {shots.map((shot) => (
           <div

@@ -30,7 +30,7 @@ import {
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { heldUpload, photoAlbum } from "./album";
-import { awaitingReply, type ChatEntry, useCutStore, useLocked } from "./cutStore";
+import { awaitingReply, type ChatEntry, noHistory, useCutStore, useLocked } from "./cutStore";
 import { type LocalImport, localImport, missingFiles, noneHere, useEntryOf } from "./localImport";
 import { useNav } from "./nav";
 import { venusUpload } from "./venusUpload";
@@ -483,18 +483,31 @@ export function useExport(workId: string) {
 }
 
 /**
- * 刷新 (M6-5): reads the whole work again. The top bar's 刷新 button and the
- * 重试 of 网络中断 (PRD A.2) both call it. M6-5 (#847) completes it, with the
- * signature unchanged: emptying the undo and redo stacks as PRD M6-5 says.
- * Until then it reads the project and its timeline again.
+ * 刷新 (M6-5): reads the whole work again, as the server has it: the
+ * project, its timeline, its song and the slots' candidates, and the
+ * preview loads every picture anew and stops (the player reads reloads).
+ * Not the page loaded again: what was saved stays, and so do the selection
+ * and the inspector's tab. Nothing is left to undo or redo. Once the
+ * timeline is read it says 已刷新; a timeline that could not be read says
+ * nothing more (the network line stays). The top bar's 刷新 button and the
+ * 重试 of 网络中断 (PRD A.2) both call it.
  */
 export function useRefresh(workId: string) {
   const client = useQueryClient();
-  const refresh = useCallback(() => {
-    void client.invalidateQueries({ queryKey: keys.work(workId) });
-    void client.invalidateQueries({ queryKey: keys.timeline(workId), exact: true });
-  }, [client, workId]);
-  return { refresh };
+  const store = useCutStore();
+  const toast = useToast();
+  const refresh = useCallback(async () => {
+    const { reloads } = store.get();
+    store.set({ history: noHistory, reloads: reloads + 1 });
+    await Promise.all([
+      client.invalidateQueries({ queryKey: keys.work(workId), exact: true }),
+      client.invalidateQueries({ queryKey: keys.timeline(workId), exact: true }),
+      client.invalidateQueries({ queryKey: keys.song(workId), exact: true }),
+      client.invalidateQueries({ queryKey: keys.allCandidates(workId) }),
+    ]);
+    if (client.getQueryState(keys.timeline(workId))?.status === "success") toast(messages.refreshed);
+  }, [client, store, toast, workId]);
+  return { refresh: () => void refresh() };
 }
 
 /**

@@ -81,6 +81,73 @@
   object-fit: cover;
 }
 
+/* 调整入点 (M7-2): the label and 源素材 on one row, the bar 28 high under
+   them, the window outlined in orange (the prototype's #inpoint, #inwin). */
+.inPoint {
+  display: grid;
+  gap: 6px;
+}
+
+.inPointHead {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.inPointBar {
+  position: relative;
+  height: 28px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--vn-raised);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.inPointBar[data-fixed="true"] {
+  cursor: default;
+}
+
+.inPointBar:focus-visible {
+  outline: 1px solid var(--vn-brand);
+  outline-offset: 1px;
+}
+
+.inPointWindow {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  border: 2px solid var(--vn-brand);
+  border-radius: 3px;
+}
+
+/* 删除镜头 (M7-3): 删除 in magenta across the panel, its note in grey under it. */
+.deleteShot {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.deleteButton {
+  justify-content: center;
+  color: var(--vn-danger);
+}
+
+.deleteNote {
+  margin: 0;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+/* 撤销、重做、刷新 (M6-5): three icons in the top bar. */
+.history {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
 /* AI 助手 (M8): the conversation scrolls between its title and the box;
    the member's lines on the right, the replies on the left, each with its
    赞 and 踩 under it (prototype .msg-u, .msg-a, .fb, .fbpanel). */

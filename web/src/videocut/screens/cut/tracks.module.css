@@ -8,6 +8,7 @@
 
 .tools {
   display: flex;
+  align-items: center;
   gap: var(--space-3);
   margin: 0;
   color: var(--vn-muted);
@@ -198,11 +199,11 @@
     height: 48px;
   }
   /* The tool row's part name, times and count give way (the prototype's
-     .toolname); the row keeps its height for the parts that join it (M6-3). */
+     .toolname); M6-3's parts (data-parts) join it. */
   .tools {
     min-height: 1.5em;
   }
-  .tools > * {
+  .tools > :not([data-parts]) {
     display: none;
   }
 }

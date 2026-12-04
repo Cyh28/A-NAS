@@ -39,7 +39,7 @@ const box = () => within(assistant()).getByRole("textbox", { name: chat.input })
 const log = () => within(assistant()).getByRole("log", { name: chat.log });
 const resultsIn = (group: HTMLElement) => within(group).getAllByRole("button", { name: /^结果 \d$/ });
 const showPart = (label: string) =>
-  userEvent.click(within(screen.getByRole("region", { name: "M6-3" })).getByRole("button", { name: label }));
+  userEvent.click(within(screen.getByRole("region", { name: "段落" })).getByRole("button", { name: label }));
 
 async function say(text: string) {
   await userEvent.type(box(), `${text}{Enter}`);

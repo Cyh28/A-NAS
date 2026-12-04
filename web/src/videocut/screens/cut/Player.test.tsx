@@ -107,7 +107,7 @@ async function openFilm(wait = 60_000) {
 }
 
 const showPart = (label: string) =>
-  userEvent.click(within(screen.getByRole("region", { name: "M6-3" })).getByRole("button", { name: label }));
+  userEvent.click(within(screen.getByRole("region", { name: "段落" })).getByRole("button", { name: label }));
 
 describe("the player (M6-1)", () => {
   it("shows the transport row, plays and pauses with its button and the space bar, and stops on the last frame", async () => {
@@ -499,7 +499,7 @@ describe("the shot track (M6-2)", () => {
   it("shows the part's cards by length, with the part's name, times and count", async () => {
     await openFilm();
     await showPart("主歌");
-    expect(within(shotTrack()).getByText("主歌")).toBeInTheDocument();
+    expect(within(shotTrack()).getByText("主歌", { ignore: "script, style, button" })).toBeInTheDocument();
     expect(within(shotTrack()).getByText("0:04–0:14")).toBeInTheDocument();
     expect(within(shotTrack()).getByText(messages.shotCount(5))).toBeInTheDocument();
     const cards = within(shotTrack()).getAllByRole("button");
@@ -541,7 +541,7 @@ describe("the shot track (M6-2)", () => {
     const seeks = watchTimes();
     songAt(4.2);
     expect(seeks(song())).toEqual([4.2]);
-    expect(await within(shotTrack()).findByText("主歌")).toBeInTheDocument();
+    expect(await within(shotTrack()).findByText("主歌", { ignore: "script, style, button" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: messages.shot(1) })).toBeNull();
     expect(card(3)).toBeInTheDocument();
     expect(
@@ -587,7 +587,7 @@ describe("the shot track (M6-2)", () => {
     const knob = found(shotTrack().querySelector("[data-playhead]"), "playhead");
     fireEvent.pointerDown(knob, { clientX: 260, pointerId: 2 });
     expect(playhead()).toHaveTextContent(/^0:03\.9$/);
-    expect(within(shotTrack()).getByText("前奏")).toBeInTheDocument();
+    expect(within(shotTrack()).getByText("前奏", { ignore: "script, style, button" })).toBeInTheDocument();
   });
 
   it("keeps the current card in sight: playing, a card clicked, the playhead dragged", async () => {
@@ -653,7 +653,7 @@ describe("the shot track (M6-2)", () => {
     let hidden = false;
     const visit = (rules: CSSRuleList, narrow: boolean) => {
       for (const rule of Array.from(rules)) {
-        if (rule instanceof CSSStyleRule && narrow && rule.selectorText === `.${tracks.tools} > *`) {
+        if (rule instanceof CSSStyleRule && narrow && rule.selectorText === `.${tracks.tools} > :not([data-parts])`) {
           hidden = rule.style.display === "none";
         } else if ("cssRules" in rule && /^@container\s+venus\s+\(max-width:\s*1021px\)/.test(rule.cssText)) {
           visit(rule.cssRules as CSSRuleList, true);

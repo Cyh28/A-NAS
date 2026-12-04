@@ -31,12 +31,14 @@ const dialogOpen = (frame?: Element | null) =>
     return owner === null || owner === frame;
   });
 
-// The film's keys: Ctrl+Z (⌘Z) undoes (M6-5); the space bar plays and
-// pauses, a focused button's too, so after a click on the play button it
-// does not click it again (M6-1), and a focused shot card is not clicked
-// (M6-2); Esc takes the selection away (M6-2).
+// The film's keys: Ctrl+Z (⌘Z) undoes, Ctrl+Shift+Z and Ctrl+Y (⌘⇧Z, ⌘Y)
+// redo (M6-5); the space bar plays and pauses, a focused button's too, so
+// after a click on the play button it does not click it again (M6-1), and
+// a focused shot card is not clicked (M6-2); Esc takes the selection away
+// (M6-2).
 interface Keys {
-  undo: () => void;
+  undo?: () => void;
+  redo?: () => void;
   playPause?: () => void;
   deselect?: () => void;
 }
@@ -44,7 +46,10 @@ interface Keys {
 const plain = (event: KeyboardEvent) => !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
 
 function actionOf(event: KeyboardEvent, keys: Keys): (() => void) | undefined {
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") return keys.undo;
+  const command = (event.ctrlKey || event.metaKey) && !event.altKey;
+  const key = event.key.toLowerCase();
+  if (command && key === "z") return event.shiftKey ? keys.redo : keys.undo;
+  if (command && !event.shiftKey && key === "y") return keys.redo;
   if (event.key === " " && plain(event)) return keys.playPause;
   if (event.key === "Escape" && plain(event)) return keys.deselect;
   return undefined;

@@ -117,6 +117,7 @@ export class FilmPlayer {
   private failedShot: string | undefined; // the shot in front said to have failed
   private readonly failures = new Map<string, number>(); // by shot, in this opening; a frame clears it
   private reloads = 0; // makes each 重试's address new
+  private refreshes = 0; // the 刷新 last followed (useCutStore's reloads): each makes every address new
   private offline = false; // the network is down: a picture failing is the top bar's to say
   private audio: HTMLAudioElement | null = null;
   private pictures: Picture[] = [];
@@ -199,6 +200,19 @@ export class FilmPlayer {
     this.lookAgain();
   };
 
+  // reloadAll is 刷新's part (M6-5): the film stops, every shot's picture is
+  // loaded again from a new address, as each will be from now on, and the
+  // failures counted so far start again.
+  private reloadAll() {
+    this.pause();
+    this.failures.clear();
+    this.failedShot = undefined;
+    this.stopWaiting();
+    for (const picture of this.pictures) picture.shot = undefined;
+    this.showing = undefined;
+    this.show(this.written, true);
+  }
+
   private setView(change: Partial<PlayerView>) {
     const keys = Object.keys(change) as (keyof PlayerView)[];
     if (keys.every((key) => this.view[key] === change[key])) return;
@@ -233,6 +247,7 @@ export class FilmPlayer {
     off.push(this.store.subscribe(() => this.follow()));
     this.written = this.store.get().playhead;
     this.dragging = this.store.get().dragging;
+    this.refreshes = this.store.get().reloads;
     return () => {
       this.pause();
       for (const undo of off) undo();
@@ -307,10 +322,14 @@ export class FilmPlayer {
   // follow takes a playhead someone else wrote as a seek, and pauses when
   // the member starts dragging the playhead.
   private follow() {
-    const { dragging } = this.store.get();
+    const { dragging, reloads } = this.store.get();
     const started = dragging && !this.dragging;
     this.dragging = dragging;
     if (started) this.pause();
+    if (reloads !== this.refreshes) {
+      this.refreshes = reloads;
+      this.reloadAll();
+    }
     const t = this.store.get().playhead;
     if (Math.abs(t - this.written) > SAME) this.seek(t);
   }
@@ -424,7 +443,10 @@ export class FilmPlayer {
     // new load short.
     if (again) picture.retried = `${plain}?retry=${++this.reloads}`;
     else if (picture.shot !== keyOf(shot)) picture.retried = undefined;
-    const url = picture.retried ?? plain;
+    // 刷新 makes every other address new (reloadAll forgets the shots laid,
+    // and with them any 重试 address).
+    const fresh = this.refreshes > 0 ? `${plain}?refresh=${this.refreshes}` : plain;
+    const url = picture.retried ?? fresh;
     if (element.getAttribute("src") !== url) {
       picture.failed = false;
       element.src = url;

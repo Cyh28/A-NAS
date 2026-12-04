@@ -38,8 +38,31 @@ export const cut = {
   songReplaced: (title: string) => `导入的歌识别不到节拍，已改用「${title}」`,
   notMade: "成片生成后才能修改",
   status: { generating: "生成中", failed: "生成失败" },
+  // 撤销、重做与刷新 (M6-5): the top bar's three icons, their toasts (PRD A.3).
   undone: "已撤销",
   undo: "撤销",
+  redo: "重做",
+  redone: "已重做",
+  refresh: "刷新",
+  refreshed: "已刷新",
+  nothingToUndo: "没有可撤销的修改",
+  nothingToRedo: "没有可重做的修改",
+  // 段落总览与换序 (M6-3): the row's label (the prototype's .tl-lbl and
+  // .segchips), the tool row's hint, and the anchors a swap could not keep.
+  parts: "段落",
+  dragPartsHint: "拖段落块换顺序",
+  anchorsLeftOut: (n: number) => `${n}个改过的镜头没有放下`,
+  // Slots a swap filled from another part of their videos, for want of
+  // candidates (spec M6-3, the user's decision of 12-03; 待产品确认: PRD A.3 has no line).
+  unfilled: (n: number) => `${n} 个镜头没有补到新素材，可以搜索或添加素材替换`,
+  // 调整入点 (M7-2): the prototype's label and 源素材 0:14; a video shorter than its slot is slowed.
+  inPoint: "调整入点",
+  sourceLength: (length: string) => `源素材 ${length}`,
+  sourceSlowed: (seconds: string) => `源素材只有 ${seconds} 秒，已放慢`,
+  // 删除镜头 (M7-3).
+  deleteShot: "删除",
+  deleteNote: "删除后自动补入下一候选，总时长不变",
+  noneToFill: "没有候选可补，试试搜索或添加素材",
   thisShot: "分镜",
   candidates: "候选片段",
   candidate: (n: number) => `候选 ${n}`,

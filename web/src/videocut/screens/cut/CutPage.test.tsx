@@ -41,7 +41,7 @@ const inspector = () => screen.getByRole("complementary", { name: messages.inspe
 const candidatesIn = (panel: HTMLElement) => within(panel).getAllByRole("button", { name: /^候选 \d$/ });
 // showPart turns the shot track to a part: it shows one part's cards at a time (M6-2).
 const showPart = (label: string) =>
-  userEvent.click(within(screen.getByRole("region", { name: "M6-3" })).getByRole("button", { name: label }));
+  userEvent.click(within(screen.getByRole("region", { name: "段落" })).getByRole("button", { name: label }));
 
 describe("the inspector's tabs (M8-1)", () => {
   it("turns to 分镜 on a shot card, and back to 助手 keeping the selection", async () => {
@@ -145,7 +145,7 @@ describe("the inspector's tabs (M8-1)", () => {
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
     expect(await screen.findByRole("region", { name: "M5-2" })).toBeInTheDocument();
     // The parts say their lengths (PRD A.2 生成中态), and the top bar no film length yet.
-    const intro = await within(screen.getByRole("region", { name: "M6-3" })).findByRole("button", { name: /^前奏/ });
+    const intro = await within(screen.getByRole("region", { name: "段落" })).findByRole("button", { name: /^前奏/ });
     expect(within(intro).getByText("0:04")).toBeInTheDocument();
     expect(screen.getByText(messages.status.generating)).toBeInTheDocument();
     expect(screen.queryByText(/^· \d+:\d\d$/)).toBeNull();
@@ -216,7 +216,7 @@ describe("exporting, in the top bar only (M9-2)", () => {
     }
     expect(card(1)).toBeDisabled();
     expect(card(2)).toBeDisabled();
-    for (const part of within(screen.getByRole("region", { name: "M6-3" })).getAllByRole("button")) {
+    for (const part of within(screen.getByRole("region", { name: "段落" })).getAllByRole("button")) {
       expect(part).toBeDisabled();
     }
     expect(screen.getByRole("region", { name: messages.player })).toBeInTheDocument();
@@ -227,7 +227,7 @@ describe("exporting, in the top bar only (M9-2)", () => {
     expect(getComputedStyle(inspector()).opacity).toBe("0.6");
     expect(getComputedStyle(rail).opacity).toBe("0.6");
     expect(
-      getComputedStyle(screen.getByRole("region", { name: "M6-3" }).closest(`.${layout.tracks}`) as HTMLElement)
+      getComputedStyle(screen.getByRole("region", { name: "段落" }).closest(`.${layout.tracks}`) as HTMLElement)
         .opacity,
     ).toBe("0.6");
     expect(["", "1"]).toContain(getComputedStyle(screen.getByRole("tabpanel")).opacity);

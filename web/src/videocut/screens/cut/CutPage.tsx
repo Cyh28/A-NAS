@@ -5,7 +5,7 @@ import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, type InspectorTab, select, useCut, useCutStore } from "../../app/cutStore";
 import { useEditor } from "../../app/editor";
 import { useExportFailure } from "../../app/events";
-import { useRefresh, useSongStructure, useTimeline } from "../../app/features";
+import { useRefresh, useTimeline } from "../../app/features";
 import { useNav } from "../../app/nav";
 import { useOffline } from "../../app/network";
 import { useFollowSelection, usePlayer } from "../../app/player";
@@ -19,6 +19,7 @@ import { useToast } from "../../ui/Toast";
 import styles from "../layout.module.css";
 import { Assistant } from "./Assistant";
 import { MusicTrack } from "./MusicTrack";
+import { PartOverview } from "./PartOverview";
 import { Player } from "./Player";
 import { ShotTrack } from "./ShotTrack";
 import { ThisShot } from "./ThisShot";
@@ -58,16 +59,16 @@ function Film({ work }: { work: Project }) {
     if (mode === "exporting") store.set(select(null));
   }, [store, mode]);
 
-  // Ctrl+Z (⌘Z) undoes, the space bar plays and pauses, and Esc takes the
+  // Ctrl+Z (⌘Z) undoes, Ctrl+Shift+Z and Ctrl+Y redo, saying so when there
+  // is nothing to (M6-5); the space bar plays and pauses, and Esc takes the
   // selection away, as a press on the shot track's blank does (app/shortcuts.ts).
   // While the film is being made, or failed, there is no player and no
-  // shot track: the space bar and Esc are left to the page.
+  // shot track, and nothing to undo: the keys are left to the page.
   const page = useRef<HTMLDivElement>(null);
   const made = !isMaking(mode);
   useShortcuts(page, {
-    undo: () => {
-      if (editor.canUndo) void editor.undo();
-    },
+    undo: made ? editor.undoByKey : undefined,
+    redo: made ? editor.redoByKey : undefined,
     playPause: made ? player.toggle : undefined,
     deselect: made
       ? () => {
@@ -138,8 +139,7 @@ function ExportLine() {
 
 // OfflineLine says the network is down, under the top bar, once for the
 // page (PRD A.2 网络中断, made film): the preview does not say each shot
-// failed meanwhile (app/player.ts). Its 重试 is the top bar's 刷新, which
-// M6-5 (#847) completes in useRefresh.
+// failed meanwhile (app/player.ts). Its 重试 is the top bar's 刷新 (useRefresh).
 function OfflineLine({ refresh }: { refresh: () => void }) {
   return (
     <div className={styles.offline} role="status">
@@ -316,9 +316,7 @@ function Tracks({ mode, workId }: { mode: CutMode; workId: string }) {
   const making = isMaking(mode);
   return (
     <div className={styles.tracks}>
-      <Slot id="M6-3">
-        <Parts workId={workId} making={making} />
-      </Slot>
+      <PartOverview workId={workId} making={making} />
       <MusicTrack workId={workId} making={making} />
       {making ? (
         <Slot id="M6-2">
@@ -327,34 +325,6 @@ function Tracks({ mode, workId }: { mode: CutMode; workId: string }) {
       ) : (
         <ShotTrack workId={workId} />
       )}
-    </div>
-  );
-}
-
-// Parts stands in for M6-3's blocks until the feature. While the film is
-// made the parts cannot be clicked, and each says its length, outlined in
-// line 2 with no fill (PRD A.2 生成中态); while it exports neither can be
-// clicked (M9-2: the timeline is grey and read only).
-function Parts({ workId, making }: { workId: string; making: boolean }) {
-  const store = useCutStore();
-  const exporting = useCut((state) => state.mode === "exporting");
-  const song = useSongStructure(workId, making);
-  const timeline = useTimeline(workId, false);
-  const parts = (making ? song.data?.parts : timeline.data?.parts) ?? [];
-  return (
-    <div className={styles.parts} data-making={making}>
-      {parts.map((part) => (
-        <button
-          key={part.index}
-          type="button"
-          className={styles.part}
-          disabled={making || exporting}
-          onClick={() => store.set({ activePart: part.index, playhead: part.start })}
-        >
-          {part.label}
-          {making && <span className={styles.partLength}>{clock(part.end - part.start)}</span>}
-        </button>
-      ))}
     </div>
   );
 }
