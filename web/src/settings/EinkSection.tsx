@@ -206,10 +206,12 @@ function PairDialog({ onClose, onPaired }: { onClose: () => void; onPaired: () =
         <div className={styles.setDialogForm}>
           <p>把下面的令牌写进这块屏的配置。关掉这个窗口后再也看不到它；丢了就移除这块屏、重新添加。</p>
           {/* The whole token wraps in view, so it can be read off and typed in too. */}
-          {/* VNAS never reads the token: it is for the screen only. */}
+          {/* VNAS never reads the token: it is for the screen only, so it is
+              neither read as text nor drawn in a picture of the page. */}
           <div data-vnas-private="墨水屏的设备令牌">
             <Field label="设备令牌">
               <textarea
+                data-picture-blank=""
                 className={styles.setEinkToken}
                 readOnly
                 rows={2}

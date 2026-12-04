@@ -61,6 +61,8 @@ describe("Settings → 墨水屏", () => {
     await user.click(screen.getByRole("button", { name: "添加" }));
     const token = await screen.findByRole("textbox", { name: "设备令牌" });
     expect(token.closest("[data-vnas-private]")).toHaveAttribute("data-vnas-private", "墨水屏的设备令牌");
+    // Nor does a picture of the page show it: VNAS's look, a feedback report.
+    expect(token).toHaveAttribute("data-picture-blank");
   });
 
   it("says when a name is taken", async () => {
