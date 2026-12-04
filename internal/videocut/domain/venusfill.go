@@ -136,9 +136,12 @@ func (in VenusFillInput) take(clip venusClip, length float64) (from, to, speed f
 	duration := in.Videos[clip.video].Duration
 	if duration <= length {
 		// The speed from the window as kept, not rounded itself: the window
-		// at that speed lasts the slot exactly (round 1, M2).
+		// at that speed lasts the slot exactly (round 1, M2). A slot's length
+		// may fall an ulp short of its hundredths and the window round up to
+		// it: never above 1, within half a millisecond of the slot (round 2,
+		// N1).
 		to = venusRound3(duration)
-		return 0, to, to / length
+		return 0, to, min(to/length, 1)
 	}
 	from = min(max(clip.center()-length/2, 0), duration-length)
 	return venusRound3(from), venusRound3(from + length), 1

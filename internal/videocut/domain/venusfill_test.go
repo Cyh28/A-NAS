@@ -212,6 +212,25 @@ func TestAVeryShortVideoFillsALongSlot(t *testing.T) {
 			}
 		})
 	}
+	// A slot of 0.07–2.07 s lasts 1.9999999999999998 s in doubles; a video of
+	// 1.9996 s rounds up to 2.0 and must not run faster than 1 (round 2, N1).
+	t.Run("slot 0.07-2.07, video 1.9996", func(t *testing.T) {
+		in := fillInput(t, 1.9996, 0.5)
+		in.Music = domain.VenusMusic{Span: domain.VenusSpan{Start: 0, End: 2.07}, Parts: []domain.VenusMusicPart{{Section: domain.VenusVerse,
+			Start: 0, End: 2.07, Slots: []domain.VenusMusicSlot{{Start: 0, End: 0.07, Bars: 1}, {Start: 0.07, End: 2.07, Bars: 1}}}}}
+		in.Pictures = [][]domain.VenusFillPicture{{{Beats: []string{"v2-0/1"}, Slots: [][2]float64{{0, 0.07}}},
+			{Beats: []string{"v1-0/1"}, Slots: [][2]float64{{0.07, 2.07}}}}}
+		filled, err := domain.VenusFill(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, filled.Clips); err != nil {
+			t.Fatal(err)
+		}
+		if second := filled.Shots[1]; second.AssetID != "asset:1" || second.Speed > 1 || second.To != 2 {
+			t.Fatalf("second shot %+v", second)
+		}
+	})
 }
 
 // The structural check refuses a shot off its slot.
