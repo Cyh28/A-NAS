@@ -117,6 +117,8 @@ POST /api/v1/videocut/projects/{projectId}/assets
 GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/frame
 GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy
 POST /api/v1/videocut/projects/{projectId}/assistant
+POST /api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating
+POST /api/v1/videocut/projects/{projectId}/events
 POST /api/v1/videocut/projects/{projectId}/export
 GET /api/v1/videocut/projects/{projectId}/film
 POST /api/v1/videocut/projects/{projectId}/resume
@@ -125,4 +127,5 @@ GET /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates
 GET /api/v1/videocut/projects/{projectId}/song
 GET /api/v1/videocut/projects/{projectId}/timeline
 POST /api/v1/videocut/projects/{projectId}/timeline/edits
+POST /api/v1/videocut/projects/{projectId}/timeline/redo
 POST /api/v1/videocut/projects/{projectId}/timeline/undo
