@@ -78,7 +78,7 @@
   - 让位（`StartQueuedVenus` 转生成中）、写 `queued_at`；
   - 换歌（#719 已经不改，`app/venussongs.go`）；
   - 清扫推进分析状态（J2）、补齐旧数据的 `object_id`、标跳过与写 `backfill_failing_since`（J1“旧数据”）。
-- **重试**：`POST /retry` 是成员点的，契约 `updatedAt` 的说明把“a retry”算作成员的改动，所以重试的那个请求照契约改 `updated_at`（卡片排到列表前面）；之后由服务端推进的写入照上面不改。排队按 `queued_at`，不受重试改 `updated_at` 的影响。
+- **重试**：`POST /retry` 是成员点的，契约 `updatedAt` 的说明把“a retry”算作成员的改动，所以重试的那个请求照契约改 `updated_at`（卡片排到列表前面）；之后由服务端推进的写入照上面不改（用户 12-05 定，待建树确认：他审核时把重试列进了不改 `updated_at` 的系统写入；他不同意就连契约说明一起改）。排队按 `queued_at`，不受重试改 `updated_at` 的影响。
 - 测试：上面每种系统写入各断言一次 `updated_at` 不变；两个作品先后排队，中间给先排的那个写估时、写 `filled_slots`、换歌，断言轮到的仍是先排的。
 
 任务快照取作品的比例、成片长度、风格与勾选的、已交给作品的资产（含 `object_id`，见 [J1](#j1-venus_files-加-object_id)）。**歌不进任务快照**：开始生成后歌还可能被服务端换掉，`venus-song` 每次读作品当前的歌（决策 2）。
