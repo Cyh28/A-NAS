@@ -93,6 +93,25 @@ func TestAScreenIsNotRedrawnForWordsPastTheCut(t *testing.T) {
 	}
 }
 
+// With fonts, a board whose titles fit keeps the key it had before keys went
+// by the shown words: the value is main's Board.Key for these words
+// (family.TestTodoBoardKeyStaysAsBefore), so an upgrade redraws only screens
+// with a title cut short.
+func TestWithFontsTitlesThatFitKeepTheKey(t *testing.T) {
+	f, err := eink.LoadFonts(eink.FontDir)
+	if err != nil {
+		if os.Getenv("ANAS_EINK_FONTS_REQUIRED") == "1" {
+			t.Fatalf("%v (install fonts-noto-cjk)", err)
+		}
+		t.Skipf("%v (install fonts-noto-cjk to draw the screens)", err)
+	}
+	board := family.Board{Rows: []family.BoardRow{{Text: "交电费", When: "还有 2 天"}, {Text: "续签护照", When: "已过期 3 天", Urgent: true}},
+		More: 2, Pet: family.PetIdle}
+	if got := shownBoard(f, board).Key(); got != "f645c418c5210c2d" {
+		t.Fatalf("with fonts the key is %s, want f645c418c5210c2d", got)
+	}
+}
+
 // Without fonts to measure with, the key goes by the whole words.
 func TestWithoutFontsTheKeyGoesByTheWholeWords(t *testing.T) {
 	board := family.Board{Rows: []family.BoardRow{{Text: "很长的标题", When: "还有 2 天"}}}

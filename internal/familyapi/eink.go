@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -227,7 +228,8 @@ func (h *handler) deviceNext(w http.ResponseWriter, r *http.Request) {
 	}
 	now := h.store.Now()
 	// Without fonts the key goes by the whole words; the picture cannot be
-	// drawn either until they are back.
+	// drawn either until they are back. fonts logs a failed load, once a
+	// minute at most.
 	f, _ := fonts.get()
 	content, err := h.content(r.Context(), now, screen.Role, notice(r), f)
 	if err != nil {
@@ -279,10 +281,22 @@ var fonts = &fontCache{load: func() (*eink.Fonts, error) { return eink.LoadFonts
 // were briefly missing, as while apt replaces them, come back without a
 // restart.
 type fontCache struct {
-	load  func() (*eink.Fonts, error)
+	load func() (*eink.Fonts, error)
+	// now is the clock that times a failed load out, time.Now when nil.
+	now   func() time.Time
 	mu    sync.Mutex
 	fonts *eink.Fonts
+	// failure is the last load's error, kept until fontRetry has passed:
+	// every screen's question measures with the fonts, and reading 20 MB of
+	// fonts that are missing or half replaced on each of them would queue
+	// the screens behind this lock.
+	failure  error
+	failedAt time.Time
 }
+
+// fontRetry is how long a failed load of the fonts answers before they are
+// read again.
+const fontRetry = time.Minute
 
 func (c *fontCache) get() (*eink.Fonts, error) {
 	c.mu.Lock()
@@ -290,11 +304,20 @@ func (c *fontCache) get() (*eink.Fonts, error) {
 	if c.fonts != nil {
 		return c.fonts, nil
 	}
+	clock := c.now
+	if clock == nil {
+		clock = time.Now
+	}
+	if c.failure != nil && clock().Sub(c.failedAt) < fontRetry {
+		return nil, c.failure
+	}
 	f, err := c.load()
 	if err != nil {
+		c.failure, c.failedAt = err, clock()
+		slog.Error("e-ink screens cannot load their fonts; trying again in a minute", "error", err)
 		return nil, err
 	}
-	c.fonts = f
+	c.fonts, c.failure = f, nil
 	return f, nil
 }
 
