@@ -524,6 +524,9 @@ type VenusTimeline struct {
 	Parts      []VenusPart   `json:"parts"`
 	Shots      []VenusShot   `json:"shots"`
 	Candidates [][]VenusShot `json:"candidates"`
+	// Blocked, one list a slot, are the beats deleted from it, never offered
+	// to it again (PRD 3.1; editing, #884). Absent until a slot has one.
+	Blocked [][]string `json:"blocked,omitempty"`
 }
 
 // VenusTimelineOf is the first revision of a film's timeline, with no

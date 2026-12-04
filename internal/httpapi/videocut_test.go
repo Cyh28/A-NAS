@@ -251,6 +251,59 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	bob.do(http.MethodGet, path+"/timeline", "", nil, http.StatusNotFound)
 	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/timeline", "", nil, http.StatusNotImplemented)
 
+	// Editing it (#884): a slot's candidates, an edit on the revision read,
+	// one step of undo and redo; an edit on a revision gone is a conflict, and
+	// one the rules refuse says why. The sample's cannot be edited.
+	var candidates struct {
+		Items []struct {
+			Beat string `json:"beat"`
+		} `json:"items"`
+	}
+	decode(t, owner.do(http.MethodGet, path+"/slots/2/candidates", "", nil, http.StatusOK).Body, &candidates)
+	if len(candidates.Items) != 1 || candidates.Items[0].Beat != "card:asset:c/1" {
+		t.Fatalf("candidates = %+v", candidates)
+	}
+	owner.do(http.MethodGet, path+"/slots/9/candidates", "", nil, http.StatusNotFound)
+	bob.do(http.MethodGet, path+"/slots/2/candidates", "", nil, http.StatusNotFound)
+	var stepped struct {
+		Revision     int   `json:"revision"`
+		CanUndo      bool  `json:"canUndo"`
+		CanRedo      bool  `json:"canRedo"`
+		ChangedSlots []int `json:"changedSlots"`
+	}
+	step := func(route, body string, status, revision int, canUndo, canRedo bool) {
+		t.Helper()
+		response := owner.do(http.MethodPost, path+route, body, nil, status)
+		if status != http.StatusOK {
+			return
+		}
+		decode(t, response.Body, &stepped)
+		if stepped.Revision != revision || stepped.CanUndo != canUndo || stepped.CanRedo != canRedo || len(stepped.ChangedSlots) == 0 {
+			t.Fatalf("%s %s = %+v", route, body, stepped)
+		}
+	}
+	step("/timeline/edits", `{"baseRevision":1,"edit":{"kind":"replace","slot":2,"beat":"card:asset:c/1"}}`, http.StatusOK, 2, true, false)
+	step("/timeline/edits", `{"baseRevision":1,"edit":{"kind":"set_in_point","slot":1,"from":2}}`, http.StatusConflict, 0, false, false)
+	step("/timeline/edits", `{"baseRevision":2,"edit":{"kind":"remove","slot":1}}`, http.StatusUnprocessableEntity, 0, false, false)
+	step("/timeline/undo", `{"baseRevision":2}`, http.StatusOK, 3, false, true)
+	step("/timeline/undo", `{"baseRevision":3}`, http.StatusConflict, 0, false, false)
+	step("/timeline/redo", `{"baseRevision":3}`, http.StatusOK, 4, true, false)
+	step("/timeline/redo", `{"baseRevision":4}`, http.StatusConflict, 0, false, false)
+	step("/timeline/edits", `{"baseRevision":4,"edit":{"kind":"set_in_point","slot":1,"from":2}}`, http.StatusOK, 5, true, false)
+	decode(t, owner.do(http.MethodGet, path+"/timeline", "", nil, http.StatusOK).Body, &timeline)
+	if timeline.Revision != 5 || !timeline.CanUndo || timeline.Shots[1].AssetID != "asset:c" {
+		t.Fatalf("timeline after editing = %+v", timeline)
+	}
+	owner.do(http.MethodPost, "/api/v1/videocut/projects/sample/timeline/undo", `{"baseRevision":1}`, nil, http.StatusForbidden)
+	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample/slots/1/candidates", "", nil, http.StatusNotImplemented)
+	var assets struct {
+		Items []struct {
+			AssetID string `json:"assetId"`
+		} `json:"items"`
+	}
+	decode(t, owner.do(http.MethodGet, path+"/assets", "", nil, http.StatusOK).Body, &assets)
+	bob.do(http.MethodGet, path+"/assets", "", nil, http.StatusNotFound)
+
 	// The export (#886): nothing to download before the first; asked for,
 	// the project is exporting, at 0 until it renders (no export runs here),
 	// and the same key again answers it as it is; exporting, it cannot be
@@ -311,6 +364,21 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	}
 	owner.do(http.MethodGet, path+"/film", "", map[string]string{"Range": "bytes=100-"}, http.StatusRequestedRangeNotSatisfiable)
 	bob.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
+	// Edited, the film is no longer the timeline's: ready, nothing to
+	// download (M9-1; the user's decision of 12-05), until the next export
+	// makes the film again in its place.
+	step("/timeline/edits", `{"baseRevision":5,"edit":{"kind":"set_in_point","slot":1,"from":3}}`, http.StatusOK, 6, true, false)
+	exported.Film = nil
+	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &exported)
+	if exported.State != "ready" || exported.Film != nil {
+		t.Fatalf("edited after its export %+v", exported)
+	}
+	owner.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
+	owner.do(http.MethodPost, path+"/export", `{"requestKey":"e6"}`, nil, http.StatusOK)
+	settleExport(t, filepath.Join(dir, "videocut"), project.ID, "the film again")
+	if again := owner.do(http.MethodGet, path+"/film", "", nil, http.StatusOK); again.Body.String() != "the film again" {
+		t.Fatalf("the film exported again %q", again.Body.String())
+	}
 	owner.do(http.MethodDelete, path, "", nil, http.StatusNoContent)
 	owner.do(http.MethodGet, path, "", nil, http.StatusNotFound)
 
@@ -345,14 +413,14 @@ func finishVenus(t *testing.T, root, id string) {
 	t.Helper()
 	shot := func(slot int, asset string) domain.VenusShot {
 		start := float64(slot-1) * 2
-		return domain.VenusShot{Slot: slot, Part: 1, Start: start, End: start + 2, Bars: 1, Beat: "card:" + asset + "#1",
+		return domain.VenusShot{Slot: slot, Part: 1, Start: start, End: start + 2, Bars: 1, Beat: "card:" + asset + "/1",
 			AssetID: asset, SourceDuration: 8, From: 1, To: 3, Speed: 1}
 	}
 	timeline, err := json.Marshal(domain.VenusTimeline{Revision: 1, Duration: 4,
 		Parts: []domain.VenusPart{{Index: 1, Label: "段落 1", Section: "verse", Start: 0, End: 4,
 			Slots: []domain.VenusSlotSpan{{Slot: 1, Start: 0, End: 2}, {Slot: 2, Start: 2, End: 4}}}},
 		Shots:      []domain.VenusShot{shot(1, "asset:a"), shot(2, "asset:b")},
-		Candidates: [][]domain.VenusShot{{}, {}},
+		Candidates: [][]domain.VenusShot{{}, {{Beat: "card:asset:c/1", AssetID: "asset:c", SourceDuration: 8, From: 4, To: 6, Speed: 1}}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -50,6 +50,9 @@ export const partlyServed = new Set([
   // A project's own export and film (#886); the sample's, rendered in advance (#852 G7), are 501.
   "POST /api/v1/videocut/projects/{projectId}/export",
   "GET /api/v1/videocut/projects/{projectId}/film",
+  // A project's own candidates and videos (#884); the sample's, made with the sample (#852 G7), are 501.
+  "GET /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates",
+  "GET /api/v1/videocut/projects/{projectId}/assets",
 ]);
 
 // served are the operations VideoCut serves, as "METHOD path": the Fake
@@ -75,6 +78,10 @@ export const served = new Set([
   // #852: the song's parts and slots while generating, and retrying a failed project.
   "GET /api/v1/videocut/projects/{projectId}/song",
   "POST /api/v1/videocut/projects/{projectId}/retry",
+  // Edits, undo and redo (#884): the sample's are sample_read_only.
+  "POST /api/v1/videocut/projects/{projectId}/timeline/edits",
+  "POST /api/v1/videocut/projects/{projectId}/timeline/undo",
+  "POST /api/v1/videocut/projects/{projectId}/timeline/redo",
 ]);
 
 // operationOf is a handler's operation as "METHOD path", the contract's way.
