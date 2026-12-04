@@ -218,8 +218,14 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	if len(list.Items) != 2 || list.Items[0].ID != project.ID || !list.Items[1].Sample {
 		t.Fatalf("list = %+v", list)
 	}
+	// Deleting the sample takes it out of this member's list alone; its
+	// link still reads (PRD v0.5).
+	owner.do(http.MethodDelete, "/api/v1/videocut/projects/sample", "", nil, http.StatusNoContent)
+	decode(t, owner.do(http.MethodGet, "/api/v1/videocut/projects", "", nil, http.StatusOK).Body, &list)
+	if len(list.Items) != 1 || list.Items[0].ID != project.ID {
+		t.Fatalf("list after deleting the sample = %+v", list)
+	}
 	owner.do(http.MethodGet, "/api/v1/videocut/projects/sample", "", nil, http.StatusOK)
-	owner.do(http.MethodDelete, "/api/v1/videocut/projects/sample", "", nil, http.StatusForbidden)
 	owner.do(http.MethodDelete, path, "", nil, http.StatusNoContent)
 	owner.do(http.MethodGet, path, "", nil, http.StatusNotFound)
 
