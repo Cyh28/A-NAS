@@ -452,6 +452,35 @@ describe("PhotosPanel Live Photos", () => {
     expect(tileOf("IMG_1.HEIC").contains(await screen.findByText("动态照片"))).toBe(true);
   });
 
+  it("says when the phone removed a photo's location before uploading it", async () => {
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:preview", revokeObjectURL: () => undefined }),
+    );
+    let stored: PhotoAsset[] = [];
+    serve({ timelines: mine(() => stored) });
+    queueUploads(() => {
+      const photo = asset("photo:android", { name: "1000049691.jpg", locationRemoved: true });
+      stored = [photo];
+      return photo;
+    });
+    const user = userEvent.setup();
+    render(<PhotosPanel userId="user:alice" userName="alice" isAdmin={false} />);
+    expect(await screen.findByText("把照片拖到这里")).toBeTruthy();
+    const files = [new File(["jpeg"], "1000049691.jpg", { type: "image/jpeg" })];
+    fireEvent.dragEnter(dropArea(), { dataTransfer: { types: ["Files"], files } });
+    fireEvent.drop(dropArea(), { dataTransfer: { types: ["Files"], files } });
+
+    expect(await screen.findByText("照片已保存到我的图库；1 张照片的拍摄位置被手机系统去掉了")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "怎么补上" }));
+    expect(screen.getByText(/从电脑上传/)).toBeTruthy();
+    // The photo's details say so too, next to the toast's own hint.
+    const hint = /相册收到的原图已经没有位置/;
+    const shown = screen.queryAllByText(hint).length;
+    await openPhoto(user, "1000049691.jpg");
+    await waitFor(() => expect(screen.queryAllByText(hint)).toHaveLength(shown + 1));
+  });
+
   it("uploads the missing video from the photo's details", async () => {
     vi.stubGlobal("XMLHttpRequest", FakeUpload);
     let complete = false;

@@ -4,6 +4,7 @@
 
 ## 索引
 
+- [2026-12-04：相册上传后的照片没有位置或拍摄时间](2026-12-04-photo-upload-loses-location-and-time.md)
 - [2026-12-02：伙伴的透明视频盖住毛玻璃时出现亮带](2026-12-02-companion-light-band-over-blur.md)
 - [2026-11-30：smbd 没起来时 Host Agent 也起不来：沙箱要的 /run/samba 由 smbd 创建](2026-11-30-host-agent-needs-run-samba-before-smbd.md)
 - [2026-11-30：问题反馈面板晚到时，测试在焦点移入之前断言](2026-11-30-feedback-focus-after-lazy-panel.md)
