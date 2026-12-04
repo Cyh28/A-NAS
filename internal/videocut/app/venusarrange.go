@@ -13,7 +13,7 @@ import (
 // Arranging a Venus film (docs/architecture/venus-generate.md, 决策 4): the
 // last step fills the slots from what was planned and writes the timeline.
 // It runs in two parts: everything is worked out outside any write
-// transaction (candidates, G5, will ask the photo library there), each part
+// transaction (the candidates ask the photo library there), each part
 // filled noted in a write of its own; then one short transaction, with no
 // request in it, writes the timeline, ends the step and the job, makes the
 // project ready and leaves its place.
@@ -23,7 +23,7 @@ const StepArrange = "arrange"
 
 // venusFillVersion is the version of how arrange fills the slots; a new one
 // arranges again.
-const venusFillVersion = "venus-fill/v1"
+const venusFillVersion = "venus-fill/v2"
 
 // venusArranged is what the arrange step keeps.
 type venusArranged struct {
@@ -68,6 +68,7 @@ func venusFillInput(run *jobRun) (domain.VenusFillInput, error) {
 		Parts []struct {
 			Scenes []struct {
 				Cards []string `json:"cards"`
+				Query string   `json:"query"`
 			} `json:"scenes"`
 		} `json:"parts"`
 	}
@@ -83,6 +84,7 @@ func venusFillInput(run *jobRun) (domain.VenusFillInput, error) {
 			}
 			if p < len(picked.Parts) && k < len(picked.Parts[p].Scenes) {
 				picture.Cards = picked.Parts[p].Scenes[k].Cards
+				picture.Query = picked.Parts[p].Scenes[k].Query
 			}
 			pictures = append(pictures, picture)
 		}
@@ -117,15 +119,35 @@ func (s *Store) arrange(ctx context.Context, run *jobRun) (any, error) {
 		s.logger.ErrorContext(ctx, "a Venus film's timeline failed its structural check", "job", run.id, "project", run.venusProjectID, "error", err)
 		return nil, failVenusAs(VenusStepGenerate, VenusBusy, "结构自检不通过：%v", err)
 	}
-	// A part filled at a time, each in a write of its own.
-	done := 0
+	// The candidates (决策 5): what the photo library finds is asked for
+	// here, outside any write transaction.
+	found, err := s.venusFound(ctx, run, in)
+	if err != nil {
+		return nil, err
+	}
+	candidates := domain.NewVenusCandidates(in, filled.Shots, found)
+	kept := make([][]domain.VenusShot, len(filled.Shots))
+	// A part filled at a time, its shots and candidates, each in a write of
+	// its own.
+	done, offered := 0, 0
 	for _, part := range in.Music.Parts {
-		done += len(part.Slots)
+		for range part.Slots {
+			if done < len(kept) {
+				kept[done] = candidates.For(done)
+				if len(kept[done]) >= domain.VenusCandidatesOffered {
+					offered++
+				}
+			}
+			done++
+		}
 		if err := s.db.SetVenusFilled(ctx, run.venusProjectID, done, total); err != nil {
 			return nil, err
 		}
 	}
-	timeline, err := json.Marshal(domain.VenusTimelineOf(in.Music, filled.Shots))
+	// 候选 ≥6 张的卡位 ≥95% (PRD 3.0) is measured over these.
+	s.logger.InfoContext(ctx, "a Venus film's candidates", "job", run.id, "project", run.venusProjectID,
+		"slots", total, "slotsWithSix", offered, "searched", len(found.Searched) > 0, "vectors", len(found.Means) > 0)
+	timeline, err := json.Marshal(domain.VenusTimelineWith(in.Music, filled.Shots, kept))
 	if err != nil {
 		return nil, err
 	}

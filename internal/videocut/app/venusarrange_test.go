@@ -1,10 +1,13 @@
 package app_test
 
 import (
+	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/app"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
@@ -54,6 +57,137 @@ func TestAVenusJobArrangesTheFilmAndLeavesItsPlace(t *testing.T) {
 	}
 	if _, state := e.venusJob(queued.ID); e.project("user:alice", queued.ID).State != domain.VenusGenerating || state != app.JobQueued {
 		t.Fatalf("the queued one after the first was made: %q", state)
+	}
+}
+
+// timelineOf is a project's timeline as kept.
+func (e *uploadEnv) timelineOf(projectID string) domain.VenusTimeline {
+	e.t.Helper()
+	var timeline domain.VenusTimeline
+	if err := json.Unmarshal([]byte(e.store.Text(e.t, "SELECT timeline_json FROM venus_timelines WHERE project_id = ?", projectID)), &timeline); err != nil {
+		e.t.Fatal(err)
+	}
+	return timeline
+}
+
+// Each slot keeps its candidates with the timeline: at most eight, none in
+// the film, each the slot's shot from another clip (决策 5).
+func TestTheTimelineKeepsEachSlotsCandidates(t *testing.T) {
+	e := newVenusJobEnv(t)
+	project := e.generating("k", "a.mov", "b.mov", "c.mov")
+	e.sweepAfter(time.Second)
+	if made := e.runVenus(project.ID); made.State != domain.VenusReady {
+		t.Fatalf("made: %s %+v", made.State, made.Failure)
+	}
+	timeline := e.timelineOf(project.ID)
+	inFilm := map[string]bool{}
+	for _, shot := range timeline.Shots {
+		inFilm[shot.Beat] = true
+	}
+	some := 0
+	for n, list := range timeline.Candidates {
+		if len(list) > domain.VenusCandidatesKept {
+			t.Fatalf("slot %d: %d candidates", n+1, len(list))
+		}
+		some += len(list)
+		for _, c := range list {
+			if inFilm[c.Beat] || c.Slot != n+1 || c.Start != timeline.Shots[n].Start || c.End != timeline.Shots[n].End {
+				t.Fatalf("slot %d: candidate %+v", n+1, c)
+			}
+		}
+	}
+	if some == 0 && len(inFilm) < 12 {
+		t.Fatalf("no candidates though %d of 12 beats are in the film", len(inFilm))
+	}
+}
+
+// pickingQueries plans as planner does, its outline asking for 海.
+type pickingQueries struct{ *planner }
+
+func (p pickingQueries) Pick(ctx context.Context, input domain.PlanInput) (json.RawMessage, error) {
+	if _, err := p.planner.Pick(ctx, input); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(`{"parts":[{"scenes":[{"query":"海","cards":[]}]}]}`), nil
+}
+
+// blockingSearch holds a search until released.
+type blockingSearch struct {
+	asked, release chan struct{}
+	once           sync.Once
+}
+
+func (s *blockingSearch) SearchWindows(ctx context.Context, _ string, texts []string, _ int) ([][]photos.WindowMatch, error) {
+	s.once.Do(func() { close(s.asked) })
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return make([][]photos.WindowMatch, len(texts)), nil
+}
+
+// runAll runs a store's jobs in the background until none is due after
+// done is closed.
+func (e *uploadEnv) runAll(done <-chan struct{}) <-chan struct{} {
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for range 60 {
+			if !e.store.RunOnce(context.Background()) {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				e.clock.advance(3 * time.Minute)
+			}
+		}
+	}()
+	return finished
+}
+
+// While the candidates ask the photo library, nothing holds the database:
+// another write goes through (决策 4, arrange 的事务).
+func TestSearchingForCandidatesHoldsNoWrite(t *testing.T) {
+	search := &blockingSearch{asked: make(chan struct{}), release: make(chan struct{})}
+	e := newVenusJobEnvSearching(t, pickingQueries{&planner{}}, &compute{}, search)
+	project := e.generating("k", "a.mov", "b.mov")
+	e.sweepAfter(time.Second)
+	finished := e.runAll(search.release)
+	select {
+	case <-search.asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the candidates never searched")
+	}
+	e.store.Exec(t, "UPDATE venus_projects SET filled_slots = 0 WHERE id = ?", project.ID)
+	close(search.release)
+	<-finished
+	if made := e.project("user:alice", project.ID); made.State != domain.VenusReady {
+		t.Fatalf("made: %s %+v", made.State, made.Failure)
+	}
+}
+
+// A project deleted while its candidates are searched for keeps nothing:
+// the last transaction writes no timeline.
+func TestAProjectDeletedWhileSearchingKeepsNothing(t *testing.T) {
+	search := &blockingSearch{asked: make(chan struct{}), release: make(chan struct{})}
+	e := newVenusJobEnvSearching(t, pickingQueries{&planner{}}, &compute{}, search)
+	project := e.generating("k", "a.mov", "b.mov")
+	e.sweepAfter(time.Second)
+	finished := e.runAll(search.release)
+	select {
+	case <-search.asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the candidates never searched")
+	}
+	if err := e.store.DeleteVenusProject(t.Context(), "user:alice", project.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(search.release)
+	<-finished
+	if n := e.store.Count(t, "SELECT COUNT(*) FROM venus_timelines WHERE project_id = ?", project.ID); n != 0 {
+		t.Fatal("a timeline was written")
 	}
 }
 
