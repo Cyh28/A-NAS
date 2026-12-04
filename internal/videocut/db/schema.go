@@ -642,5 +642,17 @@ ALTER TABLE venus_projects DROP COLUMN export_done;
 ALTER TABLE venus_projects DROP COLUMN export_started_at;
 ALTER TABLE venus_projects DROP COLUMN export_requested_at;
 `},
+		// Editing a Venus film (#884, docs/architecture/venus-cut.md 9b):
+		// the timeline as it was before the last edit, to undo it, and as it
+		// was before the last undo, to redo it; one step each (M6-5). The
+		// revision column is the timeline's revision: an edit is kept only on
+		// the revision it was made on.
+		{Up: `
+ALTER TABLE venus_timelines ADD COLUMN undo_json TEXT;
+ALTER TABLE venus_timelines ADD COLUMN redo_json TEXT;
+`, Down: `
+ALTER TABLE venus_timelines DROP COLUMN redo_json;
+ALTER TABLE venus_timelines DROP COLUMN undo_json;
+`},
 	},
 }
