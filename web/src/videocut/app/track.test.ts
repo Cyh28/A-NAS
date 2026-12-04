@@ -5,15 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { server } from "../../test/server";
 import type { Edit, PageEvent, Project } from "../api/client";
 import { VenusFake } from "../mocks/fake";
-import {
-  HEARTBEAT_EVERY,
-  KEEP_AT_MOST,
-  LEAVING_BUDGET,
-  SEND_AT,
-  SEND_WITHIN,
-  trackShot,
-  useTracking,
-} from "./track";
+import { HEARTBEAT_EVERY, KEEP_AT_MOST, LEAVING_BUDGET, SEND_AT, SEND_WITHIN, trackShot, useTracking } from "./track";
 
 // How the film page's events are sent (app/track.ts; the user's decisions
 // of 12-05): when, in what batches, and what is sent again.
