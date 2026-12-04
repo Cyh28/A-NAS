@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocutcompute"
 )
@@ -103,8 +102,8 @@ func (s *Store) skipVenusVideo(ctx context.Context, job claimed, assetID string)
 // gone reports whether a job's video can no longer be used, as the lookup
 // found it: not there, in the trash, of other content, or never named by
 // its content (J1: an old video the photo library said was gone).
-func gone(asset db.JobAsset, looked photos.GrantedAsset, found bool) bool {
-	return !found || looked.Status != photos.GrantAvailable || asset.ObjectID == "" || looked.ObjectID != asset.ObjectID
+func gone(asset db.JobAsset, looked assetState, found bool) bool {
+	return !found || !looked.Available || asset.ObjectID == "" || looked.ObjectID != asset.ObjectID
 }
 
 // checkVenusAssets looks up a Venus job's videos, before each step and
@@ -133,13 +132,9 @@ func (s *Store) checkVenusAssets(ctx context.Context, job claimed) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	looked, err := s.lookupAssets(ctx, grantID, ids)
+	about, _, err := s.assetStates(ctx, grantID, ids)
 	if err != nil {
 		return jobGrantError(err, ids)
-	}
-	about := make(map[string]photos.GrantedAsset, len(looked))
-	for _, asset := range looked {
-		about[asset.AssetID] = asset
 	}
 	for _, asset := range assets {
 		if !slices.Contains(ids, asset.AssetID) {
@@ -170,19 +165,15 @@ func (s *Store) venusAnalysisKey(ctx context.Context, run *jobRun) (string, erro
 	for i, asset := range run.assets {
 		ids[i] = asset.AssetID
 	}
-	looked, err := s.lookupAssets(ctx, run.grantID, ids)
+	states, about, err := s.assetStates(ctx, run.grantID, ids)
 	if err != nil {
 		return "", jobGrantError(err, ids)
-	}
-	about := map[string]photos.GrantedAsset{}
-	for _, asset := range looked {
-		about[asset.AssetID] = asset
 	}
 	usable := map[string]bool{}
 	var unasked []string
 	failed, lost, pending := 0, 0, false
 	for _, asset := range run.assets {
-		found, ok := about[asset.AssetID]
+		found, ok := states[asset.AssetID]
 		if gone(asset, found, ok) {
 			lost++
 			if analysis[asset.AssetID] != venusAnalysisSkipped {
@@ -192,19 +183,19 @@ func (s *Store) venusAnalysisKey(ctx context.Context, run *jobRun) (string, erro
 			}
 			continue
 		}
-		states := allStages(found)
 		switch {
+
 		case analysis[asset.AssetID] == venusAnalysisSkipped:
 			// There, yet skipped: its analysis failed twice (J2).
 			failed++
-		case slices.Contains(states, photos.AnalysisUnavailable):
+		case found.Unavailable:
 			return "", failVenusAs(VenusStepGenerate, VenusServiceDown, "素材分析所需的本地模型不可用")
 		case analysis[asset.AssetID] == venusAnalysisRunning:
 			// The sweep says when it ends, asking again once if it fails.
 			pending = true
-		case allDone(states...):
+		case found.Done:
 			usable[asset.AssetID] = true
-		case slices.Contains(states, photos.AnalysisFailed):
+		case found.Failed:
 			// Done once, failed since: as the sweep would after asking again.
 			failed++
 			if err := s.skipVenusVideo(ctx, run.claimed, asset.AssetID); err != nil {
@@ -231,8 +222,7 @@ func (s *Store) venusAnalysisKey(ctx context.Context, run *jobRun) (string, erro
 		return "", failVenusAs(VenusStepGenerate, VenusTooFewAssets, "没有可用的素材")
 	}
 	result, err := s.readAnalyses(ctx, run, about, func(assetID string) bool { return usable[assetID] })
-	var needs *stepNeeds
-	if errors.As(err, &needs) {
+	if _, ok := errors.AsType[*stepNeeds](err); ok {
 		// Its content changed since the lookup: the next lookup skips it.
 		return "", &stepWait{reason: WaitAnalysis, delay: waitPoll}
 	}

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
@@ -408,7 +407,7 @@ func (s *Store) backfillProject(ctx context.Context, files []db.VenusObjectless)
 	for i, file := range files {
 		ids[i] = file.AssetID
 	}
-	looked, lookErr := s.lookupAssets(ctx, files[0].GrantID, ids)
+	about, _, lookErr := s.assetStates(ctx, files[0].GrantID, ids)
 	if lookErr != nil {
 		if files[0].State != string(domain.VenusGenerating) {
 			return lookErr
@@ -429,14 +428,10 @@ func (s *Store) backfillProject(ctx context.Context, files []db.VenusObjectless)
 		s.wakeJobs()
 		return errors.Join(lookErr, err)
 	}
-	about := make(map[string]photos.GrantedAsset, len(looked))
-	for _, asset := range looked {
-		about[asset.AssetID] = asset
-	}
 	for _, file := range files {
 		asset, ok := about[file.AssetID]
 		var err error
-		if ok && asset.Status == photos.GrantAvailable && asset.ObjectID != "" {
+		if ok && asset.Available && asset.ObjectID != "" {
 			err = s.db.SetVenusObject(ctx, projectID, file.FileID, asset.ObjectID)
 		} else {
 			err = s.db.SkipVenusFile(ctx, projectID, file.FileID, s.now())

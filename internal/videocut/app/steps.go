@@ -453,6 +453,34 @@ func (s *Store) lookupAssets(ctx context.Context, grantID string, ids []string) 
 	return result, nil
 }
 
+// assetState is how the photo library stands on a video, as Venus's
+// analysis and checks read it (#852): whether it is there for the grant, of
+// which content, and where its analysis is.
+type assetState struct {
+	Available                          bool
+	ObjectID                           string
+	Done, Failed, Unavailable, Unasked bool
+}
+
+// assetStates looks the videos up, each by id; one missing from the answer
+// is not in the map. The lookup itself comes back too, for readAnalyses.
+func (s *Store) assetStates(ctx context.Context, grantID string, ids []string) (map[string]assetState, map[string]photos.GrantedAsset, error) {
+	looked, err := s.lookupAssets(ctx, grantID, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	states := make(map[string]assetState, len(looked))
+	about := make(map[string]photos.GrantedAsset, len(looked))
+	for _, asset := range looked {
+		stages := allStages(asset)
+		states[asset.AssetID] = assetState{Available: asset.Status == photos.GrantAvailable, ObjectID: asset.ObjectID,
+			Done: allDone(stages...), Failed: slices.Contains(stages, photos.AnalysisFailed),
+			Unavailable: slices.Contains(stages, photos.AnalysisUnavailable), Unasked: slices.Contains(stages, photos.AnalysisNone)}
+		about[asset.AssetID] = asset
+	}
+	return states, about, nil
+}
+
 func (s *Store) analyzeAssets(ctx context.Context, grantID string, ids []string, retry bool) error {
 	for batch := range slices.Chunk(ids, photos.MaxGrantAssets) {
 		if err := s.grants.Analyze(ctx, grantID, batch, retry); err != nil {

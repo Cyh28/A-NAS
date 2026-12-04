@@ -415,11 +415,11 @@ func (in VenusFillInput) placeStars(shots []VenusShot, clips []venusClip, used m
 		}
 		// The shot nearest in shooting order whose video is not starred.
 		target := -1
-		for i := len(shots) - 1; i >= 0; i-- {
-			if slices.Contains(in.Starred, shots[i].AssetID) {
+		for i, shot := range slices.Backward(shots) {
+			if slices.Contains(in.Starred, shot.AssetID) {
 				continue
 			}
-			if target < 0 || math.Abs(float64(in.when(*best).Sub(in.shotWhen(shots[i])))) < math.Abs(float64(in.when(*best).Sub(in.shotWhen(shots[target])))) {
+			if target < 0 || math.Abs(float64(in.when(*best).Sub(in.shotWhen(shot)))) < math.Abs(float64(in.when(*best).Sub(in.shotWhen(shots[target])))) {
 				target = i
 			}
 		}

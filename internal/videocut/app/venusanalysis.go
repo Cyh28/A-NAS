@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
-	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 )
 
@@ -57,29 +55,25 @@ func (s *Store) advanceProjectAnalysis(ctx context.Context, files []db.VenusAnal
 	for i, file := range files {
 		ids[i] = file.AssetID
 	}
-	looked, err := s.lookupAssets(ctx, grantID, ids)
+	about, _, err := s.assetStates(ctx, grantID, ids)
 	if err != nil {
 		return err
-	}
-	about := make(map[string]photos.GrantedAsset, len(looked))
-	for _, asset := range looked {
-		about[asset.AssetID] = asset
 	}
 	var again []db.VenusAnalysingFile
 	var unasked []string
 	for _, file := range files {
 		asset, ok := about[file.AssetID]
 		ending := ""
-		switch states := allStages(asset); {
-		case !ok || asset.Status != photos.GrantAvailable || file.ObjectID != "" && asset.ObjectID != file.ObjectID:
+		switch {
+		case !ok || !asset.Available || file.ObjectID != "" && asset.ObjectID != file.ObjectID:
 			ending = venusAnalysisSkipped
-		case allDone(states...):
+		case asset.Done:
 			ending = venusAnalysisDone
-		case slices.Contains(states, photos.AnalysisFailed) && file.Retried:
+		case asset.Failed && file.Retried:
 			ending = venusAnalysisSkipped
-		case slices.Contains(states, photos.AnalysisFailed):
+		case asset.Failed:
 			again = append(again, file)
-		case slices.Contains(states, photos.AnalysisNone):
+		case asset.Unasked:
 			unasked = append(unasked, file.AssetID)
 		}
 		if ending == "" {
