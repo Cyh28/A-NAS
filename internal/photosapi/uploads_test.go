@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -164,6 +166,119 @@ func TestResumableUploadCreationRefusesWhatCannotFit(t *testing.T) {
 	}
 	if c.do(http.MethodGet, photosapi.UploadsPath+"/none", nil, "").Code != http.StatusNotFound {
 		t.Fatal("an unknown upload is found")
+	}
+	// tusd's own refusals answer in the product API's error shape too.
+	request := httptest.NewRequest(http.MethodPost, photosapi.UploadsPath, nil)
+	request.Header.Set("Tus-Resumable", "1.0.0")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request.WithContext(photosapi.WithPrincipal(request.Context(), alice)))
+	var refusal struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &refusal); recorder.Code != http.StatusBadRequest ||
+		recorder.Header().Get("Content-Type") != "application/json" || err != nil || refusal.Error.Code != "invalid_upload_length" {
+		t.Fatalf("no Upload-Length = %d %q %s", recorder.Code, recorder.Header().Get("Content-Type"), recorder.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodHead, photosapi.UploadsPath+"/none", nil)
+	request.Header.Set("Tus-Resumable", "1.0.0")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request.WithContext(photosapi.WithPrincipal(request.Context(), alice)))
+	if recorder.Code != http.StatusNotFound || recorder.Body.Len() != 0 {
+		t.Fatalf("HEAD of an unknown upload = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+// A fault reading the store while a client looks up its upload answers as a
+// server error, not as an upload that is gone: tus clients start a file over
+// on 404. Once the store reads again, the upload resumes under the same ID
+// from where it stopped.
+func TestAResumableUploadLookupKeepsNotFoundForUploadsThatAreGone(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "photos")
+	service, err := photos.Open(root, photos.Options{DisableCapacityReserve: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	handler := photosapi.New(service, nil)
+	private, _ := librariesOf(client{t: t, handler: handler, as: alice})
+	send := func(method, path string, header map[string]string, body []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(method, path, bytes.NewReader(body))
+		request.Header.Set("Tus-Resumable", "1.0.0")
+		for key, value := range header {
+			request.Header.Set(key, value)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request.WithContext(photosapi.WithPrincipal(request.Context(), alice)))
+		return recorder
+	}
+	content := pngBytes(t, 0x3c)
+	created := send(http.MethodPost, photosapi.UploadsPath, map[string]string{
+		"Upload-Length":   strconv.Itoa(len(content)),
+		"Upload-Metadata": tusMetadata(map[string]string{"filename": "fault.png", "libraryId": private.ID}),
+	}, nil)
+	location := created.Header().Get("Location")
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", created.Code, created.Body.String())
+	}
+	half := len(content) / 2
+	patch := func(offset, end int) *httptest.ResponseRecorder {
+		return send(http.MethodPatch, location, map[string]string{
+			"Upload-Offset": strconv.Itoa(offset), "Content-Type": "application/offset+octet-stream",
+		}, content[offset:end])
+	}
+	if first := patch(0, half); first.Code != http.StatusNoContent {
+		t.Fatalf("first part = %d %s", first.Code, first.Body.String())
+	}
+
+	// The part files cannot be read for a while: a file stands where their
+	// directory was.
+	uploads := filepath.Join(root, "uploads")
+	if err := os.Rename(uploads, uploads+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(uploads, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{http.MethodHead, http.MethodPatch} {
+		var response *httptest.ResponseRecorder
+		if method == http.MethodHead {
+			response = send(http.MethodHead, location, nil, nil)
+		} else {
+			response = patch(half, len(content))
+		}
+		if response.Code != http.StatusInternalServerError {
+			t.Fatalf("%s during the fault = %d, want 500", method, response.Code)
+		}
+	}
+	if status := (client{t: t, handler: handler, as: alice}).do(http.MethodGet, location, nil, ""); status.Code != http.StatusInternalServerError {
+		t.Fatalf("GET during the fault = %d, want 500", status.Code)
+	}
+
+	if err := os.Remove(uploads); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(uploads+".away", uploads); err != nil {
+		t.Fatal(err)
+	}
+	head := send(http.MethodHead, location, nil, nil)
+	if head.Code != http.StatusOK || head.Header().Get("Upload-Offset") != strconv.Itoa(half) {
+		t.Fatalf("HEAD after the fault = %d, offset %q, want %d", head.Code, head.Header().Get("Upload-Offset"), half)
+	}
+	if rest := patch(half, len(content)); rest.Code != http.StatusNoContent {
+		t.Fatalf("rest = %d %s", rest.Code, rest.Body.String())
+	}
+	var status photos.UploadStatus
+	for deadline := time.Now().Add(5 * time.Second); status.State != photos.UploadDone && time.Now().Before(deadline); {
+		(client{t: t, handler: handler, as: alice}).json(http.MethodGet, location, nil, http.StatusOK, &status)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status.State != photos.UploadDone || status.AssetID == "" || photosapi.UploadsPath+"/"+status.ID != location {
+		t.Fatalf("status = %+v", status)
+	}
+	// An upload that is gone, or another member's, is still not found.
+	if response := send(http.MethodHead, photosapi.UploadsPath+"/none", nil, nil); response.Code != http.StatusNotFound {
+		t.Fatalf("HEAD of an unknown upload = %d", response.Code)
 	}
 }
 

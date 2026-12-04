@@ -372,9 +372,9 @@ type imageSearchResponse struct {
 // library by. It is encoded at once and never stored.
 func (h *handler) searchByImage(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r)
-	reader, err := r.MultipartReader()
+	reader, err := httpjson.MultipartReader(r)
 	if err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "invalid_multipart", "multipart upload is invalid")
+		h.fail(w, r, err)
 		return
 	}
 	for {
@@ -383,7 +383,7 @@ func (h *handler) searchByImage(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err != nil {
-			httpjson.WriteError(w, http.StatusBadRequest, "invalid_multipart", "multipart upload is invalid")
+			h.fail(w, r, err)
 			return
 		}
 		if part.FormName() != "file" {
@@ -438,9 +438,9 @@ func (h *handler) entries(w http.ResponseWriter, r *http.Request) {
 // "directoryId" part, and streams it straight into the library.
 func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r)
-	reader, err := r.MultipartReader()
+	reader, err := httpjson.MultipartReader(r)
 	if err != nil {
-		httpjson.WriteError(w, http.StatusBadRequest, "invalid_multipart", "multipart upload is invalid")
+		h.fail(w, r, err)
 		return
 	}
 	var directoryID string
@@ -450,7 +450,7 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err != nil {
-			httpjson.WriteError(w, http.StatusBadRequest, "invalid_multipart", "multipart upload is invalid")
+			h.fail(w, r, err)
 			return
 		}
 		switch part.FormName() {
@@ -687,8 +687,10 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 func describe(err error) (status int, code, message string) {
 	var bodyLimit *http.MaxBytesError
 	switch {
-	case errors.As(err, &bodyLimit):
+	case errors.As(err, &bodyLimit), errors.Is(err, httpjson.ErrTooLarge):
 		return http.StatusRequestEntityTooLarge, "too_large", photos.ErrTooLarge.Error()
+	case errors.Is(err, httpjson.ErrInvalid):
+		return http.StatusBadRequest, "invalid_multipart", "multipart upload is invalid"
 	case errors.Is(err, photos.ErrNotFound):
 		return http.StatusNotFound, "not_found", "photo library item was not found"
 	case errors.Is(err, photos.ErrNotVideo):

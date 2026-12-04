@@ -125,9 +125,22 @@ func (s uploadStore) GetUpload(ctx context.Context, id string) (tusd.Upload, err
 		return nil, tusd.ErrNotFound
 	}
 	if _, err := s.service.UploadStatus(ctx, principal, id); err != nil {
-		return nil, s.uploadFailure(ctx, err)
+		return nil, s.lookupFailure(ctx, err)
 	}
 	return &upload{store: s, principal: principal, id: id}, nil
+}
+
+// lookupFailure answers a request about an upload that exists already: a
+// lookup, a part, its end or its cancellation. Only one that is gone or not
+// the caller's is not found, tusd's own 404: a client takes that to start
+// this file over. The photo API's not_found would tell it the library or
+// directory is gone, failing every upload bound there; and a fault reading
+// the store answers as itself, so the client asks again.
+func (s uploadStore) lookupFailure(ctx context.Context, err error) error {
+	if errors.Is(err, photos.ErrNotFound) {
+		return tusd.ErrNotFound
+	}
+	return s.failure(ctx, err)
 }
 
 func (s uploadStore) AsTerminatableUpload(value tusd.Upload) tusd.TerminatableUpload {
@@ -145,7 +158,7 @@ type upload struct {
 func (u *upload) GetInfo(ctx context.Context) (tusd.FileInfo, error) {
 	status, err := u.store.service.UploadStatus(ctx, u.principal, u.id)
 	if err != nil {
-		return tusd.FileInfo{}, u.store.uploadFailure(ctx, err)
+		return tusd.FileInfo{}, u.store.lookupFailure(ctx, err)
 	}
 	return tusd.FileInfo{ID: u.id, Size: status.Size, Offset: status.Offset}, nil
 }
@@ -153,7 +166,7 @@ func (u *upload) GetInfo(ctx context.Context) (tusd.FileInfo, error) {
 func (u *upload) WriteChunk(ctx context.Context, offset int64, src io.Reader) (int64, error) {
 	written, err := u.store.service.WriteUpload(ctx, u.principal, u.id, offset, src)
 	if err != nil {
-		return written, u.store.uploadFailure(ctx, err)
+		return written, u.store.lookupFailure(ctx, err)
 	}
 	return written, nil
 }
@@ -164,28 +177,16 @@ func (u *upload) GetReader(context.Context) (io.ReadCloser, error) {
 
 func (u *upload) FinishUpload(ctx context.Context) error {
 	if err := u.store.service.FinishUpload(ctx, u.principal, u.id); err != nil {
-		return u.store.uploadFailure(ctx, err)
+		return u.store.lookupFailure(ctx, err)
 	}
 	return nil
 }
 
 func (u *upload) Terminate(ctx context.Context) error {
 	if err := u.store.service.CancelUpload(ctx, u.principal, u.id); err != nil {
-		return u.store.uploadFailure(ctx, err)
+		return u.store.lookupFailure(ctx, err)
 	}
 	return nil
-}
-
-// uploadFailure answers a request about an upload that exists already. One
-// the library no longer has is tusd's own 404, which clients read as a lost
-// upload to send again; the photo API's not_found means the library or
-// directory is gone, for every upload bound there. Any other failure, as a
-// database that is busy for a moment, is not taken for a lost upload.
-func (s uploadStore) uploadFailure(ctx context.Context, err error) error {
-	if errors.Is(err, photos.ErrNotFound) {
-		return tusd.ErrNotFound
-	}
-	return s.failure(ctx, err)
 }
 
 // failure answers a tus request in the photo API's error shape.

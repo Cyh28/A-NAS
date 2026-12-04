@@ -70,3 +70,32 @@ func SetMaxUploadResults(n int) func() {
 	maxUploadResults = n
 	return func() { maxUploadResults = previous }
 }
+
+// HoldImports takes every import slot, as long imports would, and returns a
+// function that frees them.
+func (s *Service) HoldImports() (release func()) {
+	s.imports.mu.Lock()
+	s.imports.running += importSlots
+	s.imports.mu.Unlock()
+	return func() {
+		s.imports.mu.Lock()
+		s.imports.running -= importSlots
+		s.imports.mu.Unlock()
+		s.startImports()
+	}
+}
+
+// ImportsInLine reports how many uploads wait for an import slot and how many
+// hold one.
+func (s *Service) ImportsInLine() (waiting, running int) {
+	s.imports.mu.Lock()
+	defer s.imports.mu.Unlock()
+	return len(s.imports.waiting), s.imports.running
+}
+
+// SetAfterUploadImport runs f once each import returns, before its result is
+// recorded, and returns a function that removes it.
+func SetAfterUploadImport(f func(uploadID string)) func() {
+	afterUploadImport = f
+	return func() { afterUploadImport = nil }
+}

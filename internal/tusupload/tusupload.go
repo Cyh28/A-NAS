@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	tusd "github.com/tus/tusd/v2/pkg/handler"
@@ -68,41 +69,91 @@ func New(config Config) (http.Handler, error) {
 		return nil, err
 	}
 	handler := http.StripPrefix(config.Path, tus)
-	if !config.RelativeLocation {
-		return handler, nil
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handler.ServeHTTP(&relativeLocation{ResponseWriter: w}, r)
+		answer := &answer{ResponseWriter: w, relative: config.RelativeLocation}
+		handler.ServeHTTP(answer, r)
+		answer.finish()
 	}), nil
 }
 
-// relativeLocation drops the scheme and host from the Location tusd writes.
-type relativeLocation struct {
+// answer adjusts what tusd writes. The errors tusd answers itself, such as
+// a missing Upload-Length or an upload it does not know, come as plain text
+// "ERR_CODE: message"; answer writes them in the product API's JSON error
+// shape, as the stores' errors (Error) and the contract have it, with the
+// code in lower case without ERR_ (upload_not_found), so clients still tell
+// them from the product's own codes. With relative, it drops the scheme and
+// host from the Location tusd writes.
+type answer struct {
 	http.ResponseWriter
-	wrote bool
+	relative bool
+	wrote    bool
+	// status and text hold a plain-text error until finish rewrites it.
+	status int
+	text   []byte
 }
 
-func (w *relativeLocation) WriteHeader(status int) {
-	if !w.wrote {
-		w.wrote = true
-		if location := w.Header().Get("Location"); location != "" {
-			if parsed, err := url.Parse(location); err == nil && parsed.IsAbs() {
-				w.Header().Set("Location", parsed.EscapedPath())
-			}
+func (w *answer) WriteHeader(status int) {
+	if w.wrote {
+		return
+	}
+	w.wrote = true
+	header := w.Header()
+	if location := header.Get("Location"); w.relative && location != "" {
+		if parsed, err := url.Parse(location); err == nil && parsed.IsAbs() {
+			header.Set("Location", parsed.EscapedPath())
 		}
+	}
+	if status >= http.StatusBadRequest && strings.HasPrefix(header.Get("Content-Type"), "text/plain") {
+		w.status = status
+		return
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
-func (w *relativeLocation) Write(body []byte) (int, error) {
+func (w *answer) Write(body []byte) (int, error) {
 	if !w.wrote {
 		w.WriteHeader(http.StatusOK)
+	}
+	if w.status != 0 {
+		w.text = append(w.text, body...)
+		return len(body), nil
 	}
 	return w.ResponseWriter.Write(body)
 }
 
+// finish writes a plain-text error held back, as JSON.
+func (w *answer) finish() {
+	if w.status == 0 {
+		return
+	}
+	text := strings.TrimSpace(string(w.text))
+	code, message, found := strings.Cut(text, ": ")
+	if !found || !strings.HasPrefix(code, "ERR_") {
+		code, message = "", text
+	}
+	code = strings.ToLower(strings.TrimPrefix(code, "ERR_"))
+	switch {
+	case code != "":
+	case w.status >= http.StatusInternalServerError:
+		code = "internal_error"
+	default:
+		code = "invalid_request"
+	}
+	if message == "" {
+		message = http.StatusText(w.status)
+	}
+	header := w.Header()
+	header.Set("Content-Type", "application/json")
+	header.Del("Content-Length")
+	w.ResponseWriter.WriteHeader(w.status)
+	// A HEAD answer has no body; tusd wrote none.
+	if len(w.text) > 0 {
+		_ = json.NewEncoder(w.ResponseWriter).Encode(httpjson.Error{Error: httpjson.ErrorDetail{Code: code, Message: message}})
+	}
+}
+
 // Unwrap lets tusd set read deadlines through http.ResponseController.
-func (w *relativeLocation) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *answer) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // Error answers a tus request in the product API's JSON error shape, which
 // clients read the same way on every endpoint.

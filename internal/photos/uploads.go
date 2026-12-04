@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/ffmpegworker"
@@ -37,7 +38,8 @@ const (
 	// maxReceivingUploads is how many uploads one member may have receiving
 	// parts at once, as the transfer center allows for files.
 	maxReceivingUploads = 64
-	// importSlots is how many received uploads import at once.
+	// importSlots is how many received uploads import at once. The others
+	// wait in line (importQueue).
 	importSlots = 2
 )
 
@@ -210,6 +212,15 @@ func (s *Service) UploadStatus(ctx context.Context, p Principal, id string) (Upl
 		if status.Offset, err = s.received(row.id); err != nil {
 			return UploadStatus{}, err
 		}
+		// Every byte arrived, but the import did not start, as when the
+		// service stopped right after the last part. tusd does not finish an
+		// upload whose offset is its size again, so asking about it does.
+		if status.Offset == row.size {
+			if err := s.FinishUpload(ctx, p, row.id); err != nil {
+				return UploadStatus{}, err
+			}
+			status.State = UploadImporting
+		}
 	case UploadFailed:
 		status.Error = &UploadFailure{Code: row.errorCode, Message: row.errorMessage}
 	case UploadDone:
@@ -305,8 +316,8 @@ func (s *Service) receive(file io.Writer, part io.Reader) (int64, error) {
 	}
 }
 
-// FinishUpload starts importing an upload whose bytes all arrived. Asking
-// again, as a browser that missed the answer does, changes nothing.
+// FinishUpload lines up an upload whose bytes all arrived for its import.
+// Asking again, as a browser that missed the answer does, changes nothing.
 func (s *Service) FinishUpload(ctx context.Context, p Principal, id string) error {
 	row, err := s.uploadOf(ctx, p, id)
 	if err != nil {
@@ -322,64 +333,155 @@ func (s *Service) FinishUpload(ctx context.Context, p Principal, id string) erro
 	if size != row.size {
 		return ErrUploadOffset
 	}
-	result, err := s.db.ExecContext(ctx, "UPDATE uploads SET state = 'importing', updated_at = ? WHERE id = ? AND state = 'receiving'",
-		formatTime(s.now()), id)
-	if err != nil {
-		return err
-	}
-	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
-		return err
-	}
-	s.uploadWork.Go(func() {
-		// A few imports at a time: each reads its whole original once more.
-		select {
-		case s.importing <- struct{}{}:
-			defer func() { <-s.importing }()
-		case <-s.closed.Done():
-			return
-		}
-		s.importUpload(p, row)
-	})
+	s.queueImport(p, id)
 	return nil
 }
 
+// importQueue lines up received uploads for importSlots, since each import
+// reads its whole original once more. An upload waiting in line stays
+// receiving in the Catalog, so it still counts toward its member's
+// maxReceivingUploads: the line, and the part files it keeps, are as bounded
+// as the uploads receiving parts. Waiting holds no goroutine, only the entry
+// here. A stop forgets the line; asking about such an upload after a restart
+// lines it up again (UploadStatus).
+type importQueue struct {
+	mu      sync.Mutex
+	waiting []queuedImport
+	queued  map[string]bool
+	running int
+	stopped bool
+}
+
+type queuedImport struct {
+	p  Principal
+	id string
+}
+
+// queueImport lines an upload up once and starts what the free slots allow.
+func (s *Service) queueImport(p Principal, id string) {
+	q := &s.imports
+	q.mu.Lock()
+	if !q.queued[id] && !q.stopped {
+		if q.queued == nil {
+			q.queued = make(map[string]bool)
+		}
+		q.queued[id] = true
+		q.waiting = append(q.waiting, queuedImport{p: p, id: id})
+	}
+	q.mu.Unlock()
+	s.startImports()
+}
+
+// startImports starts the uploads first in line while slots are free. The
+// slot count and the line change under one lock, so a slot freed while an
+// upload joins the line is never missed.
+func (s *Service) startImports() {
+	q := &s.imports
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for !q.stopped && q.running < importSlots && len(q.waiting) > 0 {
+		next := q.waiting[0]
+		q.waiting = q.waiting[1:]
+		delete(q.queued, next.id)
+		q.running++
+		s.uploadWork.Go(func() {
+			defer s.importDone()
+			s.runImport(next.p, next.id)
+		})
+	}
+	if len(q.waiting) == 0 {
+		q.waiting = nil
+	}
+}
+
+// importDone frees an import's slot for the next upload in line.
+func (s *Service) importDone() {
+	s.imports.mu.Lock()
+	s.imports.running--
+	s.imports.mu.Unlock()
+	s.startImports()
+}
+
+// stopImports starts no more imports, so Close can wait for those running.
+func (s *Service) stopImports() {
+	s.imports.mu.Lock()
+	defer s.imports.mu.Unlock()
+	s.imports.stopped = true
+	s.imports.waiting, s.imports.queued = nil, nil
+}
+
+// runImport imports an upload whose turn came. One canceled or expired while
+// it waited is gone; one left to a stop stays receiving.
+func (s *Service) runImport(p Principal, id string) {
+	if s.closed.Err() != nil {
+		return
+	}
+	ctx := context.WithoutCancel(s.closed)
+	row, err := s.uploadOf(ctx, p, id)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			s.logUploadError(id, err)
+		}
+		return
+	}
+	if row.state != UploadReceiving {
+		return
+	}
+	result, err := s.db.ExecContext(ctx, "UPDATE uploads SET state = 'importing', updated_at = ? WHERE id = ? AND state = 'receiving'",
+		formatTime(s.now()), id)
+	if err != nil {
+		s.logUploadError(id, err)
+		return
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return
+	}
+	s.importUpload(p, row)
+}
+
 // importUpload imports a received upload as Upload imports one sent in a
-// single request, and records the result.
+// single request, and records the result. A new asset, and the stills a
+// Live Photo's MOV completed, record the upload done in the transaction that
+// makes them (importReceived), so an import that changed the library never
+// reads as failed or interrupted, even when what comes after it fails or the
+// service stops. Only a reused asset, which changes nothing, is recorded
+// here.
 func (s *Service) importUpload(p Principal, row uploadRow) {
-	ctx := s.closed
-	result, err := s.importReceived(ctx, p, row)
+	result, err := s.importReceived(s.closed, p, row)
+	if afterUploadImport != nil {
+		afterUploadImport(row.id)
+	}
+	// The result is recorded even while closing.
+	ctx := context.WithoutCancel(s.closed)
 	now := formatTime(s.now())
 	if err != nil {
-		if ctx.Err() != nil {
-			// Closing; Open marks the upload interrupted.
+		if s.closed.Err() != nil {
+			// Closing; Open marks the upload interrupted unless it is done.
 			return
 		}
 		failure := importFailure(err)
-		if _, err := s.db.ExecContext(ctx, "UPDATE uploads SET state = 'failed', error_code = ?, error_message = ?, updated_at = ? WHERE id = ?",
+		if failure.Code == "internal_error" {
+			slog.Error("importing a photo upload failed", "upload", row.id, "error", err)
+		}
+		if _, err := s.db.ExecContext(ctx, "UPDATE uploads SET state = 'failed', error_code = ?, error_message = ?, updated_at = ? WHERE id = ? AND state = 'importing'",
 			failure.Code, failure.Message, now, row.id); err != nil {
 			s.logUploadError(row.id, err)
 		}
 		s.pruneUploadResults(ctx, row.userID)
 		return
 	}
-	var assetID, completed any
-	if result.Asset != nil {
-		assetID = result.Asset.ID
-	}
-	if len(result.Completed) > 0 {
-		ids := make([]string, 0, len(result.Completed))
-		for _, asset := range result.Completed {
-			ids = append(ids, asset.ID)
+	if result.Reused && result.Asset != nil {
+		if _, err := s.db.ExecContext(ctx, "UPDATE uploads SET state = 'done', asset_id = ?, reused = 1, updated_at = ? WHERE id = ? AND state = 'importing'",
+			result.Asset.ID, now, row.id); err != nil {
+			s.logUploadError(row.id, err)
 		}
-		encoded, _ := json.Marshal(ids)
-		completed = string(encoded)
-	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE uploads SET state = 'done', asset_id = ?, reused = ?, completed = ?, updated_at = ? WHERE id = ?",
-		assetID, result.Reused, completed, now, row.id); err != nil {
-		s.logUploadError(row.id, err)
 	}
 	s.pruneUploadResults(ctx, row.userID)
 }
+
+// afterUploadImport, when set, runs once an import returns and before its
+// result is recorded, as a stop there would cut it. Tests set it.
+var afterUploadImport func(uploadID string)
 
 // pruneUploadResults keeps a member's newest maxUploadResults finished
 // results.
@@ -392,10 +494,28 @@ SELECT id FROM uploads WHERE user_id = ? AND state IN ('done', 'failed') ORDER B
 }
 
 func (s *Service) importReceived(ctx context.Context, p Principal, row uploadRow) (UploadResult, error) {
-	request := ImportRequest{LibraryID: row.libraryID, DirectoryID: row.directoryID, Name: row.name, ModifiedMS: row.modifiedMS, reuse: row.reuse}
-	// The library or directory may have changed while the bytes arrived.
+	request := ImportRequest{LibraryID: row.libraryID, DirectoryID: row.directoryID, Name: row.name, ModifiedMS: row.modifiedMS, reuse: row.reuse,
+		recorded: func(ctx context.Context, tx *sql.Tx, assetID string) error {
+			_, err := tx.ExecContext(ctx, "UPDATE uploads SET state = 'done', asset_id = ?, reused = 0, updated_at = ? WHERE id = ?",
+				assetID, formatTime(s.now()), row.id)
+			return err
+		},
+		paired: func(ctx context.Context, tx *sql.Tx, stillIDs []string) error {
+			completed, err := json.Marshal(stillIDs)
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, "UPDATE uploads SET state = 'done', asset_id = NULL, reused = 0, completed = ?, updated_at = ? WHERE id = ?",
+				string(completed), formatTime(s.now()), row.id)
+			return err
+		}}
+	// The library or directory may have changed while the bytes arrived;
+	// then nothing will import them.
 	name, lib, err := s.importTarget(ctx, p, request)
 	if err != nil {
+		if removeErr := s.root.Remove(uploadPath(row.id)); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+			return UploadResult{}, errors.Join(err, removeErr)
+		}
 		return UploadResult{}, err
 	}
 	staging := filepath.Join(stagingDir, s.randomHex()+".part")
@@ -443,6 +563,8 @@ func importFailure(err error) UploadFailure {
 		return UploadFailure{"forbidden", "this photo library item cannot be changed by you"}
 	case errors.Is(err, ErrInvalidName):
 		return UploadFailure{"validation_failed", err.Error()}
+	case errors.Is(err, ErrInvalidMotion):
+		return UploadFailure{"invalid_motion_photo", err.Error()}
 	case errors.Is(err, ErrUnsupportedType):
 		return UploadFailure{"unsupported_media_type", "支持 JPEG、PNG、HEIC 照片与 MP4、MOV 等常见视频；Live Photo 请同时选择照片与同名 MOV"}
 	case errors.Is(err, ErrTooLarge):
@@ -474,8 +596,18 @@ func (s *Service) CancelUpload(ctx context.Context, p Principal, id string) erro
 	if row.state == UploadImporting {
 		return ErrUploadState
 	}
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM uploads WHERE id = ? AND state = ?", id, row.state); err != nil {
+	deleted, err := s.db.ExecContext(ctx, "DELETE FROM uploads WHERE id = ? AND state = ?", id, row.state)
+	if err != nil {
 		return err
+	}
+	count, err := deleted.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		// The importer can claim the row after uploadOf. Its part must
+		// stay available until it moves it into staging.
+		return ErrUploadState
 	}
 	if row.state == UploadReceiving {
 		if err := s.root.Remove(uploadPath(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {

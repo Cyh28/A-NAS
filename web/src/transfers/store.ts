@@ -75,6 +75,9 @@ export interface LocalUpload {
   // superseded holds the transfers it replaced, which belong to it.
   restarted?: boolean;
   superseded?: string[];
+  // refused holds why a destination would not take a file it received (refuse);
+  // a lasting refusal is one sending the file again cannot help.
+  refused?: { text: string; lasting: boolean };
   createdAt: number;
   finishedAt?: number;
 }
@@ -244,6 +247,12 @@ export class TransferStore {
   private userID?: string;
   private counter = 0;
   private watchers = 0;
+  private followUps = 0;
+  // following aborts the follow-ups of the member who signs out (reset).
+  private following = new AbortController();
+  // redos hold what a retry does instead of sending again, for a file its
+  // destination took whose follow-up failed (refuse).
+  private redos = new Map<string, () => void>();
   private pollTimer?: ReturnType<typeof setTimeout>;
   private emitTimer?: ReturnType<typeof setTimeout>;
   private holdTimers = new Map<Hold, ReturnType<typeof setInterval>>();
@@ -280,6 +289,10 @@ export class TransferStore {
   // reset stops everything, as when signing out.
   reset() {
     for (const upload of this.running.values()) void upload.abort(false);
+    this.following.abort();
+    this.following = new AbortController();
+    this.followUps = 0;
+    this.redos.clear();
     this.running.clear();
     this.moved = { upload: 0, download: 0, batches: new Map() };
     this.meters = { upload: new RateMeter(), download: new RateMeter(), batches: new Map(), items: new Map() };
@@ -304,12 +317,27 @@ export class TransferStore {
     };
   }
 
-  // unfinished counts this browser's uploads that closing the page would stop.
+  // unfinished counts this browser's uploads that closing the page would
+  // stop, and the work still to do in it after a file was sent (followUp).
   unfinished() {
     return (
       this.snapshot.uploads.filter((upload) => unfinishedPhases.includes(upload.phase)).length +
-      this.snapshot.external.filter((upload) => upload.phase === "running").length
+      this.snapshot.external.filter((upload) => upload.phase === "running").length +
+      this.followUps
     );
+  }
+
+  // followUp counts work this page does once a file was sent, as adding a
+  // photo to its album, among the uploads closing the page would stop. Its
+  // signal aborts when the member signs out; the work then no longer counts.
+  async followUp<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const following = this.following;
+    this.followUps += 1;
+    try {
+      return await work(following.signal);
+    } finally {
+      if (following === this.following) this.followUps -= 1;
+    }
   }
 
   // enqueue queues files as one batch; choice answers its name conflicts in
@@ -357,8 +385,37 @@ export class TransferStore {
   resume(key: string) {
     const upload = this.find(key);
     if (!upload || !["paused", "failed", "waiting"].includes(upload.phase)) return;
-    this.update(key, { phase: "queued", error: undefined, hold: undefined });
+    if (upload.refused?.lasting) return;
+    const redo = upload.phase === "failed" ? this.redos.get(key) : undefined;
+    if (redo) {
+      this.redos.delete(key);
+      this.update(key, { phase: "completed", error: undefined, refused: undefined, finishedAt: Date.now() });
+      redo();
+      return;
+    }
+    this.update(key, { phase: "queued", error: undefined, hold: undefined, refused: undefined });
     this.schedule();
+  }
+
+  // refuse fails a sent file its destination would not take, as the photo
+  // library refusing a video it cannot read. Sending it again starts over,
+  // since the destination keeps nothing of it; a lasting refusal offers none.
+  // With redo, the destination did take the file and only what followed
+  // failed, as adding a photo to its album: the file stays sent, and a retry
+  // runs redo instead of sending it again.
+  refuse(key: string, error: TransferFailure, text: string, lasting: boolean, redo?: () => void) {
+    const upload = this.find(key);
+    if (upload?.phase !== "completed" || !upload.target.destination) return;
+    if (redo) this.redos.set(key, redo);
+    else this.redos.delete(key);
+    this.update(key, {
+      phase: "failed",
+      error,
+      refused: { text, lasting },
+      transferId: undefined,
+      ...(!redo && { transferred: 0 }),
+      finishedAt: Date.now(),
+    });
   }
 
   // retry sends a failed or canceled upload again; a canceled one starts
@@ -380,6 +437,7 @@ export class TransferStore {
   cancel(key: string) {
     const upload = this.find(key);
     if (!upload || !unfinishedPhases.concat("failed").includes(upload.phase)) return;
+    this.redos.delete(key);
     this.stop(key);
     this.update(key, { phase: "canceled", speed: 0, hold: undefined, finishedAt: Date.now() });
     const destination = upload.target.destination;
@@ -399,6 +457,23 @@ export class TransferStore {
         const upload = this.find(key);
         if (upload && !settledPhases.includes(upload.phase)) return false;
         resolve(upload);
+        return true;
+      };
+      if (check()) return;
+      const stop = this.subscribe(() => {
+        if (check()) stop();
+      });
+    });
+  }
+
+  // reopened resolves true once a settled upload is sent again, as a retry
+  // in the transfer center does, and false once it is gone.
+  reopened(key: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const check = () => {
+        const upload = this.find(key);
+        if (upload && settledPhases.includes(upload.phase)) return false;
+        resolve(Boolean(upload));
         return true;
       };
       if (check()) return;
@@ -830,9 +905,6 @@ export class TransferStore {
     // A paused or canceled upload stopped on purpose.
     if (!upload || upload.phase !== "running") return;
     const failure = classifyUploadError(error);
-    // A destination refuses a file too large with 413, so a 507 on creating
-    // an upload there means a full volume, which may clear.
-    if (failure.kind === "toolarge" && upload.target.destination) failure.kind = "space";
     const reason: TransferFailure = { code: failure.code, message: failure.message };
     switch (failure.kind) {
       case "network":
