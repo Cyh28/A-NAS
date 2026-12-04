@@ -9524,6 +9524,10 @@ export interface components {
             remainingSeconds?: number;
             /** @description Past the estimate by half: 比预计慢，仍在处理. */
             slow: boolean;
+            /** @description Once the film is made: its clips were fewer than half its slots, so some videos show more than once (素材较少，成片可能重复, PRD 3.1). Absent before. */
+            fewAssets?: boolean;
+            /** @description Once the film is made: the starred files it could not use, analysis failed, gone or unreadable (N段星标素材无法使用, PRD M3-3). Absent before, and when none. */
+            starredLeftOut?: number;
         };
         /**
          * @description 服务繁忙, 文件损坏, 素材不足, 服务中断: the only four the page names for a failed project (M5-3).

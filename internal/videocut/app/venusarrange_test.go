@@ -1,0 +1,84 @@
+package app_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/app"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+)
+
+// A Venus job runs to its end: arranging writes the timeline's first
+// revision, one shot a slot, ends the job and makes the project ready, and
+// the project queued longest starts with its job in the same transaction
+// (决策 1 收尾, 决策 4). Being made is the server's progress: updatedAt stays.
+func TestAVenusJobArrangesTheFilmAndLeavesItsPlace(t *testing.T) {
+	e := newVenusJobEnv(t)
+	project := e.generating("k1", "a.mov", "b.mov")
+	queued := e.generating("k2", "c.mov")
+	if queued.State != domain.VenusQueued {
+		t.Fatalf("second: %s", queued.State)
+	}
+	e.sweepAfter(time.Second)
+	made := e.runVenus(project.ID)
+	if made.State != domain.VenusReady || made.Progress.Percent != nil || !made.Updated.Equal(project.Updated) {
+		t.Fatalf("made: %s %+v, updated %v was %v", made.State, made.Progress, made.Updated, project.Updated)
+	}
+	job, state := e.venusJob(project.ID)
+	if state != app.JobDone {
+		t.Fatalf("job %s %s", job, state)
+	}
+	var timeline domain.VenusTimeline
+	if err := json.Unmarshal([]byte(e.store.Text(t, "SELECT timeline_json FROM venus_timelines WHERE project_id = ?", project.ID)), &timeline); err != nil {
+		t.Fatal(err)
+	}
+	structure, err := e.store.VenusSongStructure(t.Context(), "user:alice", project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := 0
+	for _, part := range structure.Parts {
+		slots += len(part.Slots)
+	}
+	if timeline.Revision != 1 || len(timeline.Shots) != slots || len(timeline.Candidates) != slots || timeline.Duration != structure.To-structure.From {
+		t.Fatalf("timeline: revision %d, %d shots for %d slots, %g s", timeline.Revision, len(timeline.Shots), slots, timeline.Duration)
+	}
+	for _, shot := range timeline.Shots {
+		if shot.Anchor || shot.Speed <= 0 || shot.Speed > 1 || (shot.AssetID != "asset:k1:a.mov" && shot.AssetID != "asset:k1:b.mov") {
+			t.Fatalf("shot %+v", shot)
+		}
+	}
+	if n := e.store.Count(t, "SELECT filled_slots FROM venus_projects WHERE id = ?", project.ID); n != slots {
+		t.Fatalf("filled %d of %d", n, slots)
+	}
+	if _, state := e.venusJob(queued.ID); e.project("user:alice", queued.ID).State != domain.VenusGenerating || state != app.JobQueued {
+		t.Fatalf("the queued one after the first was made: %q", state)
+	}
+}
+
+// Clips lasting less than half the film fail it as too_few_assets (PRD 3.1).
+func TestTooFewClipsFailAsTooFewAssets(t *testing.T) {
+	e := newVenusJobEnv(t)
+	project := e.generating("k", "a.mov")
+	e.sweepAfter(time.Second)
+	if failed := e.runVenus(project.ID); failed.Failure == nil || *failed.Failure != (domain.VenusFailure{Step: "generate", Reason: "too_few_assets"}) {
+		t.Fatalf("failed: %s %+v", failed.State, failed.Failure)
+	}
+	if n := e.store.Count(t, "SELECT COUNT(*) FROM venus_timelines WHERE project_id = ?", project.ID); n != 0 {
+		t.Fatal("a timeline was written")
+	}
+}
+
+// While arranging, 生成中 shows how far it is; before, no percent.
+func TestThePercentShowsOnceArrangingStarts(t *testing.T) {
+	e := newVenusJobEnv(t)
+	project := e.generating("k", "a.mov", "b.mov")
+	if got := e.project("user:alice", project.ID); got.Progress.Percent != nil {
+		t.Fatalf("before arranging: %d", *got.Progress.Percent)
+	}
+	e.store.Exec(t, "UPDATE venus_projects SET filled_slots = 3, total_slots = 9 WHERE id = ?", project.ID)
+	if got := e.project("user:alice", project.ID); got.Progress.Percent == nil || *got.Progress.Percent != 33 {
+		t.Fatalf("3 of 9 slots: %v", got.Progress.Percent)
+	}
+}

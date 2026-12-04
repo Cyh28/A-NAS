@@ -586,5 +586,29 @@ ALTER TABLE jobs_old RENAME TO jobs;
 CREATE INDEX jobs_by_state ON jobs(state, not_before);
 CREATE INDEX jobs_by_project ON jobs(project_id, created_at);
 `},
+		// A Venus film's timeline (#852, docs/architecture/venus-generate.md,
+		// 决策 4 and 7): the first revision, which arranging writes; and on
+		// the project, how many slots arranging filled of how many, whether
+		// its clips were few, and how many starred videos it could not take.
+		// The cut page's edits add their revisions later.
+		{Up: `
+CREATE TABLE venus_timelines (
+    project_id TEXT PRIMARY KEY REFERENCES venus_projects(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    timeline_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+ALTER TABLE venus_projects ADD COLUMN filled_slots INTEGER;
+ALTER TABLE venus_projects ADD COLUMN total_slots INTEGER;
+ALTER TABLE venus_projects ADD COLUMN few_assets INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN starred_left_out INTEGER NOT NULL DEFAULT 0;
+`, Down: `
+ALTER TABLE venus_projects DROP COLUMN starred_left_out;
+ALTER TABLE venus_projects DROP COLUMN few_assets;
+ALTER TABLE venus_projects DROP COLUMN total_slots;
+ALTER TABLE venus_projects DROP COLUMN filled_slots;
+DROP TABLE venus_timelines;
+`},
 	},
 }

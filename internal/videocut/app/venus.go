@@ -146,6 +146,15 @@ func venusSummary(row db.VenusProjectRow, counts db.VenusCounts) domain.VenusSum
 		FileCount: counts.Files, FilesRead: counts.Read,
 		Progress: domain.VenusProgress{Files: counts.Selected, Uploaded: counts.Uploaded, Analysed: counts.Analysed, Skipped: counts.Skipped},
 	}
+	// How far arranging is, once it started (#852, 决策 7).
+	if summary.State == domain.VenusGenerating && row.FilledSlots != nil && row.TotalSlots != nil && *row.TotalSlots > 0 {
+		percent := min(*row.FilledSlots*100 / *row.TotalSlots, 100)
+		summary.Progress.Percent = &percent
+	}
+	// What the film tells once made (#852, 决策 4).
+	if summary.State == domain.VenusReady || summary.State == domain.VenusExporting || summary.State == domain.VenusExported {
+		summary.Progress.FewAssets, summary.Progress.StarredLeftOut = row.FewAssets, row.StarredLeftOut
+	}
 	// Why it failed, while it is failed (#852).
 	if summary.State == domain.VenusFailed && row.FailureReason != "" {
 		summary.Failure = &domain.VenusFailure{Step: row.FailureStep, Reason: row.FailureReason, Retries: row.FailureRetries}

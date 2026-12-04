@@ -42,6 +42,7 @@ func (s *Store) venusSteps() []step {
 		{name: StepShots, plan: 1, key: func(_ context.Context, run *jobRun) (string, error) {
 			return shotsKey(run.keys[StepOutline], run.picked), nil
 		}, do: s.shots, load: func(run *jobRun, b []byte) error { run.planned = b; return nil }},
+		{name: StepArrange, plan: 1, key: s.arrangeKey, do: s.arrange, load: func(*jobRun, []byte) error { return nil }},
 	}
 }
 

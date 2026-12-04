@@ -31,6 +31,12 @@ type VenusProjectRow struct {
 	// BackfillFailingSince is since when the photo library could not be
 	// asked for its old videos' content, while generating waits for it (J1).
 	BackfillFailingSince *time.Time
+	// FilledSlots of TotalSlots are how far arranging is, nil before it
+	// starts (决策 7); FewAssets and StarredLeftOut what the film tells once
+	// made (决策 4). The server writes them alone.
+	FilledSlots, TotalSlots *int
+	FewAssets               bool
+	StarredLeftOut          int
 }
 
 // VenusFileRow is a file of a project's list as kept. TakenAt keeps the
@@ -69,16 +75,21 @@ type VenusSummaryRow struct {
 }
 
 const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id, queued_at, " +
-	"failure_step, failure_reason, failure_retries, backfill_failing_since"
+	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
 	var reported, created, updated string
 	var queued, failing sql.NullString
+	var filled, slots sql.NullInt64
 	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID,
-		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing}, extra...)
+		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
+	}
+	if filled.Valid && slots.Valid {
+		f, s := int(filled.Int64), int(slots.Int64)
+		row.FilledSlots, row.TotalSlots = &f, &s
 	}
 	row.Reported, row.Created, row.Updated = timeOrZero(reported), timeOrZero(created), timeOrZero(updated)
 	row.QueuedAt, row.BackfillFailingSince = timeOrNil(queued), timeOrNil(failing)

@@ -112,7 +112,8 @@ func (tx *Tx) FailVenus(ctx context.Context, id, step, reason string) (retries i
 // CountVenusRetry counts one more retry of Venus project id and forgets why
 // it failed: it no longer is.
 func (tx *Tx) CountVenusRetry(ctx context.Context, id string) error {
-	_, err := tx.tx.ExecContext(ctx, "UPDATE venus_projects SET failure_retries = failure_retries + 1, failure_step = '', failure_reason = '' WHERE id = ?", id)
+	_, err := tx.tx.ExecContext(ctx, `UPDATE venus_projects SET failure_retries = failure_retries + 1, failure_step = '', failure_reason = '',
+		filled_slots = NULL, total_slots = NULL WHERE id = ?`, id)
 	return err
 }
 
@@ -167,6 +168,39 @@ func (c *conn) SkipVenusFile(ctx context.Context, projectID, fileID string, at t
 	_, err := c.q.ExecContext(ctx, "UPDATE venus_files SET analysis = 'skipped', analysed_at = ? WHERE project_id = ? AND id = ? AND analysis <> 'skipped'",
 		sqlitedb.FormatTime(at), projectID, fileID)
 	return err
+}
+
+// SetVenusFilled keeps how many of total slots arranging Venus project id
+// has filled, in a write of its own (决策 4, arrange's first part).
+func (c *conn) SetVenusFilled(ctx context.Context, id string, filled, total int) error {
+	_, err := c.q.ExecContext(ctx, "UPDATE venus_projects SET filled_slots = ?, total_slots = ? WHERE id = ?", filled, total, id)
+	return err
+}
+
+// FinishVenus makes generating Venus project id ready, with its timeline's
+// first revision, at at; false when it was not generating.
+func (tx *Tx) FinishVenus(ctx context.Context, id, timeline string, fewAssets bool, starredLeftOut int, at time.Time) (bool, error) {
+	now := sqlitedb.FormatTime(at)
+	result, err := tx.tx.ExecContext(ctx, `UPDATE venus_projects SET state = 'ready', few_assets = ?, starred_left_out = ?, failure_step = '', failure_reason = ''
+		WHERE id = ? AND state = 'generating'`, fewAssets, starredLeftOut, id)
+	if err != nil {
+		return false, err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return false, err
+	}
+	_, err = tx.tx.ExecContext(ctx, `INSERT INTO venus_timelines(project_id, revision, timeline_json, created_at, updated_at) VALUES(?, 1, ?, ?, ?)
+		ON CONFLICT(project_id) DO UPDATE SET revision = 1, timeline_json = excluded.timeline_json, updated_at = excluded.updated_at`,
+		id, timeline, now, now)
+	return err == nil, err
+}
+
+// VenusTimeline is Venus project id's timeline as kept; ErrNotFound when it
+// has none.
+func (c *conn) VenusTimeline(ctx context.Context, id string) (string, error) {
+	var timeline string
+	err := queryRow(ctx, c.q, "SELECT timeline_json FROM venus_timelines WHERE project_id = ?", id).Scan(&timeline)
+	return timeline, err
 }
 
 // NoteVenusBackfillFailing notes that the photo library could not be asked
