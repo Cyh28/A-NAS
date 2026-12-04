@@ -25,12 +25,14 @@
   font-weight: 600;
 }
 
-.status {
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  background: rgba(242, 134, 43, 0.16);
-  color: var(--vn-brand);
+/* The status label (生成中, 生成失败) and the film's length after its name:
+   plain grey text, no frame on what cannot be clicked (the prototype's
+   .chip; PRD v0.1). */
+.status,
+.filmLength {
+  color: var(--vn-muted);
   font-size: var(--vn-text-12);
+  white-space: nowrap;
 }
 
 .spacer {
@@ -257,6 +259,34 @@
   background: var(--vn-brand);
 }
 
+/* While the network is down: 网络中断，请重试 and 重试 in a line that hangs
+   under the top bar over the page, so nothing moves when it comes or goes
+   (PRD A.2; 5.x 布局稳定). */
+.offline {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  z-index: 6;
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  border-bottom: 1px solid var(--vn-line);
+  background: var(--vn-surface);
+  color: var(--vn-text);
+  font-size: var(--vn-text-12);
+}
+
+.offlineRetry {
+  border: 0;
+  background: none;
+  color: var(--vn-brand);
+  font: inherit;
+  cursor: pointer;
+}
+
 /* While the film exports the inspector, the rail and the tracks are grey and
    their buttons disabled; the player stays as it is (M9-2). As the
    prototype draws it: each block whole at 0.6, tabs and icons included,
@@ -298,6 +328,19 @@
   color: inherit;
   font: inherit;
   text-align: left;
+}
+
+/* While the film is made: each part outlined in line 2, no fill, its
+   length after its name (PRD A.2 生成中态; the prototype's .is-wait .seg). */
+.parts[data-making="true"] .part {
+  border-color: var(--vn-line-2);
+  background: none;
+  color: var(--vn-muted);
+}
+
+.partLength {
+  margin-left: var(--space-2);
+  color: var(--vn-muted);
 }
 
 .shots {

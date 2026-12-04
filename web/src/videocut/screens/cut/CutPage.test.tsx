@@ -144,6 +144,11 @@ describe("the inspector's tabs (M8-1)", () => {
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
     expect(await screen.findByRole("region", { name: "M5-2" })).toBeInTheDocument();
+    // The parts say their lengths (PRD A.2 生成中态), and the top bar no film length yet.
+    const intro = await within(screen.getByRole("region", { name: "M6-3" })).findByRole("button", { name: /^前奏/ });
+    expect(within(intro).getByText("0:04")).toBeInTheDocument();
+    expect(screen.getByText(messages.status.generating)).toBeInTheDocument();
+    expect(screen.queryByText(/^· \d+:\d\d$/)).toBeNull();
     // The head is there for under 1200 wide: the title and 收起; wider the stylesheet hides it.
     const title = within(inspector()).getByText(messages.makingInspector);
     // jsdom takes the base rules only: the head is hidden, as at 1200 wide and more.
@@ -194,7 +199,8 @@ describe("exporting, in the top bar only (M9-2)", () => {
       fake.export(workId, "e");
     });
     expect(await screen.findByRole("progressbar", { name: messages.exportProgress })).toBeInTheDocument();
-    expect(screen.getByText(messages.status.exporting)).toBeInTheDocument();
+    // No status label: 导出中 is the export button's alone (M9-1's, not here yet).
+    expect(screen.queryByText("导出中")).toBeNull();
     expect(screen.queryByRole("region", { name: "M9-2" })).toBeNull();
     // The export takes the selection away (the prototype's startExport): 助手 shows.
     await waitFor(() => expect(card(2)).toHaveAttribute("aria-pressed", "false"));
@@ -234,12 +240,65 @@ describe("exporting, in the top bar only (M9-2)", () => {
       fake.step(workId);
     });
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
-    expect(screen.queryByText(messages.status.exporting)).toBeNull();
     expect(tab(messages.assistant)).toBeEnabled();
     expect(card(1)).toBeEnabled();
     expect(["", "1"]).toContain(getComputedStyle(inspector()).opacity);
   });
 });
+
+describe("the top bar (M6-6, M9, PRD A.2)", () => {
+  it("says the film's length after its name once made, from 1024 wide, and no status label", async () => {
+    await openFilm();
+    const length = screen.getByText(messages.filmLength("0:30"));
+    expect(length).toHaveClass(layout.wideOnly);
+    expect(length.previousElementSibling?.tagName).toBe("H1");
+    expect(screen.queryByText(messages.status.generating)).toBeNull();
+    // 反馈 (M9-3) before 下载 and 导出 (M9-1), as the prototype orders them.
+    const feedback = screen.getByRole("region", { name: "M9-3" });
+    const exportSlot = screen.getByRole("region", { name: "M9-1" });
+    expect(feedback.compareDocumentPosition(exportSlot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("while the network is down, says so under the top bar once, with 重试", async () => {
+    let online = true;
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
+    try {
+      await openFilm();
+      expect(screen.queryByText(messages.offline)).toBeNull();
+      act(() => {
+        online = false;
+        window.dispatchEvent(new Event("offline"));
+      });
+      const line = screen.getByText(messages.offline).parentElement as HTMLElement;
+      expect(line).toHaveAttribute("role", "status");
+      // It hangs under the bar: it takes no room in the page. Its 重试 is
+      // 刷新 (useRefresh, #847's); the reads it asks for wait for the network.
+      expect(getComputedStyle(line).position).toBe("absolute");
+      expect(within(line).getByRole("button", { name: messages.retry })).toBeEnabled();
+      // Back up, the project read again on its own: the line goes.
+      const reads = countReads(`/projects/${encodeURIComponent(workId)}`);
+      act(() => {
+        online = true;
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(screen.queryByText(messages.offline)).toBeNull();
+      await waitFor(() => expect(reads()).toBeGreaterThan(0));
+    } finally {
+      delete (window.navigator as { onLine?: boolean }).onLine;
+      // The query client's own idea of the network is the whole test run's.
+      window.dispatchEvent(new Event("online"));
+    }
+  });
+});
+
+// countReads counts the GETs from here on whose path ends with path.
+function countReads(path: string) {
+  let count = 0;
+  server.events.on("request:start", ({ request }) => {
+    if (request.method === "GET" && new URL(request.url).pathname.endsWith(path)) count++;
+  });
+  return () => count;
+}
 
 // displayAt is the display the page's stylesheets give a class in a window
 // of width: the container queries on the window's root (venus) measure the

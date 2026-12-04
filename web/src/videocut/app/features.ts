@@ -444,6 +444,21 @@ export function useExport(workId: string) {
 }
 
 /**
+ * 刷新 (M6-5): reads the whole work again. The top bar's 刷新 button and the
+ * 重试 of 网络中断 (PRD A.2) both call it. M6-5 (#847) completes it, with the
+ * signature unchanged: emptying the undo and redo stacks as PRD M6-5 says.
+ * Until then it reads the project and its timeline again.
+ */
+export function useRefresh(workId: string) {
+  const client = useQueryClient();
+  const refresh = useCallback(() => {
+    void client.invalidateQueries({ queryKey: keys.work(workId) });
+    void client.invalidateQueries({ queryKey: keys.timeline(workId), exact: true });
+  }, [client, workId]);
+  return { refresh };
+}
+
+/**
  * The desktop's 问题反馈, opened from Venus (M1-3, M9-3) with the work's
  * name and where it was opened from filled in (作品名·来源页, PRD v0.5). The
  * desktop's FeedbackChannel opens only from its own button for now; opening

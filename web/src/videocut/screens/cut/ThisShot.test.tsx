@@ -109,7 +109,7 @@ describe("分镜: replacing a shot with a candidate (M7-1)", () => {
       fake.options.advanceOnRead = false;
       fake.export(workId, "e");
     });
-    expect(await screen.findByText("导出中")).toBeInTheDocument();
+    expect(await screen.findByRole("progressbar", { name: messages.exportProgress })).toBeInTheDocument();
     // An export takes the selection away (#843, the prototype's startExport):
     // no candidate is left to click while it runs.
     await waitFor(() => expect(screen.queryByRole("region", { name: "分镜" })).toBeNull());

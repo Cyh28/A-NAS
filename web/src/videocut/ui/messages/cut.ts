@@ -7,6 +7,10 @@ export const cut = {
   playhead: "播放头",
   shot: (slot: number) => `镜头 ${slot}`,
   shotsAfterGenerating: "生成完成后出现",
+  // The top bar: the film's length after its name, once it is made (M6-6),
+  // and the line under it while the network is down (PRD A.2).
+  filmLength: (length: string) => `· ${length}`,
+  offline: "网络中断，请重试",
   // The player (M6-1): the transport row, the shot under the picture, and
   // a shot whose video has not loaded.
   player: "播放器",
@@ -33,7 +37,7 @@ export const cut = {
   // imported one (PRD v0.5 3.4).
   songReplaced: (title: string) => `导入的歌识别不到节拍，已改用「${title}」`,
   notMade: "成片生成后才能修改",
-  status: { generating: "生成中", failed: "生成失败", exporting: "导出中" },
+  status: { generating: "生成中", failed: "生成失败" },
   undone: "已撤销",
   undo: "撤销",
   thisShot: "分镜",

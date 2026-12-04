@@ -5,11 +5,13 @@ import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, type InspectorTab, select, useCut, useCutStore } from "../../app/cutStore";
 import { useEditor } from "../../app/editor";
 import { useExportFailure } from "../../app/events";
-import { useSongStructure, useTimeline } from "../../app/features";
+import { useRefresh, useSongStructure, useTimeline } from "../../app/features";
 import { useNav } from "../../app/nav";
+import { useOffline } from "../../app/network";
 import { useFollowSelection, usePlayer } from "../../app/player";
 import { useShortcuts } from "../../app/shortcuts";
 import { type CutMode, cutModeOf, isMaking, statusOf } from "../../lib/pages";
+import { clock } from "../../lib/time";
 import { ActionLock } from "../../ui/lock";
 import { messages } from "../../ui/messages";
 import { Slot } from "../../ui/Slot";
@@ -40,10 +42,12 @@ function Film({ work }: { work: Project }) {
   const store = useCutStore();
   const mode = useCut((state) => state.mode);
   const editor = useEditor(work.id);
-  useTimeline(work.id, !isMaking(mode));
+  const length = useTimeline(work.id, !isMaking(mode)).data?.duration;
   useFollowSelection(work.id);
   const player = usePlayer(work.id);
   useExportFailure(work);
+  const offline = useOffline(work.id);
+  const { refresh } = useRefresh(work.id);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const status = statusOf(mode);
   const label = status && messages.status[status];
@@ -74,10 +78,14 @@ function Film({ work }: { work: Project }) {
 
   // The top bar keeps its place while the film exports (M9-2: no banner).
   // What comes and goes is left of the spacer's right end, so it takes the
-  // spacer's room and moves nothing: the status label after undo, and in
-  // M9-1 下载 and the 导出中 line left of 导出 (an ActionButton, whose
-  // minimum width keeps 导出 and 导出中 the same). The 2 px line under the
-  // bar is drawn over its border.
+  // spacer's room and moves nothing: the status label after undo (生成中,
+  // 生成失败; 导出中 is the button's alone), and in M9-1 下载 and the 导出中
+  // line left of 导出 (an ActionButton, whose minimum width keeps 导出 and
+  // 导出中 the same). 反馈 comes before them, as the prototype orders it.
+  // The film's length follows its name once it is made, 1024 wide and more
+  // (M6-6). The 2 px line under the bar is drawn over its border, and the
+  // line saying the network is down hangs under the bar, over the page, so
+  // it moves nothing either.
   return (
     <ActionLock.Provider value={editor.locked}>
       <div className={styles.cut} ref={page} data-exporting={mode === "exporting"}>
@@ -86,12 +94,16 @@ function Film({ work }: { work: Project }) {
             {messages.back}
           </button>
           <h1>{work.name}</h1>
+          {made && length !== undefined && (
+            <span className={`${styles.filmLength} ${styles.wideOnly}`}>{messages.filmLength(clock(length))}</span>
+          )}
           <UndoButton workId={work.id} />
           {label && <span className={styles.status}>{label}</span>}
           <span className={styles.spacer} />
-          <Slot id="M9-1" />
           <Slot id="M9-3" />
+          <Slot id="M9-1" />
           {mode === "exporting" && <ExportLine />}
+          {made && offline && <OfflineLine refresh={refresh} />}
         </header>
         <div className={styles.cutMain}>
           <div className={styles.center}>
@@ -117,6 +129,21 @@ function ExportLine() {
   return (
     <div className={styles.exportLine} role="progressbar" aria-label={messages.exportProgress}>
       <span />
+    </div>
+  );
+}
+
+// OfflineLine says the network is down, under the top bar, once for the
+// page (PRD A.2 网络中断, made film): the preview does not say each shot
+// failed meanwhile (app/player.ts). Its 重试 is the top bar's 刷新, which
+// M6-5 (#847) completes in useRefresh.
+function OfflineLine({ refresh }: { refresh: () => void }) {
+  return (
+    <div className={styles.offline} role="status">
+      <span>{messages.offline}</span>
+      <button type="button" className={styles.offlineRetry} onClick={refresh}>
+        {messages.retry}
+      </button>
     </div>
   );
 }
@@ -298,8 +325,9 @@ function Tracks({ mode, workId }: { mode: CutMode; workId: string }) {
 }
 
 // Parts stands in for M6-3's blocks until the feature. While the film is
-// made the parts cannot be clicked; while it exports neither can (M9-2: the
-// timeline is grey and read only).
+// made the parts cannot be clicked, and each says its length, outlined in
+// line 2 with no fill (PRD A.2 生成中态); while it exports neither can be
+// clicked (M9-2: the timeline is grey and read only).
 function Parts({ workId, making }: { workId: string; making: boolean }) {
   const store = useCutStore();
   const exporting = useCut((state) => state.mode === "exporting");
@@ -307,7 +335,7 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
   const timeline = useTimeline(workId, false);
   const parts = (making ? song.data?.parts : timeline.data?.parts) ?? [];
   return (
-    <div className={styles.parts}>
+    <div className={styles.parts} data-making={making}>
       {parts.map((part) => (
         <button
           key={part.index}
@@ -317,6 +345,7 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
           onClick={() => store.set({ activePart: part.index, playhead: part.start })}
         >
           {part.label}
+          {making && <span className={styles.partLength}>{clock(part.end - part.start)}</span>}
         </button>
       ))}
     </div>

@@ -88,7 +88,7 @@ describe("Venus's shell", () => {
     expect(screen.getByRole("region", { name: "M5-1" })).toBeInTheDocument();
     expect(screen.getByText("生成完成后出现")).toBeInTheDocument();
     expect(
-      await within(screen.getByRole("region", { name: "M6-3" })).findByRole("button", { name: "副歌" }),
+      await within(screen.getByRole("region", { name: "M6-3" })).findByRole("button", { name: /^副歌/ }),
     ).toBeDisabled();
 
     // Made: the player, the assistant and the shots; the label goes.
@@ -130,7 +130,7 @@ describe("what the shell tells once", () => {
       fake.options.advanceOnRead = false;
       fake.export(project.id, "e");
     });
-    expect(await screen.findByText(messages.status.exporting)).toBeInTheDocument();
+    expect(await screen.findByRole("progressbar", { name: messages.exportProgress })).toBeInTheDocument();
     // Half the shots, then the rest (exportProgress).
     act(() => {
       fake.step(project.id);

@@ -199,7 +199,7 @@ describe("the player (M6-1)", () => {
       fake.options.advanceOnRead = false;
       fake.export(workId, "e");
     });
-    expect(await screen.findByText(messages.status.exporting)).toBeInTheDocument();
+    expect(await screen.findByRole("progressbar", { name: messages.exportProgress })).toBeInTheDocument();
     expect(getComputedStyle(shotTrack()).pointerEvents).toBe("none");
     // Even a press that reaches the band moves nothing.
     const band = found(card(2).parentElement?.querySelector("[data-drag]"), "band");
