@@ -45,6 +45,12 @@ type Store struct {
 	// search finds windows by text for editing (#596); without it searching
 	// and shuffling are not available.
 	search WindowSearch
+	// assistant is the film page assistant's table of tools (#887), and
+	// assistantModel the model that stands in for the member's Hermes
+	// until anas-api drives it (12e); without one a sentence answers
+	// assistant_unavailable.
+	assistant      *assistantTools
+	assistantModel AssistantModel
 	// thumbnails holds a place for each thumbnail being taken.
 	thumbnails chan struct{}
 	// proxies are the videos' preview proxies (venusmedia.go); nil while
@@ -128,6 +134,10 @@ type Options struct {
 	// (external.PlanMarkers); without them no member's VNAS is asked to
 	// plan.
 	Markers Markers
+	// AssistantModel answers the film page assistant's sentences until
+	// anas-api asks the member's Hermes itself (#887, 12e); without it they
+	// answer assistant_unavailable.
+	AssistantModel AssistantModel
 	// Plans is how many films, 方案, each job started makes: 0 is
 	// DefaultPlans, more than MaxPlans is refused.
 	Plans  int
@@ -145,11 +155,16 @@ func Open(ctx context.Context, root string, options Options) (*Store, error) {
 	if options.Plans < 0 || options.Plans > MaxPlans {
 		return nil, fmt.Errorf("the VideoCut store makes at most %d 方案 a job, not %d", MaxPlans, options.Plans)
 	}
+	assistant, err := loadAssistantTools()
+	if err != nil {
+		return nil, err
+	}
 	database, err := db.Open(ctx, root)
 	if err != nil {
 		return nil, err
 	}
 	store := &Store{db: database, root: root, grants: options.Grants, media: options.Media, music: options.Music, compute: options.Compute,
+		assistant: assistant, assistantModel: options.AssistantModel,
 		now: options.Now, logger: options.Logger, wake: make(chan struct{}, 1),
 		jobCompute: options.JobCompute, editing: options.Editing, planner: options.Planner, search: options.WindowSearch, thumbnails: make(chan struct{}, MaxThumbnails),
 		jobWake: make(chan struct{}, 1), exportWake: make(chan struct{}, 1), running: map[string]context.CancelCauseFunc{}, beat: heartbeat,
@@ -201,6 +216,7 @@ func (s *Store) StartWorkers(ctx context.Context) error {
 	if s.editing != nil {
 		s.soon(s.RunVenusExports)
 	}
+	s.soon(s.sweepAssistantEvery)
 	return nil
 }
 
