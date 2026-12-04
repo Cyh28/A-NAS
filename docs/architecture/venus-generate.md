@@ -100,7 +100,7 @@
 
 ### 2. Venus 的歌这一步在 Go 里写
 
-- **读哪首歌**：每次跑这一步都读作品**当前**设置里的歌，不读任务快照：开始生成后导入的歌被判不可用时，#719 会把作品设置里的歌换回导入前那首（`app/venussongs.go`，由 `app/analysis.go` 的 `finish` 触发）。歌的 id 与分析版本放进这一步的 `input_key`，歌换了就重跑，后面的规划随之重跑。
+- **读哪首歌**：每次跑这一步都读作品**当前**设置里的歌，不读任务快照：开始生成后导入的歌被判不可用时，#719 会把作品设置里的歌换回导入前那首（`app/venussongs.go`，由 `app/analysis.go` 的 `finish` 触发）；所选的内置歌被移出曲库时，换成曲库的默认歌（见下面“内置歌在开始生成后被移出曲库”）。歌的 id 与分析版本放进这一步的 `input_key`，歌换了就重跑，后面的规划随之重跑。
 - **等歌分析完**：导入的歌还在分析中时，这一步 `stepWait`（不计次），PRD 3.4“生成等这首歌分析完再开始编排”（[Venus 规格“排队”](../specs/venus.md#排队)）。
 - 取结构：内置歌读曲库里的结构，导入歌读它的分析结果；用 `domain.VenusFilmSpan` 定起止。
 - 切段落与卡位：区间内的每个 allin1 段落是一个段落；副歌每 1 小节一个卡位，其余每 2 小节一个，从段落开头数第 2、4…条小节线，最后一段从结尾往回数，最后一个镜头完整（同首版 `algo/music.py` 的 `parts`）。和首版不同的是**卡位首尾相接、正好铺满成片区间**：首版遇到在区间里不到 1 秒的段落就丢掉、不到 0.5 秒的卡位也丢掉，时间线上会留空洞，PRD 3.0 的结构硬约束是“时长 = 卡位、总时长 = 主歌 + 副歌”。所以不到 1 秒的段落并进前一段（第一段并进后一段），不到 0.5 秒的卡位并进相邻的卡位，不丢。
@@ -108,7 +108,7 @@
 - `GET /projects/{id}/song`（`getVideoCutSongStructure`）用同一个函数，生成中态据此画空段落块；`energy`、`beats` 从同一份结构取。
 - 规划读到的音乐数据形状照首版（各段的起止、强度、卡位），Go 与 Python 两边的测试读同一份样例（`internal/videocut/domain/testdata/`）。
 - **内置歌在开始生成后被移出曲库**（比如系统更新换了曲库；[决定记录](../decisions/2026-12-04-venus-generate.md)“内置歌被移出曲库”，开发定）：照导入歌的做法，自动换成曲库的默认歌（`catalog.Initial()`），带 `song.replaced`，作品不进失败态。现在作品读出时按曲库核对、把这种歌标 `unusable`，开始生成之后“留给编排处理（待定）”（[开始页与准备页技术设计](venus-start-prepare.md)第 91 行）；做法是把 #719 的 `replaceUnusable`（`app/venussongs.go`）放宽到内置歌，同一处、同样的时机（分析结束、每次清扫）换，这一部分请建树确认（[J4](#j4-内置歌在开始生成后被移出曲库)）。`venus-song` 读到还没换掉的这种歌时，先调同一个函数换掉再往下走，不等下一次清扫。
-  - 契约 `VideoCutSongRef.replaced` 加 `from`（`imported` 或 `builtin`），网页据此选文案；内置歌被换时的文案 PRD 没写，暂定“原来选的歌已不在曲库，已改用「歌名」”（作者自定，可改），由成片页 M5（#845）显示，组件仍是 `SongReplaced`。契约归成片页，随 G2 改。
+  - 契约 `VideoCutProjectSong.replaced` 加 `from`（`imported` 或 `builtin`），网页据此选文案；内置歌被换时的文案 PRD 和原型都没写，暂定“原来选的歌已不在曲库，已改用「歌名」”（开发定，可改），由成片页 M5（#845）显示，组件仍是 `SongReplaced`。契约归成片页，随 G2 改。
 - **歌仍不可用**：导入的歌不可用、或内置歌被移出曲库，而曲库也没有可换的歌时（曲库没装或不合格，开始页决定第 22 条的“留给编排”），任务失败，原因 `service_down`。只有这一种情况。
 
 ### 3. Venus 的规划模板
@@ -287,7 +287,8 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 - **改什么**：
   - [开始页与准备页技术设计](venus-start-prepare.md)第 91 行“之后留给编排处理（待定）”→“开始生成之后照导入歌的做法，服务端换成曲库的默认歌，带 `song.replaced`（`from: builtin`），作品状态不变”；
   - `app/venussongs.go` 的 `replaceUnusable` 现在只接 `Source == imported`，放宽到内置歌：内置歌标了 `unusable`（曲库里没有了）时换成 `catalog.Initial()`，`replaced.title` 记被移出的那首；`venusSongReplaceable` 的状态不变；清扫里找待换作品的查询（`db` 的 `VenusImportedAfterGenerating`）也要带上内置歌；
-  - 契约 `VideoCutSongRef.status` 与 `replaced` 的说明补上内置歌这一种，`replaced` 加 `from`。
+  - 契约 `VideoCutProjectSong.status` 与 `replaced` 的说明补上内置歌这一种，`replaced` 加 `from`；
+  - [开始页与准备页技术设计](venus-start-prepare.md)第 153 行，`replaced` 的意思“替下了导入的 `title`”→“替下了导入的、或被移出曲库的内置歌的 `title`，`from` 说是哪一种”。
 - **为什么**：开始生成后成员不能换歌（PRD v0.5 3.4），留给编排只能失败；导入歌已经是自动换回、不进失败态，内置歌被系统更新移出曲库同样不是成员的错，照同样的做法最一致（[决定记录](../decisions/2026-12-04-venus-generate.md)，开发定，产品授权）。这是建树的待定项和代码，请他来做或点头由本方案改。
 
 ### J5 素材不足时回准备页再勾选（P1 照 PRD）
