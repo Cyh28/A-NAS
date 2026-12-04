@@ -4,7 +4,8 @@
 // it (the player follows the selection to its start); the card again, or
 // the blank between, takes the selection away. While the film plays into
 // another part, the player turns the track to it (app/player.ts), and the
-// card playing is kept in sight (useFollowPlaying).
+// current shot's card is kept in sight (useFollowPlaying). 1023 wide and
+// less, the tool row's part name, times and count give way (the prototype).
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef } from "react";
 
@@ -12,7 +13,7 @@ import type { Shot } from "../../api/client";
 import { select, useCut, useCutStore } from "../../app/cutStore";
 import { useTimeline } from "../../app/features";
 import { frameURL } from "../../app/media";
-import { shotAt, usePlayerView } from "../../app/player";
+import { shotAt } from "../../app/player";
 import { clock, duration } from "../../lib/time";
 import { messages } from "../../ui/messages";
 import styles from "./tracks.module.css";
@@ -155,30 +156,24 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
   );
 }
 
-// useFollowPlaying keeps the card playing in sight (the product manager's
-// decision of 12-04; the rule is the user's default): while the film plays
-// on into the next card, and that card is not wholly in the row's view, the
-// row scrolls it to its left edge. A pause, a drag (it pauses), a card or a
-// part clicked (a jump, not the next card) scroll nothing. It answers the
-// row of cards to put the ref on.
+// useFollowPlaying keeps the current shot's card in sight (PRD v0.2 M6-2):
+// whenever the card the playhead is in changes, playing, a card clicked or
+// the playhead dragged alike, and it is not wholly in the row's view, the
+// row scrolls the least that shows it. It answers the row of cards to put
+// the ref on.
 function useFollowPlaying(shots: readonly Shot[] | undefined) {
   const row = useRef<HTMLDivElement>(null);
-  const playing = usePlayerView().playing;
   const current = useCut((state) => shotAt(shots, state.playhead)?.slot);
-  const before = useRef<number | undefined>(undefined);
   useEffect(() => {
-    const last = before.current;
-    before.current = current;
-    if (!playing || !shots || last === undefined || current === undefined) return;
-    if (shots[shots.findIndex((shot) => shot.slot === last) + 1]?.slot !== current) return;
     const view = row.current;
-    const column = view?.querySelector<HTMLElement>(`[data-slot="${current}"]`);
+    const column = current === undefined ? null : view?.querySelector<HTMLElement>(`[data-slot="${current}"]`);
     if (!view || !column) return;
     const shown = view.getBoundingClientRect();
     const box = column.getBoundingClientRect();
-    if (box.left >= shown.left && box.right <= shown.right) return;
-    view.scrollLeft += box.left - shown.left;
-  }, [shots, playing, current]);
+    // Wider than the row, or off its left side: its left edge to the row's.
+    if (box.left < shown.left || box.width > shown.width) view.scrollLeft += box.left - shown.left;
+    else if (box.right > shown.right) view.scrollLeft += box.right - shown.right;
+  }, [current]);
   return row;
 }
 

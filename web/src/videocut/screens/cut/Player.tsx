@@ -19,36 +19,44 @@ export function Player({ workId, aspect }: { workId: string; aspect: string }) {
   const screen = useRef<HTMLDivElement>(null);
   const { audio, pictures } = usePlayerMedia(workId);
   const view = usePlayerView();
-  const { toggle } = usePlayer(workId);
+  const { toggle, retryPicture } = usePlayer(workId);
   const length = useTimeline(workId, false).data?.duration ?? 0;
   const [first, second] = pictures;
+  const playLabel = view.playing ? messages.pause : messages.play;
   return (
     <section className={styles.player} aria-label={messages.player}>
       <div className={styles.stage}>
         <div ref={screen} className={styles.screen}>
           <video ref={first} className={styles.picture} data-front={view.front === 0} muted playsInline />
           <video ref={second} className={styles.picture} data-front={view.front === 1} muted playsInline />
-          {!view.picture && <div className={styles.loading}>{messages.pictureLoading}</div>}
+          {!view.picture &&
+            (view.failed ? (
+              // Ten seconds without a frame (M6-1): this shot alone is loaded again.
+              <div className={styles.loading}>
+                <span>{messages.pictureFailed}</span>
+                <button type="button" className={styles.retry} onClick={retryPicture}>
+                  {messages.retry}
+                </button>
+              </div>
+            ) : (
+              <div className={styles.loading}>{messages.pictureLoading}</div>
+            ))}
           <PlayingShot workId={workId} />
         </div>
       </div>
       <audio ref={audio} preload="auto" />
       <div className={styles.transport}>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label={view.playing ? messages.pause : messages.play}
-          onClick={toggle}
-        >
+        <button type="button" className={styles.button} aria-label={playLabel} title={playLabel} onClick={toggle}>
           {view.playing ? <Pause size={16} /> : <Play size={16} />}
         </button>
+        {/* The film's length stays at every width (the prototype's transport row). */}
         <span className={styles.time}>
           <Timecode />
-          <span className={layout.wideOnly}>{` / ${clock(length)}`}</span>
+          {` / ${clock(length)}`}
         </span>
         <span className={styles.spacer} />
-        <span className={styles.tag}>{messages.previewTag}</span>
-        <span className={`${styles.tag} ${layout.wideOnly}`}>{aspect}</span>
+        {/* The aspect is plain text: no frame on what cannot be clicked (PRD v0.2). */}
+        <span className={`${styles.aspect} ${layout.wideOnly}`}>{aspect}</span>
         <span className={layout.wideOnly}>
           <FullScreen target={screen} />
         </span>

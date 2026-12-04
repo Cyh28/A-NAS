@@ -12,13 +12,13 @@ export const cut = {
   filmLength: (length: string) => `· ${length}`,
   offline: "网络中断，请重试",
   // The player (M6-1): the transport row, the shot under the picture, and
-  // a shot whose video has not loaded.
+  // a shot whose video has not loaded, or failed to in 10 seconds.
   player: "播放器",
   play: "播放",
   pause: "暂停",
-  previewTag: "预览",
   fullScreen: "全屏",
   pictureLoading: "加载中",
+  pictureFailed: "这段画面加载失败",
   // A toast: the song could not be played, and the film paused (the user's default of 12-04).
   songFailed: "音乐播放失败",
   playingShot: (part: string, slot: number) => `${part} · 镜头 ${slot}`,

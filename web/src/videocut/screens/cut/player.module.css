@@ -45,14 +45,27 @@
   visibility: visible;
 }
 
-/* A shot whose video has not loaded: grey, while the song goes on. */
+/* A shot whose video has not loaded: grey, while the song goes on; after
+   ten seconds, 这段画面加载失败 and 重试. */
 .loading {
   position: absolute;
   inset: 0;
   display: grid;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-2);
   background: var(--vn-raised);
   color: var(--vn-muted);
+}
+
+.retry {
+  padding: 2px var(--space-3);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--vn-text);
+  font: inherit;
+  cursor: pointer;
 }
 
 .playingShot {
@@ -97,10 +110,9 @@
   flex: 1;
 }
 
-.tag {
-  padding: 1px var(--space-2);
-  border: 1px solid var(--vn-line);
-  border-radius: var(--radius-xs);
+/* The aspect: plain text, as the prototype's .chip (PRD v0.2: no frame on
+   what cannot be clicked). */
+.aspect {
   color: var(--vn-muted);
-  font-size: var(--vn-text-11);
+  font-size: var(--vn-text-12);
 }

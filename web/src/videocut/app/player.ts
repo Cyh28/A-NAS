@@ -12,7 +12,7 @@
 // playhead dragged, an edit playing again from its first changed shot) is a
 // seek the player follows. Playing or paused is the player's alone; the
 // shot track, which may not call it, writes dragging, and the player pauses.
-import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 
 import type { Shot } from "../api/client";
 import { messages } from "../ui/messages";
@@ -20,6 +20,7 @@ import { useToast } from "../ui/Toast";
 import { type CutState, type CutStore, useCut, useCutStore } from "./cutStore";
 import { useSongStructure, useTimeline } from "./features";
 import { projectSongURL, proxyURL } from "./media";
+import { useOffline } from "./network";
 import { perPage, releaseMedia } from "./resources";
 
 // SLOWEST is the slowest a browser plays a video: playbackRate below about
@@ -63,7 +64,20 @@ export interface PlayerView {
   playing: boolean;
   front: 0 | 1; // the <video> showing
   picture: boolean; // whether it has a frame to show; without, the shot is grey and says 加载中
+  failed: boolean; // no frame for PICTURE_WAIT: it says 这段画面加载失败, with 重试
 }
+
+// What the player tells the page about: the song failing to play, and a
+// shot's picture failing for the third time or more in this opening.
+export type Trouble = "song" | "picture";
+
+// A shot whose picture has failed this many times in this opening also says
+// to contact us (M6-1: 连续失败3次起).
+const CONTACT_FROM = 3;
+
+// PictureWait is how long a shot in front may show no frame before it says
+// it failed: 10 seconds (M6-1), less in tests.
+export const PictureWait = createContext(10_000);
 
 interface Film {
   workId: string;
@@ -92,9 +106,17 @@ const begin = (element: HTMLMediaElement, refused: (error: unknown) => void = ()
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 
 export class FilmPlayer {
-  private view: PlayerView = { playing: false, front: 0, picture: false };
+  private view: PlayerView = { playing: false, front: 0, picture: false, failed: false };
   private readonly listeners = new Set<() => void>();
-  private readonly songFailures = new Set<() => void>();
+  private readonly troubles = new Set<(trouble: Trouble) => void>();
+  // A shot in front with no frame: which shot is waited for, and since when.
+  private waitingFor: string | undefined;
+  private waitTimer: ReturnType<typeof setTimeout> | undefined;
+  private wait = 10_000;
+  private failedShot: string | undefined; // the shot in front said to have failed
+  private readonly failures = new Map<string, number>(); // by shot, in this opening; a frame clears it
+  private reloads = 0; // makes each 重试's address new
+  private offline = false; // the network is down: a picture failing is the top bar's to say
   private audio: HTMLAudioElement | null = null;
   private pictures: Picture[] = [];
   private film: Film | null = null;
@@ -116,19 +138,56 @@ export class FilmPlayer {
 
   readonly getView = () => this.view;
 
-  /** Told each time the song fails to play: the play pressed, or the song breaking off as it plays. */
-  readonly onSongFailed = (listener: () => void) => {
-    this.songFailures.add(listener);
+  /**
+   * Told each time the song fails to play (the play pressed, or the song
+   * breaking off as it plays), and each time a shot's picture fails for the
+   * third time or more in this opening.
+   */
+  readonly onTrouble = (listener: (trouble: Trouble) => void) => {
+    this.troubles.add(listener);
     return () => {
-      this.songFailures.delete(listener);
+      this.troubles.delete(listener);
     };
   };
+
+  private tell(trouble: Trouble) {
+    for (const listener of this.troubles) listener(trouble);
+  }
 
   // songFailed pauses, and tells it.
   private songFailed() {
     this.pause();
-    for (const listener of this.songFailures) listener();
+    this.tell("song");
   }
+
+  /** How long a shot in front may show no frame before it says it failed. */
+  setWait(ms: number) {
+    this.wait = ms;
+  }
+
+  /**
+   * Whether the network is down. While it is, a shot with no frame says
+   * 加载中 and no more: the top bar says the network is down. Back up, the
+   * shot in front is waited for again from now.
+   */
+  setOffline(offline: boolean) {
+    if (this.offline === offline) return;
+    this.offline = offline;
+    if (!offline) this.lookAgain();
+  }
+
+  /** 重试 on a shot that failed: its picture alone is loaded again, from a new address. */
+  readonly retryPicture = () => {
+    const film = this.film;
+    const shot = film ? film.shots[shotIndexAt(film.shots, this.written)] : undefined;
+    const picture = this.pictures[this.view.front];
+    if (!shot || !picture || keyOf(shot) !== this.failedShot) return;
+    this.failedShot = undefined;
+    this.waitingFor = undefined;
+    this.load(picture, shot, true);
+    this.place(picture, shot, this.written, true);
+    this.lookAgain();
+  };
 
   private setView(change: Partial<PlayerView>) {
     const keys = Object.keys(change) as (keyof PlayerView)[];
@@ -175,7 +234,9 @@ export class FilmPlayer {
       this.film = null;
       this.showing = undefined;
       this.part = undefined;
-      this.setView({ front: 0, picture: false });
+      this.stopWaiting();
+      this.failedShot = undefined;
+      this.setView({ front: 0, picture: false, failed: false });
     };
   }
 
@@ -315,6 +376,12 @@ export class FilmPlayer {
     const key = keyOf(shot);
     let front = this.view.front;
     let exact = jump;
+    if (key !== this.showing) {
+      // Another shot in front: it is waited for afresh, and a failure said
+      // of the last one goes with it.
+      this.failedShot = undefined;
+      this.stopWaiting();
+    }
     if (jump || key !== this.showing) {
       const back: 0 | 1 = front === 0 ? 1 : 0;
       if (this.pictures[back].shot === key) front = back;
@@ -336,12 +403,14 @@ export class FilmPlayer {
     this.lookAgain();
   }
 
-  // load readies a picture for a shot, waiting at its in point.
-  private load(picture: Picture, shot: Shot) {
+  // load readies a picture for a shot, waiting at its in point. Again (重试),
+  // its address takes a new query, so the browser loads it anew.
+  private load(picture: Picture, shot: Shot, again = false) {
     const film = this.film;
     if (!film) return;
     const element = picture.element;
-    const url = proxyURL(film.workId, shot.assetId);
+    const plain = proxyURL(film.workId, shot.assetId);
+    const url = again ? `${plain}?retry=${++this.reloads}` : plain;
     if (element.getAttribute("src") !== url) {
       picture.failed = false;
       element.src = url;
@@ -372,11 +441,48 @@ export class FilmPlayer {
     else if (!playing) halt(element);
   }
 
-  // lookAgain says whether the front picture has a frame to show.
+  // lookAgain says whether the front picture has a frame to show. A frame
+  // clears the shot's failures; without one, the shot is waited for from
+  // the moment it came to the front, paused or not (the user's decision of
+  // 12-04 on PRD M6-1's 10 seconds).
   private lookAgain() {
     const picture = this.pictures[this.view.front];
     const shows = !!picture && !picture.failed && picture.element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
-    this.setView({ picture: shows });
+    const shot = this.showing;
+    if (shows) {
+      this.stopWaiting();
+      if (shot) this.failures.delete(shot);
+      this.failedShot = undefined;
+    } else if (shot && shot !== this.waitingFor && shot !== this.failedShot && !this.offline) {
+      this.startWaiting(shot);
+    }
+    this.setView({ picture: shows, failed: !shows && shot !== undefined && shot === this.failedShot });
+  }
+
+  private startWaiting(shot: string) {
+    this.stopWaiting();
+    this.waitingFor = shot;
+    this.waitTimer = setTimeout(() => this.waited(shot), this.wait);
+  }
+
+  private stopWaiting() {
+    clearTimeout(this.waitTimer);
+    this.waitTimer = undefined;
+    this.waitingFor = undefined;
+  }
+
+  // waited: the shot in front had no frame for the whole wait. It failed,
+  // unless the network is down (the top bar says so; it is waited for again
+  // once the network is back) or another shot came in front meanwhile.
+  private waited(shot: string) {
+    this.waitTimer = undefined;
+    this.waitingFor = undefined;
+    if (shot !== this.showing || this.view.picture || this.offline) return;
+    this.failedShot = shot;
+    const times = (this.failures.get(shot) ?? 0) + 1;
+    this.failures.set(shot, times);
+    this.lookAgain();
+    if (times >= CONTACT_FROM) this.tell("picture");
   }
 }
 
@@ -398,7 +504,13 @@ export function usePlayer(workId: string) {
     const start = startOf(shots, slot);
     if (start !== undefined) store.set({ playhead: start });
   };
-  return { seekToSlot, play: player.play, pause: player.pause, toggle: player.toggle };
+  return {
+    seekToSlot,
+    play: player.play,
+    pause: player.pause,
+    toggle: player.toggle,
+    retryPicture: player.retryPicture,
+  };
 }
 
 /** Whether the film plays, the picture showing, and whether it has a frame. */
@@ -421,14 +533,22 @@ export function usePlayerMedia(workId: string) {
   const timeline = useTimeline(workId, false).data;
   const song = useSongStructure(workId);
   const toast = useToast();
+  const wait = useContext(PictureWait);
+  const offline = useOffline(workId);
   // A song structure that cannot be read leaves the film at the song's start.
   const songFrom = song.isPending ? undefined : (song.data?.from ?? 0);
+  useEffect(() => player.setWait(wait), [player, wait]);
+  useEffect(() => player.setOffline(offline), [player, offline]);
   useEffect(() => {
     if (!audio.current || !first.current || !second.current) return;
     return player.attach(audio.current, first.current, second.current);
   }, [player]);
-  // A song that fails to play pauses, and says so (the user's default of 12-04).
-  useEffect(() => player.onSongFailed(() => toast(messages.songFailed)), [player, toast]);
+  // A song that fails to play pauses, and says so (the user's default of
+  // 12-04); a shot's picture failing a third time or more says to contact us (M6-1).
+  useEffect(
+    () => player.onTrouble((trouble) => toast(trouble === "song" ? messages.songFailed : messages.tooManyRetries)),
+    [player, toast],
+  );
   useEffect(() => {
     if (!timeline || songFrom === undefined) return;
     player.setFilm({ workId, shots: timeline.shots, duration: timeline.duration, songFrom });

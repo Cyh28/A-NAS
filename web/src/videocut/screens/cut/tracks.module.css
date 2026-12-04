@@ -83,12 +83,16 @@
   object-fit: cover;
 }
 
+/* The number and the length are plain text over the frame (PRD v0.1: no
+   block behind what cannot be clicked); a shadow keeps them readable on a
+   light frame, as the prototype's .ix and .du. */
 .index,
 .length {
   position: absolute;
-  padding: 0 3px;
-  border-radius: 2px;
-  background: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.9),
+    0 1px 3px rgba(0, 0, 0, 0.7);
 }
 
 .index {
@@ -194,6 +198,14 @@
 @container venus (max-width: 1021px) {
   .music {
     height: 48px;
+  }
+  /* The tool row's part name, times and count give way (the prototype's
+     .toolname); the row keeps its height for the parts that join it (M6-3). */
+  .tools {
+    min-height: 1.5em;
+  }
+  .tools > * {
+    display: none;
   }
 }
 

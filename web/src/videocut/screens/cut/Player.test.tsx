@@ -6,15 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { http, server } from "../../../test/server";
 import type { Timeline } from "../../api/client";
 import { CutProvider, createCutStore } from "../../app/cutStore";
-import { SLOWEST } from "../../app/player";
+import { PictureWait, SLOWEST } from "../../app/player";
 import { keys } from "../../app/works";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
 import { messages } from "../../ui/messages";
 import { ToastProvider } from "../../ui/Toast";
 import { VideoCutPanel } from "../../VideoCutPanel";
+import layout from "../layout.module.css";
 import { MusicTrack } from "./MusicTrack";
 import { ShotTrack } from "./ShotTrack";
+import tracks from "./tracks.module.css";
 
 // The player (M6-1), the shot track (M6-2) and the music track (M6-4), on
 // the stand-ins. jsdom plays nothing: the song's time is set by hand and
@@ -88,8 +90,15 @@ function load(video: HTMLVideoElement, ok = true) {
   });
 }
 
-async function openFilm() {
-  render(<VideoCutPanel poll={30} />);
+// openFilm opens the film page; wait is how long a shot may show no frame
+// before it says it failed (10 seconds on the page, by default far longer
+// than a test here).
+async function openFilm(wait = 60_000) {
+  render(
+    <PictureWait.Provider value={wait}>
+      <VideoCutPanel poll={30} />
+    </PictureWait.Provider>,
+  );
   await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
   await screen.findByRole("button", { name: messages.shot(1) });
   // The film is the player's once the song's place in it is read.
@@ -103,11 +112,15 @@ describe("the player (M6-1)", () => {
   it("shows the transport row, plays and pauses with its button and the space bar, and stops on the last frame", async () => {
     await openFilm();
     const player = screen.getByRole("region", { name: messages.player });
-    expect(within(player).getByText(messages.previewTag)).toBeInTheDocument();
-    expect(within(player).getByText("16:9")).toBeInTheDocument();
+    // No 预览 tag; the aspect is plain text (PRD v0.2), the length shows at every width.
+    expect(within(player).queryByText("预览")).toBeNull();
+    const aspect = within(player).getByText("16:9");
+    expect(getComputedStyle(aspect).borderTopStyle).not.toBe("solid");
     expect(within(player).getByRole("button", { name: messages.fullScreen })).toBeInTheDocument();
+    expect(within(player).getByRole("button", { name: messages.play })).toHaveAttribute("title", messages.play);
     expect(playhead()).toHaveTextContent(/^0:00\.0$/);
-    expect(within(player).getByText(/\/ 0:30/)).toBeInTheDocument();
+    const length = within(player).getByText(/\/ 0:30/);
+    expect(length.closest(`.${layout.wideOnly}`)).toBeNull();
     expect(within(player).getByText(messages.playingShot("前奏", 1))).toBeInTheDocument();
     // Two pictures: the first shot in front, the next one waiting behind at its in point.
     const [first, second] = pictures();
@@ -271,6 +284,74 @@ describe("the player (M6-1)", () => {
     expect(screen.queryByText(messages.songFailed)).toBeNull();
   });
 
+  it("says 这段画面加载失败 after the wait, paused too; 重试 loads this shot alone again; from the third, to contact us", async () => {
+    await openFilm(50);
+    const player = screen.getByRole("region", { name: messages.player });
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    // Paused, no frame: after the wait it failed (10 seconds on the page).
+    expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+    const behind = found(
+      pictures().find((picture) => picture !== front()),
+      "picture behind",
+    );
+    const waiting = behind.getAttribute("src");
+
+    // 重试: this shot's picture from a new address; the one waiting behind is left alone.
+    await userEvent.click(within(player).getByRole("button", { name: messages.retry }));
+    expect(front().getAttribute("src")).toMatch(/\/proxy\?retry=1$/);
+    expect(behind.getAttribute("src")).toBe(waiting);
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+    expect(screen.queryByText(messages.tooManyRetries)).toBeNull();
+
+    // The third failure of this shot says to contact us.
+    await userEvent.click(within(player).getByRole("button", { name: messages.retry }));
+    expect(front().getAttribute("src")).toMatch(/\/proxy\?retry=2$/);
+    expect(await screen.findByText(messages.tooManyRetries)).toBeInTheDocument();
+
+    // A frame at last: the shot shows, and its failures are cleared.
+    await userEvent.click(within(player).getByRole("button", { name: messages.retry }));
+    load(front());
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+    expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
+  });
+
+  it("plays on past a shot that failed: the next comes at its time", async () => {
+    await openFilm(50);
+    const player = screen.getByRole("region", { name: messages.player });
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+    expect(playing.has(song())).toBe(true);
+    songAt(2.1);
+    expect(within(player).getByText(messages.playingShot("前奏", 2))).toBeInTheDocument();
+    expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+  });
+
+  it("while the network is down, says no shot failed: the top bar says the network is down", async () => {
+    let online = false;
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
+    try {
+      await openFilm(50);
+      const player = screen.getByRole("region", { name: messages.player });
+      expect(screen.getByText(messages.offline)).toBeInTheDocument();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
+      expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+      // Back up: the shot is waited for again from now.
+      act(() => {
+        online = true;
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(screen.queryByText(messages.offline)).toBeNull();
+      expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+    } finally {
+      delete (window.navigator as { onLine?: boolean }).onLine;
+      // The query client's own idea of the network is the whole test run's.
+      window.dispatchEvent(new Event("online"));
+    }
+  });
+
   it("turns to the next shot waiting at its in point without a seek, and puts a picture that drifts back", async () => {
     await openFilm();
     for (const picture of pictures()) load(picture);
@@ -386,6 +467,10 @@ describe("the shot track (M6-2)", () => {
     // Each card: its number in the film, its length and its first frame.
     expect(within(card(5)).getByText("5")).toBeInTheDocument();
     expect(within(card(5)).getByText("2秒")).toBeInTheDocument();
+    // Plain text over the frame, no dark block behind (PRD v0.1).
+    for (const text of ["5", "2秒"]) {
+      expect(getComputedStyle(within(card(5)).getByText(text)).backgroundColor).not.toBe("rgba(0, 0, 0, 0.55)");
+    }
     expect(card(5).querySelector("img")?.getAttribute("src")).toMatch(/\/frame\?t=0$/);
     // By length, and never narrower than 48 px.
     const column = found(card(5).parentElement, "column");
@@ -465,7 +550,7 @@ describe("the shot track (M6-2)", () => {
     expect(within(shotTrack()).getByText("前奏")).toBeInTheDocument();
   });
 
-  it("scrolls the next card into sight as the film plays on to it, and only then", async () => {
+  it("keeps the current card in sight: playing, a card clicked, the playhead dragged", async () => {
     // jsdom lays nothing out: the row shows 250 px, its cards are 100 px
     // wide side by side, moved by how far the row is scrolled.
     const scrolled = new WeakMap<Element, number>();
@@ -489,27 +574,54 @@ describe("the shot track (M6-2)", () => {
     const player = screen.getByRole("region", { name: messages.player });
     await userEvent.click(within(player).getByRole("button", { name: messages.play }));
     const row = () => found(card(3).parentElement?.parentElement, "row");
+    const scrollTo = (left: number) =>
+      act(() => {
+        row().scrollLeft = left;
+      });
 
-    // 主歌 (slots 3–7): 3 and 4 are in sight; 5 is past the row's right edge.
+    // Playing, 主歌 (slots 3–7): 3 and 4 are in sight; 5 is past the row's
+    // right edge, and the row scrolls the least that shows it.
     songAt(4.1);
     songAt(6.1);
     expect(row().scrollLeft).toBe(0);
     songAt(8.1);
-    expect(row().scrollLeft).toBe(200);
+    expect(row().scrollLeft).toBe(50);
 
-    // A jump while it plays (a card clicked) is not the next card: no scroll.
-    act(() => {
-      row().scrollLeft = 0;
-    });
-    await userEvent.click(card(7));
-    expect(row().scrollLeft).toBe(0);
-
-    // Paused, the playhead moved on to the next card (6, then 7) scrolls nothing either.
+    // Paused, a card clicked out of sight scrolls too (PRD v0.2: 点卡).
     await userEvent.click(within(player).getByRole("button", { name: messages.pause }));
-    await userEvent.click(card(6));
+    scrollTo(0);
     await userEvent.click(card(7));
-    expect(playhead()).toHaveTextContent(/^0:12\.0$/);
+    expect(row().scrollLeft).toBe(250);
+
+    // Off the left edge: back to the row's left edge.
+    await userEvent.click(card(3));
     expect(row().scrollLeft).toBe(0);
+
+    // The playhead dragged into a card out of sight scrolls it in (拖播放头).
+    const band = found(card(6).parentElement?.querySelector("[data-drag]"), "band");
+    fireEvent.pointerDown(band, { clientX: 320, pointerId: 1 });
+    expect(playhead()).toHaveTextContent(/^0:10\./);
+    expect(row().scrollLeft).toBe(150);
+    fireEvent.pointerUp(row(), { clientX: 320, pointerId: 1 });
+
+    // A card in sight scrolls nothing.
+    await userEvent.click(card(5));
+    expect(row().scrollLeft).toBe(150);
+  });
+
+  it("gives way, 1023 wide and less, to the tool row's part name, times and count (the prototype)", () => {
+    let hidden = false;
+    const visit = (rules: CSSRuleList, narrow: boolean) => {
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSStyleRule && narrow && rule.selectorText === `.${tracks.tools} > *`) {
+          hidden = rule.style.display === "none";
+        } else if ("cssRules" in rule && /^@container\s+venus\s+\(max-width:\s*1021px\)/.test(rule.cssText)) {
+          visit(rule.cssRules as CSSRuleList, true);
+        }
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) visit(sheet.cssRules, false);
+    expect(hidden).toBe(true);
   });
 
   it("ends a drag the track cannot finish: when it goes, or when the film starts exporting", () => {
