@@ -245,7 +245,7 @@ func TestStoppingEndsAnAgentsListenStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	streams := listens{next: bearer{token}, open: make(chan struct{}, 1), ended: make(chan error, 1)}
+	streams := listens{next: bearer{token}, open: make(chan struct{}, 1), ended: make(chan ending, 1)}
 	// A handler for tools/list_changed makes the client listen for it.
 	client := mcp.NewClient(&mcp.Implementation{Name: "claude-code-test", Version: "1"}, &mcp.ClientOptions{
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {},
@@ -272,9 +272,17 @@ func TestStoppingEndsAnAgentsListenStream(t *testing.T) {
 		t.Fatalf("stopping waited %v for the agent", took)
 	}
 	select {
-	case err := <-streams.ended:
-		if !errors.Is(err, io.EOF) {
-			t.Fatalf("the listen stream was cut off: %v", err)
+	case ended := <-streams.ended:
+		if !errors.Is(ended.err, io.EOF) {
+			t.Fatalf("the listen stream was cut off: %v", ended.err)
+		}
+		// The listen's result came before the end, as when the agent ends it.
+		var last struct {
+			Method string
+			Result json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(ended.lastData), &last); err != nil || last.Method != "" || last.Result == nil {
+			t.Fatalf("the listen stream ended without its result; its last message: %s", ended.lastData)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the listen stream did not end")
@@ -283,13 +291,19 @@ func TestStoppingEndsAnAgentsListenStream(t *testing.T) {
 
 // listens passes an agent's requests to next and reports its first
 // subscriptions/listen stream: on open once the service answered it, and on
-// ended the error that ended its body, io.EOF when it ended whole. Both have
-// room for one; later streams, such as the client opening one again, are
-// not reported and never wait.
+// ended how it ended. Both have room for one; later streams, such as the
+// client opening one again, are not reported and never wait.
 type listens struct {
 	next  http.RoundTripper
 	open  chan struct{}
-	ended chan error
+	ended chan ending
+}
+
+// ending is how a stream ended: the error that ended its body, io.EOF when it
+// ended whole, and its last SSE data.
+type ending struct {
+	err      error
+	lastData string
 }
 
 func (l listens) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -309,19 +323,25 @@ func (l listens) RoundTrip(request *http.Request) (*http.Response, error) {
 
 type endingBody struct {
 	io.ReadCloser
-	ended chan<- error
-	once  sync.Once
+	ended chan<- ending
+	read  bytes.Buffer
 }
 
 func (b *endingBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	b.read.Write(p[:n])
 	if err != nil {
-		b.once.Do(func() {
-			select {
-			case b.ended <- err:
-			default:
+		var last string
+		for line := range strings.Lines(b.read.String()) {
+			if data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:"); ok {
+				last = strings.TrimSpace(data)
 			}
-		})
+		}
+		// The first end is the one reported; ended has room for one.
+		select {
+		case b.ended <- ending{err, last}:
+		default:
+		}
 	}
 	return n, err
 }
@@ -362,11 +382,13 @@ func startChain(t *testing.T) chain {
 	directory := sessiondir.New(controlDB)
 	t.Cleanup(func() { _ = directory.Close() })
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	// The service's own log is read only once it stopped.
+	var serviceLog bytes.Buffer
 	serviceCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- workspaceservice.Run(serviceCtx, workspaceservice.Config{Root: root, SocketPath: socket, Directory: directory, Logger: logger,
-			CheckStore: func(string) error { return nil }, RetryInterval: 20 * time.Millisecond,
+		done <- workspaceservice.Run(serviceCtx, workspaceservice.Config{Root: root, SocketPath: socket, Directory: directory,
+			Logger: slog.New(slog.NewTextHandler(&serviceLog, nil)), CheckStore: func(string) error { return nil }, RetryInterval: 20 * time.Millisecond,
 			// A temporary directory has less room than the data volume's reserve.
 			Admits: func(string, int64) (bool, error) { return true, nil }})
 	}()
@@ -374,9 +396,18 @@ func startChain(t *testing.T) chain {
 		cancel()
 		return <-done
 	})
+	// Every test stops the service promptly: nothing an agent or a member
+	// left open holds it for the grace.
 	t.Cleanup(func() {
+		began := time.Now()
 		if err := stop(); err != nil {
 			t.Error(err)
+		}
+		if took := time.Since(began); took > 5*time.Second {
+			t.Errorf("stopping the workspace service took %v", took)
+		}
+		if t.Failed() {
+			t.Logf("the workspace service's log:\n%s", serviceLog.String())
 		}
 	})
 	product := httptest.NewServer(httpapi.NewProduct(httpapi.ProductDependencies{

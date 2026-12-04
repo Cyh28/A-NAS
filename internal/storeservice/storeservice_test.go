@@ -38,15 +38,24 @@ func (sessions) AccountDeletion(context.Context, string) (accountid.AccountDelet
 	return accountid.AccountDeletion{}, errors.New("no deletions")
 }
 
-type store struct{ closed atomic.Bool }
+// store takes closing, a duration, to close.
+type store struct {
+	closed  atomic.Bool
+	closing *atomic.Int64
+}
 
-func (s *store) Close() error { s.closed.Store(true); return nil }
+func (s *store) Close() error {
+	time.Sleep(time.Duration(s.closing.Load()))
+	s.closed.Store(true)
+	return nil
+}
 
 type service struct {
 	t       *testing.T
 	socket  string
 	usable  atomic.Bool
 	opened  chan *store
+	closing atomic.Int64
 	entered chan struct{}
 	release chan struct{}
 	upkept  atomic.Int32
@@ -62,8 +71,8 @@ type service struct {
 
 // start runs a service whose API answers /quick at once and /slow once
 // release closes, each saying whether its store was still open, or that its
-// context ended; /wait answers once its context ends, as an MCP
-// subscriptions/listen stream does, and is the request EndsAtStop names.
+// context ended; /wait answers once the client leaves or the API's context
+// ends, as an MCP subscriptions/listen stream does.
 func start(t *testing.T, stuck bool) *service {
 	t.Helper()
 	// Unix socket paths are short; t.TempDir can exceed the limit.
@@ -85,17 +94,20 @@ func start(t *testing.T, stuck bool) *service {
 		done <- storeservice.Run(ctx, storeservice.Config[*store]{
 			Name: "test", Root: root, SocketPath: s.socket, Sessions: sessions{}, Unavailable: "test_unavailable",
 			Open: func(context.Context, string) (*store, error) {
-				opened := &store{}
+				opened := &store{closing: &s.closing}
 				s.opened <- opened
 				return opened, nil
 			},
-			API: func(opened *store) http.Handler {
+			API: func(served context.Context, opened *store) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path == "/wait" {
 						_, _ = io.WriteString(w, "waiting\n")
 						_ = http.NewResponseController(w).Flush()
 						s.entered <- struct{}{}
-						<-r.Context().Done()
+						select {
+						case <-r.Context().Done():
+						case <-served.Done():
+						}
 					}
 					if r.URL.Path == "/slow" {
 						s.entered <- struct{}{}
@@ -133,7 +145,6 @@ func start(t *testing.T, stuck bool) *service {
 			},
 			RetryInterval: 10 * time.Millisecond,
 			Logger:        slog.New(slog.NewTextHandler(&s.logs, nil)),
-			EndsAtStop:    func(r *http.Request) bool { return r.URL.Path == "/wait" },
 		})
 	}()
 	s.stop = sync.OnceValue(func() error {
@@ -162,6 +173,23 @@ func (s *service) get(path, token string) (int, string) {
 
 func (s *service) request(path, token string) (int, string, error) {
 	return s.requestWithin(5*time.Second, path, token)
+}
+
+type answer struct {
+	status int
+	body   string
+	err    error
+}
+
+// begin sends alice's request for path with no time limit of its own, so
+// that only the service ends it, and returns where its answer arrives.
+func (s *service) begin(path string) <-chan answer {
+	answered := make(chan answer, 1)
+	go func() {
+		status, body, err := s.requestWithin(0, path, "alice-session")
+		answered <- answer{status, body, err}
+	}()
+	return answered
 }
 
 // requestWithin gives up on the request after timeout, never when it is 0.
@@ -251,20 +279,30 @@ func TestTakingAStoreOutOfServiceWaitsForItsRequests(t *testing.T) {
 	eventually(t, "the store closes after the request", first.closed.Load)
 }
 
+// Taking a store out of service ends a request that waits until the client
+// leaves, as stopping does. Otherwise an agent's listen stream would keep the
+// store open on a data volume that went away, and the service unavailable,
+// until the agent left.
+func TestTakingAStoreOutOfServiceEndsRequestsThatWaitForTheClient(t *testing.T) {
+	s := start(t, false)
+	s.waitFor(http.StatusOK)
+	first := <-s.opened
+	waiting := s.begin("/wait")
+	<-s.entered
+	s.usable.Store(false)
+	eventually(t, "the store closes once out of service", first.closed.Load)
+	if got := <-waiting; got.err != nil || got.body != "waiting\nopen" {
+		t.Fatalf("the waiting request ended with %q %v", got.body, got.err)
+	}
+}
+
 // An ordinary request in progress when stopping begins finishes within the
 // grace with its context whole, as a workspace upload must: its one-time link
 // is spent before it reads the body (#192).
 func TestStoppingLetsOrdinaryRequestsFinish(t *testing.T) {
 	s := start(t, false)
 	s.waitFor(http.StatusOK)
-	answered := make(chan string, 1)
-	go func() {
-		_, body, err := s.requestWithin(0, "/slow", "alice-session")
-		if err != nil {
-			body = err.Error()
-		}
-		answered <- body
-	}()
+	answered := s.begin("/slow")
 	<-s.entered
 	stopped := make(chan error, 1)
 	go func() { stopped <- s.stop() }()
@@ -276,31 +314,22 @@ func TestStoppingLetsOrdinaryRequestsFinish(t *testing.T) {
 		return err != nil
 	})
 	close(s.release)
-	if got := <-answered; got != "open" {
-		t.Fatalf("the request in progress answered %q, want open", got)
+	if got := <-answered; got.err != nil || got.body != "open" {
+		t.Fatalf("the request in progress answered %q %v, want open", got.body, got.err)
 	}
 	if err := <-stopped; err != nil {
 		t.Fatalf("stopping: %v", err)
 	}
 }
 
-// Stopping ends a request that waits on its context, such as an agent's MCP
-// subscriptions/listen stream, rather than waiting the whole grace for it
-// and cutting it off, which failed the workspace service's stop on
-// 2026-12-01. The request has no time limit of its own here.
-func TestStoppingEndsRequestsThatWaitOnTheirContext(t *testing.T) {
+// Stopping ends a request that waits until the client leaves, such as an
+// agent's MCP subscriptions/listen stream, rather than waiting the whole grace
+// for it and cutting it off, which failed the workspace service's stop on
+// 2026-12-01.
+func TestStoppingEndsRequestsThatWaitForTheClient(t *testing.T) {
 	s := start(t, false)
 	s.waitFor(http.StatusOK)
-	type answer struct {
-		status int
-		body   string
-		err    error
-	}
-	waiting := make(chan answer, 1)
-	go func() {
-		status, body, err := s.requestWithin(0, "/wait", "alice-session")
-		waiting <- answer{status, body, err}
-	}()
+	waiting := s.begin("/wait")
 	<-s.entered
 	began := time.Now()
 	if err := s.stop(); err != nil {
@@ -315,6 +344,23 @@ func TestStoppingEndsRequestsThatWaitOnTheirContext(t *testing.T) {
 	}
 }
 
+// Without a request cut off, stopping waits for the store to close however
+// long that takes, as the montage store does while it settles a job: the
+// bound after a cut-off is not a limit on every stop.
+func TestStoppingWaitsForTheStoreToClose(t *testing.T) {
+	t.Cleanup(storeservice.SetShutdownGrace(100 * time.Millisecond))
+	s := start(t, false)
+	s.waitFor(http.StatusOK)
+	first := <-s.opened
+	s.closing.Store(int64(500 * time.Millisecond))
+	if err := s.stop(); err != nil {
+		t.Fatalf("stopping: %v", err)
+	}
+	if !first.closed.Load() {
+		t.Fatalf("stopping left before the store closed:\n%s", s.logs.String())
+	}
+}
+
 // A request that does not follow its context is cut off once the grace
 // ends, and stopping still succeeds, as the Product Service's does: a
 // warning shows it, not a failed unit. Its handler can hold the store for
@@ -323,15 +369,11 @@ func TestStoppingCutsOffARequestThatOutlastsTheGrace(t *testing.T) {
 	t.Cleanup(storeservice.SetShutdownGrace(100 * time.Millisecond))
 	s := start(t, false)
 	s.waitFor(http.StatusOK)
-	cut := make(chan error, 1)
-	go func() {
-		_, _, err := s.requestWithin(0, "/slow", "alice-session")
-		cut <- err
-	}()
+	cut := s.begin("/slow")
 	<-s.entered
 	stopped := make(chan error, 1)
 	go func() { stopped <- s.stop() }()
-	if err := <-cut; err == nil {
+	if got := <-cut; got.err == nil {
 		t.Fatal("a request past the grace was answered")
 	}
 	// The handler goes on holding the store; stopping does not wait for it

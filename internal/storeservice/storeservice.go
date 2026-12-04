@@ -46,8 +46,13 @@ type Config[S io.Closer] struct {
 	Unavailable string
 	// Open opens the store in Root once CheckStore accepts it; API serves
 	// the open store, and Remove forgets a deleted account in it.
-	Open   func(context.Context, string) (S, error)
-	API    func(S) http.Handler
+	Open func(context.Context, string) (S, error)
+	// API's context ends when stopping begins or the store is taken out of
+	// service, before either waits for the requests in progress. A request
+	// that waits until the client leaves, such as an agent's MCP
+	// subscriptions/listen stream, ends with it; every other request may
+	// finish (#192).
+	API    func(context.Context, S) http.Handler
 	Remove func(S) accountremoval.Remove
 	// Upkeep, when set, runs on the open store as it opens and then every
 	// UpkeepInterval, beside the requests and the checks of the store. Its
@@ -67,11 +72,6 @@ type Config[S io.Closer] struct {
 	// (ADR 0040) and leaves sessions to modules.Authenticate. It must
 	// confirm every caller with the Host Agent itself.
 	Authenticate func(http.Handler) http.Handler
-	// EndsAtStop, when set, names the requests that wait on their context
-	// until the client leaves, such as an agent's MCP subscriptions/listen
-	// stream: their contexts end as stopping begins. Every other request in
-	// progress may finish within the grace.
-	EndsAtStop func(*http.Request) bool
 }
 
 // shutdownGrace is how long stopping waits for open requests.
@@ -130,43 +130,36 @@ func Run[S io.Closer](parent context.Context, config Config[S]) error {
 		}
 	}
 	routes.Handle("/", authenticate(served))
-	// Shutdown waits for the requests in progress but does not end them, so
-	// they may finish (#192). A request that waits on its context until the
-	// client leaves, which EndsAtStop names, would hold stopping for the
-	// whole grace and then be cut off; its context ends once stopping begins
-	// and the socket accepts no more.
-	stopping, endWaits := context.WithCancel(context.Background())
-	defer endWaits()
-	handler := http.Handler(routes)
-	if config.EndsAtStop != nil {
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if config.EndsAtStop(r) {
-				ctx, cancel := context.WithCancel(r.Context())
-				defer cancel()
-				defer context.AfterFunc(stopping, cancel)()
-				r = r.WithContext(ctx)
-			}
-			routes.ServeHTTP(w, r)
-		})
-	}
 	server := &http.Server{
-		Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 1 << 20,
+		Handler: routes, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 1 << 20,
 	}
-	server.RegisterOnShutdown(endWaits)
+	// Shutdown waits for the requests in progress but does not end them, so
+	// they may finish (#192). The API's context ends once stopping begins and
+	// the socket accepts no more, so that a request waiting until the client
+	// leaves ends rather than holding stopping for the whole grace.
+	stopping, beginStopping := context.WithCancel(context.Background())
+	defer beginStopping()
+	server.RegisterOnShutdown(beginStopping)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	supervised := make(chan struct{})
 	go func() {
 		defer close(supervised)
-		supervise(ctx, config, &current, unavailable)
+		supervise(ctx, stopping, config, &current, unavailable)
 	}()
+	cutOff := false
 	defer func() {
 		cancel()
-		// The store closes after its last request. A request that does not
-		// follow its context and was cut off when stopping can hold it for
-		// good, so the process waits for it a little more, then leaves with
-		// the store open; the database stays as its last commit left it. With
-		// the grace before it, this stays inside the units' 20 s stop timeout.
+		// The store closes after its last request, however long closing
+		// takes. Only a request cut off at stopping, which does not follow
+		// its context, can hold it for good: then the process waits for it a
+		// little more and leaves with the store open, the database as its
+		// last commit left it. With the grace before it, this stays inside
+		// the units' 20 s stop timeout.
+		if !cutOff {
+			<-supervised
+			return
+		}
 		select {
 		case <-supervised:
 		case <-time.After(min(shutdownGrace, 2*time.Second)):
@@ -184,6 +177,7 @@ func Run[S io.Closer](parent context.Context, config Config[S]) error {
 	// Cutting it off is not a failed stop, as for the Product Service: the
 	// warning is what shows it.
 	if err := server.Shutdown(shutdown); err != nil {
+		cutOff = true
 		config.Logger.Warn("requests still open when stopping were cut off", "error", err)
 		_ = server.Close()
 	}
@@ -238,8 +232,9 @@ func (g *generation) retire() {
 }
 
 // supervise opens the store when it is ready, serves it, and takes it out of
-// service when the data volume goes away or turns read-only.
-func supervise[S io.Closer](ctx context.Context, config Config[S], current *atomic.Pointer[generation], unavailable *generation) {
+// service when the data volume goes away or turns read-only. The API's
+// context ends with stopping too.
+func supervise[S io.Closer](ctx, stopping context.Context, config Config[S], current *atomic.Pointer[generation], unavailable *generation) {
 	ticker := time.NewTicker(config.RetryInterval)
 	defer ticker.Stop()
 	// The first failure is a warning, as a store that does not open, such as
@@ -261,14 +256,17 @@ func supervise[S io.Closer](ctx context.Context, config Config[S], current *atom
 				continue
 			}
 		}
+		served, endAPI := context.WithCancel(stopping)
 		serving := newGeneration(accountremoval.Route(config.Sessions.AccountDeletion, config.Remove(store), config.Logger,
-			config.API(store)))
+			config.API(served, store)))
 		current.Store(serving)
 		config.Logger.InfoContext(ctx, config.Name+" service ready")
 		warned = false
 		stopUpkeep := upkeep(ctx, config, store)
 		takeOut := func() {
 			current.Store(unavailable)
+			// What waits until the client leaves ends first: retire waits for it.
+			endAPI()
 			stopUpkeep()
 			serving.retire()
 			_ = store.Close()
