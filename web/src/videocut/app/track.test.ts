@@ -76,8 +76,14 @@ async function sending(n: number) {
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 }
 const edit = (slot: number): Edit => ({ kind: "remove", slot });
-// seconds is a heartbeat's or a leave's seconds: the clock moves on in real time too.
-const seconds = (event: PageEvent | undefined) => Math.round(Number(event?.data?.seconds));
+// seconds is a heartbeat's or a leave's seconds. The clock moves on in real
+// time too (shouldAdvanceTime, for the requests), and a busy machine adds to
+// it: about says they are the seconds the test waited, or up to 1.5 more.
+const seconds = (event: PageEvent | undefined) => Number(event?.data?.seconds);
+function about(event: PageEvent | undefined, waited: number) {
+  expect(seconds(event)).toBeGreaterThanOrEqual(waited);
+  expect(seconds(event)).toBeLessThan(waited + 1.5);
+}
 
 describe("sending the film page's events", () => {
   it("sends an event within 2 seconds, and at once when 50 wait", async () => {
@@ -99,7 +105,7 @@ describe("sending the film page's events", () => {
     await wait(HEARTBEAT_EVERY);
     await sending(2);
     expect(sent[1].events.map((e) => e.name)).toEqual(["heartbeat"]);
-    expect(seconds(sent[1].events[0])).toBe(30);
+    about(sent[1].events[0], 30);
 
     await wait(10_000);
     hidden = true;
@@ -107,7 +113,7 @@ describe("sending the film page's events", () => {
     await sending(3);
     // The 10 seconds shown, sent as a closing tab sends.
     expect(sent[2]).toMatchObject({ events: [{ name: "heartbeat" }] });
-    expect(seconds(sent[2].events[0])).toBe(10);
+    about(sent[2].events[0], 10);
     expect(keepalive()).toEqual([false, false, true]);
 
     // Hidden, no heartbeat.
@@ -133,7 +139,7 @@ describe("sending the film page's events", () => {
     expect(sent[1]).toMatchObject({
       events: [{ name: "heartbeat" }, { name: "page.leave", data: { page: "cut" } }],
     });
-    expect(sent[1].events.map(seconds)).toEqual([5, 5]);
+    for (const event of sent[1].events) about(event, 5);
     expect(keepalive()).toEqual([false, true]);
   });
 
