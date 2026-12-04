@@ -39,6 +39,8 @@ export const KEEP_AT_MOST = 500;
 const BATCH = 100;
 const FIELDS = 20;
 const TEXT = 500;
+// The contract's names of an event's fields (VideoCutEvent.data).
+const FIELD_NAME = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
 // LEAVING_BUDGET is how many bytes a page closing sends with keepalive:
 // browsers take about 64 KiB of keepalive bodies in flight in all, and
 // refuse the rest. A batch is never bigger, so one always fits.
@@ -172,13 +174,17 @@ const openings = new Map<string, Opening>();
 // seconds is milliseconds in seconds, to a tenth.
 const seconds = (ms: number) => Math.round(ms / 100) / 10;
 
-// fields is an event's data within the contract: values that are text,
-// numbers or yes and no, the text cut at 500, at most 20.
+// fields is an event's data within the contract: names it takes, values
+// that are text, finite numbers or yes and no, the text cut at 500, at most 20.
 function fields(data: Record<string, unknown>): Record<string, Value> {
   const kept: [string, Value][] = [];
   for (const [key, value] of Object.entries(data)) {
+    // A key or a number the contract refuses would have the whole batch refused.
+    if (!FIELD_NAME.test(key)) continue;
     if (typeof value === "string") kept.push([key, value.slice(0, TEXT)]);
-    else if (typeof value === "number" || typeof value === "boolean") kept.push([key, value]);
+    else if ((typeof value === "number" && Number.isFinite(value)) || typeof value === "boolean") {
+      kept.push([key, value]);
+    }
   }
   return Object.fromEntries(kept.slice(0, FIELDS));
 }

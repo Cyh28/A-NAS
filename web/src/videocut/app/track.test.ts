@@ -248,6 +248,15 @@ describe("what is kept", () => {
     ]);
   });
 
+  it("leaves out what the contract would refuse, so the batch is taken (review round 1)", async () => {
+    const { work } = open();
+    const odd = { kind: "remove", slot: 2, "bad-name": 1, [`a${"b".repeat(40)}`]: 1, gap: Number.NaN, far: Infinity };
+    trackShot(work.id, odd as unknown as Edit);
+    await wait(SEND_WITHIN);
+    await sending(1);
+    expect(sent[0].events[1].data).toEqual({ slot: 2, sinceLast: expect.any(Number) });
+  });
+
   it("keeps nothing of a work whose film page is not open", async () => {
     trackShot("not-open", edit(1));
     await wait(SEND_WITHIN);
