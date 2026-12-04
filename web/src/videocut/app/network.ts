@@ -45,9 +45,19 @@ function useFailedInARow(key: QueryKey): number {
   return count;
 }
 
-export function useOffline(workId: string): boolean {
+/**
+ * The network as the film page sees it: offline (the top bar says so), and
+ * doubtful, from the first read that failed at the network, before it is
+ * known to be down. The preview counts no shot as failed while it is
+ * doubtful: a read fails at the network only after its retry, so being sure
+ * takes longer than a shot's 10 seconds.
+ */
+export function useNetwork(workId: string): { offline: boolean; doubtful: boolean } {
   const online = useSyncExternalStore(onOnlineChange, () => navigator.onLine);
   const work = useFailedInARow(keys.work(workId));
   const timeline = useFailedInARow(keys.timeline(workId));
-  return !online || work >= IN_A_ROW || timeline >= IN_A_ROW;
+  const offline = !online || work >= IN_A_ROW || timeline >= IN_A_ROW;
+  return { offline, doubtful: offline || work > 0 || timeline > 0 };
 }
+
+export const useOffline = (workId: string): boolean => useNetwork(workId).offline;

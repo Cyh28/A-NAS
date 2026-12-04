@@ -20,7 +20,7 @@ import { useToast } from "../ui/Toast";
 import { type CutState, type CutStore, useCut, useCutStore } from "./cutStore";
 import { useSongStructure, useTimeline } from "./features";
 import { projectSongURL, proxyURL } from "./media";
-import { useOffline } from "./network";
+import { useNetwork } from "./network";
 import { perPage, releaseMedia } from "./resources";
 
 // SLOWEST is the slowest a browser plays a video: playbackRate below about
@@ -90,6 +90,7 @@ interface Picture {
   element: HTMLVideoElement;
   shot?: string; // the shot it is loaded for (keyOf)
   failed: boolean; // its video could not be loaded
+  retried?: string; // the address 重试 gave that shot: kept while it stays loaded here
 }
 
 const halt = (element: HTMLMediaElement) => {
@@ -139,9 +140,9 @@ export class FilmPlayer {
   readonly getView = () => this.view;
 
   /**
-   * Told each time the song fails to play (the play pressed, or the song
-   * breaking off as it plays), and each time a shot's picture fails for the
-   * third time or more in this opening.
+   * Told each time the song fails to load or play (the play pressed, or the
+   * song erring, paused or playing), and each time a shot's picture fails
+   * for the third time or more in this opening.
    */
   readonly onTrouble = (listener: (trouble: Trouble) => void) => {
     this.troubles.add(listener);
@@ -166,14 +167,23 @@ export class FilmPlayer {
   }
 
   /**
-   * Whether the network is down. While it is, a shot with no frame says
-   * 加载中 and no more: the top bar says the network is down. Back up, the
-   * shot in front is waited for again from now.
+   * Whether the network is down, or in doubt. While it is, a shot with no
+   * frame says 加载中 and no more: the top bar says the network is down. A
+   * failure said of the shot in front just before is taken back, its count
+   * with it: it was the network's (PRD M6-1: down is 网络中断, not a shot
+   * that failed). Back up, the shot in front is waited for again from now.
    */
   setOffline(offline: boolean) {
     if (this.offline === offline) return;
     this.offline = offline;
-    if (!offline) this.lookAgain();
+    const shot = this.failedShot;
+    if (offline && shot !== undefined) {
+      const times = (this.failures.get(shot) ?? 1) - 1;
+      if (times > 0) this.failures.set(shot, times);
+      else this.failures.delete(shot);
+      this.failedShot = undefined;
+    }
+    this.lookAgain();
   }
 
   /** 重试 on a shot that failed: its picture alone is loaded again, from a new address. */
@@ -207,11 +217,10 @@ export class FilmPlayer {
     };
     on(audio, "timeupdate", () => this.tick());
     on(audio, "ended", () => this.finish());
-    // A song that cannot be loaded while paused is told when play is pressed
-    // (its play() is refused); one that breaks off as it plays, now.
-    on(audio, "error", () => {
-      if (this.view.playing) this.songFailed();
-    });
+    // A song that cannot be loaded, or breaks off as it plays, is told now,
+    // paused or not (PRD A.3: 配乐加载或播放失败); play pressed on it later
+    // is refused and told again.
+    on(audio, "error", () => this.songFailed());
     for (const picture of this.pictures) {
       on(picture.element, "error", () => {
         picture.failed = true;
@@ -410,7 +419,12 @@ export class FilmPlayer {
     if (!film) return;
     const element = picture.element;
     const plain = proxyURL(film.workId, shot.assetId);
-    const url = again ? `${plain}?retry=${++this.reloads}` : plain;
+    // The same shot laid again (a jump, play, the timeline read again) keeps
+    // the address 重试 gave it: going back to the plain one would cut the
+    // new load short.
+    if (again) picture.retried = `${plain}?retry=${++this.reloads}`;
+    else if (picture.shot !== keyOf(shot)) picture.retried = undefined;
+    const url = picture.retried ?? plain;
     if (element.getAttribute("src") !== url) {
       picture.failed = false;
       element.src = url;
@@ -534,11 +548,14 @@ export function usePlayerMedia(workId: string) {
   const song = useSongStructure(workId);
   const toast = useToast();
   const wait = useContext(PictureWait);
-  const offline = useOffline(workId);
+  // A shot is not said to fail while the network is down, nor while it is
+  // in doubt (one read failed at the network): knowing it is down is slower
+  // than the shot's wait.
+  const { doubtful } = useNetwork(workId);
   // A song structure that cannot be read leaves the film at the song's start.
   const songFrom = song.isPending ? undefined : (song.data?.from ?? 0);
   useEffect(() => player.setWait(wait), [player, wait]);
-  useEffect(() => player.setOffline(offline), [player, offline]);
+  useEffect(() => player.setOffline(doubtful), [player, doubtful]);
   useEffect(() => {
     if (!audio.current || !first.current || !second.current) return;
     return player.attach(audio.current, first.current, second.current);

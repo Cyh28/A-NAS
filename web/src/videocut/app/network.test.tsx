@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 
 import { APIError } from "../../api/client";
-import { useOffline } from "./network";
+import { useNetwork, useOffline } from "./network";
 import { keys } from "./works";
 
 // useOffline (PRD A.2 网络中断): the browser offline, or two reads in a row
@@ -34,6 +34,27 @@ describe("useOffline", () => {
     expect(result.current).toBe(true);
     await read(keys.work("w"), () => ({ id: "w" }));
     expect(result.current).toBe(false);
+  });
+
+  it("is in doubt from the first read that fails at the network, before it is down", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useNetwork("w"), { wrapper });
+    const read = (answer: () => unknown) =>
+      act(async () => {
+        await client
+          .fetchQuery({ queryKey: keys.work("w"), queryFn: async () => answer(), staleTime: 0 })
+          .catch(() => undefined);
+      });
+    expect(result.current).toEqual({ offline: false, doubtful: false });
+    await read(network);
+    expect(result.current).toEqual({ offline: false, doubtful: true });
+    await read(network);
+    expect(result.current).toEqual({ offline: true, doubtful: true });
+    await read(() => ({ id: "w" }));
+    expect(result.current).toEqual({ offline: false, doubtful: false });
   });
 
   it("counts the timeline's reads too, and not a failure the server answered", async () => {

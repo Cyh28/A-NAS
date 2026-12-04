@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
@@ -277,15 +278,22 @@ describe("the player (M6-1)", () => {
     await userEvent.click(within(player).getByRole("button", { name: messages.play }));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.queryByText(messages.songFailed)).toBeNull();
-    // A song that errors while paused says nothing until play is pressed.
+  });
+
+  it("says 音乐播放失败 when the song cannot be loaded, paused too (PRD A.3)", async () => {
+    await openFilm();
+    const player = screen.getByRole("region", { name: messages.player });
     act(() => {
       song().dispatchEvent(new Event("error"));
     });
-    expect(screen.queryByText(messages.songFailed)).toBeNull();
+    expect(await screen.findByText(messages.songFailed)).toBeInTheDocument();
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
   });
 
   it("says 这段画面加载失败 after the wait, paused too; 重试 loads this shot alone again; from the third, to contact us", async () => {
-    await openFilm(50);
+    // Long enough that 加载中 is still there when looked for right after
+    // opening and right after 重试, on a busy machine too.
+    await openFilm(400);
     const player = screen.getByRole("region", { name: messages.player });
     expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
     // Paused, no frame: after the wait it failed (10 seconds on the page).
@@ -315,6 +323,38 @@ describe("the player (M6-1)", () => {
     expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
     expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
   });
+
+  it("keeps 重试's address when the shot is laid again: play pressed, the same card clicked", async () => {
+    await openFilm(50);
+    const player = screen.getByRole("region", { name: messages.player });
+    expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+    await userEvent.click(within(player).getByRole("button", { name: messages.retry }));
+    const retried = front();
+    expect(retried.getAttribute("src")).toMatch(/\/proxy\?retry=1$/);
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(front()).toBe(retried);
+    expect(retried.getAttribute("src")).toMatch(/\/proxy\?retry=1$/);
+    await userEvent.click(card(1));
+    expect(retried.getAttribute("src")).toMatch(/\/proxy\?retry=1$/);
+  });
+
+  it("takes back a shot's failure once a read fails at the network: it was the network's", async () => {
+    await openFilm(50);
+    const player = screen.getByRole("region", { name: messages.player });
+    expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+    // The NAS stops answering; the browser still says it is online.
+    server.use(
+      http.get("/api/v1/videocut/projects/{projectId}", ({ response }) => response.untyped(HttpResponse.error())),
+    );
+    // In doubt from the first read that fails (after its retry): the failure goes.
+    await waitFor(() => expect(within(player).queryByText(messages.pictureFailed)).toBeNull(), { timeout: 4_000 });
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    // Down after the second: the top bar says so, and still no shot fails.
+    expect(await screen.findByText(messages.offline, {}, { timeout: 6_000 })).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
+    expect(screen.queryByText(messages.tooManyRetries)).toBeNull();
+  }, 15_000);
 
   it("plays on past a shot that failed: the next comes at its time", async () => {
     await openFilm(50);
