@@ -16,8 +16,8 @@ import (
 // on the timeline's revision (M6-5, 12-04 决定第 1 条). The rules are
 // domain's (venusedit.go); here they are read and kept. An edit, undo or redo
 // is kept only on the revision it was made on, in the member's lock; it takes
-// an exported project back to ready, its film no longer the timeline's
-// (M9-1).
+// an exported project back to ready, its film no longer the timeline's,
+// nor offered to download (M9-1).
 
 // VenusCandidates are slot's candidates in owner's project id, at most six
 // (M7-1). The sample has no timeline here (ErrNotFound), as VenusTimeline.
@@ -152,8 +152,14 @@ func (s *Store) stepVenusTimeline(ctx context.Context, owner, id string, base in
 		if !ok {
 			return domain.ErrTimelineConflict
 		}
-		// Changed, the film exported is no longer the timeline's (M9-1).
+		// Changed, the film exported is no longer the timeline's: ready again,
+		// with no film to download until the next export (M9-1; the user's
+		// decision of 12-05).
 		project.row.State = string(domain.VenusReady)
+		if err := tx.ForgetVenusFilm(ctx, id); err != nil {
+			return err
+		}
+		project.row.Exported, project.row.FilmSize, project.row.FilmDuration = nil, nil, nil
 		answer = stepped
 		return nil
 	})

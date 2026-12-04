@@ -45,4 +45,13 @@ func (tx *Tx) AdvanceVenusTimeline(ctx context.Context, id string, base int, row
 	return n == 1, err
 }
 
+// ForgetVenusFilm forgets the film Venus project id's last export made: its
+// timeline changed, it is no longer the timeline's film, and the page offers
+// no download until the next export (M9-1; the user's decision of 12-05).
+// The file stays until that export replaces it or the project is deleted.
+func (tx *Tx) ForgetVenusFilm(ctx context.Context, id string) error {
+	_, err := tx.tx.ExecContext(ctx, "UPDATE venus_projects SET exported_at = NULL, film_size = NULL, film_duration = NULL WHERE id = ?", id)
+	return err
+}
+
 func nullString(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }

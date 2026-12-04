@@ -364,6 +364,21 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	}
 	owner.do(http.MethodGet, path+"/film", "", map[string]string{"Range": "bytes=100-"}, http.StatusRequestedRangeNotSatisfiable)
 	bob.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
+	// Edited, the film is no longer the timeline's: ready, nothing to
+	// download (M9-1; the user's decision of 12-05), until the next export
+	// makes the film again in its place.
+	step("/timeline/edits", `{"baseRevision":5,"edit":{"kind":"set_in_point","slot":1,"from":3}}`, http.StatusOK, 6, true, false)
+	exported.Film = nil
+	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &exported)
+	if exported.State != "ready" || exported.Film != nil {
+		t.Fatalf("edited after its export %+v", exported)
+	}
+	owner.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
+	owner.do(http.MethodPost, path+"/export", `{"requestKey":"e6"}`, nil, http.StatusOK)
+	settleExport(t, filepath.Join(dir, "videocut"), project.ID, "the film again")
+	if again := owner.do(http.MethodGet, path+"/film", "", nil, http.StatusOK); again.Body.String() != "the film again" {
+		t.Fatalf("the film exported again %q", again.Body.String())
+	}
 	owner.do(http.MethodDelete, path, "", nil, http.StatusNoContent)
 	owner.do(http.MethodGet, path, "", nil, http.StatusNotFound)
 

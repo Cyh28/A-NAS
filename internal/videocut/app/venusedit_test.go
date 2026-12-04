@@ -186,12 +186,19 @@ func TestVenusEditsAndTheProjectState(t *testing.T) {
 	if _, err := e.store.VenusCandidates(ctx, alice, id, 1); err != nil {
 		t.Fatalf("candidates while exporting: %v", err)
 	}
-	e.store.Exec(t, "UPDATE venus_projects SET state = 'exported' WHERE id = ?", id)
+	e.store.Exec(t, "UPDATE venus_projects SET state = 'exported', exported_at = '2026-12-05T02:00:00Z', film_size = 9, film_duration = 4 WHERE id = ?", id)
+	if film := e.project(alice, id).Film; film == nil {
+		t.Fatal("exported without a film")
+	}
 	if _, err := e.store.EditVenusTimeline(ctx, alice, id, 1, remove); err != nil {
 		t.Fatal(err)
 	}
-	if state := e.project(alice, id).State; state != domain.VenusReady {
-		t.Fatalf("after editing an exported film: %s", state)
+	// Its film is no longer the timeline's: none to download (M9-1, 12-05).
+	if got := e.project(alice, id); got.State != domain.VenusReady || got.Film != nil {
+		t.Fatalf("after editing an exported film: %s %+v", got.State, got.Film)
+	}
+	if _, err := e.store.OpenVenusFilm(ctx, alice, id); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("the film after an edit: %v", err)
 	}
 	if _, err := e.store.EditVenusTimeline(ctx, "user:bob", id, 2, remove); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("bob: %v", err)
