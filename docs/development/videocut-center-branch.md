@@ -14,6 +14,7 @@
 - **谁审核合并**：目标是 `videocut-center` 的 PR 由 `liangjianshu` 审核，CI 通过后用合并提交合入，不 squash、不 rebase；`liangjianshu` 自己的 PR 找一位组员审核后再合。阶段合回 `main` 的 PR 和公共代码的主干 PR 照常由仓库维护者审核。本分支没有 GitHub 的分支保护，有写权限的人都能直接推送或合并，以上靠约定执行。
 - **每周同步一次 `main`**：在 `videocut-center` 上合并 `main`，用 merge，不用 rebase，免得改写组员已经推送的提交。同步后运行 `make check`。组员轮流负责，同步前在群里说一声。
 - **阶段完成后合回 `main`**：开一个 `videocut-center` → `main` 的 PR，按 [CONTRIBUTING.md](../../CONTRIBUTING.md) 的流程评审。按本文的规则做，这个 PR 里的公共代码应当只剩“登记”类改动。
+  - 合回之前，清空 `internal/httpapi/testdata/unchecked-operations.txt` 里 Venus 的 `/videocut` 操作（以 “Venus's operations on videocut-center” 那段注释开头）：每条要么随它的功能带来经检查的成功响应测试，要么从契约删除。这些行是同步 `main` 时为了通过 main 的契约测试加的（[#869](https://github.com/zhongwater123/A-NAS/pull/869)），清单本应只减不增（[服务端的契约测试](api-contract.md#服务端的契约测试)）；不清空的话，合回时这个文件在 `main` 上第一次变长，评审容易漏看。
 - **研究用的改动不进 `videocut-center`**：比如把描述模型换成公司的模型 API、放开 AI Worker 的联网限制。这类改动放在从 `videocut-center` 拉出的 `research/<主题>` 分支上，只部署到实验 NAS，不提 PR。
 
 ## 怎么判断是哪类代码
