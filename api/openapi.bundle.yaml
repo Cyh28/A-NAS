@@ -5819,6 +5819,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VideoCutNotices'
+        '404':
+          $ref: '#/components/responses/ProductError'
   /api/v1/modules:
     get:
       operationId: listModules

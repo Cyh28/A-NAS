@@ -16962,6 +16962,7 @@ export interface operations {
                     "application/json": components["schemas"]["VideoCutNotices"];
                 };
             };
+            404: components["responses"]["ProductError"];
         };
     };
     listModules: {
