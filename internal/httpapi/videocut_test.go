@@ -218,6 +218,14 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	if len(list.Items) != 2 || list.Items[0].ID != project.ID || !list.Items[1].Sample {
 		t.Fatalf("list = %+v", list)
 	}
+	// The film page's events (#877): a batch is kept, once whatever its key
+	// is sent again, the sample's too; another member's work is not found.
+	events := `{"requestKey":"ev1","events":[{"name":"page.enter","at":"2026-12-05T09:00:00.000Z","data":{"page":"cut"}},` +
+		`{"name":"shot.replace","at":"2026-12-05T09:00:02.000Z","data":{"slot":3,"sinceLast":2,"anchored":true}},{"name":"heartbeat","at":"2026-12-05T09:00:30.000Z"}]}`
+	owner.do(http.MethodPost, path+"/events", events, nil, http.StatusNoContent)
+	owner.do(http.MethodPost, path+"/events", events, nil, http.StatusNoContent)
+	owner.do(http.MethodPost, "/api/v1/videocut/projects/sample/events", events, nil, http.StatusNoContent)
+	bob.do(http.MethodPost, path+"/events", events, nil, http.StatusNotFound)
 	// Deleting the sample takes it out of this member's list alone; its
 	// link still reads (PRD v0.5).
 	owner.do(http.MethodDelete, "/api/v1/videocut/projects/sample", "", nil, http.StatusNoContent)

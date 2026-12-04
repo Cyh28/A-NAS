@@ -707,11 +707,17 @@ func (s *Store) GenerateVenus(ctx context.Context, owner, id, requestKey string)
 // DeleteVenusProject deletes owner's project id (M1-2): its work stops, and
 // its film, timeline and imported song go with it; the videos it uploaded
 // stay in the photo library (ADR 0041). The sample is every member's:
-// deleting it takes it out of owner's list alone, and again changes
-// nothing (PRD v0.5).
+// deleting it takes it out of owner's list alone, with the events owner's
+// film page sent for it (#877), and again changes nothing (PRD v0.5). A
+// project's events go with its row.
 func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error {
 	if id == VenusSampleID {
-		return s.db.HideVenusSample(ctx, owner, s.now())
+		return s.db.Update(ctx, func(tx *db.Tx) error {
+			if err := tx.HideVenusSample(ctx, owner, s.now()); err != nil {
+				return err
+			}
+			return tx.DeleteVenusEvents(ctx, owner, VenusSampleID)
+		})
 	}
 	unlock, err := s.members.Lock(ctx, owner)
 	if err != nil {

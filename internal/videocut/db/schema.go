@@ -612,5 +612,33 @@ ALTER TABLE venus_projects DROP COLUMN total_slots;
 ALTER TABLE venus_projects DROP COLUMN filled_slots;
 DROP TABLE venus_timelines;
 `},
+		// The film page's events (#877, docs/specs/venus.md#埋点): each as
+		// the page sent it, in a batch kept once by its request key; which of
+		// the work's exports an export's events are, numbered as they are
+		// kept (2026-12-02 决定 32). The sample is every member's, so its
+		// events are told apart by their member and have no row to hang on;
+		// a project's go with it by the trigger, whichever way it is deleted.
+		// A release from before forgets them.
+		{Up: `
+CREATE TABLE venus_events (
+    owner_user_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    at TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    export_number INTEGER,
+    received_at TEXT NOT NULL,
+    PRIMARY KEY (owner_user_id, project_id, request_key, position)
+);
+CREATE INDEX venus_events_by_name ON venus_events(project_id, owner_user_id, name, at);
+CREATE TRIGGER venus_events_go_with_their_project AFTER DELETE ON venus_projects BEGIN
+    DELETE FROM venus_events WHERE project_id = OLD.id;
+END;
+`, Down: `
+DROP TRIGGER venus_events_go_with_their_project;
+DROP TABLE venus_events;
+`},
 	},
 }
