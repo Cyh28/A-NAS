@@ -25,6 +25,9 @@ export const start = {
   deleteTitle: (name: string) => `删除「${name}」？`,
   deleteBody: "成片和编排会删除，不可恢复。",
   deleteBusy: "正在处理的任务会停止。",
+  // The sample is every member's: deleting it only takes it out of this list (PRD v0.5).
+  deleteSampleTitle: "删除示例作品？",
+  deleteSampleBody: "只是不再显示，不影响其他人。",
   deleted: "已删除",
   deleteFailed: "没能删除，请重试",
   createFailed: "没能建好作品，请重试",

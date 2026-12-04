@@ -299,8 +299,6 @@ describe("the start page", () => {
     expect(cards[0]).toHaveAccessibleDescription("上传中 0/1");
     expect(cards[1]).toHaveAccessibleDescription("导入中 0/1");
     expect(cards[2]).toHaveAccessibleDescription("已完成 · 0:30");
-    // The sample cannot be deleted.
-    expect(within(cards[2].closest("article") as HTMLElement).queryByRole("button", { name: "删除" })).toBeNull();
 
     await userEvent.click(within(cards[0].closest("article") as HTMLElement).getByRole("button", { name: "删除" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -310,5 +308,21 @@ describe("the start page", () => {
     expect(await screen.findByText("已删除")).toBeInTheDocument();
     await waitFor(() => expect(document.getElementById(`state-${older.id}`)).toBeNull());
     expect(fake.list().items.map((item) => item.id)).toEqual([newer.id, SAMPLE_ID]);
+  });
+
+  it("deletes the sample from this member's list after asking, as any project (PRD v0.5)", async () => {
+    render(<VideoCutPanel poll={30} />);
+    const works = await screen.findByRole("region", { name: "作品" });
+    const sample = await within(works).findByRole("button", { name: "示例" });
+    await userEvent.click(within(sample.closest("article") as HTMLElement).getByRole("button", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("删除示例作品？");
+    expect(dialog).toHaveTextContent("只是不再显示，不影响其他人。");
+    await userEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    expect(await screen.findByText("已删除")).toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById(`state-${SAMPLE_ID}`)).toBeNull());
+    expect(fake.list().items).toEqual([]);
+    // Still there to read, for whoever opens it.
+    expect(fake.project(SAMPLE_ID).sample).toBe(true);
   });
 });

@@ -1,7 +1,8 @@
 // 作品 (M1-1): the member's projects, the most recently changed first, and
 // last the sample; each card's cover, name and state, kept up by polling
 // (useWorks, every 5 seconds). On hover a card offers 反馈 (M1-3) and 删除
-// (M1-2), which asks first.
+// (M1-2), which asks first. The sample's 删除 takes it out of this
+// member's list alone: every member shares it (PRD v0.5).
 import { useState } from "react";
 
 import type { ProjectSummary } from "../../api/client";
@@ -98,11 +99,9 @@ function Card({
             {messages.feedback}
           </button>
         )}
-        {!work.sample && (
-          <button type="button" className={styles.danger} onClick={onDelete}>
-            {messages.delete}
-          </button>
-        )}
+        <button type="button" className={styles.danger} onClick={onDelete}>
+          {messages.delete}
+        </button>
       </div>
     </article>
   );
@@ -122,12 +121,16 @@ function Delete({ work, onDone }: { work: ProjectSummary; onDone: () => void }) 
   const toast = useToast();
   return (
     <ConfirmDialog
-      title={messages.deleteTitle(work.name)}
+      title={work.sample ? messages.deleteSampleTitle : messages.deleteTitle(work.name)}
       message={
-        <>
-          {messages.deleteBody}
-          {BUSY.has(work.state) && messages.deleteBusy}
-        </>
+        work.sample ? (
+          messages.deleteSampleBody
+        ) : (
+          <>
+            {messages.deleteBody}
+            {BUSY.has(work.state) && messages.deleteBusy}
+          </>
+        )
       }
       confirm={messages.delete}
       onCancel={onDone}

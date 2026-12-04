@@ -145,6 +145,8 @@ export class VenusFake {
   private readonly stored = new Map<string, Stored>();
   private clock = Date.parse("2026-12-01T09:00:00Z");
   private ids = 0;
+  // The member deleted the sample: it is every member's, so it only leaves their list.
+  private sampleHidden = false;
   readonly options: Required<FakeOptions>;
 
   constructor(options: FakeOptions = {}) {
@@ -234,7 +236,7 @@ export class VenusFake {
       .filter((s) => !s.project.sample)
       .map((s) => s.project)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const sample = this.stored.get(SAMPLE_ID)?.project;
+    const sample = this.sampleHidden ? undefined : this.stored.get(SAMPLE_ID)?.project;
     return { items: [...own, ...(sample ? [sample] : [])].map(summaryOf) };
   }
 
@@ -1005,7 +1007,12 @@ export class VenusFake {
     if (this.find(id).project.film?.exportedAt === undefined) throw new FakeError(404, "not_found");
   }
 
+  // remove deletes a project; the sample stays, out of the list.
   remove(id: string) {
+    if (id === SAMPLE_ID) {
+      this.sampleHidden = true;
+      return;
+    }
     this.writable(id);
     this.stored.delete(id);
   }

@@ -134,7 +134,19 @@ describe("VenusFake behind the stand-ins", () => {
     await send("POST", "/projects", { requestKey: "k2", files: [file("c.mp4")] });
     const list = (await send("GET", "/projects")).body.items as { id: string }[];
     expect(list.at(-1)?.id).toBe(SAMPLE_ID);
-    expect((await send("DELETE", `/projects/${SAMPLE_ID}`)).body.error.code).toBe("sample_read_only");
+    expect((await send("PATCH", `/projects/${SAMPLE_ID}/settings`, { aspect: "9:16" })).body.error.code).toBe(
+      "sample_read_only",
+    );
+    expect((await send("GET", `/projects/${SAMPLE_ID}/timeline`)).status).toBe(200);
+  });
+
+  it("takes the sample out of the list when deleted, again too, and still reads it (PRD v0.5)", async () => {
+    const { body } = await send("POST", "/projects", { requestKey: "k2", files: [file("c.mp4")] });
+    expect((await send("DELETE", `/projects/${SAMPLE_ID}`)).status).toBe(204);
+    expect((await send("DELETE", `/projects/${SAMPLE_ID}`)).status).toBe(204);
+    const list = (await send("GET", "/projects")).body.items as { id: string }[];
+    expect(list.map((item) => item.id)).toEqual([body.id]);
+    expect((await send("GET", `/projects/${SAMPLE_ID}`)).body.sample).toBe(true);
     expect((await send("GET", `/projects/${SAMPLE_ID}/timeline`)).status).toBe(200);
   });
 
