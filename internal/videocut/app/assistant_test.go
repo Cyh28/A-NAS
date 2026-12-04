@@ -319,10 +319,10 @@ func TestATokenOnlyReachesItsMembersRoundInTime(t *testing.T) {
 	}
 }
 
-// Until 12c searches and 12b reads a shot, a search answers that searching
-// does not work now, and a question about a shot falls back; both are final,
-// and the search's words are kept.
-func TestSearchingAndAskingAboutAShotWaitForTheirSteps(t *testing.T) {
+// Until 12c searches, a search answers that searching does not work now;
+// a question about one of the sample's shots falls back, its film not being
+// VideoCut's yet. Both are final, and the search's words are kept.
+func TestSearchingWaitsForItsStepAndTheSampleHasNoShotToRead(t *testing.T) {
 	e := newAssistantEnv(t, false)
 	if status := e.store.AssistantStatus(t.Context()); status.Search {
 		t.Fatal("searching works before it is built")
@@ -636,5 +636,63 @@ func TestTheAssistantsCSVsAreTheSentencesAndTheRatings(t *testing.T) {
 	ratings := read("assistant-ratings")
 	if len(ratings) != 2 || ratings[1][0] != reply.ID || ratings[1][2] != "down" || ratings[1][3] != "misunderstood|other" || ratings[1][4] != "想要字幕" {
 		t.Fatalf("ratings %v", ratings)
+	}
+}
+
+// 问素材 (M8-5) on a film made: the shot's facts as the film has it, its
+// video's size from the file the browser read, and what analysis saw at its
+// beat; the model is told only that it was answered (决策 8).
+func TestAQuestionAboutAShotAnswersItsFacts(t *testing.T) {
+	e := newVenusJobEnv(t)
+	ctx := t.Context()
+	project := e.generating("k1", "a.mov", "b.mov")
+	e.sweepAfter(time.Second)
+	if made := e.runVenus(project.ID); made.State != domain.VenusReady {
+		t.Fatalf("made: %s", made.State)
+	}
+	timeline, err := e.store.VenusTimeline(ctx, "user:alice", project.ID)
+	if err != nil || len(timeline.Shots) < 2 {
+		t.Fatalf("timeline: %d shots, %v", len(timeline.Shots), err)
+	}
+	round, err := e.store.RegisterRound(ctx, "user:alice", project.ID, "这段是哪天拍的", new(2), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(map[string]string{"token": round.Token})
+	result, err := e.store.CallAssistantTool(ctx, "user:alice", "shot_info", encoded)
+	if err != nil || result.Status != domain.ToolStatusAccepted || !result.Final || result.Count != 0 || result.Title != "" {
+		t.Fatalf("shot_info: %+v, %v", result, err)
+	}
+	ended, err := e.store.EndAssistantRound(ctx, "user:alice", round.Token, true, "")
+	if err != nil || ended.Reply == nil || ended.Reply.Kind != domain.AssistantAnswer || ended.Reply.Answer == nil {
+		t.Fatalf("ended: %+v, %v", ended, err)
+	}
+	shot, facts := timeline.Shots[1], *ended.Reply.Answer
+	if facts.Slot != 2 || facts.SourceDuration == nil || *facts.SourceDuration != shot.SourceDuration ||
+		facts.Width != 1920 || facts.Height != 1080 || facts.TakenAt == nil || shot.TakenAt != nil && !facts.TakenAt.Equal(*shot.TakenAt) {
+		t.Fatalf("facts %+v for shot %+v", facts, shot)
+	}
+	if !slices.Contains([]string{"海", "船", "人", "手", "岸"}, facts.Description) {
+		t.Fatalf("description %q", facts.Description)
+	}
+	if intent := e.store.Text(t, "SELECT intent FROM assistant_messages WHERE id = ?", round.MessageID); intent != "answer" {
+		t.Fatalf("intent %s", intent)
+	}
+	// A slot past the film is refused before any model is asked.
+	if _, err := e.store.RegisterRound(ctx, "user:alice", project.ID, "这段是哪天拍的", new(len(timeline.Shots)+1), nil); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("past the film: %v", err)
+	}
+	// A shot gone since the round began answers fallback, final.
+	gone, err := e.store.RegisterRound(ctx, "user:alice", project.ID, "这段是哪天拍的", new(len(timeline.Shots)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.store.Exec(t, "UPDATE venus_timelines SET timeline_json = json_set(timeline_json, '$.shots', json('[]')) WHERE project_id = ?", project.ID)
+	encoded, _ = json.Marshal(map[string]string{"token": gone.Token})
+	if result, err := e.store.CallAssistantTool(ctx, "user:alice", "shot_info", encoded); err != nil || result.Status != domain.ToolStatusUnavailable || !result.Final {
+		t.Fatalf("a shot gone: %+v, %v", result, err)
+	}
+	if reply := e.store.Text(t, "SELECT reply_json FROM assistant_messages WHERE id = ?", gone.MessageID); reply != `{"id":"`+gone.MessageID+`","kind":"fallback"}` {
+		t.Fatalf("a shot gone: %s", reply)
 	}
 }

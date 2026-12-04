@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // The film page's assistant (M8, docs/architecture/venus-assistant.md): a
@@ -25,12 +26,26 @@ const (
 )
 
 // AssistantReply is one reply as the page gets it (VideoCutAssistantReply).
-// The search's group (12c) and the shot's facts (12b) come with those tools.
+// The search's group comes with its tool (12c).
 type AssistantReply struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Category string `json:"category,omitempty"`
-	Effect   string `json:"effect,omitempty"`
+	ID       string              `json:"id"`
+	Kind     string              `json:"kind"`
+	Answer   *AssistantShotFacts `json:"answer,omitempty"`
+	Category string              `json:"category,omitempty"`
+	Effect   string              `json:"effect,omitempty"`
+}
+
+// AssistantShotFacts are a shot's facts (VideoCutAssistantAnswer, M8-5):
+// the page writes the sentence, landscape or portrait from the size. What
+// is not known is left out; Description is what analysis saw in the shot's
+// seconds.
+type AssistantShotFacts struct {
+	Slot           int        `json:"slot"`
+	TakenAt        *time.Time `json:"takenAt,omitempty"`
+	SourceDuration *float64   `json:"sourceDuration,omitempty"`
+	Width          int        `json:"width,omitempty"`
+	Height         int        `json:"height,omitempty"`
+	Description    string     `json:"description,omitempty"`
 }
 
 // The statuses a tool answers (决策 10). Every tool answers a result, never

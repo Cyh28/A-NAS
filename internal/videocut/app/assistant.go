@@ -194,12 +194,14 @@ func (s *Store) RegisterRound(ctx context.Context, owner, id, text string, slot 
 	if project.State != domain.VenusReady && project.State != domain.VenusExported {
 		return AssistantRound{}, domain.ErrProjectState
 	}
+	// The sample has no timeline here yet (#852, G7): its slots are not
+	// checked.
 	if slot != nil && id != VenusSampleID {
-		shots, err := s.venusShotCount(ctx, id)
+		timeline, err := s.VenusTimeline(ctx, owner, id)
 		if err != nil {
 			return AssistantRound{}, err
 		}
-		if *slot > shots {
+		if *slot > len(timeline.Shots) {
 			return AssistantRound{}, domain.ErrInvalid
 		}
 	}
@@ -216,25 +218,6 @@ func (s *Store) RegisterRound(ctx context.Context, owner, id, text string, slot 
 		return AssistantRound{}, err
 	}
 	return round, nil
-}
-
-// venusShotCount is how many shots project id's film has now. The sample
-// has no timeline of its own yet (#852, G7): its slots are not checked.
-// 9a (#883) reads the whole timeline; until it is here, this reads the one
-// generating wrote.
-func (s *Store) venusShotCount(ctx context.Context, id string) (int, error) {
-	kept, err := s.db.VenusTimeline(ctx, id)
-	if errors.Is(err, db.ErrNotFound) {
-		return 0, domain.ErrNotFound
-	}
-	if err != nil {
-		return 0, err
-	}
-	var timeline domain.VenusTimeline
-	if err := json.Unmarshal([]byte(kept), &timeline); err != nil {
-		return 0, fmt.Errorf("project %s timeline: %w", id, err)
-	}
-	return len(timeline.Shots), nil
 }
 
 // CallAssistantTool runs owner's call of tool name with arguments, which
@@ -374,16 +357,98 @@ func findShots(_ context.Context, _ *Store, round db.AssistantRoundRow, argument
 		reply: domain.AssistantReply{Kind: domain.AssistantSearchUnavailable}, problem: "searching comes with 12c"}
 }
 
-// shotInfo is 问素材 (决策 4) on the slot the round was registered with.
-// Without one there is no shot to ask about, and trying again changes
-// nothing: fallback, final. Reading the shot's facts comes with 12b.
-func shotInfo(_ context.Context, _ *Store, round db.AssistantRoundRow, _ map[string]any) assistantOutcome {
+// shotInfo is 问素材 (决策 4) on the slot the round was registered with:
+// the shot's facts as the film has it now. Without a slot there is no shot
+// to ask about, and trying again changes nothing: fallback, final; so too
+// for a shot that cannot be read now, as the sample's, whose film is not
+// VideoCut's yet (#852, G7), or one gone since the round began. The model
+// is told only that it was answered (决策 8).
+func shotInfo(ctx context.Context, s *Store, round db.AssistantRoundRow, _ map[string]any) assistantOutcome {
 	if round.Slot == nil {
 		return assistantOutcome{status: domain.ToolStatusUnavailable, intent: domain.AssistantFallback,
 			reply: domain.AssistantReply{Kind: domain.AssistantFallback}, problem: "no slot"}
 	}
-	return assistantOutcome{status: domain.ToolStatusUnavailable, intent: domain.AssistantAnswer,
-		reply: domain.AssistantReply{Kind: domain.AssistantFallback}, problem: "a shot's facts come with 12b"}
+	facts, problem, err := s.shotFacts(ctx, round.Owner, round.ProjectID, *round.Slot)
+	if err != nil {
+		s.logger.WarnContext(ctx, "the assistant could not read a shot", "project", round.ProjectID, "slot", *round.Slot, "error", err)
+		problem = err.Error()
+	}
+	if problem != "" {
+		return assistantOutcome{status: domain.ToolStatusUnavailable, intent: domain.AssistantAnswer,
+			reply: domain.AssistantReply{Kind: domain.AssistantFallback}, problem: problem}
+	}
+	return assistantOutcome{status: domain.ToolStatusAccepted, intent: domain.AssistantAnswer,
+		reply: domain.AssistantReply{Kind: domain.AssistantAnswer, Answer: &facts}}
+}
+
+// shotFacts are the facts of owner's project id's shot slot (PRD M8-5):
+// when its video was taken, how long the whole video is and its size, and
+// what analysis saw in the shot's seconds. problem says why there are none
+// for a reason the member's project gives, err for VideoCut's own.
+func (s *Store) shotFacts(ctx context.Context, owner, id string, slot int) (domain.AssistantShotFacts, string, error) {
+	if id == VenusSampleID {
+		return domain.AssistantShotFacts{}, "the sample's film is not VideoCut's yet", nil
+	}
+	timeline, err := s.VenusTimeline(ctx, owner, id)
+	switch {
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrProjectState):
+		return domain.AssistantShotFacts{}, "no film to read: " + err.Error(), nil
+	case err != nil:
+		return domain.AssistantShotFacts{}, "", err
+	case slot > len(timeline.Shots):
+		return domain.AssistantShotFacts{}, fmt.Sprintf("slot %d past the film's %d shots", slot, len(timeline.Shots)), nil
+	}
+	shot := timeline.Shots[slot-1]
+	facts := domain.AssistantShotFacts{Slot: slot, TakenAt: shot.TakenAt}
+	if shot.SourceDuration > 0 {
+		facts.SourceDuration = &shot.SourceDuration
+	}
+	project, err := s.liveVenus(ctx, s.db, owner, id)
+	if err != nil {
+		return domain.AssistantShotFacts{}, "", err
+	}
+	for _, file := range project.files {
+		if file.AssetID == "" || file.AssetID != shot.AssetID {
+			continue
+		}
+		if file.Width != nil && file.Height != nil {
+			facts.Width, facts.Height = *file.Width, *file.Height
+		}
+		if taken, err := time.Parse(time.RFC3339, file.TakenAt); facts.TakenAt == nil && err == nil {
+			facts.TakenAt = &taken
+		}
+		if facts.SourceDuration == nil && file.Duration != nil && *file.Duration > 0 {
+			facts.SourceDuration = file.Duration
+		}
+	}
+	facts.Description = s.beatDescription(ctx, id, shot.Beat)
+	return facts, "", nil
+}
+
+// beatDescription is what analysis saw at beat, as the card it is of
+// describes it in the project's latest job's catalog; "" where none does.
+func (s *Store) beatDescription(ctx context.Context, id, beat string) string {
+	cardID, n, ok := domain.SplitBeat(beat)
+	if !ok {
+		return ""
+	}
+	jobID, _, err := s.db.LatestVenusJob(ctx, id)
+	if err != nil {
+		return ""
+	}
+	kept, err := s.db.DoneCatalog(ctx, jobID)
+	if err != nil {
+		return ""
+	}
+	var catalog catalogResult
+	if json.Unmarshal([]byte(kept), &catalog) != nil {
+		return ""
+	}
+	var about cardAbout
+	if card, ok := catalog.Cards[cardID]; !ok || json.Unmarshal(card.Answer, &about) != nil || n < 1 || n > len(about.Beats) {
+		return ""
+	}
+	return strings.TrimSpace(about.Beats[n-1].What)
 }
 
 // fixedReply is 不支持, 指路 and 兜底: the schema already paired kind,
