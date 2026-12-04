@@ -49,17 +49,17 @@ describe("the inspector's tabs (M8-1)", () => {
     // Nothing selected: 助手, and 分镜 greyed.
     expect(tab(messages.assistant)).toHaveAttribute("aria-selected", "true");
     expect(tab(messages.thisShot)).toBeDisabled();
-    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: messages.assistant })).toBeInTheDocument();
 
     await showPart("主歌");
     await userEvent.click(card(3));
     expect(tab(messages.thisShot)).toHaveAttribute("aria-selected", "true");
     expect(within(shotPanel()).getByText(messages.shot(3))).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "M8" })).toBeNull();
+    expect(screen.queryByRole("region", { name: messages.assistant })).toBeNull();
 
     // 助手: the selection stays, the card still marked.
     await userEvent.click(tab(messages.assistant));
-    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: messages.assistant })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: messages.thisShot })).toBeNull();
     expect(card(3)).toHaveAttribute("aria-pressed", "true");
     expect(tab(messages.thisShot)).toBeEnabled();

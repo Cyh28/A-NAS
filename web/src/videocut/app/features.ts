@@ -8,6 +8,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { errorText } from "../../api/errorMessages";
 import { transferStore } from "../../transfers/store";
 import {
+  type AssistantRating,
   ask,
   exportFilm,
   generate,
@@ -19,6 +20,7 @@ import {
   listCandidates,
   listImported,
   type Project,
+  rateReply,
   resumeUpload,
   retry,
   type SettingsChange,
@@ -28,7 +30,7 @@ import {
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { heldUpload, photoAlbum } from "./album";
-import { type ChatEntry, useCutStore, useLocked } from "./cutStore";
+import { awaitingReply, type ChatEntry, useCutStore, useLocked } from "./cutStore";
 import { type LocalImport, localImport, missingFiles, noneHere, useEntryOf } from "./localImport";
 import { useNav } from "./nav";
 import { venusUpload } from "./venusUpload";
@@ -393,30 +395,67 @@ export function useProjectFiles(work: Project) {
   };
 }
 
+// ASSISTANT_TIMEOUT is how long the page waits for a reply (M8-1): then the
+// request is given up, and the box is free again.
+export const ASSISTANT_TIMEOUT = 30_000;
+
 /**
  * A sentence to the assistant (M8), about a shot when slot is given. The
  * sentence and the reply go into the page's conversation (useCutStore's
  * chat), so it outlasts the panel: the reply lands there even if the member
- * turned to 分镜 meanwhile. A request that fails leaves why in the
- * conversation too, then throws, so the sentence is never left waiting.
+ * turned to 分镜 meanwhile. One at a time: while the reply is awaited
+ * (awaitingReply) another sentence is not sent. A reply not there in 30
+ * seconds is given up for 搜索超时; a request that fails leaves 这次没查到
+ * (the page cannot tell a search from a question before the reply). Either
+ * way the conversation says so, then send throws, so the sentence is never
+ * left waiting.
+ *
+ * rate keeps a reply's 赞 or 踩 (M8-7), the sample's too; none takes it
+ * back. It answers whether the server took it, and says a refusal here.
  */
 export function useAssistant(workId: string) {
   const store = useCutStore();
+  const toast = useToast();
   const mutation = useMutation({
     mutationFn: async ({ text, slot }: { text: string; slot?: number }) => {
+      if (awaitingReply(store.get())) throw new Error("a reply is awaited");
       const add = (entry: ChatEntry) => store.set({ chat: [...store.get().chat, entry] });
       add(slot === undefined ? { from: "member", text } : { from: "member", text, slot });
+      const given = new AbortController();
+      const timer = setTimeout(() => given.abort(), ASSISTANT_TIMEOUT);
       try {
-        const reply = await ask(workId, text, slot);
+        const reply = await ask(workId, text, slot, given.signal);
         add({ from: "assistant", reply });
         return reply;
       } catch (error) {
-        add({ from: "assistant", failed: errorText(error, "videocut") });
+        add({ from: "assistant", failed: given.signal.aborted ? messages.chat.timeout : messages.chat.failed });
         throw error;
+      } finally {
+        clearTimeout(timer);
       }
     },
   });
-  return { send: mutation.mutateAsync, sending: mutation.isPending };
+  const rate = useCallback(
+    async (messageId: string, rating: AssistantRating): Promise<boolean> => {
+      try {
+        await rateReply(workId, messageId, rating);
+      } catch (error) {
+        toast(errorText(error, "videocut"));
+        return false;
+      }
+      const rated = (entry: ChatEntry): ChatEntry => {
+        if (!("reply" in entry) || entry.reply.id !== messageId) return entry;
+        const { reply } = entry;
+        return rating.rating === "none"
+          ? { from: "assistant", reply }
+          : { from: "assistant", reply, rating: rating.rating };
+      };
+      store.set({ chat: store.get().chat.map(rated) });
+      return true;
+    },
+    [workId, store, toast],
+  );
+  return { send: mutation.mutateAsync, sending: mutation.isPending, rate };
 }
 
 /**

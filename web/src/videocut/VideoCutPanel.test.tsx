@@ -95,7 +95,7 @@ describe("Venus's shell", () => {
     expect(await screen.findByRole("button", { name: "镜头 1" }, { timeout: 5_000 })).toBeInTheDocument();
     expect(screen.queryByText("生成中")).toBeNull();
     expect(screen.getByRole("region", { name: messages.player })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "M8" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: messages.assistant })).toBeInTheDocument();
     expect(await screen.findByText("生成完成")).toBeInTheDocument();
   });
 
@@ -107,7 +107,7 @@ describe("Venus's shell", () => {
     await userEvent.click(await screen.findByRole("button", { name: "镜头 3" }));
     expect(screen.getByRole("button", { name: "镜头 3" })).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByRole("region", { name: "分镜" })).getByText("镜头 3")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "M8" })).toBeNull();
+    expect(screen.queryByRole("region", { name: messages.assistant })).toBeNull();
     // Slot 3 starts 4 seconds in: two 2-second slots of 前奏 before it.
     expect(screen.getByRole("status", { name: "播放头" })).toHaveTextContent(/^0:04\.0$/);
   });

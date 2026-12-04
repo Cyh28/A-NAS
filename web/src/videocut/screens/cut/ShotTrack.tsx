@@ -11,6 +11,8 @@ import { useEffect, useRef } from "react";
 
 import type { Shot } from "../../api/client";
 import { select, useCut, useCutStore } from "../../app/cutStore";
+import { carriesCandidate, droppedCandidate } from "../../app/drag";
+import { useEditor } from "../../app/editor";
 import { useTimeline } from "../../app/features";
 import { frameURL } from "../../app/media";
 import { shotAt } from "../../app/player";
@@ -42,6 +44,7 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
   const exporting = useCut((state) => state.mode === "exporting");
   const busy = useCut((state) => state.busy);
   const locked = exporting || busy;
+  const editor = useEditor(workId);
   const row = useFollowPlaying(timeline?.shots);
   // The drag going on, ended when the track goes (the film made again) or the
   // film starts exporting under it: neither lets go of the pointer, and
@@ -136,6 +139,19 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
             <button
               type="button"
               className={styles.card}
+              // An assistant's result dropped on the card replaces its shot
+              // (M8-2), around the frame the search hit.
+              onDragOver={(event) => {
+                if (locked || !carriesCandidate(event.dataTransfer)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "copy";
+              }}
+              onDrop={(event) => {
+                const dropped = droppedCandidate(event.dataTransfer);
+                if (locked || !dropped) return;
+                event.preventDefault();
+                void editor.replace(shot.slot, dropped.beat, dropped.at);
+              }}
               aria-label={messages.shot(shot.slot)}
               aria-pressed={selected === shot.slot}
               disabled={locked}

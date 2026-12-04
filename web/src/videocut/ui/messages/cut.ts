@@ -57,6 +57,73 @@ export const cut = {
   exported: (size?: string) => `已导出，正在下载到浏览器默认位置 · 1080p${size ? ` · ${size}` : ""}`,
   downloadHere: "点此下载",
   exportFailed: "导出失败",
+  // The assistant (M8): its panel, the sentence each kind of reply is written
+  // in (PRD appendix A.3, word for word; the server sends only the kind),
+  // and the rating under each reply (M8-7). {标签} is the project's tag.
+  chat: {
+    title: "AI 助手",
+    log: "对话",
+    // {标签} before the project has its own (PRD M8-1).
+    defaultTag: "海",
+    greeting: (tag: string) => `可以帮你找片段，或告诉你某个镜头的拍摄信息。例如：找一段有${tag}的 / 这段是哪天拍的`,
+    placeholder: "找片段，或问镜头信息",
+    waitingPlaceholder: "处理中…",
+    exportingPlaceholder: "导出完成后可用",
+    input: "向 AI 助手提问",
+    send: "发送",
+    target: (slot: number) => `针对第 ${slot} 镜`,
+    untarget: "取消选中",
+    searching: "搜索中…",
+    // A group of results: its keyword and how many, and what a click does (the prototype's line).
+    group: (keyword: string, n: number) => `${keyword} ${n}`,
+    clickToReplace: (slot: number) => `点击替换镜头 ${slot}`,
+    dragToReplace: "拖到想替换的镜头",
+    result: (n: number) => `结果 ${n}`,
+    // A click on a result with no shot selected (A.3 候选与镜头).
+    dragHint: "拖到想替换的镜头上",
+    noneFound: "没有找到相关片段",
+    searchUnavailable: "搜索暂不可用，稍后再试",
+    timeout: "搜索超时，请再发一次",
+    // A request that failed: the page cannot tell a search from a question
+    // before the reply, so one sentence for both (待产品确认).
+    failed: "这次没查到，请再发一次",
+    unsupported: {
+      overall: () => "初版不支持整体调整。想改设置，回开始页新建一个作品。",
+      merge: () => "初版不支持合并镜头。",
+      quality: (tag: string) => `初版不能按稳、亮、远近换镜头。描述想要的画面可以直接找，例如：找一段有${tag}的。`,
+    },
+    // 初版不支持{字幕}: the word of an effect.
+    effect: (word: string) => `初版不支持${word}。`,
+    effects: { subtitle: "字幕", transition: "转场", color: "调色", filter: "滤镜", voiceover: "配音" },
+    guide: {
+      delete: "这个在「分镜」里操作：点镜头，再点「删除」。",
+      in_point: "这个在「分镜」里操作：点镜头，再拖「调整入点」。",
+      reorder: "换顺序在段落总览里拖段落块。",
+      undo: "撤销在顶栏，或按Ctrl + Z。",
+      add_footage: "添加素材在「分镜」候选下方。",
+    },
+    fallback: (tag: string) => `没听懂。可以这样说：找一段有${tag}的 / 这段是哪天拍的`,
+    // 第 3 镜：11 月 20 日 14:32 拍，源素材 12 秒，1080p 横屏，画面是…… (M8-5, the prototype's spacing).
+    answer: (slot: number, facts: string[]) => `第 ${slot} 镜：${facts.join("，")}`,
+    takenAt: (month: string, day: string, time: string) => `${month} 月 ${day} 日 ${time} 拍`,
+    sourceLength: (seconds: number) => `源素材 ${seconds} 秒`,
+    picture: (height: number, landscape: boolean) => `${height}p ${landscape ? "横屏" : "竖屏"}`,
+    shows: (description: string) => `画面是${description}`,
+    // 赞 and 踩 (M8-7), named as the prototype names them.
+    up: "有用",
+    down: "没用",
+    whatsWrong: "哪里不对",
+    reasons: {
+      irrelevant: "结果不相关",
+      not_found: "没找到想要的",
+      misunderstood: "没听懂我的意思",
+      too_slow: "太慢",
+      other: "其他",
+    },
+    wanted: "说说你想要的",
+    submit: "提交",
+    recorded: "已记录，谢谢",
+  },
   // What an edit says when done, word for word as PRD A.3; an in point moved
   // says nothing (A.3 has no line for it).
   done: {

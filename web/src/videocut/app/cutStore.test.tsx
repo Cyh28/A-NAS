@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { http, server } from "../../test/server";
 import { VenusFake } from "../mocks/fake";
 import { videocutHandlers } from "../mocks/handlers";
+import { messages } from "../ui/messages";
 import { CutProvider, createCutStore, select } from "./cutStore";
 import { useAssistant } from "./features";
 
@@ -75,7 +76,7 @@ describe("the film page's shared state", () => {
     await act(() => expect(sent).rejects.toBeInstanceOf(Error));
     expect(store.get().chat).toEqual([
       { from: "member", text: "找一段海" },
-      { from: "assistant", failed: "剪辑中心暂不可用，请稍后重试" },
+      { from: "assistant", failed: messages.chat.failed },
     ]);
   });
 });

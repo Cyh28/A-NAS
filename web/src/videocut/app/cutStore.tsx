@@ -15,14 +15,20 @@ import { useToast } from "../ui/Toast";
 export type InspectorTab = "assistant" | "shot";
 
 // One line of the conversation with the assistant (M8): what the member sent
-// (about a shot when slot is given), and what came back: a reply, or why
+// (slot is the shot asked about: the selected one, or the one under the
+// playhead when it was sent), and what came back: a reply, or why
 // none came (failed, the sentence to show). It is the page's, not the
 // assistant panel's, so turning to 分镜 and back loses nothing, and it goes
-// when the member leaves the page.
+// when the member leaves the page. A reply keeps the member's 赞 or 踩 as
+// the server took it (M8-7); a 踩 is sent only with its reasons (提交).
+// While the last line is the member's, its reply is awaited: one at a time.
 export type ChatEntry =
   | { from: "member"; text: string; slot?: number }
-  | { from: "assistant"; reply: AssistantReply }
+  | { from: "assistant"; reply: AssistantReply; rating?: "up" | "down" }
   | { from: "assistant"; failed: string };
+
+/** Whether the assistant's reply to the last sentence is still awaited. */
+export const awaitingReply = (state: CutState) => state.chat.at(-1)?.from === "member";
 
 export interface CutState {
   selectedSlot: number | null; // the shot track writes, through select; the inspector, the player and the assistant read

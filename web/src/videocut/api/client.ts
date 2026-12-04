@@ -17,6 +17,7 @@ export type SongStructure = Schemas["VideoCutSongStructure"];
 export type Candidates = Schemas["VideoCutCandidates"];
 export type ProjectAsset = Schemas["VideoCutProjectAsset"];
 export type AssistantReply = Schemas["VideoCutAssistantReply"];
+export type AssistantRating = Schemas["VideoCutAssistantRating"];
 export type Catalog = Schemas["VideoCutCatalog"];
 
 const project = (projectId: string) => ({ params: { path: { projectId } } });
@@ -156,6 +157,15 @@ export const ask = (projectId: string, text: string, slot?: number, signal?: Abo
       ...project(projectId),
       body: slot === undefined ? { text } : { text, slot },
       signal,
+    }),
+  );
+
+// rateReply keeps a member's 赞 or 踩 of one of the assistant's replies (M8-7).
+export const rateReply = (projectId: string, messageId: string, rating: AssistantRating) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating", {
+      params: { path: { projectId, messageId } },
+      body: rating,
     }),
   );
 

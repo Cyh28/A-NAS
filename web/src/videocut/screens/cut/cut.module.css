@@ -81,6 +81,208 @@
   object-fit: cover;
 }
 
+/* AI 助手 (M8): the conversation scrolls between its title and the box;
+   the member's lines on the right, the replies on the left, each with its
+   赞 and 踩 under it (prototype .msg-u, .msg-a, .fb, .fbpanel). */
+.assistant {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.assistant h2 {
+  margin: 0;
+  font-size: var(--vn-text-14);
+}
+
+.log {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.log > * {
+  flex: none;
+}
+
+.line {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.said {
+  max-width: 85%;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  align-self: flex-end;
+  border-radius: var(--radius-sm);
+  background: var(--vn-raised);
+  overflow-wrap: anywhere;
+}
+
+.reply {
+  display: grid;
+  gap: 2px;
+}
+
+.results {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.groupHead {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+  margin: 0;
+  color: var(--vn-muted);
+}
+
+.hint {
+  font-size: var(--vn-text-11);
+}
+
+.rating {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.thumbs {
+  display: flex;
+  margin-left: -4px;
+}
+
+.thumb,
+.icon {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--vn-muted);
+  cursor: pointer;
+}
+
+.thumb:hover:not(:disabled),
+.icon:hover:not(:disabled) {
+  color: var(--vn-text);
+}
+
+.thumb[aria-pressed="true"] {
+  color: var(--vn-brand);
+}
+
+.thumb:disabled,
+.icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.whatsWrong {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: var(--space-2) 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--vn-raised);
+  font-size: var(--vn-text-12);
+}
+
+.whatsWrong legend {
+  float: left;
+  padding: 0;
+  color: var(--vn-muted);
+}
+
+.reason {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.whatsWrong textarea {
+  min-height: 48px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: var(--vn-bg);
+  color: var(--vn-text);
+  font: inherit;
+  resize: vertical;
+}
+
+.layerActions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.layerButton {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: var(--vn-surface);
+  color: var(--vn-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.primary {
+  border-color: transparent;
+  background: var(--vn-brand);
+  color: #fff;
+}
+
+.recorded {
+  margin: 0;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.target {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  min-height: 28px;
+  margin: 0;
+  border-top: 1px solid var(--vn-line);
+  color: var(--vn-muted);
+  font-size: var(--vn-text-11);
+}
+
+.box {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.box input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-sm);
+  background: var(--vn-bg);
+  color: var(--vn-text);
+  font: inherit;
+}
+
+.box input::placeholder {
+  color: var(--vn-muted);
+}
+
 /* 导入的歌识别不到节拍，已改用「歌名」 (PRD v0.5 3.4). */
 .songReplaced {
   margin: 0;

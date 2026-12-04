@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, type InspectorTab, select, useCut, useCutStore } from "../../app/cutStore";
+import { useTurnWhileDragging } from "../../app/drag";
 import { useEditor } from "../../app/editor";
 import { useExportFailure } from "../../app/events";
 import { useRefresh, useSongStructure, useTimeline } from "../../app/features";
@@ -17,6 +18,7 @@ import { messages } from "../../ui/messages";
 import { Slot } from "../../ui/Slot";
 import { useToast } from "../../ui/Toast";
 import styles from "../layout.module.css";
+import { Assistant } from "./Assistant";
 import { MusicTrack } from "./MusicTrack";
 import { Player } from "./Player";
 import { ShotTrack } from "./ShotTrack";
@@ -115,7 +117,7 @@ function Film({ work }: { work: Project }) {
             <Rail mode={mode} open={inspectorOpen} setOpen={setInspectorOpen} />
           </div>
           <aside className={styles.inspector} data-open={inspectorOpen} aria-label={messages.inspector}>
-            <Inspector mode={mode} workId={work.id} close={() => setInspectorOpen(false)} />
+            <Inspector mode={mode} workId={work.id} tag={work.tag} close={() => setInspectorOpen(false)} />
           </aside>
         </div>
         <Tracks mode={mode} workId={work.id} />
@@ -167,7 +169,7 @@ const shownTab = (tab: InspectorTab, selected: number | null): InspectorTab =>
 // Narrower, the rail's icons are the tabs, and the head has the tab's name
 // and 收起 instead (CSS picks). While the film exports the inspector is grey
 // and its tabs cannot be clicked (M9-2): what it shows stays, read only.
-function Inspector({ mode, workId, close }: { mode: CutMode; workId: string; close: () => void }) {
+function Inspector({ mode, workId, tag, close }: { mode: CutMode; workId: string; tag?: string; close: () => void }) {
   const store = useCutStore();
   const selected = useCut((state) => state.selectedSlot);
   const shown = useCut((state) => shownTab(state.inspectorTab, state.selectedSlot));
@@ -217,7 +219,11 @@ function Inspector({ mode, workId, close }: { mode: CutMode; workId: string; clo
         </button>
       </div>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${shown}`} className={styles.inspectorPanel}>
-        {shown === "shot" && selected !== null ? <ThisShot workId={workId} slot={selected} /> : <Slot id="M8" />}
+        {shown === "shot" && selected !== null ? (
+          <ThisShot workId={workId} slot={selected} />
+        ) : (
+          <Assistant workId={workId} tag={tag} />
+        )}
       </div>
     </div>
   );
@@ -336,6 +342,8 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
   const song = useSongStructure(workId, making);
   const timeline = useTimeline(workId, false);
   const parts = (making ? song.data?.parts : timeline.data?.parts) ?? [];
+  // An assistant's result held over a block turns the shot track to its part (M8-2).
+  const over = useTurnWhileDragging();
   return (
     <div className={styles.parts} data-making={making}>
       {parts.map((part) => (
@@ -345,6 +353,7 @@ function Parts({ workId, making }: { workId: string; making: boolean }) {
           className={styles.part}
           disabled={making || exporting}
           onClick={() => store.set({ activePart: part.index, playhead: part.start })}
+          {...over(() => store.set({ activePart: part.index }))}
         >
           {part.label}
           {making && <span className={styles.partLength}>{clock(part.end - part.start)}</span>}

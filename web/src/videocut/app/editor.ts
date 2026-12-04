@@ -63,7 +63,12 @@ export function useEditor(workId: string) {
     run(done, (revision) => editTimeline(workId, revision, change));
 
   return {
-    replace: (slot: number, beat: string) => edit(messages.done.replace(slot), { kind: "replace", slot, beat }),
+    // at is a search result's hit frame (M8-2): the shot is taken around it.
+    replace: (slot: number, beat: string, at?: number) =>
+      edit(
+        messages.done.replace(slot),
+        at === undefined ? { kind: "replace", slot, beat } : { kind: "replace", slot, beat, at },
+      ),
     remove: (slot: number) => edit(messages.done.remove(), { kind: "remove", slot }),
     setInPoint: (slot: number, from: number) => edit(undefined, { kind: "set_in_point", slot, from }),
     reorderParts: (from: number, to: number) =>
