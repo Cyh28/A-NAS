@@ -37,6 +37,19 @@ type VenusProjectRow struct {
 	FilledSlots, TotalSlots *int
 	FewAssets               bool
 	StarredLeftOut          int
+	// The export (#886), which the server writes alone: when it was asked
+	// for and when rendering started (nil while it waits its turn); shots
+	// rendered of how many; why the last one failed ("" when it did not),
+	// when, and how many failed in a row; and the film the last one made,
+	// nil before the first.
+	ExportRequested, ExportStarted *time.Time
+	ExportDone, ExportTotal        int
+	ExportFailureReason            string
+	ExportFailed                   *time.Time
+	ExportFailures                 int
+	Exported                       *time.Time
+	FilmSize                       *int64
+	FilmDuration                   *float64
 }
 
 // VenusFileRow is a file of a project's list as kept. TakenAt keeps the
@@ -75,17 +88,29 @@ type VenusSummaryRow struct {
 }
 
 const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id, queued_at, " +
-	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out"
+	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out, " +
+	"export_requested_at, export_started_at, export_done, export_total, export_failure_reason, export_failed_at, export_failures, " +
+	"exported_at, film_size, film_duration"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
 	var reported, created, updated string
-	var queued, failing sql.NullString
-	var filled, slots sql.NullInt64
+	var queued, failing, requested, started, failed, exported sql.NullString
+	var filled, slots, size sql.NullInt64
+	var duration sql.NullFloat64
 	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID,
-		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut}, extra...)
+		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut,
+		&requested, &started, &row.ExportDone, &row.ExportTotal, &row.ExportFailureReason, &failed, &row.ExportFailures,
+		&exported, &size, &duration}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
+	}
+	row.ExportRequested, row.ExportStarted, row.ExportFailed, row.Exported = timeOrNil(requested), timeOrNil(started), timeOrNil(failed), timeOrNil(exported)
+	if size.Valid {
+		row.FilmSize = &size.Int64
+	}
+	if duration.Valid {
+		row.FilmDuration = &duration.Float64
 	}
 	if filled.Valid && slots.Valid {
 		f, s := int(filled.Int64), int(slots.Int64)

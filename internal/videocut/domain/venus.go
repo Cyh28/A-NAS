@@ -224,6 +224,29 @@ type VenusFailure struct {
 	Retries int    `json:"retries"`
 }
 
+// Why an export failed (VideoCutExportFailureReason, M9-4): 服务繁忙, 空间不足,
+// 渲染失败.
+const (
+	VenusExportBusy         = "busy"
+	VenusExportNoSpace      = "no_space"
+	VenusExportRenderFailed = "render_failed"
+)
+
+// VenusExportFailure is why the last export failed (VideoCutExportFailure):
+// Retries are the exports failed in a row before it.
+type VenusExportFailure struct {
+	Reason  string    `json:"reason"`
+	Retries int       `json:"retries"`
+	At      time.Time `json:"at"`
+}
+
+// VenusExportProgress is how far an export is (VideoCutExportProgress).
+type VenusExportProgress struct {
+	Percent          int  `json:"percent"`
+	RemainingSeconds *int `json:"remainingSeconds,omitempty"`
+	Queued           bool `json:"queued,omitempty"`
+}
+
 // VenusFilm is the film made (VideoCutFilm).
 type VenusFilm struct {
 	Duration   float64    `json:"duration"`
@@ -263,8 +286,10 @@ type VenusAsset struct {
 // VenusProject is one project (VideoCutProject).
 type VenusProject struct {
 	VenusSummary
-	Settings VenusSettings `json:"settings"`
-	Files    []VenusFile   `json:"files"`
+	ExportFailure  *VenusExportFailure  `json:"exportFailure,omitempty"`
+	ExportProgress *VenusExportProgress `json:"exportProgress,omitempty"`
+	Settings       VenusSettings        `json:"settings"`
+	Files          []VenusFile          `json:"files"`
 }
 
 // VenusName is a project's name by its files' days (docs/specs/venus-start-prepare.md,
