@@ -150,6 +150,10 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 | 21 | 原型和 PRD 不一致时听谁的 | 以 PRD 为准；或以原型为准 | 原型做了的照原型，原型没做、PRD 写了的照 PRD。PRD 改动记录或 A.3 写着“以 PRD 为准”的也一样，原型做了就照原型 | 用户（陈信）12-04：“原型做了的按照原型来，原型没做，PRD写了的按照PRD来” |
 | 22 | 镜头卡上的序号和时长 | 半透明黑底块；或无底 | 无底、无阴影的白字，序号 0.85、时长 0.75 透明度（原型 `.ix`、`.du`） | 原型（第 21 条）；PRD v0.1 可点性规则 |
 | 23 | “没有可撤销的修改”“作品在别处改过，已刷新”两句 | 这两句在公共文件 `web/src/api/errorMessages.ts`：A 改公共文件并提主干 PR；B 成片页自己拦下错误码；C 留到 #847 | C：这次不改，跟 #847（撤销 / 重做、冲突刷新）一起做 | 用户（陈信）12-04 |
+| 24 | 添加素材（M7-4）这次做多少 | 两个页签都做；只做“已导入素材”，“本机文件”页签放着但灰掉；只做“已导入素材”，不放“本机文件”页签 | 只做“已导入素材”，弹层里不放“本机文件”页签：它的几个异常情况还在等产品经理回复，12-06 检查点也可能先砍它 | 用户（陈信）12-04 |
+| 25 | 从已导入素材放进镜头的提示 | A.3 580 行的“新素材已放进镜头 N”；原型 884 行（走 `replaceAt`）的“已替换镜头 N” | “已替换镜头 N”（第 21 条：原型做了的照原型）；“新素材已放进镜头 N”留给本机文件 | 用户（陈信）12-04 |
+| 26 | 已导入素材列不列已经用在成片里的 | 列；不列；PRD 612 行的空态“这趟的素材都在成片里了，试试本机文件” | 全部列出（原型 883 行），不用 612 行的空态 | 用户（陈信）12-04 |
+| 27 | 一天的素材超过 5 段 | 全部列出；先列 5 张加“+N”，点“+N”展开这一天；照原型只列 5 张，“+N”点了没反应 | 先列 5 张加“+N”，点“+N”展开这一天的全部素材。**待产品确认** | 用户（陈信）12-04 |
 
 ## 埋点的网页部分（#877，12-05）
 
@@ -169,6 +173,6 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 - 规格：[Venus 成片页](../specs/venus-cut.md)（不一致表第 10 条、“待定”下的“已定”）、[Venus](../specs/venus.md)（窗口大小、示例作品，随成片页方案合入后改）
 - 技术设计：[Venus 成片页](../architecture/venus-cut.md)（实施顺序第 2 步改骨架的窗口下限）
 - 被部分取代：[2026-11-27 的决定](2026-11-27-venus-prd-gaps.md)第 3 条（窗口下限）、第 4 条（埋点，12-04）
-- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#877](https://github.com/zhongwater123/A-NAS/issues/877)
+- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#848](https://github.com/zhongwater123/A-NAS/issues/848)、[#877](https://github.com/zhongwater123/A-NAS/issues/877)
 - 埋点（第 28–32 条）：[`app/track.ts`](../../web/src/videocut/app/track.ts)，测试 [`app/track.test.ts`](../../web/src/videocut/app/track.test.ts)、[`screens/cut/Tracking.test.tsx`](../../web/src/videocut/screens/cut/Tracking.test.tsx)
-- 代码：预览的空格、结尾、配乐失败、加载失败与自动滚动在 [`app/player.ts`](../../web/src/videocut/app/player.ts)、[`app/shortcuts.ts`](../../web/src/videocut/app/shortcuts.ts)、[`screens/cut/ShotTrack.tsx`](../../web/src/videocut/screens/cut/ShotTrack.tsx)，测试在 [`screens/cut/Player.test.tsx`](../../web/src/videocut/screens/cut/Player.test.tsx)；断网的判断在 [`app/network.ts`](../../web/src/videocut/app/network.ts)；顶栏、窄窗口检查器与生成中的段落块在 [`screens/cut/CutPage.tsx`](../../web/src/videocut/screens/cut/CutPage.tsx)；文案在 [`ui/messages/cut.ts`](../../web/src/videocut/ui/messages/cut.ts)
+- 代码：预览的空格、结尾、配乐失败、加载失败与自动滚动在 [`app/player.ts`](../../web/src/videocut/app/player.ts)、[`app/shortcuts.ts`](../../web/src/videocut/app/shortcuts.ts)、[`screens/cut/ShotTrack.tsx`](../../web/src/videocut/screens/cut/ShotTrack.tsx)，测试在 [`screens/cut/Player.test.tsx`](../../web/src/videocut/screens/cut/Player.test.tsx)；断网的判断在 [`app/network.ts`](../../web/src/videocut/app/network.ts)；顶栏、窄窗口检查器与生成中的段落块在 [`screens/cut/CutPage.tsx`](../../web/src/videocut/screens/cut/CutPage.tsx)；添加素材（M7-4）在 [`screens/cut/AddFootage.tsx`](../../web/src/videocut/screens/cut/AddFootage.tsx)；文案在 [`ui/messages/cut.ts`](../../web/src/videocut/ui/messages/cut.ts)
