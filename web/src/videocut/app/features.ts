@@ -35,6 +35,7 @@ import { awaitingReply, type ChatEntry, noHistory, useCutStore, useLocked } from
 import { type LocalImport, localImport, missingFiles, noneHere, useEntryOf } from "./localImport";
 import { downloadFilm } from "./media";
 import { useNav } from "./nav";
+import { exportEnded, exportStarted, trackSearch, trackShot } from "./track";
 import { venusUpload } from "./venusUpload";
 import { keys, type SelectionChange, selected, selectionKey, useSetWork } from "./works";
 
@@ -428,9 +429,11 @@ export function useAssistant(workId: string) {
       try {
         const reply = await ask(workId, text, slot, given.signal);
         add({ from: "assistant", reply });
+        trackSearch(workId, text, reply);
         return reply;
       } catch (error) {
         add({ from: "assistant", failed: given.signal.aborted ? messages.chat.timeout : messages.chat.failed });
+        trackSearch(workId, text, { failed: given.signal.aborted ? "timeout" : "error" });
         throw error;
       } finally {
         clearTimeout(timer);
@@ -494,10 +497,17 @@ export function useExport(workId: string) {
         label: messages.downloadHere,
         run: () => downloadFilm(workId),
       });
+      // Rendered in advance: started and done at once.
+      exportStarted(workId);
+      exportEnded(workId, "export.done", { bytes: size });
       return true;
     }
     return locked(async () => {
-      setWork(await exportFilm(workId));
+      const exporting = await exportFilm(workId);
+      // Kept before anything reads the project again, which may already
+      // find the export done or failed (useTracking).
+      exportStarted(workId);
+      setWork(exporting);
       await client.invalidateQueries({ queryKey: keys.works });
     });
   }, [locked, store, toast, setWork, client, workId]);
@@ -529,7 +539,10 @@ export function useRefresh(workId: string) {
       // 已导入素材 (M7-4) and each video's proxy state.
       client.invalidateQueries({ queryKey: keys.imported(workId) }),
     ]);
-    if (client.getQueryState(keys.timeline(workId))?.status === "success") toast(messages.refreshed);
+    // Done once the timeline is read again: only then is it said, and kept (app/track.ts).
+    if (client.getQueryState(keys.timeline(workId))?.status !== "success") return;
+    toast(messages.refreshed);
+    trackShot(workId, "refresh");
   }, [client, store, toast, workId]);
   return { refresh: () => void refresh() };
 }

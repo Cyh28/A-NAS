@@ -800,6 +800,10 @@ func (s *Store) RemoveAccount(ctx context.Context, userID string) error {
 		if err := tx.ForgetVenusSampleHidden(ctx, userID); err != nil {
 			return err
 		}
+		// Their film pages' events, the sample's too (#877).
+		if err := tx.DeleteOwnerVenusEvents(ctx, userID); err != nil {
+			return err
+		}
 		// What they said to the sample's assistant (#887); their projects'
 		// sentences went with the projects.
 		if err := tx.DeleteOwnerAssistantMessages(ctx, userID); err != nil {

@@ -112,10 +112,6 @@ GET /api/v1/web-search/source
 # serves them, and none has a test with a checked success yet. Each comes off
 # with the test its feature brings.
 GET /api/v1/videocut/projects/{projectId}/assets
-POST /api/v1/videocut/projects/{projectId}/assets
-GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/frame
-GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy
-POST /api/v1/videocut/projects/{projectId}/events
 POST /api/v1/videocut/projects/{projectId}/export
 GET /api/v1/videocut/projects/{projectId}/film
 POST /api/v1/videocut/projects/{projectId}/resume

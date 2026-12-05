@@ -16,15 +16,14 @@ import (
 
 // videoCutExportCommand writes one table VideoCut keeps for the product as
 // CSV to standard output, read from the store ANAS_VIDEOCUT_ROOT names while
-// the service runs (docs/architecture/venus-cut.md#埋点与存档的-csv):
+// the service runs (docs/architecture/venus-cut.md#7-埋点与存档的-csv):
 //
 //	sudo -u a-nas-videocut /usr/lib/a-nas/anas-api videocut-export events > events.csv
 const videoCutExportCommand = "videocut-export"
 
 func runVideoCutExport(args []string, stdout, stderr io.Writer) error {
 	if len(args) != 1 {
-		_, _ = fmt.Fprint(stderr, videoCutExportUsage())
-		return errors.New("name one table to export")
+		return errors.Join(errors.New("name one table to export"), writeVideoCutExportUsage(stderr))
 	}
 	config, err := loadVideoCutServiceConfig(envconfig.Environment())
 	if err != nil {
@@ -33,10 +32,15 @@ func runVideoCutExport(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := app.WriteCSV(ctx, config.Root, args[0], stdout); err != nil {
-		_, _ = fmt.Fprint(stderr, videoCutExportUsage())
-		return err
+		return errors.Join(err, writeVideoCutExportUsage(stderr))
 	}
 	return nil
+}
+
+// writeVideoCutExportUsage writes the command's usage, with the tables, to stderr.
+func writeVideoCutExportUsage(stderr io.Writer) error {
+	_, err := io.WriteString(stderr, videoCutExportUsage())
+	return err
 }
 
 func videoCutExportUsage() string {
