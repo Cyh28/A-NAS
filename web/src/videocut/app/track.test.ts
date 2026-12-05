@@ -237,7 +237,10 @@ describe("sending the film page's events", () => {
     sent = [];
     trackShot(work.id, edit(9_999));
     await wait(SEND_WITHIN);
-    await vi.waitFor(() => expect(sent.at(-1)?.events.at(-1)?.data?.slot).toBe(9_999));
+    // The batches failed and the new one go out at once, taken in any order:
+    // wait for the one with 9999, then for every answer.
+    await vi.waitFor(() => expect(sent.some((batch) => batch.events.some((e) => e.data?.slot === 9_999))).toBe(true));
+    await sending(fetched.mock.calls.length);
     const slots = sent.flatMap((batch) => batch.events.map((e) => e.data?.slot));
     expect(slots.length).toBeLessThanOrEqual(KEEP_AT_MOST);
     // The first batches failed are the ones gone.
