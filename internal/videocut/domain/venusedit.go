@@ -182,6 +182,9 @@ type VenusCandidate struct {
 	Duration float64    `json:"duration"`
 	Fitted   bool       `json:"fitted"`
 	TakenAt  *time.Time `json:"takenAt,omitempty"`
+	// At is a search's hit: seconds into the video of the frame found, which
+	// From and To are around (M8-2); none for a slot's candidates.
+	At *float64 `json:"at,omitempty"`
 }
 
 // VenusCandidatesAnswer are a slot's candidates (VideoCutCandidates).
