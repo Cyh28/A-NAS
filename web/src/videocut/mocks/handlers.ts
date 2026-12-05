@@ -81,6 +81,11 @@ export const served = new Set([
   "POST /api/v1/videocut/projects/{projectId}/retry",
   // #877: the film page's events.
   "POST /api/v1/videocut/projects/{projectId}/events",
+  // The assistant (#887): a sentence answers 503 assistant_unavailable
+  // until the model is connected (12e), which the page says as 这次没查到.
+  "GET /api/v1/videocut/assistant",
+  "POST /api/v1/videocut/projects/{projectId}/assistant",
+  "POST /api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating",
 ]);
 
 // operationOf is a handler's operation as "METHOD path", the contract's way.

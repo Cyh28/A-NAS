@@ -5724,12 +5724,10 @@ paths:
                 $ref: '#/components/schemas/VideoCutAssistantStatus'
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/assistant:
     post:
       operationId: askVideoCutAssistant
-      description: 'One sentence to the assistant (M8), sorted into one kind (M8-6): a search of the project''s videos, answered with a group of beats, a question about a shot, answered with its facts, or a fixed reply. slot is the shot selected, or the one under the playhead when none is (M8-5). Nothing changes until the page makes an edit. Searching that does not work now is still 200, of kind search_unavailable; 503 is only VideoCut itself being out of reach.'
+      description: 'One sentence to the assistant (M8), sorted into one kind (M8-6): a search of the project''s videos, answered with a group of beats, a question about a shot, answered with its facts, or a fixed reply. slot is the shot selected, or the one under the playhead when none is (M8-5). Nothing changes until the page makes an edit. Searching that does not work now is still 200, of kind search_unavailable; 503 is VideoCut, or the assistant''s model, being out of reach for now (assistant_unavailable when it is the model).'
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - $ref: '#/components/parameters/CSRFToken'
@@ -5763,8 +5761,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '409':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating:
@@ -5795,8 +5791,6 @@ paths:
         '403':
           $ref: '#/components/responses/ProductError'
         '404':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'

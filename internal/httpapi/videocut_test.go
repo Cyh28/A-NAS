@@ -93,7 +93,8 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	// Jobs are queued and polled here; no job runs.
 	videoCutStore, err := app.Open(t.Context(), filepath.Join(dir, "videocut"),
 		app.Options{Grants: photoservice.LocalGrants(photoService, sessions, nil, logger), Logger: logger,
-			Media: songMedia{}, JobCompute: idleCompute{}, Editing: ffmpegworker.Local{}, Planner: external.FixedPlanner{}})
+			Media: songMedia{}, JobCompute: idleCompute{}, Editing: ffmpegworker.Local{}, Planner: external.FixedPlanner{},
+			AssistantModel: mergeModel{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,6 +323,32 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	owner.do(http.MethodDelete, path, "", nil, http.StatusNoContent)
 	owner.do(http.MethodGet, path, "", nil, http.StatusNotFound)
 
+	// The film page's assistant (#887) on the sample, with a stand-in for
+	// the member's Hermes: whether searching works, a sentence's reply, and
+	// its 赞踩; the rounds' own operations are not forwarded.
+	owner.do(http.MethodGet, "/api/v1/videocut/assistant", "", nil, http.StatusOK)
+	var reply struct {
+		ID       string `json:"id"`
+		Kind     string `json:"kind"`
+		Category string `json:"category"`
+	}
+	decode(t, owner.do(http.MethodPost, "/api/v1/videocut/projects/sample/assistant", `{"text":"把这两镜合并","slot":2}`, nil, http.StatusOK).Body, &reply)
+	if reply.Kind != "unsupported" || reply.Category != "merge" {
+		t.Fatalf("reply = %+v", reply)
+	}
+	rating := "/api/v1/videocut/projects/sample/assistant/" + reply.ID + "/rating"
+	owner.do(http.MethodPost, rating, `{"rating":"down","reasons":["misunderstood"],"text":"想合并"}`, nil, http.StatusNoContent)
+	owner.do(http.MethodPost, rating, `{"rating":"none"}`, nil, http.StatusNoContent)
+	bob.do(http.MethodPost, rating, `{"rating":"up"}`, nil, http.StatusNotFound)
+	before = served
+	browser := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080"+protocol.InternalPrefix+"/assistant/rounds", strings.NewReader(`{"projectId":"sample","text":"撤销"}`))
+	browser.AddCookie(owner.cookie)
+	browser.Header.Set("X-Forwarded-For", owner.forwardedFor)
+	handler.ServeHTTP(httptest.NewRecorder(), browser)
+	if served != before {
+		t.Fatal("a browser reached the rounds' operations")
+	}
+
 	var notices struct {
 		Items []domain.Notice `json:"items"`
 	}
@@ -431,6 +458,19 @@ func (g *planGrants) RegisterAssistantPlan(ctx context.Context) (string, error) 
 	}
 	g.registered++
 	return g.plan, nil
+}
+
+// mergeModel stands in for the member's Hermes (#887, 12e): every sentence
+// is 合并, not in this version.
+type mergeModel struct{}
+
+func (mergeModel) Ask(ctx context.Context, prompt app.AssistantPrompt, call app.AssistantCall) error {
+	arguments, err := json.Marshal(map[string]string{"token": prompt.Token, "kind": "unsupported", "category": "merge"})
+	if err != nil {
+		return err
+	}
+	_, err = call(ctx, "reply", arguments)
+	return err
 }
 
 // idleCompute lets jobs be queued; no job runs in this test.
