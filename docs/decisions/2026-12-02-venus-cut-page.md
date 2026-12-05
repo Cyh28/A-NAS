@@ -195,6 +195,19 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 | 5 | 导出失败后上一次的成片 | 保留，仍可从“下载”拿 |
 | 6 | 技术设计要改首版 `render.go:467`（按 `Narrow` 设 `Blurred`） | 不改：Venus 的方向不符读时间线的 `fitted`，不经过首版的 `renderClip`，首版出片不变；首版填槽校验的放慢 2.5 倍上限去掉 |
 
+## 编辑与撤销（#884，12-05）
+
+服务端编辑（[技术设计](../architecture/venus-cut.md)“第 9b 步的做法”）规格没写死的地方，开发提了做法，用户（陈信）12-05 经总控转达定“全按建议”：
+
+| # | 问题 | 决定 |
+|---|---|---|
+| 1 | 时间线的修订号有两份（表的列和 JSON 里的），以哪份为准 | 以 `venus_timelines.revision` 列为准，编辑只在 `revision = baseRevision` 时写入；JSON 里那份写入时保持一致，读出时用列值覆盖 |
+| 2 | 撤销、重做存在哪里 | `venus_timelines` 加 `undo_json`、`redo_json` 两列，各存一份整条时间线快照（候选、黑名单、锚点都在里面），各只一步；迁移加成新步骤放在最后 |
+| 3 | 黑名单存在哪里 | 时间线 JSON 里加 `blocked`，每个卡位一组被删的 beat，和 `candidates` 并列，`candidates` 的结构不变 |
+| 4 | 放入素材、搜索替换时视频的长度与横竖从哪里来 | 从这个作品生成任务的 `analysis`、`catalog` 两步结果读，`GET .../assets` 用同一份数据；生成时没进目录的视频回 `edit_refused`（#880 本机上传以后要把新视频补进目录） |
+| 5 | 候选换到长度不同的卡位 | 按原窗口的中点重新取段，原片比卡位短就放慢填满（PRD 3.1，不算改规则） |
+| 6 | 改过镜头后“下载”链接怎么消失（PRD M9-1）：导出失败也回已完成并保留上次成片，光看状态分不出来 | 编辑、撤销、重做成功时清掉作品上导出成片的几列（`exported_at`、`film_size`、`film_duration`），读作品不再给 `film`，`GET .../film` 回 404；成片文件留在盘上，下次导出覆盖，删作品时照常删。不改契约、不加迁移。撤销回到导出时那版，链接也不回来，要重新导出（接受） |
+
 ## 关联
 
 - 契约：`api/components/videocut.yaml`、`api/paths/videocut.yaml`；替身 `web/src/videocut/mocks/fake.ts` 与 `handlers.test.ts`（#842）

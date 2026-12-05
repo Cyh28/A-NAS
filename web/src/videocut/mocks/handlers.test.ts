@@ -46,8 +46,10 @@ describe("Venus's stand-ins", () => {
     expect(half.map(({ operation }) => operation).sort()).toEqual([...partlyServed].sort());
     expect(half.every(({ notServed }) => notServed)).toBe(true);
     const asked = standIns(new VenusFake(), http).map(operationOf);
+    // With edits, undo and redo (#884) and the assistant (#887) served, no
+    // operation is left to the stand-ins in the Fake preview.
     expect(asked.some((operation) => served.has(operation))).toBe(false);
-    expect(asked).toContain("POST /api/v1/videocut/projects/{projectId}/timeline/edits");
+    expect(asked).toEqual([]);
   });
 });
 
