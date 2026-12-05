@@ -32,10 +32,11 @@
 
    ```bash
    sqlite3 -readonly /srv/a-nas/data/videocut/videocut.db \
-     "SELECT id, name, state FROM venus_projects WHERE state = 'exported' ORDER BY updated_at DESC LIMIT 10"
+     "SELECT id, name, state, film_duration FROM venus_projects WHERE exported_at IS NOT NULL ORDER BY updated_at DESC LIMIT 10"
    ```
 
-   - 完成标准：作品是 `exported`（只有导出过才有成片）。没有 `sqlite3` 时把 `videocut.db` 拷到开发机上查，别在 NAS 上装东西。
+   - 按 `exported_at` 挑，不按状态：导出后再编辑，作品仍是 `exported`，但导出的那几列（`exported_at`、`film_size`、`film_duration`）被清掉，`films/ID.mp4` 是编辑前的旧成片，和现在的时间线对不上。
+   - 完成标准：作品在这个查询的结果里（`exported_at` 不为空，成片和时间线是同一版），`film_duration` 是 30 秒左右。没有 `sqlite3` 时把 `videocut.db` 拷到开发机上查，别在 NAS 上装东西。
 2. 取出三个文件到暂存目录 `<暂存>`（`ID` 换成第 1 步的 id）：
 
    ```bash
@@ -50,15 +51,29 @@
 
    - `timeline.json` 是时间线原样，带每个镜头位的候选；示例只读，里面的撤销、黑名单都不用改。
    - 完成标准：三个文件都不为空；`ffprobe <暂存>/film.mp4` 显示 1080p、30 秒左右。
-3. 开发机：删掉 `<数据卷>/videocut/sample/` 里的演示示例（连 `demo` 文件一起），把暂存目录里的三个文件复制进去。
-4. 实验 NAS：用 root 装进去（不用重启）：
+3. 看目标目录里现有什么，有就先备份（开发机是 `<数据卷>/videocut/sample/`，实验 NAS 是 `/srv/a-nas/data/videocut/sample/`，下面以实验 NAS 为例）：
 
    ```bash
-   install -d -o a-nas-videocut -g a-nas-videocut -m 0700 /srv/a-nas/data/videocut/sample
-   install -o a-nas-videocut -g a-nas-videocut -m 0600 <暂存>/timeline.json <暂存>/videos.json <暂存>/film.mp4 /srv/a-nas/data/videocut/sample/
+   SAMPLE=/srv/a-nas/data/videocut/sample
+   ls -la "$SAMPLE"
+   BACKUP=<暂存>/backup-$(date +%Y%m%d-%H%M%S)
+   [ -d "$SAMPLE" ] && mkdir -p "$BACKUP" && cp -a "$SAMPLE"/. "$BACKUP"/
    ```
 
-   - 完成标准：目录里正好这三个文件，没有 `demo`。
+   - 确认：`ls -la` 列出的是要换掉的那套（没有目录时是第一次装，不用备份）；`ls -la "$BACKUP"` 和它一样。目录里有 `demo` 的是演示示例，不用备份。
+4. 装进去，不用重启。每个文件先写成同目录下的临时文件名，再 `mv` 成正式名字，正在看示例的成员不会读到写了一半的文件：
+
+   ```bash
+   install -d -o a-nas-videocut -g a-nas-videocut -m 0700 "$SAMPLE"
+   for f in film.mp4 videos.json timeline.json; do
+     install -o a-nas-videocut -g a-nas-videocut -m 0600 <暂存>/$f "$SAMPLE/.$f.new" && mv -f "$SAMPLE/.$f.new" "$SAMPLE/$f"
+   done
+   rm -f "$SAMPLE/demo"
+   ls -la "$SAMPLE"
+   ```
+
+   - 开发机用日常账号照做，去掉 `install` 的 `-o`、`-g`。
+   - 完成标准：目录里正好 `film.mp4`、`videos.json`、`timeline.json` 三个文件，没有 `demo`，也没有留下 `.*.new`；大小和暂存目录里的一样。留着 `demo` 的话，开发机下次启动会把真示例换回演示示例。
 
 ## 验证
 
@@ -68,8 +83,17 @@
 
 ## 回滚或恢复
 
-- 删掉示例目录里的文件：示例卡片照常显示，点进去的接口回答 404。开发机下次启动会重新写演示示例。
-- 换示例：照第 2–4 步覆盖三个文件即可，正在看示例的成员点“刷新”就是新的。
+- **换坏了，恢复上一套**：把第 3 步的备份拷回来，同样先写临时名再 `mv`：
+
+  ```bash
+  for f in film.mp4 videos.json timeline.json; do
+    install -o a-nas-videocut -g a-nas-videocut -m 0600 "$BACKUP/$f" "$SAMPLE/.$f.new" && mv -f "$SAMPLE/.$f.new" "$SAMPLE/$f"
+  done
+  ```
+
+  - 验证：`cmp "$BACKUP/timeline.json" "$SAMPLE/timeline.json"`（三个文件都比一遍）没有输出；再照上面“验证”打开示例看一遍，日志里没有 `the installed sample is not valid`。
+- **第一次装就坏了（没有备份）**：删掉示例目录里的三个文件。示例卡片照常显示，点进去的接口回答 404；开发机下次启动会重新写演示示例。验证：`GET .../projects/sample/timeline` 回答 404，不是 500。
+- 换示例照第 2–4 步做，正在看示例的成员点“刷新”就是新的。
 
 ## 关联
 
