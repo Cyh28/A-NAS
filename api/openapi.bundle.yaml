@@ -5437,8 +5437,6 @@ paths:
                 $ref: '#/components/schemas/VideoCutProjectAssets'
         '404':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
     post:
@@ -5573,8 +5571,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '409':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/timeline/edits:
     post:
       operationId: editVideoCutTimeline
@@ -5702,8 +5698,6 @@ paths:
         '404':
           $ref: '#/components/responses/ProductError'
         '409':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/assistant:
     get:
@@ -5859,14 +5853,12 @@ paths:
           $ref: '#/components/responses/ProductError'
         '409':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/film:
     get:
       operationId: getVideoCutFilm
-      summary: The exported film, to download, with Range support. Before the first export it is not_found; the sample's is always there
+      summary: The exported film, to download, with Range support. Before the first export it is not_found; the sample's is there once installed
       parameters:
         - $ref: '#/components/parameters/VideoCutProjectID'
         - name: Range
@@ -5897,8 +5889,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '416':
           description: The range is outside the film.
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/notices:
     get:
       operationId: listVideoCutNotices

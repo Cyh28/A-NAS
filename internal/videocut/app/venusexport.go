@@ -78,15 +78,15 @@ func exportReason(err error) string {
 // ExportVenus is 导出 (POST .../export, M9-1): owner's ready or exported
 // project is exporting, and reads only until it is exported or ready again
 // with why it failed. The same requestKey again answers the project as it
-// is. The sample's export is not served yet (#852, G7): it is ErrNotFound
-// here. A store that cannot render is ErrJobsUnavailable. Asking is the
+// is. The sample's film is rendered in advance (#852 G7): its export
+// changes nothing and answers the sample (exportSample). A store that cannot render is ErrJobsUnavailable. Asking is the
 // member's own change, so it changes updatedAt.
 func (s *Store) ExportVenus(ctx context.Context, owner, id, requestKey string) (domain.VenusProject, error) {
 	if !printable(requestKey, MaxRequestKey) {
 		return domain.VenusProject{}, domain.ErrInvalid
 	}
 	if id == VenusSampleID {
-		return domain.VenusProject{}, domain.ErrNotFound
+		return s.exportSample()
 	}
 	if s.editing == nil {
 		return domain.VenusProject{}, domain.ErrJobsUnavailable
@@ -466,11 +466,15 @@ type VenusFilmFile struct {
 }
 
 // OpenVenusFilm opens owner's project id's film to download (GET .../film):
-// ErrNotFound before the first export, or when it is not there. The caller
-// closes it.
+// ErrNotFound before the first export, or when it is not there; the
+// sample's is the one installed (#852 G7). The caller closes it.
 func (s *Store) OpenVenusFilm(ctx context.Context, owner, id string) (VenusFilmFile, error) {
 	if id == VenusSampleID {
-		return VenusFilmFile{}, domain.ErrNotFound
+		file, err := s.openSampleFilm()
+		if err != nil {
+			return VenusFilmFile{}, err
+		}
+		return VenusFilmFile{File: file, Name: venusSample().Name}, nil
 	}
 	project, err := s.liveVenus(ctx, s.db, owner, id)
 	if err != nil {

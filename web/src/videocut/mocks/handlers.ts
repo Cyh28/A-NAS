@@ -49,14 +49,6 @@ export const partlyServed = new Set([
   // Until proxies are made (step 10a) every proxy is proxy_not_ready: the shot shows 加载中.
   "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/frame",
   "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy",
-  // A project's own timeline (#883); the sample's, made with the sample (#852 G7), is 501.
-  "GET /api/v1/videocut/projects/{projectId}/timeline",
-  // A project's own export and film (#886); the sample's, rendered in advance (#852 G7), are 501.
-  "POST /api/v1/videocut/projects/{projectId}/export",
-  "GET /api/v1/videocut/projects/{projectId}/film",
-  // A project's own candidates and videos (#884); the sample's, made with the sample (#852 G7), are 501.
-  "GET /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates",
-  "GET /api/v1/videocut/projects/{projectId}/assets",
 ]);
 
 // served are the operations VideoCut serves, as "METHOD path": the Fake
@@ -79,6 +71,14 @@ export const served = new Set([
   "POST /api/v1/videocut/projects/{projectId}/heartbeat",
   "POST /api/v1/videocut/projects/{projectId}/generate",
   "POST /api/v1/videocut/projects/{projectId}/resume",
+  // The timeline (#883), the export and film (#886), the candidates and videos
+  // (#884); the sample's are the ones installed on the NAS, its film rendered
+  // in advance (#852 G7).
+  "GET /api/v1/videocut/projects/{projectId}/timeline",
+  "POST /api/v1/videocut/projects/{projectId}/export",
+  "GET /api/v1/videocut/projects/{projectId}/film",
+  "GET /api/v1/videocut/projects/{projectId}/slots/{slot}/candidates",
+  "GET /api/v1/videocut/projects/{projectId}/assets",
   // Edits, undo and redo (#884): the sample's are sample_read_only.
   "POST /api/v1/videocut/projects/{projectId}/timeline/edits",
   "POST /api/v1/videocut/projects/{projectId}/timeline/undo",

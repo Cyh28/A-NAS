@@ -20,8 +20,11 @@ import (
 // nor offered to download (M9-1).
 
 // VenusCandidates are slot's candidates in owner's project id, at most six
-// (M7-1). The sample has no timeline here (ErrNotFound), as VenusTimeline.
+// (M7-1). The sample's are kept with its timeline as installed (#852 G7).
 func (s *Store) VenusCandidates(ctx context.Context, owner, id string, slot int) (domain.VenusCandidatesAnswer, error) {
+	if id == VenusSampleID {
+		return s.sampleCandidates(slot)
+	}
 	kept, err := s.readVenusTimeline(ctx, s.db, owner, id, domain.VenusReady, domain.VenusExporting, domain.VenusExported)
 	if err != nil {
 		return domain.VenusCandidatesAnswer{}, err
@@ -31,10 +34,10 @@ func (s *Store) VenusCandidates(ctx context.Context, owner, id string, slot int)
 
 // VenusProjectAssets are the videos given to owner's project id, in the
 // order of its list, and how their analysis stands (listVideoCutProjectAssets,
-// M7-4 已导入素材).
+// M7-4 已导入素材). The sample's are the ones installed with it (#852 G7).
 func (s *Store) VenusProjectAssets(ctx context.Context, owner, id string) ([]domain.VenusAsset, error) {
 	if id == VenusSampleID {
-		return []domain.VenusAsset{}, nil
+		return s.sampleVideos()
 	}
 	project, err := s.liveVenus(ctx, s.db, owner, id)
 	if err != nil {

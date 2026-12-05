@@ -166,16 +166,10 @@ func (h *handler) venusSongStructure(w http.ResponseWriter, r *http.Request, use
 	httpjson.Write(w, http.StatusOK, structure)
 }
 
-// venusTimeline is the film as it is (#883). The sample's is not served yet
-// (#852, G7): it answers 501, so the Fake preview's stand-in is not taken
-// for a timeline the sample does not have.
+// venusTimeline is the film as it is (#883); the sample's, the one installed
+// (#852 G7).
 func (h *handler) venusTimeline(w http.ResponseWriter, r *http.Request, user accounts.User) {
-	id := r.PathValue("projectID")
-	if id == app.VenusSampleID {
-		notImplemented(w, r, user)
-		return
-	}
-	timeline, err := h.store.VenusTimeline(r.Context(), user.ID, id)
+	timeline, err := h.store.VenusTimeline(r.Context(), user.ID, r.PathValue("projectID"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -183,15 +177,10 @@ func (h *handler) venusTimeline(w http.ResponseWriter, r *http.Request, user acc
 	httpjson.Write(w, http.StatusOK, timeline)
 }
 
-// exportVenus is 导出 (#886). The sample's film, rendered in advance, is
-// not made yet (#852, G7): its export answers 501, so the Fake preview's
-// stand-in is not taken for a film the sample does not have.
+// exportVenus is 导出 (#886). The sample's film is rendered in advance
+// (#852 G7): its export answers the sample, and the page downloads it.
 func (h *handler) exportVenus(w http.ResponseWriter, r *http.Request, user accounts.User) {
 	id := r.PathValue("projectID")
-	if id == app.VenusSampleID {
-		notImplemented(w, r, user)
-		return
-	}
 	var request struct {
 		RequestKey string `json:"requestKey"`
 	}
@@ -203,15 +192,10 @@ func (h *handler) exportVenus(w http.ResponseWriter, r *http.Request, user accou
 }
 
 // venusFilm is the film the last export made, to download as 作品名.mp4
-// (#886, M9-1), with Range support. The sample's is not made yet (#852,
-// G7): 501, as its export.
+// (#886, M9-1), with Range support; the sample's, the one installed (#852
+// G7), as 示例.mp4.
 func (h *handler) venusFilm(w http.ResponseWriter, r *http.Request, user accounts.User) {
-	id := r.PathValue("projectID")
-	if id == app.VenusSampleID {
-		notImplemented(w, r, user)
-		return
-	}
-	film, err := h.store.OpenVenusFilm(r.Context(), user.ID, id)
+	film, err := h.store.OpenVenusFilm(r.Context(), user.ID, r.PathValue("projectID"))
 	if err != nil {
 		h.fail(w, r, err)
 		return
