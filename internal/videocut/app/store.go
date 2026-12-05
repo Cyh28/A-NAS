@@ -51,6 +51,9 @@ type Store struct {
 	// assistant_unavailable.
 	assistant      *assistantTools
 	assistantModel AssistantModel
+	// searchDown: the assistant's last search found the photo library's
+	// search not available (决策 5, 能不能搜索).
+	searchDown atomic.Bool
 	// thumbnails holds a place for each thumbnail being taken.
 	thumbnails chan struct{}
 	// proxies are the videos' preview proxies (venusmedia.go); nil while

@@ -159,10 +159,11 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// AssistantStatus is whether searching works now (GET /videocut/assistant).
-// Searching comes with 12c; until then it does not.
+// AssistantStatus is whether searching works now (GET /videocut/assistant):
+// VideoCut has the photo library's search and the assistant's last search
+// did not find it unavailable. The library is not asked (决策 5).
 func (s *Store) AssistantStatus(context.Context) domain.AssistantStatus {
-	return domain.AssistantStatus{Search: false}
+	return domain.AssistantStatus{Search: s.search != nil && !s.searchDown.Load()}
 }
 
 // RegisterRound registers a round of owner's sentence text on project id:
@@ -343,18 +344,6 @@ func (s *Store) endRound(ctx context.Context, round db.AssistantRoundRow, outcom
 		end.Reply = string(encoded)
 	}
 	return s.db.EndAssistantRound(ctx, round.ID, end)
-}
-
-// findShots is 找片段 (决策 3). The words are the model's, checked as the
-// photo library takes them (searchable); searching itself comes with 12c, so until then
-// every search answers that it does not work now.
-func findShots(_ context.Context, _ *Store, round db.AssistantRoundRow, arguments map[string]any) assistantOutcome {
-	query := strings.TrimSpace(fmt.Sprint(arguments["query"]))
-	if !searchable(query) {
-		return assistantOutcome{status: domain.ToolStatusRejected, reasons: []string{"query 是空的或太长：取出画面内容，短一点"}}
-	}
-	return assistantOutcome{status: domain.ToolStatusUnavailable, intent: "search", query: query,
-		reply: domain.AssistantReply{Kind: domain.AssistantSearchUnavailable}, problem: "searching comes with 12c"}
 }
 
 // shotInfo is 问素材 (决策 4) on the slot the round was registered with:

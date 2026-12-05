@@ -26,13 +26,22 @@ const (
 )
 
 // AssistantReply is one reply as the page gets it (VideoCutAssistantReply).
-// The search's group comes with its tool (12c).
 type AssistantReply struct {
 	ID       string              `json:"id"`
 	Kind     string              `json:"kind"`
+	Group    *AssistantGroup     `json:"group,omitempty"`
 	Answer   *AssistantShotFacts `json:"answer,omitempty"`
 	Category string              `json:"category,omitempty"`
 	Effect   string              `json:"effect,omitempty"`
+}
+
+// AssistantGroup is a search's results (VideoCutAssistantReply.group): the
+// words searched for as its title, the shot selected when the search was
+// asked, and the beats found, best first, at most six.
+type AssistantGroup struct {
+	Title string           `json:"title"`
+	Slot  *int             `json:"slot,omitempty"`
+	Items []VenusCandidate `json:"items"`
 }
 
 // AssistantShotFacts are a shot's facts (VideoCutAssistantAnswer, M8-5):
