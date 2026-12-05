@@ -202,13 +202,19 @@ func VenusAspect(sides [][2]int) string {
 
 // VenusProgress is the three bars of 生成中 (VideoCutProgress).
 type VenusProgress struct {
-	Files            int  `json:"files"`
-	Uploaded         int  `json:"uploaded"`
-	Analysed         int  `json:"analysed"`
-	Skipped          int  `json:"skipped"`
-	Percent          int  `json:"percent"`
+	Files    int `json:"files"`
+	Uploaded int `json:"uploaded"`
+	Analysed int `json:"analysed"`
+	Skipped  int `json:"skipped"`
+	// Percent is how far arranging the film is, nil until it starts: the
+	// page shows — then (M5-1).
+	Percent          *int `json:"percent,omitempty"`
 	RemainingSeconds *int `json:"remainingSeconds,omitempty"`
 	Slow             bool `json:"slow"`
+	// Once the film is made (#852, 决策 4): its clips were few, and how many
+	// starred files it could not use.
+	FewAssets      bool `json:"fewAssets,omitempty"`
+	StarredLeftOut int  `json:"starredLeftOut,omitempty"`
 }
 
 // VenusFailure is why a project failed (VideoCutFailure).
@@ -257,6 +263,9 @@ type VenusAsset struct {
 // VenusProject is one project (VideoCutProject).
 type VenusProject struct {
 	VenusSummary
+	// Tag is {标签} of the assistant's sentences (M8-1), once the film is
+	// made (#852, G6).
+	Tag      string        `json:"tag,omitempty"`
 	Settings VenusSettings `json:"settings"`
 	Files    []VenusFile   `json:"files"`
 }

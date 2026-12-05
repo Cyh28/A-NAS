@@ -154,6 +154,44 @@ func (h *handler) addVenusAsset(w http.ResponseWriter, r *http.Request, user acc
 	httpjson.Write(w, http.StatusOK, asset)
 }
 
+// venusSongStructure is the film's parts and slots as the song makes them
+// (#852): 生成中 draws its empty parts from them.
+func (h *handler) venusSongStructure(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	structure, err := h.store.VenusSongStructure(r.Context(), user.ID, r.PathValue("projectID"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, structure)
+}
+
+// venusTimeline is the film as it is (#883). The sample's is not served yet
+// (#852, G7): it answers 501, so the Fake preview's stand-in is not taken
+// for a timeline the sample does not have.
+func (h *handler) venusTimeline(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	id := r.PathValue("projectID")
+	if id == app.VenusSampleID {
+		notImplemented(w, r, user)
+		return
+	}
+	timeline, err := h.store.VenusTimeline(r.Context(), user.ID, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, timeline)
+}
+
+// retryVenus is 重试 for a failed project (#852): the planning grant the
+// Product Service registered is noted first, as generating will need it.
+func (h *handler) retryVenus(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	if !h.notePlanGrant(w, r, user) {
+		return
+	}
+	project, err := h.store.RetryVenus(r.Context(), user.ID, r.PathValue("projectID"))
+	h.answerVenus(w, r, project, err)
+}
+
 func (h *handler) resumeVenus(w http.ResponseWriter, r *http.Request, user accounts.User) {
 	if !h.notePlanGrant(w, r, user) {
 		return

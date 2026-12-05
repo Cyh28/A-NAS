@@ -19,6 +19,7 @@ import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { type History, noHistory, readOnly, refusal, useCut, useCutStore, useLocked } from "./cutStore";
 import { useTimeline } from "./features";
+import { trackShot } from "./track";
 import { keys } from "./works";
 
 // What each kind of change leaves this opening to undo and redo (the
@@ -51,10 +52,12 @@ export function useEditor(workId: string) {
 
   // run makes one change, under the page's lock; it answers whether it was
   // made. done is its toast; an edit PRD A.3 has no line for says nothing.
-  // after is what this opening may then undo and redo.
+  // after is what this opening may then undo and redo; op is the change, as
+  // the page's events keep it once made (app/track.ts).
   const run = async (
     done: string | undefined,
     after: Omit<History, "revision">,
+    op: Edit | "undo" | "redo",
     call: (revision: number) => Promise<Timeline>,
     swapped = false,
   ): Promise<boolean> => {
@@ -81,6 +84,7 @@ export function useEditor(workId: string) {
         const unfilled = timeline.unfilledSlots?.length ?? 0;
         if (swapped && unfilled > 0) toast(messages.unfilled(unfilled));
         freshCandidates();
+        trackShot(workId, op, timeline.changedSlots);
       },
       async (error) => {
         const code = error instanceof APIError ? error.code : undefined;
@@ -101,9 +105,9 @@ export function useEditor(workId: string) {
   };
 
   const edit = (done: string | undefined, change: Edit) =>
-    run(done, afterEdit, (revision) => editTimeline(workId, revision, change), change.kind === "reorder_parts");
-  const undo = () => run(messages.undone, afterUndo, (revision) => undoTimeline(workId, revision));
-  const redo = () => run(messages.redone, afterEdit, (revision) => redoTimeline(workId, revision));
+    run(done, afterEdit, change, (revision) => editTimeline(workId, revision, change), change.kind === "reorder_parts");
+  const undo = () => run(messages.undone, afterUndo, "undo", (revision) => undoTimeline(workId, revision));
+  const redo = () => run(messages.redone, afterEdit, "redo", (revision) => redoTimeline(workId, revision));
 
   return {
     // at is a search result's hit frame (M8-2): the shot is taken around it.

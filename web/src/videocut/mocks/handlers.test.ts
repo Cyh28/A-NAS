@@ -47,7 +47,7 @@ describe("Venus's stand-ins", () => {
     expect(half.every(({ notServed }) => notServed)).toBe(true);
     const asked = standIns(new VenusFake(), http).map(operationOf);
     expect(asked.some((operation) => served.has(operation))).toBe(false);
-    expect(asked).toContain("GET /api/v1/videocut/projects/{projectId}/timeline");
+    expect(asked).toContain("POST /api/v1/videocut/projects/{projectId}/timeline/edits");
   });
 });
 
@@ -823,16 +823,14 @@ describe("VenusFake for the start and prepare pages", () => {
     });
   });
 
-  it("counts a retry as a 报到, the last one being from before the project failed", () => {
+  it("takes a failed project on to generating on retry, never back to uploading, so no 报到 is waited for", () => {
     const fake = stepped();
     const project = uploading(fake, "k");
-    fake.fail(project.id, "upload", "service_down");
+    fake.fail(project.id, "analysis", "corrupt_file");
     fake.elapse(600);
-    expect(fake.retry(project.id).state).toBe("uploading");
-    fake.elapse(119);
-    expect(project.state).toBe("uploading");
-    fake.elapse(1);
-    expect(project.state).toBe("upload_interrupted");
+    expect(fake.retry(project.id).state).toBe("generating");
+    fake.elapse(120);
+    expect(project.state).toBe("generating");
   });
 
   describe("an interrupted upload", () => {

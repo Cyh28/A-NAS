@@ -19,6 +19,7 @@ export type ProjectAsset = Schemas["VideoCutProjectAsset"];
 export type AssistantReply = Schemas["VideoCutAssistantReply"];
 export type AssistantRating = Schemas["VideoCutAssistantRating"];
 export type Catalog = Schemas["VideoCutCatalog"];
+export type PageEvent = Schemas["VideoCutEvent"];
 
 const project = (projectId: string) => ({ params: { path: { projectId } } });
 
@@ -181,6 +182,18 @@ export const rateReply = (projectId: string, messageId: string, rating: Assistan
     client.POST("/api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating", {
       params: { path: { projectId, messageId } },
       body: rating,
+    }),
+  );
+
+// reportEvents sends a batch of the film page's events (PRD 3.6); key is the
+// batch's, so the same batch sent again is not kept twice. keepalive lets a
+// closing tab send it.
+export const reportEvents = (projectId: string, key: string, events: PageEvent[], keepalive = false) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/events", {
+      ...project(projectId),
+      body: { requestKey: key, events },
+      keepalive,
     }),
   );
 

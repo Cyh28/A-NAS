@@ -9524,6 +9524,10 @@ export interface components {
             remainingSeconds?: number;
             /** @description Past the estimate by half: 比预计慢，仍在处理. */
             slow: boolean;
+            /** @description Once the film is made: its clips were fewer than half its slots, so some videos show more than once (素材较少，成片可能重复, PRD 3.1). Absent before. */
+            fewAssets?: boolean;
+            /** @description Once the film is made: the starred files it could not use, analysis failed, gone or unreadable (N段星标素材无法使用, PRD M3-3). Absent before, and when none. */
+            starredLeftOut?: number;
         };
         /**
          * @description 服务繁忙, 文件损坏, 素材不足, 服务中断: the only four the page names for a failed project (M5-3).
@@ -9532,10 +9536,10 @@ export interface components {
         VideoCutFailureReason: "busy" | "corrupt_file" | "too_few_assets" | "service_down";
         VideoCutFailure: {
             /**
-             * @description The step that failed, which a retry goes back to.
+             * @description The step that failed, which a retry goes back to. An upload never fails the project: one that cannot go on is upload_interrupted (PRD 3.3).
              * @enum {string}
              */
-            step: "upload" | "analysis" | "generate";
+            step: "analysis" | "generate";
             reason: components["schemas"]["VideoCutFailureReason"];
             /** @description Retries made, with no limit. From retries 2 on (the third failure counted), the page also says to contact us. */
             retries: number;
@@ -16523,7 +16527,6 @@ export interface operations {
             };
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
         };
     };
     importVideoCutSong: {
@@ -16723,7 +16726,6 @@ export interface operations {
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
             409: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };

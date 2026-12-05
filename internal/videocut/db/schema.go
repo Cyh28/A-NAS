@@ -451,5 +451,190 @@ CREATE TABLE venus_hidden_samples (
     hidden_at TEXT NOT NULL
 );
 `, Down: "DROP TABLE venus_hidden_samples"},
+		// Venus's videos as generating takes them (#852, docs/architecture/
+		// venus-generate.md, J1 and J2): the content the photo library gave
+		// each, which a job's snapshot names it by; when its analysis ended,
+		// as the sweep reads it from the library; and whether a failed
+		// analysis was asked for again, once. A release from before keeps
+		// the files and forgets these.
+		{Up: `
+ALTER TABLE venus_files ADD COLUMN object_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_files ADD COLUMN analysed_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_files ADD COLUMN analysis_retried INTEGER NOT NULL DEFAULT 0;
+`, Down: `
+ALTER TABLE venus_files DROP COLUMN analysis_retried;
+ALTER TABLE venus_files DROP COLUMN analysed_at;
+ALTER TABLE venus_files DROP COLUMN object_id;
+`},
+		// Venus generates by a job (#852, docs/architecture/venus-generate.md,
+		// 决策 1): a job is for a first-release project or a Venus one, never
+		// both, of a fourth kind; how long a Venus job waited for VNAS and for
+		// the photo library, and since when it waits now. A Venus project keeps when it was queued,
+		// which the queue goes by, why it failed and how often it was tried
+		// again, and since when the photo library could not be asked for its
+		// old videos' content (J1). Going back forgets the Venus jobs and
+		// everything that hangs on them.
+		{Up: `
+CREATE TABLE jobs_new (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    request_key TEXT NOT NULL,
+    settings_json TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'waiting', 'needs_input', 'done', 'failed', 'cancelled')),
+    step TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    not_before TEXT NOT NULL,
+    lease_until TEXT,
+    heartbeat_at TEXT,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    wait_reason TEXT NOT NULL DEFAULT '',
+    error_class TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    missing_json TEXT,
+    plan_rejections INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT,
+    save_started INTEGER NOT NULL DEFAULT 0,
+    plan_wanted INTEGER NOT NULL DEFAULT 0,
+    plan_wanted_at TEXT,
+    plan_epoch INTEGER NOT NULL DEFAULT 0,
+    plans INTEGER NOT NULL DEFAULT 1,
+    kind TEXT NOT NULL DEFAULT 'generate' CHECK (kind IN ('generate', 'edit', 'recut', 'venus')),
+    source_version_id TEXT,
+    draft_id TEXT,
+    draft_revision INTEGER,
+    venus_project_id TEXT REFERENCES venus_projects(id) ON DELETE CASCADE,
+    vnas_waited REAL NOT NULL DEFAULT 0,
+    vnas_since TEXT,
+    photos_waited REAL NOT NULL DEFAULT 0,
+    photos_since TEXT,
+    UNIQUE (owner_user_id, request_key),
+    CHECK ((project_id IS NULL) <> (venus_project_id IS NULL))
+);
+INSERT INTO jobs_new(id, owner_user_id, project_id, request_key, settings_json, state, step, attempts, not_before, lease_until,
+    heartbeat_at, cancel_requested, wait_reason, error_class, error, missing_json, plan_rejections, created_at, updated_at,
+    finished_at, save_started, plan_wanted, plan_wanted_at, plan_epoch, plans, kind, source_version_id, draft_id, draft_revision)
+SELECT id, owner_user_id, project_id, request_key, settings_json, state, step, attempts, not_before, lease_until,
+    heartbeat_at, cancel_requested, wait_reason, error_class, error, missing_json, plan_rejections, created_at, updated_at,
+    finished_at, save_started, plan_wanted, plan_wanted_at, plan_epoch, plans, kind, source_version_id, draft_id, draft_revision
+FROM jobs;
+DROP TABLE jobs;
+ALTER TABLE jobs_new RENAME TO jobs;
+CREATE INDEX jobs_by_state ON jobs(state, not_before);
+CREATE INDEX jobs_by_project ON jobs(project_id, created_at);
+CREATE INDEX jobs_by_venus_project ON jobs(venus_project_id, created_at);
+ALTER TABLE venus_projects ADD COLUMN queued_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN failure_step TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_projects ADD COLUMN failure_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_projects ADD COLUMN failure_retries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN backfill_failing_since TEXT;
+UPDATE venus_projects SET queued_at = updated_at WHERE state = 'queued';
+`, Down: `
+ALTER TABLE venus_projects DROP COLUMN backfill_failing_since;
+ALTER TABLE venus_projects DROP COLUMN failure_retries;
+ALTER TABLE venus_projects DROP COLUMN failure_reason;
+ALTER TABLE venus_projects DROP COLUMN failure_step;
+ALTER TABLE venus_projects DROP COLUMN queued_at;
+DELETE FROM job_assets WHERE job_id IN (SELECT id FROM jobs WHERE kind = 'venus');
+DELETE FROM steps WHERE job_id IN (SELECT id FROM jobs WHERE kind = 'venus');
+DELETE FROM rounds WHERE job_id IN (SELECT id FROM jobs WHERE kind = 'venus');
+DELETE FROM plans WHERE job_id IN (SELECT id FROM jobs WHERE kind = 'venus');
+DELETE FROM plan_answers WHERE job_id IN (SELECT id FROM jobs WHERE kind = 'venus');
+DELETE FROM plan_briefs WHERE job_id IN (SELECT id FROM jobs WHERE kind = 'venus');
+DELETE FROM jobs WHERE kind = 'venus';
+CREATE TABLE jobs_old (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    request_key TEXT NOT NULL,
+    settings_json TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'waiting', 'needs_input', 'done', 'failed', 'cancelled')),
+    step TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    not_before TEXT NOT NULL,
+    lease_until TEXT,
+    heartbeat_at TEXT,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    wait_reason TEXT NOT NULL DEFAULT '',
+    error_class TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    missing_json TEXT,
+    plan_rejections INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT,
+    save_started INTEGER NOT NULL DEFAULT 0,
+    plan_wanted INTEGER NOT NULL DEFAULT 0,
+    plan_wanted_at TEXT,
+    plan_epoch INTEGER NOT NULL DEFAULT 0,
+    plans INTEGER NOT NULL DEFAULT 1,
+    kind TEXT NOT NULL DEFAULT 'generate' CHECK (kind IN ('generate', 'edit', 'recut')),
+    source_version_id TEXT,
+    draft_id TEXT,
+    draft_revision INTEGER,
+    UNIQUE (owner_user_id, request_key)
+);
+INSERT INTO jobs_old(id, owner_user_id, project_id, request_key, settings_json, state, step, attempts, not_before, lease_until,
+    heartbeat_at, cancel_requested, wait_reason, error_class, error, missing_json, plan_rejections, created_at, updated_at,
+    finished_at, save_started, plan_wanted, plan_wanted_at, plan_epoch, plans, kind, source_version_id, draft_id, draft_revision)
+SELECT id, owner_user_id, project_id, request_key, settings_json, state, step, attempts, not_before, lease_until,
+    heartbeat_at, cancel_requested, wait_reason, error_class, error, missing_json, plan_rejections, created_at, updated_at,
+    finished_at, save_started, plan_wanted, plan_wanted_at, plan_epoch, plans, kind, source_version_id, draft_id, draft_revision
+FROM jobs;
+DROP TABLE jobs;
+ALTER TABLE jobs_old RENAME TO jobs;
+CREATE INDEX jobs_by_state ON jobs(state, not_before);
+CREATE INDEX jobs_by_project ON jobs(project_id, created_at);
+`},
+		// A Venus film's timeline (#852, docs/architecture/venus-generate.md,
+		// 决策 4 and 7): the first revision, which arranging writes; and on
+		// the project, how many slots arranging filled of how many, whether
+		// its clips were few, and how many starred videos it could not take.
+		// The cut page's edits add their revisions later.
+		{Up: `
+CREATE TABLE venus_timelines (
+    project_id TEXT PRIMARY KEY REFERENCES venus_projects(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    timeline_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+ALTER TABLE venus_projects ADD COLUMN filled_slots INTEGER;
+ALTER TABLE venus_projects ADD COLUMN total_slots INTEGER;
+ALTER TABLE venus_projects ADD COLUMN few_assets INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN starred_left_out INTEGER NOT NULL DEFAULT 0;
+`, Down: `
+ALTER TABLE venus_projects DROP COLUMN starred_left_out;
+ALTER TABLE venus_projects DROP COLUMN few_assets;
+ALTER TABLE venus_projects DROP COLUMN total_slots;
+ALTER TABLE venus_projects DROP COLUMN filled_slots;
+DROP TABLE venus_timelines;
+`},
+		// How long a Venus project still takes (#852, G8, 决策 7): when it
+		// began uploading, and the estimate the sweep last gave and when, with
+		// the first and when, which 比预计慢 is judged against.
+		{Up: `
+ALTER TABLE venus_projects ADD COLUMN upload_started_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN estimate_seconds INTEGER;
+ALTER TABLE venus_projects ADD COLUMN estimate_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN estimate_first INTEGER;
+ALTER TABLE venus_projects ADD COLUMN estimate_started_at TEXT;
+`, Down: `
+ALTER TABLE venus_projects DROP COLUMN estimate_started_at;
+ALTER TABLE venus_projects DROP COLUMN estimate_first;
+ALTER TABLE venus_projects DROP COLUMN estimate_at;
+ALTER TABLE venus_projects DROP COLUMN estimate_seconds;
+ALTER TABLE venus_projects DROP COLUMN upload_started_at;
+`},
+		// {标签} of a Venus film's assistant (#852, G6, M8-1): the noun most
+		// often in its descriptions, worked out once when the film is made;
+		// '' before.
+		{Up: "ALTER TABLE venus_projects ADD COLUMN tag TEXT NOT NULL DEFAULT ''", Down: "ALTER TABLE venus_projects DROP COLUMN tag"},
+		// When a failed Venus project's job last went on, tried again (#852,
+		// G8): a step it goes on with keeps when it first started, which the
+		// estimate must not count from. NULL for one never tried again.
+		{Up: "ALTER TABLE venus_projects ADD COLUMN resumed_at TEXT", Down: "ALTER TABLE venus_projects DROP COLUMN resumed_at"},
 	},
 }
