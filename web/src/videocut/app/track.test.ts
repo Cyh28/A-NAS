@@ -29,10 +29,19 @@ let made = 0;
 let base: Project;
 
 const names = () => sent.flatMap((batch) => batch.events.map((event) => event.name));
+// beats is the batches with a heartbeat, as the stand-in's server took them.
+// Two requests sent in one step of the clock may be taken in either order,
+// so a test finds a batch by what it carries, not by its place in sent.
+const beats = () => sent.filter((batch) => batch.events.some((event) => event.name === "heartbeat"));
 const count = () => void (answered += 1);
+// The real clock, taken before the fake one replaces it: sending lets what
+// follows an answer run without moving the fake clock.
+const realSetTimeout = globalThis.setTimeout;
 
 beforeEach(() => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  // Only the fake clock moves: the seconds a heartbeat or a leave counts are
+  // the ones the test waited, however busy the machine.
+  vi.useFakeTimers();
   sent = [];
   answered = 0;
   status = 204;
@@ -69,16 +78,20 @@ function open() {
 }
 
 // wait moves the clock on; sending waits until n requests were answered,
-// and their answers handled.
+// and their answers handled: every fetch settled, then what follows it.
+// (vi.waitFor moves the fake clock 50 ms each time it looks.)
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 async function sending(n: number) {
   await vi.waitFor(() => expect(answered).toBeGreaterThanOrEqual(n));
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await vi.waitFor(() =>
+    expect(fetched.mock.settledResults.every((result) => result.type !== "incomplete")).toBe(true),
+  );
+  await act(() => new Promise((resolve) => realSetTimeout(resolve, 0)));
 }
 const edit = (slot: number): Edit => ({ kind: "remove", slot });
-// seconds is a heartbeat's or a leave's seconds. The clock moves on in real
-// time too (shouldAdvanceTime, for the requests), and a busy machine adds to
-// it: about says they are the seconds the test waited, or up to 1.5 more.
+// seconds is a heartbeat's or a leave's seconds. Only the fake clock moves,
+// but vi.waitFor moves it a little as it waits for the answers: about says
+// they are the seconds the test waited, or up to 1.5 more.
 const seconds = (event: PageEvent | undefined) => Number(event?.data?.seconds);
 function about(event: PageEvent | undefined, waited: number) {
   expect(seconds(event)).toBeGreaterThanOrEqual(waited);
@@ -104,16 +117,19 @@ describe("sending the film page's events", () => {
     open();
     await wait(HEARTBEAT_EVERY);
     await sending(2);
-    expect(sent[1].events.map((e) => e.name)).toEqual(["heartbeat"]);
-    about(sent[1].events[0], 30);
+    // page.enter (sent at 2 seconds) and the heartbeat go in requests of
+    // their own, taken in either order.
+    expect(names().sort()).toEqual(["heartbeat", "page.enter"]);
+    expect(beats().map((batch) => batch.events.map((e) => e.name))).toEqual([["heartbeat"]]);
+    about(beats()[0].events[0], 30);
 
     await wait(10_000);
     hidden = true;
     act(() => void document.dispatchEvent(new Event("visibilitychange")));
     await sending(3);
     // The 10 seconds shown, sent as a closing tab sends.
-    expect(sent[2]).toMatchObject({ events: [{ name: "heartbeat" }] });
-    about(sent[2].events[0], 10);
+    expect(beats()[1]).toMatchObject({ events: [{ name: "heartbeat" }] });
+    about(beats()[1].events[0], 10);
     expect(keepalive()).toEqual([false, false, true]);
 
     // Hidden, no heartbeat.
@@ -125,9 +141,9 @@ describe("sending the film page's events", () => {
     await sending(4);
     // The heartbeats keep their time: the first after it shows again counts
     // only the seconds shown since.
-    expect(sent[3].events.map((e) => e.name)).toEqual(["heartbeat"]);
-    expect(seconds(sent[3].events[0])).toBeGreaterThan(0);
-    expect(seconds(sent[3].events[0])).toBeLessThan(30);
+    expect(beats()[2].events.map((e) => e.name)).toEqual(["heartbeat"]);
+    expect(seconds(beats()[2].events[0])).toBeGreaterThan(0);
+    expect(seconds(beats()[2].events[0])).toBeLessThan(30);
   });
 
   it("says when the page was left, with the seconds it showed, and sends it with keepalive", async () => {
@@ -149,7 +165,11 @@ describe("sending the film page's events", () => {
     const long = (slot: number) => ({ kind: "remove", slot, note: "长".repeat(500) }) as unknown as Edit;
     for (let slot = 1; slot <= 45; slot++) trackShot(work.id, long(slot));
     view.unmount();
+    // Closing may send more than one request, all at once (each fetched a few
+    // microtasks later): once one is answered all were fetched, so wait for
+    // them all, taken in any order.
     await sending(1);
+    await sending(fetched.mock.calls.length);
     const closing = [...sent];
     expect(keepalive().every(Boolean)).toBe(true);
     const size = closing.reduce((sum, batch) => sum + new TextEncoder().encode(JSON.stringify(batch)).length, 0);
@@ -217,7 +237,10 @@ describe("sending the film page's events", () => {
     sent = [];
     trackShot(work.id, edit(9_999));
     await wait(SEND_WITHIN);
-    await vi.waitFor(() => expect(sent.at(-1)?.events.at(-1)?.data?.slot).toBe(9_999));
+    // The batches failed and the new one go out at once, taken in any order:
+    // wait for the one with 9999, then for every answer.
+    await vi.waitFor(() => expect(sent.some((batch) => batch.events.some((e) => e.data?.slot === 9_999))).toBe(true));
+    await sending(fetched.mock.calls.length);
     const slots = sent.flatMap((batch) => batch.events.map((e) => e.data?.slot));
     expect(slots.length).toBeLessThanOrEqual(KEEP_AT_MOST);
     // The first batches failed are the ones gone.
