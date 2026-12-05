@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import { http, server } from "../../test/server";
+import { localFootageServed } from "../app/localFootage";
 import { CUSTOM_STYLE, catalog, FAKE_TAG, type FakeError, SAMPLE_ID, VenusFake } from "./fake";
 import { operationOf, partlyServed, served, standIns, videocutHandlers } from "./handlers";
 
@@ -50,6 +51,12 @@ describe("Venus's stand-ins", () => {
     // operation is left to the stand-ins in the Fake preview.
     expect(asked.some((operation) => served.has(operation))).toBe(false);
     expect(asked).toEqual([]);
+  });
+
+  it("show 本机文件 just when VideoCut takes a video without fileId (#880)", () => {
+    // Served in part, the part without fileId still answers 501.
+    const half = partlyServed.has("POST /api/v1/videocut/projects/{projectId}/assets");
+    expect(localFootageServed.value).toBe(!half);
   });
 });
 

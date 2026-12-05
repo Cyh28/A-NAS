@@ -37,6 +37,15 @@ import { keys } from "./works";
 
 export type FootagePhase = "uploading" | "analysing";
 
+/**
+ * Whether VideoCut takes a video given without fileId (POST .../assets, M7-4).
+ * Until it does, 添加素材 shows no 本机文件 tab: the video would be uploaded to
+ * the library and then refused (501), sent for nothing. Set true with the
+ * server's part, as the operation leaves partlyServed (mocks/handlers.ts);
+ * the tests set it to go through the flow on the stand-ins.
+ */
+export const localFootageServed = { value: false };
+
 /** How often the project's videos are read while one is analysed; the tests shorten it. */
 export const footageTiming = { poll: 3_000 };
 
