@@ -708,62 +708,73 @@ func (s *Store) readAnalyses(ctx context.Context, run *jobRun, about map[string]
 		if include != nil && !include(asset.AssetID) {
 			continue
 		}
-		analysis, _, err := s.grants.Analysis(ctx, run.grantID, asset.AssetID)
+		video, err := s.readVideoAnalysis(ctx, run.grantID, asset.AssetID, asset.ObjectID, about[asset.AssetID], fmt.Sprintf("v%d", n+1))
 		if err != nil {
-			return analysisResult{}, jobGrantError(err, []string{asset.AssetID})
-		}
-		if analysis.ObjectID != asset.ObjectID {
-			return analysisResult{}, &stepNeeds{reason: NeedMissing, missing: []string{asset.AssetID}}
-		}
-		// The analysis may have gone stale since the lookup, as when the
-		// windows are made again for a new model: the library then answers
-		// with its state and leaves out what is no longer current. Planning
-		// from that would leave the video's cards out, or find no footage
-		// at all; the next round's lookup decides again.
-		if !allDone(analysis.Windows, analysis.Cards, analysis.Quality, analysis.Described) {
-			s.logger.InfoContext(ctx, "a video's analysis changed after it was looked up; waiting for it again", "asset", asset.AssetID,
-				"windows", analysis.Windows, "cards", analysis.Cards, "quality", analysis.Quality, "descriptions", analysis.Described)
-			return analysisResult{}, &stepWait{reason: WaitAnalysis, delay: waitPoll}
-		}
-		video := analysedVideo{AssetID: asset.AssetID, ObjectID: asset.ObjectID, Identity: analysis.Identity, Dimensions: analysis.Dimensions,
-			CardsIdentity: analysis.CardsIdentity, QualityIdentity: analysis.QualityIdentity, DescriptionsIdentity: analysis.DescriptionsIdentity,
-			Duration: about[asset.AssetID].Duration, Width: about[asset.AssetID].Width, Height: about[asset.AssetID].Height,
-			TakenAt: about[asset.AssetID].TakenAt, Windows: analysis.List, Measures: map[string]json.RawMessage{}}
-		described := map[int]json.RawMessage{}
-		for _, d := range analysis.Descriptions {
-			if d.Error == "" && len(d.Description) > 0 {
-				described[d.Card] = d.Description
-			}
-		}
-		for _, card := range analysis.CardList {
-			answer, ok := described[card.Index]
-			if !ok {
-				continue // a card the reader could not describe cannot be planned
-			}
-			seen, ok := beatTimes(answer, card.Times)
-			if !ok {
-				s.logger.WarnContext(ctx, "a card's description does not place its beats among the key frames",
-					"asset", asset.AssetID, "card", card.Index)
-				continue
-			}
-			id := fmt.Sprintf("v%d-%d", n+1, card.Index)
-			frames := make([]string, len(seen))
-			for i := range seen {
-				frames[i] = domain.BeatID(id, i+1)
-			}
-			video.Cards = append(video.Cards, videocutcompute.CatalogCard{ID: id, Video: asset.AssetID, Start: float64(card.StartMs) / 1000,
-				End: float64(card.EndMs) / 1000, Times: seen, Frames: frames, Answer: answer})
-			if card.Quality != nil {
-				measured, err := json.Marshal(card.Quality)
-				if err != nil {
-					return analysisResult{}, err
-				}
-				video.Measures[id] = measured
-			}
+			return analysisResult{}, err
 		}
 		result.Videos = append(result.Videos, video)
 	}
 	return result, nil
+}
+
+// readVideoAnalysis reads the photo library's analysis of the video
+// assetID, of content objectID, looked up as about: its cards are named
+// prefix-<card>, which no other video of the project's is.
+func (s *Store) readVideoAnalysis(ctx context.Context, grantID, assetID, objectID string, about photos.GrantedAsset, prefix string) (analysedVideo, error) {
+	analysis, _, err := s.grants.Analysis(ctx, grantID, assetID)
+	if err != nil {
+		return analysedVideo{}, jobGrantError(err, []string{assetID})
+	}
+	if analysis.ObjectID != objectID {
+		return analysedVideo{}, &stepNeeds{reason: NeedMissing, missing: []string{assetID}}
+	}
+	// The analysis may have gone stale since the lookup, as when the
+	// windows are made again for a new model: the library then answers
+	// with its state and leaves out what is no longer current. Planning
+	// from that would leave the video's cards out, or find no footage
+	// at all; the next round's lookup decides again.
+	if !allDone(analysis.Windows, analysis.Cards, analysis.Quality, analysis.Described) {
+		s.logger.InfoContext(ctx, "a video's analysis changed after it was looked up; waiting for it again", "asset", assetID,
+			"windows", analysis.Windows, "cards", analysis.Cards, "quality", analysis.Quality, "descriptions", analysis.Described)
+		return analysedVideo{}, &stepWait{reason: WaitAnalysis, delay: waitPoll}
+	}
+	video := analysedVideo{AssetID: assetID, ObjectID: objectID, Identity: analysis.Identity, Dimensions: analysis.Dimensions,
+		CardsIdentity: analysis.CardsIdentity, QualityIdentity: analysis.QualityIdentity, DescriptionsIdentity: analysis.DescriptionsIdentity,
+		Duration: about.Duration, Width: about.Width, Height: about.Height,
+		TakenAt: about.TakenAt, Windows: analysis.List, Measures: map[string]json.RawMessage{}}
+	described := map[int]json.RawMessage{}
+	for _, d := range analysis.Descriptions {
+		if d.Error == "" && len(d.Description) > 0 {
+			described[d.Card] = d.Description
+		}
+	}
+	for _, card := range analysis.CardList {
+		answer, ok := described[card.Index]
+		if !ok {
+			continue // a card the reader could not describe cannot be planned
+		}
+		seen, ok := beatTimes(answer, card.Times)
+		if !ok {
+			s.logger.WarnContext(ctx, "a card's description does not place its beats among the key frames",
+				"asset", assetID, "card", card.Index)
+			continue
+		}
+		id := fmt.Sprintf("%s-%d", prefix, card.Index)
+		frames := make([]string, len(seen))
+		for i := range seen {
+			frames[i] = domain.BeatID(id, i+1)
+		}
+		video.Cards = append(video.Cards, videocutcompute.CatalogCard{ID: id, Video: assetID, Start: float64(card.StartMs) / 1000,
+			End: float64(card.EndMs) / 1000, Times: seen, Frames: frames, Answer: answer})
+		if card.Quality != nil {
+			measured, err := json.Marshal(card.Quality)
+			if err != nil {
+				return analysedVideo{}, err
+			}
+			video.Measures[id] = measured
+		}
+	}
+	return video, nil
 }
 
 // beatTimes are the instants a description's beats were seen at, one a beat:

@@ -18,14 +18,15 @@
 // for a slot: of several dropped, the first that can be uploaded (the
 // prototype's addLocalFile puts one in, however many were picked; 待产品确认).
 // One that cannot (not a video Venus takes, over 4 GiB) is said as the start
-// page says it.
+// page says it. Shown only once VideoCut takes such a video
+// (localFootageServed), so that none is uploaded for nothing.
 import { Dialog, Tabs } from "radix-ui";
 import { type DragEvent, useState } from "react";
 
 import { carriesFiles, chooseFiles, pickedFromDrop } from "../../../lib/pickedFiles";
 import { useEditor } from "../../app/editor";
 import { useImported } from "../../app/features";
-import { useLocalFootage } from "../../app/localFootage";
+import { localFootageServed, useLocalFootage } from "../../app/localFootage";
 import { frameURL } from "../../app/media";
 import { dayOf } from "../../lib/days";
 import { ACCEPT, refusal } from "../../lib/localRead";
@@ -109,16 +110,20 @@ export function AddFootage({ workId, slot, part }: { workId: string; slot: numbe
                 <Tabs.Trigger value="imported" className={styles.addTab}>
                   {messages.importedFootage}
                 </Tabs.Trigger>
-                <Tabs.Trigger value="local" className={styles.addTab}>
-                  {messages.localFiles}
-                </Tabs.Trigger>
+                {localFootageServed.value && (
+                  <Tabs.Trigger value="local" className={styles.addTab}>
+                    {messages.localFiles}
+                  </Tabs.Trigger>
+                )}
               </Tabs.List>
               <Tabs.Content value="imported">
                 <Imported workId={workId} onPick={place} />
               </Tabs.Content>
-              <Tabs.Content value="local">
-                <LocalFiles onPick={upload} />
-              </Tabs.Content>
+              {localFootageServed.value && (
+                <Tabs.Content value="local">
+                  <LocalFiles onPick={upload} />
+                </Tabs.Content>
+              )}
             </Tabs.Root>
           </Dialog.Content>
         </Dialog.Portal>

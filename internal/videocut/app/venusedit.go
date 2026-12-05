@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
+	"github.com/zhongwater123/A-NAS/internal/photosapi"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
@@ -199,7 +202,92 @@ func (s *Store) editSources(ctx context.Context, owner, id string, edit domain.V
 		// Without what generating read, nothing can be found.
 		return domain.VenusSources{}, err
 	}
-	return domain.SourcesOf(generated.in), nil
+	in := generated.in
+	if file := addedNamed(project, edit); file != nil {
+		if err := s.addCutSource(ctx, project, *file, &in); err != nil {
+			return domain.VenusSources{}, err
+		}
+	}
+	return domain.SourcesOf(in), nil
+}
+
+// addedPrefix names the cards of a video added on the film page: by its
+// file, as no card of what generating read is (v<n>-<card>).
+func addedPrefix(file db.VenusFileRow) string { return "c" + file.ID }
+
+// addedNamed is the video added on the film page (M7-4, #880) that edit
+// names and generating did not read: the one a place puts in, or the one
+// a replace's beat is of; nil for none.
+func addedNamed(project *venusProject, edit domain.VenusEdit) *db.VenusFileRow {
+	card := domain.CardOf(edit.Beat)
+	for i := range project.files {
+		file := &project.files[i]
+		if !file.AddedOnCut || file.AssetID == "" {
+			continue
+		}
+		if edit.Kind == domain.VenusPlace && file.AssetID == edit.AssetID ||
+			edit.Kind == domain.VenusReplace && strings.HasPrefix(card, addedPrefix(*file)+"-") {
+			return file
+		}
+	}
+	return nil
+}
+
+// addCutSource adds to in what a place reads of a video added on the film
+// page, once its analysis is done (the user's decision of 12-05): its
+// analysis, read now from the photo library through the project's grant,
+// and every card of it, as a starred video's are kept, without asking the
+// compute Worker which are junk: the member chose it. One whose analysis is
+// not done, or that is gone or changed, adds nothing: the place is refused
+// as asset_unusable, the slot as it was.
+func (s *Store) addCutSource(ctx context.Context, project *venusProject, file db.VenusFileRow, in *domain.VenusFillInput) error {
+	if _, ok := in.Videos[file.AssetID]; ok || file.Analysis != venusAnalysisDone || project.row.GrantID == "" {
+		return nil
+	}
+	looked, err := s.lookupAssets(ctx, project.row.GrantID, []string{file.AssetID})
+	if err != nil {
+		return domain.GrantError(err)
+	}
+	if len(looked) != 1 || !grantAvailable(looked[0]) || looked[0].ObjectID != file.ObjectID {
+		return nil
+	}
+	video, err := s.readVideoAnalysis(ctx, project.row.GrantID, file.AssetID, file.ObjectID, looked[0], addedPrefix(file))
+	if err != nil {
+		return addCutReadError(err)
+	}
+	cards := maps.Clone(in.Cards)
+	catalog := slices.Clone(in.Catalog)
+	for _, card := range video.Cards {
+		cards[card.ID] = card
+		catalog = append(catalog, card.ID)
+	}
+	videos := maps.Clone(in.Videos)
+	videos[video.AssetID] = domain.VenusFillVideo{Duration: video.Duration, Width: video.Width, Height: video.Height, TakenAt: video.TakenAt}
+	in.Cards, in.Catalog, in.Videos = cards, catalog, videos
+	return nil
+}
+
+// addCutReadError is what reading an added video's analysis failing with
+// err answers a place with (review round 1 of #880): its analysis gone
+// stale since the lookup, or the video gone or of other content, adds
+// nothing (asset_unusable); the photo library not reached or its member
+// inactive is photos_unavailable (503), and the grant gone grant_revoked,
+// as the other grant errors are said, so the page does not take the video
+// for broken.
+func addCutReadError(err error) error {
+	if wait, ok := errors.AsType[*stepWait](err); ok {
+		if wait.reason == WaitAnalysis {
+			return nil
+		}
+		return fmt.Errorf("%w: %s", domain.ErrPhotosUnavailable, wait.reason)
+	}
+	if needs, ok := errors.AsType[*stepNeeds](err); ok {
+		if photosapi.GrantErrorCode(needs.err) == photosapi.GrantNotFound {
+			return domain.ErrGrantRevoked
+		}
+		return nil
+	}
+	return domain.GrantError(err)
 }
 
 // venusRead is what project id's latest job read of its videos and their

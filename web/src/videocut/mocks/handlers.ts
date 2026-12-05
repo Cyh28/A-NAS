@@ -43,8 +43,6 @@ async function answer(run: () => Response | Promise<Response>): Promise<Response
 // to the server all the same, so that one flow does not go half to the
 // server and half to the stand-ins. Drop one from here with its 501.
 export const partlyServed = new Set([
-  // With fileId (#780); without, the film page's 添加素材 (M7-4) is 501.
-  "POST /api/v1/videocut/projects/{projectId}/assets",
   // A project's own videos (#885); the sample's, made with the sample (#852 G7), are 501.
   // Until proxies are made (step 10a) every proxy is proxy_not_ready: the shot shows 加载中.
   "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/frame",
@@ -63,6 +61,8 @@ export const served = new Set([
   "GET /api/v1/videocut/projects/{projectId}",
   "DELETE /api/v1/videocut/projects/{projectId}",
   "POST /api/v1/videocut/projects/{projectId}/files",
+  // With fileId (#780), and without: the film page's 本机文件 (M7-4, #880).
+  "POST /api/v1/videocut/projects/{projectId}/assets",
   "DELETE /api/v1/videocut/projects/{projectId}/files/{fileId}",
   "PATCH /api/v1/videocut/projects/{projectId}/selection",
   "PATCH /api/v1/videocut/projects/{projectId}/settings",

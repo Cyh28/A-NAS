@@ -4,7 +4,7 @@ import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
-import { footageTiming } from "../../app/localFootage";
+import { footageTiming, localFootageServed } from "../../app/localFootage";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
 import { messages } from "../../ui/messages";
@@ -237,12 +237,24 @@ describe("添加素材 · 本机文件 (M7-4, #880)", () => {
     within(track()).getByRole("button", { name: messages.shot(slot) }).parentElement as HTMLElement;
   const exportButton = () => screen.getByRole("button", { name: messages.export });
 
+  const servedBefore = localFootageServed.value;
   beforeEach(() => {
     footageTiming.poll = 10;
+    localFootageServed.value = true;
   });
   // The network back: TanStack Query's online manager heard it go down too.
   afterEach(() => {
+    localFootageServed.value = servedBefore;
     window.dispatchEvent(new Event("online"));
+  });
+
+  it("has no 本机文件 tab while VideoCut does not take such a video", async () => {
+    localFootageServed.value = false;
+    const panel = await openShot(3);
+    await userEvent.click(within(panel).getByRole("button", { name: messages.addFootage }));
+    const dialog = await screen.findByRole("dialog", { name: messages.addFootage });
+    expect(within(dialog).getByRole("tab", { name: messages.importedFootage })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("tab", { name: messages.localFiles })).toBeNull();
   });
 
   // chooseLocal picks a file in the 本机文件 tab for the selected shot.

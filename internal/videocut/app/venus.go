@@ -120,8 +120,14 @@ func (p *venusProject) file(id string) (*db.VenusFileRow, error) {
 // answer is the project as the contract has it.
 func (p *venusProject) answer() domain.VenusProject {
 	files := make([]domain.VenusFile, 0, len(p.files))
-	counts := db.VenusCounts{Files: len(p.files)}
+	counts := db.VenusCounts{}
 	for _, file := range p.files {
+		// The list is the one imported: videos added on the film page are
+		// the project's videos (VenusProjectAssets), not its files.
+		if file.AddedOnCut {
+			continue
+		}
+		counts.Files++
 		files = append(files, venusFile(file))
 		countFile(&counts, file)
 	}
