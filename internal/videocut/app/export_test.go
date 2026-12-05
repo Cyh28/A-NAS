@@ -21,6 +21,27 @@ func (s *Store) RunOnce(ctx context.Context) bool {
 	return true
 }
 
+// ExportOnce renders the Venus export due, if one is, as RunVenusExports
+// would (#886).
+func (s *Store) ExportOnce(ctx context.Context) bool {
+	found, _ := s.exportOnce(ctx)
+	return found
+}
+
+// RestartExports puts the Venus exports back to wait their turn, as the
+// service starting does.
+func (s *Store) RestartExports(ctx context.Context) error { return s.restartVenusExports(ctx) }
+
+// SetEditing makes the store render with editing, as the real FFmpeg Worker.
+func (s *Store) SetEditing(editing Editing) { s.editing = editing }
+
+// FilmPath is where Venus project id's film is kept.
+func (s *Store) FilmPath(id string) string { return s.venusFilmPath(id) }
+
+// SweepFilms removes the films of projects no longer there, as the sweep
+// does.
+func (s *Store) SweepFilms(ctx context.Context) error { return s.removeOrphanFilms(ctx) }
+
 // SetHeartbeat makes running jobs renew their lease, and look at their
 // videos, more often.
 func (s *Store) SetHeartbeat(every time.Duration) { s.beat = every }
