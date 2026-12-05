@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zhongwater123/A-NAS/internal/photosapi"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
@@ -251,14 +252,8 @@ func (s *Store) addCutSource(ctx context.Context, project *venusProject, file db
 		return nil
 	}
 	video, err := s.readVideoAnalysis(ctx, project.row.GrantID, file.AssetID, file.ObjectID, looked[0], addedPrefix(file))
-	if _, waits := errors.AsType[*stepWait](err); waits {
-		return nil
-	}
-	if _, needs := errors.AsType[*stepNeeds](err); needs {
-		return nil
-	}
 	if err != nil {
-		return domain.GrantError(err)
+		return addCutReadError(err)
 	}
 	cards := maps.Clone(in.Cards)
 	catalog := slices.Clone(in.Catalog)
@@ -270,6 +265,29 @@ func (s *Store) addCutSource(ctx context.Context, project *venusProject, file db
 	videos[video.AssetID] = domain.VenusFillVideo{Duration: video.Duration, Width: video.Width, Height: video.Height, TakenAt: video.TakenAt}
 	in.Cards, in.Catalog, in.Videos = cards, catalog, videos
 	return nil
+}
+
+// addCutReadError is what reading an added video's analysis failing with
+// err answers a place with (review round 1 of #880): its analysis gone
+// stale since the lookup, or the video gone or of other content, adds
+// nothing (asset_unusable); the photo library not reached or its member
+// inactive is photos_unavailable (503), and the grant gone grant_revoked,
+// as the other grant errors are said, so the page does not take the video
+// for broken.
+func addCutReadError(err error) error {
+	if wait, ok := errors.AsType[*stepWait](err); ok {
+		if wait.reason == WaitAnalysis {
+			return nil
+		}
+		return fmt.Errorf("%w: %s", domain.ErrPhotosUnavailable, wait.reason)
+	}
+	if needs, ok := errors.AsType[*stepNeeds](err); ok {
+		if photosapi.GrantErrorCode(needs.err) == photosapi.GrantNotFound {
+			return domain.ErrGrantRevoked
+		}
+		return nil
+	}
+	return domain.GrantError(err)
 }
 
 // venusRead is what project id's latest job read of its videos and their

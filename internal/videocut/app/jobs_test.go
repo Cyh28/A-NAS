@@ -81,6 +81,9 @@ func (l *library) Analyze(_ context.Context, _ string, ids []string, retry bool)
 func (l *library) Analysis(_ context.Context, grantID, assetID string) (photos.GrantAnalysis, []byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.analysisFault != nil {
+		return photos.GrantAnalysis{}, nil, l.analysisFault
+	}
 	v, err := l.grantedVideo(grantID, assetID)
 	if err != nil {
 		return photos.GrantAnalysis{}, nil, err

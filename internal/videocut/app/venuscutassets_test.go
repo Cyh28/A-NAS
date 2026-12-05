@@ -2,11 +2,13 @@ package app_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/photos"
+	"github.com/zhongwater123/A-NAS/internal/photosapi"
 	"github.com/zhongwater123/A-NAS/internal/videocut/app"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
@@ -98,6 +100,55 @@ func TestAVideoAddedOnTheFilmPageIsAnalysedAndPutIn(t *testing.T) {
 	}
 	if assets, _ := e.store.VenusProjectAssets(ctx, alice, id); len(assets) != 5 {
 		t.Fatalf("%d videos", len(assets))
+	}
+}
+
+// Putting in an added video whose analysis cannot be read says why as the
+// grant's errors are said (review round 1 of #880): the photo library not
+// reached or its member inactive is photos_unavailable, the grant gone
+// grant_revoked; only the video gone is asset_unusable.
+func TestPlacingAnAddedVideoSaysWhyItsAnalysisCouldNotBeRead(t *testing.T) {
+	e := newVenusJobEnv(t)
+	id, _ := madeFilm(t, e, 1)
+	added := "asset:new"
+	e.lib.add(added, alice, "object:new", 9)
+	if _, err := e.addCut(id, "cut", added); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepAfter(time.Second)
+	place := func() error {
+		revision := e.store.Text(t, "SELECT revision FROM venus_timelines WHERE project_id = ?", id)
+		var base int
+		if _, err := fmt.Sscan(revision, &base); err != nil {
+			t.Fatal(err)
+		}
+		_, err := e.store.EditVenusTimeline(t.Context(), alice, id, base, domain.VenusEdit{Kind: domain.VenusPlace, Slot: 1, AssetID: added})
+		return err
+	}
+	for name, fault := range map[string]error{
+		"the library not reached": errDown,
+		"its member inactive":     refused(photosapi.GrantOwnerInactive),
+	} {
+		e.lib.set(func() { e.lib.analysisFault = fault })
+		if err := place(); !errors.Is(err, domain.ErrPhotosUnavailable) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	e.lib.set(func() { e.lib.analysisFault = refused(photosapi.GrantNotFound) })
+	if err := place(); !errors.Is(err, domain.ErrGrantRevoked) {
+		t.Errorf("the grant gone: %v", err)
+	}
+	// Gone from the library between the lookup and the read: unusable.
+	e.lib.set(func() { e.lib.analysisFault = refused(photosapi.GrantAssetNotFound) })
+	var refusal *domain.VenusRefusal
+	if err := place(); !errors.As(err, &refusal) || refusal.Reason != domain.VenusAssetUnusable {
+		t.Errorf("gone while read: %v", err)
+	}
+	e.lib.set(func() { e.lib.analysisFault = nil })
+	// In the trash before the lookup: unusable too.
+	e.lib.trash(added)
+	if err := place(); !errors.As(err, &refusal) || refusal.Reason != domain.VenusAssetUnusable {
+		t.Errorf("in the trash: %v", err)
 	}
 }
 
