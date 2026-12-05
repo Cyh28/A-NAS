@@ -69,6 +69,9 @@ export const served = new Set([
   "POST /api/v1/videocut/projects/{projectId}/heartbeat",
   "POST /api/v1/videocut/projects/{projectId}/generate",
   "POST /api/v1/videocut/projects/{projectId}/resume",
+  // #852: the song's parts and slots while generating, and retrying a failed project.
+  "GET /api/v1/videocut/projects/{projectId}/song",
+  "POST /api/v1/videocut/projects/{projectId}/retry",
 ]);
 
 // operationOf is a handler's operation as "METHOD path", the contract's way.
