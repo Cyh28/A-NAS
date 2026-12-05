@@ -32,11 +32,13 @@ type VenusFillVideo struct {
 
 // VenusFillPicture is a picture of the outline as the second planning step
 // handed it back: the beats the planning listed, best first; the cards the
-// outline gave it; and its slots, in seconds into the film.
+// outline gave it; its slots, in seconds into the film; and what the outline
+// asked of it (its query), which candidates search for (决策 5).
 type VenusFillPicture struct {
 	Beats []string
 	Cards []string
 	Slots [][2]float64
+	Query string
 }
 
 // VenusFillInput is what filling reads: the film's music, its aspect, the
@@ -169,30 +171,7 @@ func VenusFill(in VenusFillInput) (VenusFilled, error) {
 		return VenusFilled{}, fmt.Errorf("%w: %.1f s of clips for a film of %.1f s", ErrVenusTooFew, total, in.Music.Span.Seconds())
 	}
 	filled := VenusFilled{FewAssets: len(clips)*2 < slots, Clips: len(clips)}
-	// Each slot's picture, by the slot's start.
-	type place struct{ part, picture int }
-	owner := map[int]place{}
-	slotAt := func(start float64) (int, bool) {
-		n := 0
-		for _, part := range in.Music.Parts {
-			for _, slot := range part.Slots {
-				if math.Abs(slot.Start-start) < 0.005 {
-					return n, true
-				}
-				n++
-			}
-		}
-		return 0, false
-	}
-	for p, pictures := range in.Pictures {
-		for k, picture := range pictures {
-			for _, s := range picture.Slots {
-				if n, ok := slotAt(s[0]); ok {
-					owner[n] = place{p, k}
-				}
-			}
-		}
-	}
+	owners := in.owners()
 	used := map[string]bool{}
 	var shots []VenusShot
 	n := 0
@@ -201,11 +180,7 @@ func VenusFill(in VenusFillInput) (VenusFilled, error) {
 		var groups [][]int
 		var pics []*VenusFillPicture
 		for range part.Slots {
-			pl, ok := owner[n]
-			var pic *VenusFillPicture
-			if ok && pl.part < len(in.Pictures) && pl.picture < len(in.Pictures[pl.part]) {
-				pic = &in.Pictures[pl.part][pl.picture]
-			}
+			pic := owners[n]
 			if len(pics) == 0 || pics[len(pics)-1] != pic {
 				groups, pics = append(groups, nil), append(pics, pic)
 			}
@@ -250,6 +225,33 @@ func VenusFill(in VenusFillInput) (VenusFilled, error) {
 	filled.Shots = shots
 	filled.StarredLeftOut = in.placeStars(filled.Shots, clips, used)
 	return filled, nil
+}
+
+// owners are each slot's picture, from 0 over the film, by the slot's
+// start; nil for a slot no picture has.
+func (in VenusFillInput) owners() []*VenusFillPicture {
+	starts := map[int]float64{}
+	n := 0
+	for _, part := range in.Music.Parts {
+		for _, slot := range part.Slots {
+			starts[n] = slot.Start
+			n++
+		}
+	}
+	owners := make([]*VenusFillPicture, n)
+	for p := range in.Pictures {
+		for k := range in.Pictures[p] {
+			for _, s := range in.Pictures[p][k].Slots {
+				for i := range n {
+					if math.Abs(starts[i]-s[0]) < 0.005 {
+						owners[i] = &in.Pictures[p][k]
+						break
+					}
+				}
+			}
+		}
+	}
+	return owners
 }
 
 func shotVideos(shots []VenusShot) []string {
@@ -305,21 +307,29 @@ func (in VenusFillInput) when(c venusClip) time.Time {
 // in shooting order; clips whose orientation is not the film's after the
 // others.
 func (in VenusFillInput) orderOf(pic *VenusFillPicture, clips []venusClip, byBeat map[string]venusClip) []venusClip {
-	var order []venusClip
+	own, rest := in.tiers(pic, clips, byBeat)
+	return in.fittedLast(append(own, rest...))
+}
+
+// tiers are a picture's clips in the order filling takes them, before those
+// of another orientation go after: its own (the beats the planning listed,
+// the other beats of their cards, those of the outline's cards for it), then
+// the rest of the catalog nearest the picture in shooting order.
+func (in VenusFillInput) tiers(pic *VenusFillPicture, clips []venusClip, byBeat map[string]venusClip) (own, rest []venusClip) {
 	seen := map[string]bool{}
-	add := func(c venusClip) {
+	cardOf := func(beat string) string { card, _, _ := SplitBeat(beat); return card }
+	addOwn := func(c venusClip) {
 		if !seen[c.beat] {
 			seen[c.beat] = true
-			order = append(order, c)
+			own = append(own, c)
 		}
 	}
-	cardOf := func(beat string) string { card, _, _ := SplitBeat(beat); return card }
 	anchor := -1
 	if pic != nil {
 		var cards []string
 		for _, beat := range pic.Beats {
 			if c, ok := byBeat[beat]; ok {
-				add(c)
+				addOwn(c)
 				cards = append(cards, cardOf(beat))
 			}
 		}
@@ -327,23 +337,32 @@ func (in VenusFillInput) orderOf(pic *VenusFillPicture, clips []venusClip, byBea
 		for _, card := range cards {
 			for _, c := range clips {
 				if cardOf(c.beat) == card {
-					add(c)
+					addOwn(c)
 				}
 			}
 		}
-		if len(order) > 0 {
-			anchor = order[0].order
+		if len(own) > 0 {
+			anchor = own[0].order
 		}
 	}
-	rest := slices.Clone(clips)
+	others := slices.Clone(clips)
 	if anchor >= 0 {
-		slices.SortStableFunc(rest, func(a, b venusClip) int {
+		slices.SortStableFunc(others, func(a, b venusClip) int {
 			return int(math.Abs(float64(a.order-anchor)) - math.Abs(float64(b.order-anchor)))
 		})
 	}
-	for _, c := range rest {
-		add(c)
+	for _, c := range others {
+		if !seen[c.beat] {
+			seen[c.beat] = true
+			rest = append(rest, c)
+		}
 	}
+	return own, rest
+}
+
+// fittedLast puts the clips whose orientation is not the film's after the
+// others, each keeping its order.
+func (in VenusFillInput) fittedLast(order []venusClip) []venusClip {
 	slices.SortStableFunc(order, func(a, b venusClip) int {
 		fa, fb := in.fitted(a.video), in.fitted(b.video)
 		switch {
@@ -497,8 +516,8 @@ func VenusCheck(music VenusMusic, shots []VenusShot, catalog map[string]videocut
 }
 
 // VenusTimeline is a film's timeline as kept (VideoCutTimeline and what
-// editing keeps with it): revision 1 as generating writes it. Candidates,
-// one list a slot, are empty until G5.
+// editing keeps with it): revision 1 as generating writes it. Candidates are
+// one list a slot, in slot order (决策 5, VenusCandidates).
 type VenusTimeline struct {
 	Revision   int           `json:"revision"`
 	Duration   float64       `json:"duration"`
@@ -507,11 +526,28 @@ type VenusTimeline struct {
 	Candidates [][]VenusShot `json:"candidates"`
 }
 
-// VenusTimelineOf is the first revision of a film's timeline.
+// VenusTimelineOf is the first revision of a film's timeline, with no
+// candidates.
 func VenusTimelineOf(music VenusMusic, shots []VenusShot) VenusTimeline {
-	candidates := make([][]VenusShot, len(shots))
-	for i := range candidates {
-		candidates[i] = []VenusShot{}
+	return VenusTimelineWith(music, shots, nil)
+}
+
+// VenusTimelineWith is the first revision of a film's timeline with each
+// slot's candidates, a slot past them having none, and each part's name
+// (VenusPartLabels), 段落 N for a part past them.
+func VenusTimelineWith(music VenusMusic, shots []VenusShot, candidates [][]VenusShot, labels ...string) VenusTimeline {
+	kept := make([][]VenusShot, len(shots))
+	for i := range kept {
+		kept[i] = []VenusShot{}
+		if i < len(candidates) && candidates[i] != nil {
+			kept[i] = candidates[i]
+		}
 	}
-	return VenusTimeline{Revision: 1, Duration: music.Span.Seconds(), Parts: VenusPartsOf(music), Shots: shots, Candidates: candidates}
+	parts := VenusPartsOf(music)
+	for i := range parts {
+		if i < len(labels) && labels[i] != "" {
+			parts[i].Label = labels[i]
+		}
+	}
+	return VenusTimeline{Revision: 1, Duration: music.Span.Seconds(), Parts: parts, Shots: shots, Candidates: kept}
 }

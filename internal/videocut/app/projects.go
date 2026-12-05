@@ -800,6 +800,10 @@ func (s *Store) RemoveAccount(ctx context.Context, userID string) error {
 		if err := tx.ForgetVenusSampleHidden(ctx, userID); err != nil {
 			return err
 		}
+		// Their film pages' events, the sample's too (#877).
+		if err := tx.DeleteOwnerVenusEvents(ctx, userID); err != nil {
+			return err
+		}
 		// A project of theirs that was generating leaves its place (让位), and
 		// the project it starts gets its job (#852). Their own jobs, Venus
 		// ones too, went with their projects and are stopped below.

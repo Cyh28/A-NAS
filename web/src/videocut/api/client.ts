@@ -19,6 +19,7 @@ export type ProjectAsset = Schemas["VideoCutProjectAsset"];
 export type AssistantReply = Schemas["VideoCutAssistantReply"];
 export type AssistantRating = Schemas["VideoCutAssistantRating"];
 export type Catalog = Schemas["VideoCutCatalog"];
+export type PageEvent = Schemas["VideoCutEvent"];
 
 const project = (projectId: string) => ({ params: { path: { projectId } } });
 
@@ -109,6 +110,17 @@ export const giveVideo = (projectId: string, fileId: string, assetId: string, ke
     }),
   );
 
+// addFootage gives a project that is made a video uploaded on the film page
+// (POST .../assets without fileId, M7-4): its analysis starts, and the page
+// puts it in a slot once it is done.
+export const addFootage = (projectId: string, assetId: string, key: string) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/assets", {
+      ...project(projectId),
+      body: { requestKey: key, assetId },
+    }),
+  );
+
 export const retry = (projectId: string) =>
   call(client.POST("/api/v1/videocut/projects/{projectId}/retry", project(projectId)));
 
@@ -170,6 +182,18 @@ export const rateReply = (projectId: string, messageId: string, rating: Assistan
     client.POST("/api/v1/videocut/projects/{projectId}/assistant/{messageId}/rating", {
       params: { path: { projectId, messageId } },
       body: rating,
+    }),
+  );
+
+// reportEvents sends a batch of the film page's events (PRD 3.6); key is the
+// batch's, so the same batch sent again is not kept twice. keepalive lets a
+// closing tab send it.
+export const reportEvents = (projectId: string, key: string, events: PageEvent[], keepalive = false) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/events", {
+      ...project(projectId),
+      body: { requestKey: key, events },
+      keepalive,
     }),
   );
 

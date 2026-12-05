@@ -27,6 +27,13 @@ func newVenusJobEnv(t *testing.T) *uploadEnv {
 // Worker.
 func newVenusJobEnvWith(t *testing.T, plans app.Planner, worker app.Compute) *uploadEnv {
 	t.Helper()
+	return newVenusJobEnvSearching(t, plans, worker, nil)
+}
+
+// newVenusJobEnvSearching is newVenusJobEnvWith whose photo library
+// searches windows with search (nil for none).
+func newVenusJobEnvSearching(t *testing.T, plans app.Planner, worker app.Compute, search app.WindowSearch) *uploadEnv {
+	t.Helper()
 	c := &clock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	lib := newLibrary()
 	root := t.TempDir()
@@ -34,7 +41,7 @@ func newVenusJobEnvWith(t *testing.T, plans app.Planner, worker app.Compute) *up
 		t.Fatal(err)
 	}
 	store, err := app.Open(context.Background(), root, app.Options{Grants: lib, JobCompute: worker, Editing: &editing{},
-		Planner: plans, Now: c.now, Plans: 1})
+		Planner: plans, Now: c.now, Plans: 1, WindowSearch: search})
 	if err != nil {
 		t.Fatal(err)
 	}

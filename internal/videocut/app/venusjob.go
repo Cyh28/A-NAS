@@ -87,6 +87,11 @@ func (s *Store) venusJobFor(ctx context.Context, tx *db.Tx, projectID string) er
 		if _, err := tx.ReopenVenusJob(ctx, jobID, s.now()); err != nil {
 			return err
 		}
+		// A step it goes on with keeps when it first started (RestartStep):
+		// the estimate counts it from now (G8, review round 1 M1).
+		if err := tx.SetVenusResumed(ctx, projectID, s.now()); err != nil {
+			return err
+		}
 		return s.newPlanEpoch(ctx, tx, jobID, "tried again")
 	case state != JobDone && state != JobCancelled:
 		return nil
