@@ -121,9 +121,11 @@ export function useEditor(workId: string) {
     reorderParts: (from: number, to: number) =>
       edit(messages.done.reorder_parts(), { kind: "reorder_parts", from, to }),
     // 已导入素材 put in (M7-4) says 已替换镜头 N, as the prototype's addFromLib
-    // (replaceAt) does (the user's decision of 12-04); done.place is for a
-    // video from this computer, once that is put in.
+    // (replaceAt) does (the user's decision of 12-04); a video from this
+    // computer, put in once uploaded and analysed (app/localFootage.ts),
+    // says 新素材已放进镜头 N (done.place, the prototype's addLocalFile).
     place: (slot: number, assetId: string) => edit(messages.done.replace(slot), { kind: "place", slot, assetId }),
+    placeUploaded: (slot: number, assetId: string) => edit(messages.done.place(slot), { kind: "place", slot, assetId }),
     undo,
     redo,
     // The keys (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y) say when there is nothing

@@ -110,6 +110,17 @@ export const giveVideo = (projectId: string, fileId: string, assetId: string, ke
     }),
   );
 
+// addFootage gives a project that is made a video uploaded on the film page
+// (POST .../assets without fileId, M7-4): its analysis starts, and the page
+// puts it in a slot once it is done.
+export const addFootage = (projectId: string, assetId: string, key: string) =>
+  call(
+    client.POST("/api/v1/videocut/projects/{projectId}/assets", {
+      ...project(projectId),
+      body: { requestKey: key, assetId },
+    }),
+  );
+
 export const retry = (projectId: string) =>
   call(client.POST("/api/v1/videocut/projects/{projectId}/retry", project(projectId)));
 
