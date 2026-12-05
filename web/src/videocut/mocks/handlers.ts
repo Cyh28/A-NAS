@@ -45,6 +45,12 @@ async function answer(run: () => Response | Promise<Response>): Promise<Response
 export const partlyServed = new Set([
   // With fileId (#780); without, the film page's 添加素材 (M7-4) is 501.
   "POST /api/v1/videocut/projects/{projectId}/assets",
+  // A project's own videos (#885); the sample's, made with the sample (#852 G7), are 501.
+  // Until proxies are made (step 10a) every proxy is proxy_not_ready: the shot shows 加载中.
+  "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/frame",
+  "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy",
+  // A project's own timeline (#883); the sample's, made with the sample (#852 G7), is 501.
+  "GET /api/v1/videocut/projects/{projectId}/timeline",
 ]);
 
 // served are the operations VideoCut serves, as "METHOD path": the Fake
@@ -67,6 +73,10 @@ export const served = new Set([
   "POST /api/v1/videocut/projects/{projectId}/heartbeat",
   "POST /api/v1/videocut/projects/{projectId}/generate",
   "POST /api/v1/videocut/projects/{projectId}/resume",
+  // #852: the song's parts and slots while generating, and retrying a failed project.
+  "GET /api/v1/videocut/projects/{projectId}/song",
+  "POST /api/v1/videocut/projects/{projectId}/retry",
+  // #877: the film page's events.
   "POST /api/v1/videocut/projects/{projectId}/events",
 ]);
 

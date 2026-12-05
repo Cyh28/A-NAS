@@ -47,7 +47,7 @@ describe("Venus's stand-ins", () => {
     expect(half.every(({ notServed }) => notServed)).toBe(true);
     const asked = standIns(new VenusFake(), http).map(operationOf);
     expect(asked.some((operation) => served.has(operation))).toBe(false);
-    expect(asked).toContain("GET /api/v1/videocut/projects/{projectId}/timeline");
+    expect(asked).toContain("POST /api/v1/videocut/projects/{projectId}/timeline/edits");
   });
 });
 

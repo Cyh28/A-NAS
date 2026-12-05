@@ -131,10 +131,11 @@ func (tx *Tx) FailVenus(ctx context.Context, id, step, reason string) (retries i
 }
 
 // CountVenusRetry counts one more retry of Venus project id and forgets why
-// it failed: it no longer is.
+// it failed: it no longer is. Its estimate starts afresh (G8).
 func (tx *Tx) CountVenusRetry(ctx context.Context, id string) error {
 	_, err := tx.tx.ExecContext(ctx, `UPDATE venus_projects SET failure_retries = failure_retries + 1, failure_step = '', failure_reason = '',
-		filled_slots = NULL, total_slots = NULL WHERE id = ?`, id)
+		filled_slots = NULL, total_slots = NULL, estimate_seconds = NULL, estimate_at = NULL, estimate_first = NULL, estimate_started_at = NULL
+		WHERE id = ?`, id)
 	return err
 }
 
@@ -195,6 +196,12 @@ func (c *conn) SkipVenusFile(ctx context.Context, projectID, fileID string, at t
 // has filled, in a write of its own (决策 4, arrange's first part).
 func (c *conn) SetVenusFilled(ctx context.Context, id string, filled, total int) error {
 	_, err := c.q.ExecContext(ctx, "UPDATE venus_projects SET filled_slots = ?, total_slots = ? WHERE id = ?", filled, total, id)
+	return err
+}
+
+// SetVenusTag keeps tag as Venus project id's {标签} (G6).
+func (tx *Tx) SetVenusTag(ctx context.Context, id, tag string) error {
+	_, err := tx.tx.ExecContext(ctx, "UPDATE venus_projects SET tag = ? WHERE id = ?", tag, id)
 	return err
 }
 

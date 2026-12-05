@@ -165,6 +165,23 @@ func (h *handler) venusSongStructure(w http.ResponseWriter, r *http.Request, use
 	httpjson.Write(w, http.StatusOK, structure)
 }
 
+// venusTimeline is the film as it is (#883). The sample's is not served yet
+// (#852, G7): it answers 501, so the Fake preview's stand-in is not taken
+// for a timeline the sample does not have.
+func (h *handler) venusTimeline(w http.ResponseWriter, r *http.Request, user accounts.User) {
+	id := r.PathValue("projectID")
+	if id == app.VenusSampleID {
+		notImplemented(w, r, user)
+		return
+	}
+	timeline, err := h.store.VenusTimeline(r.Context(), user.ID, id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, timeline)
+}
+
 // retryVenus is 重试 for a failed project (#852): the planning grant the
 // Product Service registered is noted first, as generating will need it.
 func (h *handler) retryVenus(w http.ResponseWriter, r *http.Request, user accounts.User) {

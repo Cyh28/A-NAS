@@ -612,6 +612,30 @@ ALTER TABLE venus_projects DROP COLUMN total_slots;
 ALTER TABLE venus_projects DROP COLUMN filled_slots;
 DROP TABLE venus_timelines;
 `},
+		// How long a Venus project still takes (#852, G8, 决策 7): when it
+		// began uploading, and the estimate the sweep last gave and when, with
+		// the first and when, which 比预计慢 is judged against.
+		{Up: `
+ALTER TABLE venus_projects ADD COLUMN upload_started_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN estimate_seconds INTEGER;
+ALTER TABLE venus_projects ADD COLUMN estimate_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN estimate_first INTEGER;
+ALTER TABLE venus_projects ADD COLUMN estimate_started_at TEXT;
+`, Down: `
+ALTER TABLE venus_projects DROP COLUMN estimate_started_at;
+ALTER TABLE venus_projects DROP COLUMN estimate_first;
+ALTER TABLE venus_projects DROP COLUMN estimate_at;
+ALTER TABLE venus_projects DROP COLUMN estimate_seconds;
+ALTER TABLE venus_projects DROP COLUMN upload_started_at;
+`},
+		// {标签} of a Venus film's assistant (#852, G6, M8-1): the noun most
+		// often in its descriptions, worked out once when the film is made;
+		// '' before.
+		{Up: "ALTER TABLE venus_projects ADD COLUMN tag TEXT NOT NULL DEFAULT ''", Down: "ALTER TABLE venus_projects DROP COLUMN tag"},
+		// When a failed Venus project's job last went on, tried again (#852,
+		// G8): a step it goes on with keeps when it first started, which the
+		// estimate must not count from. NULL for one never tried again.
+		{Up: "ALTER TABLE venus_projects ADD COLUMN resumed_at TEXT", Down: "ALTER TABLE venus_projects DROP COLUMN resumed_at"},
 		// The film page's events (#877, docs/specs/venus.md#埋点): each as
 		// the page sent it, in a batch kept once by its request key. Which of
 		// the work's exports an export's events are is counted as they are

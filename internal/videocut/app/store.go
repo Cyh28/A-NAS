@@ -47,6 +47,9 @@ type Store struct {
 	search WindowSearch
 	// thumbnails holds a place for each thumbnail being taken.
 	thumbnails chan struct{}
+	// proxies are the videos' preview proxies (venusmedia.go); nil while
+	// none are made.
+	proxies Proxies
 	// jobWake tells RunJobs a job is due; running holds the running job's
 	// cancel.
 	jobWake chan struct{}
@@ -116,6 +119,9 @@ type Options struct {
 	// (#596); without it editing cannot search. videocut.go gives the
 	// grants' own search (WindowSearchOf).
 	WindowSearch WindowSearch
+	// Proxies are the videos' preview proxies, made in advance (step 10a,
+	// venusmedia.go); without them every proxy is not ready yet.
+	Proxies Proxies
 	// Markers are the planning markers the waker reads
 	// (external.PlanMarkers); without them no member's VNAS is asked to
 	// plan.
@@ -145,7 +151,7 @@ func Open(ctx context.Context, root string, options Options) (*Store, error) {
 		now: options.Now, logger: options.Logger, wake: make(chan struct{}, 1),
 		jobCompute: options.JobCompute, editing: options.Editing, planner: options.Planner, search: options.WindowSearch, thumbnails: make(chan struct{}, MaxThumbnails),
 		jobWake: make(chan struct{}, 1), running: map[string]context.CancelCauseFunc{}, beat: heartbeat, admits: capacity.Admits,
-		markers: options.Markers, plans: options.Plans}
+		markers: options.Markers, plans: options.Plans, proxies: options.Proxies}
 	if store.plans == 0 {
 		store.plans = DefaultPlans
 	}
