@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"log/slog"
 	"testing"
 	"time"
 )
@@ -30,6 +32,9 @@ func (s *Store) Claim(ctx context.Context) string {
 	return job.id
 }
 
+// SetLogger makes the store log to logger.
+func (s *Store) SetLogger(logger *slog.Logger) { s.logger = logger }
+
 // SetRoom makes the store see room, or none, for what it writes.
 func (s *Store) SetRoom(room bool) {
 	s.admits = func(string, int64) (bool, error) { return room, nil }
@@ -49,6 +54,16 @@ func (s *Store) Count(t testing.TB, query string, args ...any) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// Text is the text a query of one row and one column answers, "" for NULL.
+func (s *Store) Text(t testing.TB, query string, args ...any) string {
+	t.Helper()
+	var text sql.NullString
+	if err := s.db.SQLForTests().QueryRowContext(t.Context(), query, args...).Scan(&text); err != nil {
+		t.Fatal(err)
+	}
+	return text.String
 }
 
 // Exec changes the database as no request does, for the states only a crash
