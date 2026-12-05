@@ -37,6 +37,15 @@ type VenusProjectRow struct {
 	FilledSlots, TotalSlots *int
 	FewAssets               bool
 	StarredLeftOut          int
+	// UploadStarted is when it began uploading; Estimate the estimate the
+	// sweep last kept, nil for none (G8, 决策 7). The server writes them.
+	UploadStarted *time.Time
+	Estimate      *VenusEstimateRow
+	// Tag is {标签}, written when the film is made; "" before (G6).
+	Tag string
+	// Resumed is when its failed job last went on, tried again; nil for one
+	// never tried again (G8).
+	Resumed *time.Time
 	// The export (#886), which the server writes alone: when it was asked
 	// for and when rendering started (nil while it waits its turn); shots
 	// rendered of how many; why the last one failed ("" when it did not),
@@ -50,6 +59,15 @@ type VenusProjectRow struct {
 	Exported                       *time.Time
 	FilmSize                       *int64
 	FilmDuration                   *float64
+}
+
+// VenusEstimateRow is an estimate as kept: the seconds last given and when,
+// and the first and when.
+type VenusEstimateRow struct {
+	Seconds int
+	At      time.Time
+	First   int
+	Started time.Time
 }
 
 // VenusFileRow is a file of a project's list as kept. TakenAt keeps the
@@ -89,21 +107,29 @@ type VenusSummaryRow struct {
 
 const venusProjectColumns = "id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at, grant_id, queued_at, " +
 	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out, " +
+	"upload_started_at, estimate_seconds, estimate_at, estimate_first, estimate_started_at, tag, resumed_at, " +
 	"export_requested_at, export_started_at, export_done, export_total, export_failure_reason, export_failed_at, export_failures, " +
 	"exported_at, film_size, film_duration"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
 	var reported, created, updated string
-	var queued, failing, requested, started, failed, exported sql.NullString
-	var filled, slots, size sql.NullInt64
+	var queued, failing, uploadStarted, estimateAt, estimateStarted, resumed sql.NullString
+	var requested, started, failed, exported sql.NullString
+	var filled, slots, estimate, estimateFirst, size sql.NullInt64
 	var duration sql.NullFloat64
 	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID,
 		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut,
+		&uploadStarted, &estimate, &estimateAt, &estimateFirst, &estimateStarted, &row.Tag, &resumed,
 		&requested, &started, &row.ExportDone, &row.ExportTotal, &row.ExportFailureReason, &failed, &row.ExportFailures,
 		&exported, &size, &duration}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
+	}
+	row.UploadStarted, row.Resumed = timeOrNil(uploadStarted), timeOrNil(resumed)
+	if estimate.Valid && estimateFirst.Valid && estimateAt.Valid && estimateStarted.Valid {
+		row.Estimate = &VenusEstimateRow{Seconds: int(estimate.Int64), At: timeOrZero(estimateAt.String), First: int(estimateFirst.Int64),
+			Started: timeOrZero(estimateStarted.String)}
 	}
 	row.ExportRequested, row.ExportStarted, row.ExportFailed, row.Exported = timeOrNil(requested), timeOrNil(started), timeOrNil(failed), timeOrNil(exported)
 	if size.Valid {

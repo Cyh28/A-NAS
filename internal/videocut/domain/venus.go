@@ -286,6 +286,9 @@ type VenusAsset struct {
 // VenusProject is one project (VideoCutProject).
 type VenusProject struct {
 	VenusSummary
+	// Tag is {标签} of the assistant's sentences (M8-1), once the film is
+	// made (#852, G6).
+	Tag            string               `json:"tag,omitempty"`
 	ExportFailure  *VenusExportFailure  `json:"exportFailure,omitempty"`
 	ExportProgress *VenusExportProgress `json:"exportProgress,omitempty"`
 	Settings       VenusSettings        `json:"settings"`
