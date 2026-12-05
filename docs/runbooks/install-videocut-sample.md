@@ -58,12 +58,16 @@
    ls -la "$SAMPLE"
    BACKUP=<暂存>/backup-$(date +%Y%m%d-%H%M%S)
    [ -d "$SAMPLE" ] && mkdir -p "$BACKUP" && cp -a "$SAMPLE"/. "$BACKUP"/
+   echo "$BACKUP"
    ```
 
+   - **记下最后一行打出的备份目录**：回滚要用它，换了会话变量就没了。
    - 确认：`ls -la` 列出的是要换掉的那套（没有目录时是第一次装，不用备份）；`ls -la "$BACKUP"` 和它一样。目录里有 `demo` 的是演示示例，不用备份。
 4. 装进去，不用重启。每个文件先写成同目录下的临时文件名，再 `mv` 成正式名字，正在看示例的成员不会读到写了一半的文件：
 
    ```bash
+   SAMPLE=/srv/a-nas/data/videocut/sample
+   : "${SAMPLE:?}"
    install -d -o a-nas-videocut -g a-nas-videocut -m 0700 "$SAMPLE"
    for f in film.mp4 videos.json timeline.json; do
      install -o a-nas-videocut -g a-nas-videocut -m 0600 <暂存>/$f "$SAMPLE/.$f.new" && mv -f "$SAMPLE/.$f.new" "$SAMPLE/$f"
@@ -72,7 +76,8 @@
    ls -la "$SAMPLE"
    ```
 
-   - 开发机用日常账号照做，去掉 `install` 的 `-o`、`-g`。
+   - 每个代码块开头都重新写一遍 `SAMPLE`，不靠上一步留下的变量：换了会话、变量为空时，`: "${SAMPLE:?}"` 让整段停下，不会把文件写到 `/`。
+   - 开发机用日常账号照做，`SAMPLE` 换成 `<数据卷>/videocut/sample`，去掉 `install` 的 `-o`、`-g`。
    - 完成标准：目录里正好 `film.mp4`、`videos.json`、`timeline.json` 三个文件，没有 `demo`，也没有留下 `.*.new`；大小和暂存目录里的一样。留着 `demo` 的话，开发机下次启动会把真示例换回演示示例。
 
 ## 验证
@@ -83,9 +88,12 @@
 
 ## 回滚或恢复
 
-- **换坏了，恢复上一套**：把第 3 步的备份拷回来，同样先写临时名再 `mv`：
+- **换坏了，恢复上一套**：把第 3 步的备份拷回来，同样先写临时名再 `mv`。`BACKUP` 填第 3 步记下的目录：
 
   ```bash
+  SAMPLE=/srv/a-nas/data/videocut/sample
+  BACKUP=<第 3 步记下的目录>
+  : "${SAMPLE:?}" "${BACKUP:?}"
   for f in film.mp4 videos.json timeline.json; do
     install -o a-nas-videocut -g a-nas-videocut -m 0600 "$BACKUP/$f" "$SAMPLE/.$f.new" && mv -f "$SAMPLE/.$f.new" "$SAMPLE/$f"
   done
