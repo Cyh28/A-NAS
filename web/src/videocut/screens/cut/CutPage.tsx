@@ -20,9 +20,11 @@ import { useToast } from "../../ui/Toast";
 import styles from "../layout.module.css";
 import { Assistant } from "./Assistant";
 import { ExportButtons, ExportingLine, FeedbackButton } from "./Export";
+import { Making, MakingFailed } from "./Making";
 import { MusicTrack } from "./MusicTrack";
 import { PartOverview } from "./PartOverview";
 import { Player } from "./Player";
+import { SettingsReadOnly } from "./SettingsReadOnly";
 import { ShotTrack } from "./ShotTrack";
 import { ThisShot } from "./ThisShot";
 import { UndoButton } from "./UndoButton";
@@ -120,7 +122,7 @@ function Film({ work }: { work: Project }) {
             <Rail mode={mode} open={inspectorOpen} setOpen={setInspectorOpen} />
           </div>
           <aside className={styles.inspector} data-open={inspectorOpen} aria-label={messages.inspector}>
-            <Inspector mode={mode} workId={work.id} tag={work.tag} close={() => setInspectorOpen(false)} />
+            <Inspector mode={mode} work={work} close={() => setInspectorOpen(false)} />
           </aside>
         </div>
         <Tracks mode={mode} workId={work.id} />
@@ -161,8 +163,8 @@ function OfflineLine({ refresh }: { refresh: () => void }) {
 }
 
 function Center({ mode, work }: { mode: CutMode; work: Project }) {
-  if (mode === "generating") return <Slot id="M5-1" />;
-  if (mode === "failed") return <Slot id="M5-3" />;
+  if (mode === "generating") return <Making work={work} />;
+  if (mode === "failed") return <MakingFailed work={work} />;
   return <Player workId={work.id} aspect={work.settings.aspect} />;
 }
 
@@ -177,7 +179,8 @@ const shownTab = (tab: InspectorTab, selected: number | null): InspectorTab =>
 // Narrower, the rail's icons are the tabs, and the head has the tab's name
 // and 收起 instead (CSS picks). While the film exports the inspector is grey
 // and its tabs cannot be clicked (M9-2): what it shows stays, read only.
-function Inspector({ mode, workId, tag, close }: { mode: CutMode; workId: string; tag?: string; close: () => void }) {
+function Inspector({ mode, work, close }: { mode: CutMode; work: Project; close: () => void }) {
+  const { id: workId, tag } = work;
   const store = useCutStore();
   const selected = useCut((state) => state.selectedSlot);
   const shown = useCut((state) => shownTab(state.inspectorTab, state.selectedSlot));
@@ -194,7 +197,7 @@ function Inspector({ mode, workId, tag, close }: { mode: CutMode; workId: string
             {messages.collapse}
           </button>
         </div>
-        <Slot id="M5-2" />
+        <SettingsReadOnly work={work} />
       </div>
     );
   }
