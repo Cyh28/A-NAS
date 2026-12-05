@@ -145,28 +145,30 @@ describe("埋点 (PRD 3.6): the film page's user side", () => {
 
     // Leaving the page sends what is left.
     await userEvent.click(button(messages.back));
-    await waitFor(() => expect(named("page.leave")).toHaveLength(1));
-
-    expect(kept().map((event) => event.name)).toEqual([
-      "page.enter",
-      "shot.replace",
-      "shot.set_in_point",
-      "shot.remove",
-      "shot.undo",
-      "shot.redo",
-      "search",
-      "search",
-      "search",
-      "shot.replace",
-      "search.pick",
-      "shot.reorder_parts",
-      "shot.refresh",
-      "export.start",
-      "export.done",
-      "export.start",
-      "export.fail",
-      "page.leave",
-    ]);
+    // The leave goes with what waited, but a batch sent before it may still
+    // be on its way: wait for all of them, not only for the leave.
+    await waitFor(() =>
+      expect(kept().map((event) => event.name)).toEqual([
+        "page.enter",
+        "shot.replace",
+        "shot.set_in_point",
+        "shot.remove",
+        "shot.undo",
+        "shot.redo",
+        "search",
+        "search",
+        "search",
+        "shot.replace",
+        "search.pick",
+        "shot.reorder_parts",
+        "shot.refresh",
+        "export.start",
+        "export.done",
+        "export.start",
+        "export.fail",
+        "page.leave",
+      ]),
+    );
     // Every event answers one of PRD 3.6's film page rows, and every row is answered.
     for (const event of kept()) expect(rows.filter(([, answers]) => answers(event))).toHaveLength(1);
     for (const [row, answers] of rows) expect(kept().some(answers), row).toBe(true);
@@ -229,8 +231,11 @@ describe("埋点 (PRD 3.6): the film page's user side", () => {
     await changes(() => fireEvent.drop(button(messages.shot(1)), { dataTransfer: plain }));
 
     await userEvent.click(button(messages.back));
-    await waitFor(() => expect(named("page.leave")).toHaveLength(1));
-    expect(named("shot.replace")).toHaveLength(2);
+    // A batch sent before the leave may still be on its way.
+    await waitFor(() => {
+      expect(named("page.leave")).toHaveLength(1);
+      expect(named("shot.replace")).toHaveLength(2);
+    });
     expect(named("search.pick").map((event) => event.data)).toEqual([expect.objectContaining({ rank: 3, slot: 1 })]);
   });
 
@@ -262,11 +267,22 @@ describe("埋点 (PRD 3.6): the film page's user side", () => {
     await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
     await screen.findByRole("button", { name: messages.shot(1) });
     await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${messages.export}`) }));
-    await waitFor(() => expect(fake.project(workId).state).toBe("exported"));
+    // The page keeps export.done when it reads the work exported, not when the
+    // stand-in's server has it so: leave only once the page told it (the
+    // toast, app/events.ts), else the page may leave before that read.
+    const told = messages.exported().split(" · ")[0];
+    await screen.findByText((text) => text.startsWith(told));
     await userEvent.click(button(messages.back));
-    await waitFor(() => expect(named("page.leave")).toHaveLength(1));
+    // A batch sent before the leave may still be on its way.
+    await waitFor(() => {
+      expect(named("page.leave")).toHaveLength(1);
+      expect(
+        kept()
+          .filter((event) => event.name.startsWith("export."))
+          .map((event) => event.name),
+      ).toEqual(["export.start", "export.done"]);
+    });
     const exports = kept().filter((event) => event.name.startsWith("export."));
-    expect(exports.map((event) => event.name)).toEqual(["export.start", "export.done"]);
     expect(exports[1].data).toMatchObject({ seconds: expect.any(Number) });
   });
 });
