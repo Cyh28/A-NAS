@@ -636,48 +636,6 @@ ALTER TABLE venus_projects DROP COLUMN upload_started_at;
 		// G8): a step it goes on with keeps when it first started, which the
 		// estimate must not count from. NULL for one never tried again.
 		{Up: "ALTER TABLE venus_projects ADD COLUMN resumed_at TEXT", Down: "ALTER TABLE venus_projects DROP COLUMN resumed_at"},
-		// A Venus film's export (#886, docs/architecture/venus-cut.md, 决策
-		// 6): when it was asked for, which the exports wait in the order of,
-		// and when rendering it started; how many of its shots are rendered
-		// of how many; why the last one failed, when, and how many failed in
-		// a row; and the film the last one made. Going back leaves no
-		// project exporting.
-		{Up: `
-ALTER TABLE venus_projects ADD COLUMN export_requested_at TEXT;
-ALTER TABLE venus_projects ADD COLUMN export_started_at TEXT;
-ALTER TABLE venus_projects ADD COLUMN export_done INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE venus_projects ADD COLUMN export_total INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE venus_projects ADD COLUMN export_failure_reason TEXT NOT NULL DEFAULT '';
-ALTER TABLE venus_projects ADD COLUMN export_failed_at TEXT;
-ALTER TABLE venus_projects ADD COLUMN export_failures INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE venus_projects ADD COLUMN exported_at TEXT;
-ALTER TABLE venus_projects ADD COLUMN film_size INTEGER;
-ALTER TABLE venus_projects ADD COLUMN film_duration REAL;
-`, Down: `
-UPDATE venus_projects SET state = 'ready' WHERE state = 'exporting';
-ALTER TABLE venus_projects DROP COLUMN film_duration;
-ALTER TABLE venus_projects DROP COLUMN film_size;
-ALTER TABLE venus_projects DROP COLUMN exported_at;
-ALTER TABLE venus_projects DROP COLUMN export_failures;
-ALTER TABLE venus_projects DROP COLUMN export_failed_at;
-ALTER TABLE venus_projects DROP COLUMN export_failure_reason;
-ALTER TABLE venus_projects DROP COLUMN export_total;
-ALTER TABLE venus_projects DROP COLUMN export_done;
-ALTER TABLE venus_projects DROP COLUMN export_started_at;
-ALTER TABLE venus_projects DROP COLUMN export_requested_at;
-`},
-		// Editing a Venus film (#884, docs/architecture/venus-cut.md 9b):
-		// the timeline as it was before the last edit, to undo it, and as it
-		// was before the last undo, to redo it; one step each (M6-5). The
-		// revision column is the timeline's revision: an edit is kept only on
-		// the revision it was made on.
-		{Up: `
-ALTER TABLE venus_timelines ADD COLUMN undo_json TEXT;
-ALTER TABLE venus_timelines ADD COLUMN redo_json TEXT;
-`, Down: `
-ALTER TABLE venus_timelines DROP COLUMN redo_json;
-ALTER TABLE venus_timelines DROP COLUMN undo_json;
-`},
 		// The film page's events (#877, docs/specs/venus.md#埋点): each as
 		// the page sent it, in a batch kept once by its request key. Which of
 		// the work's exports an export's events are is counted as they are
@@ -752,6 +710,48 @@ END;
 DROP TRIGGER assistant_messages_go_with_projects;
 DROP TABLE assistant_ratings;
 DROP TABLE assistant_messages;
+`},
+		// A Venus film's export (#886, docs/architecture/venus-cut.md, 决策
+		// 6): when it was asked for, which the exports wait in the order of,
+		// and when rendering it started; how many of its shots are rendered
+		// of how many; why the last one failed, when, and how many failed in
+		// a row; and the film the last one made. Going back leaves no
+		// project exporting.
+		{Up: `
+ALTER TABLE venus_projects ADD COLUMN export_requested_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN export_started_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN export_done INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN export_total INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN export_failure_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE venus_projects ADD COLUMN export_failed_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN export_failures INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE venus_projects ADD COLUMN exported_at TEXT;
+ALTER TABLE venus_projects ADD COLUMN film_size INTEGER;
+ALTER TABLE venus_projects ADD COLUMN film_duration REAL;
+`, Down: `
+UPDATE venus_projects SET state = 'ready' WHERE state = 'exporting';
+ALTER TABLE venus_projects DROP COLUMN film_duration;
+ALTER TABLE venus_projects DROP COLUMN film_size;
+ALTER TABLE venus_projects DROP COLUMN exported_at;
+ALTER TABLE venus_projects DROP COLUMN export_failures;
+ALTER TABLE venus_projects DROP COLUMN export_failed_at;
+ALTER TABLE venus_projects DROP COLUMN export_failure_reason;
+ALTER TABLE venus_projects DROP COLUMN export_total;
+ALTER TABLE venus_projects DROP COLUMN export_done;
+ALTER TABLE venus_projects DROP COLUMN export_started_at;
+ALTER TABLE venus_projects DROP COLUMN export_requested_at;
+`},
+		// Editing a Venus film (#884, docs/architecture/venus-cut.md 9b):
+		// the timeline as it was before the last edit, to undo it, and as it
+		// was before the last undo, to redo it; one step each (M6-5). The
+		// revision column is the timeline's revision: an edit is kept only on
+		// the revision it was made on.
+		{Up: `
+ALTER TABLE venus_timelines ADD COLUMN undo_json TEXT;
+ALTER TABLE venus_timelines ADD COLUMN redo_json TEXT;
+`, Down: `
+ALTER TABLE venus_timelines DROP COLUMN redo_json;
+ALTER TABLE venus_timelines DROP COLUMN undo_json;
 `},
 	},
 }

@@ -218,15 +218,8 @@ describe("生成失败 (M5-3)", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(screen.queryByText(messages.tooManyRetries)).toBeNull();
   });
-
-  it("goes back to uploading when the upload failed", async () => {
-    const id = generating("i");
-    fake.fail(id, "upload", "busy");
-    await open(id);
-    await userEvent.click(await screen.findByRole("button", { name: messages.retry }));
-    await screen.findByText(messages.status.generating);
-    expect(fake.project(id).state).toBe("uploading");
-  });
+  // No upload failure: an upload that cannot go on is upload_interrupted
+  // (PRD 3.3, #852), said in its place in 生成中 above.
 });
 
 describe("生成设置 (M5-2)", () => {
