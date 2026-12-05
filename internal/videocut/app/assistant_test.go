@@ -319,13 +319,14 @@ func TestATokenOnlyReachesItsMembersRoundInTime(t *testing.T) {
 	}
 }
 
-// Until 12c searches, a search answers that searching does not work now;
-// a question about one of the sample's shots falls back, its film not being
+// Without the photo library's search, searching does not work, and a search
+// on the sample, whose videos have no search data yet, answers so; a
+// question about one of the sample's shots falls back, its film not being
 // VideoCut's yet. Both are final, and the search's words are kept.
-func TestSearchingWaitsForItsStepAndTheSampleHasNoShotToRead(t *testing.T) {
+func TestWithoutSearchingAndOnTheSampleASearchIsUnavailable(t *testing.T) {
 	e := newAssistantEnv(t, false)
 	if status := e.store.AssistantStatus(t.Context()); status.Search {
-		t.Fatal("searching works before it is built")
+		t.Fatal("searching works without the photo library's search")
 	}
 	search := e.register("user:alice", app.VenusSampleID, "找一段有鲸鱼的", nil)
 	if got := e.call("user:alice", "find_shots", map[string]any{"token": search.Token, "query": " 鲸鱼 "}); got.Status != domain.ToolStatusUnavailable || !got.Final {

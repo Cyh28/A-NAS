@@ -191,28 +191,46 @@ func (s *Store) editSources(ctx context.Context, owner, id string, edit domain.V
 	if err != nil {
 		return domain.VenusSources{}, err
 	}
+	generated, err := s.venusGenerated(ctx, project, id)
+	if err != nil || generated == nil {
+		// Without what generating read, nothing can be found.
+		return domain.VenusSources{}, err
+	}
+	return domain.SourcesOf(generated.in), nil
+}
+
+// venusRead is what project id's latest job read of its videos and their
+// cards: as the fill's input (aspect, cards, catalog, videos), and each
+// video's analysis with its windows.
+type venusRead struct {
+	in     domain.VenusFillInput
+	videos []videoHead
+}
+
+// venusGenerated is what project id's latest job read; nil when it has none,
+// or what it read is gone.
+func (s *Store) venusGenerated(ctx context.Context, project *venusProject, id string) (*venusRead, error) {
 	jobID, _, err := s.db.LatestVenusJob(ctx, id)
 	if errors.Is(err, db.ErrNotFound) {
-		return domain.VenusSources{}, nil
+		return nil, nil
 	}
 	if err != nil {
-		return domain.VenusSources{}, err
+		return nil, err
 	}
 	results, err := s.db.DoneResults(ctx, jobID, []string{VenusStepAnalysis, "catalog"})
 	if err != nil {
-		return domain.VenusSources{}, err
+		return nil, err
 	}
 	var analysis struct {
 		Videos []videoHead `json:"videos"`
 	}
 	var catalog catalogResult
 	if len(results) != 2 || errors.Join(json.Unmarshal(results[VenusStepAnalysis], &analysis), json.Unmarshal(results["catalog"], &catalog)) != nil {
-		// What generating read is gone: nothing can be found.
-		return domain.VenusSources{}, nil
+		return nil, nil
 	}
 	in := domain.VenusFillInput{Aspect: project.settings.Aspect, Cards: catalog.Cards, Catalog: catalog.Catalog, Videos: map[string]domain.VenusFillVideo{}}
 	for _, video := range analysis.Videos {
 		in.Videos[video.AssetID] = domain.VenusFillVideo{Duration: video.Duration, Width: video.Width, Height: video.Height, TakenAt: video.TakenAt}
 	}
-	return domain.SourcesOf(in), nil
+	return &venusRead{in: in, videos: analysis.Videos}, nil
 }
