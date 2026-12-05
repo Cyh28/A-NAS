@@ -196,7 +196,7 @@ describe("撤销、重做与刷新 (M6-5)", () => {
     fake.step(project.id);
     render(<VideoCutPanel poll={30} />);
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
-    expect(await screen.findByRole("region", { name: "M5-2" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: messages.makingInspector })).toBeInTheDocument();
     for (const name of [messages.undo, messages.redo, messages.refresh]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }

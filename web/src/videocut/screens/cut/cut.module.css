@@ -199,6 +199,198 @@ button.export:hover:not(:disabled) {
   font-size: var(--vn-text-12);
 }
 
+/* 添加素材 (M7-4): the button as wide as the panel, and its dialog, 640
+   wide over the page's backdrop (the prototype's #dlg-add): a head row with
+   the shot it fills and 关闭, then the days, each a date column and a grid
+   of six, the list scrolling past 360 high (.addday, .addgrid). */
+.addFootage {
+  justify-content: center;
+}
+
+.addDialog {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 41;
+  display: grid;
+  width: min(640px, calc(100% - 32px));
+  border: 1px solid var(--vn-line-2);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  background: var(--vn-surface);
+  color: var(--vn-text);
+  transform: translate(-50%, -50%);
+}
+
+.addHead {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--vn-line);
+}
+
+.addHead h2 {
+  margin: 0;
+  font-size: var(--vn-text-14);
+  font-weight: 500;
+}
+
+.addHead span {
+  flex: 1;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.addClose {
+  min-width: 24px;
+  min-height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.addClose:hover {
+  color: var(--vn-text);
+}
+
+/* 已导入素材 / 本机文件: the prototype's segmented control (.segc). */
+.addTabs {
+  display: inline-flex;
+  gap: 2px;
+  margin: var(--space-3) var(--space-4) 0;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--vn-raised);
+}
+
+.addTab {
+  padding: 4px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  font-size: var(--vn-text-12);
+  cursor: pointer;
+}
+
+.addTab[data-state="active"] {
+  background: var(--vn-surface);
+  color: var(--vn-text);
+}
+
+.localFiles {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.localDrop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 160px;
+  margin-bottom: var(--space-2);
+  border: 1px dashed var(--vn-line-2);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  font-size: var(--vn-text-12);
+  cursor: pointer;
+}
+
+.localDrop:hover,
+.localDrop[data-over="true"] {
+  border-color: var(--vn-brand);
+  color: var(--vn-text);
+}
+
+.imported {
+  max-height: 360px;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  overflow: auto;
+}
+
+.importedHint {
+  margin: 0;
+  padding-bottom: 6px;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.importedDay {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--vn-line);
+}
+
+.importedDay:last-child {
+  border-bottom: 0;
+}
+
+.importedDate {
+  flex: none;
+  width: 92px;
+  margin: 0;
+  padding-top: 2px;
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.importedGrid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.importedVideo {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
+
+.importedVideo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 3px;
+  background: var(--vn-raised);
+  object-fit: cover;
+}
+
+/* +N: the rest of the day, in the grid's sixth cell (the prototype's last .thumb). */
+.importedMore {
+  aspect-ratio: 16 / 9;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--vn-raised);
+  color: var(--vn-muted);
+  font: inherit;
+  font-size: var(--vn-text-12);
+  cursor: pointer;
+}
+
+.importedMore:hover {
+  color: var(--vn-text);
+}
+
+.importedVideo:hover:not(:disabled) {
+  outline: 1px solid var(--vn-brand);
+  outline-offset: -1px;
+}
+
 /* 撤销、重做、刷新 (M6-5): three icons in the top bar. */
 .history {
   display: flex;

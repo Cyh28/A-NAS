@@ -68,6 +68,8 @@ type venusProject struct {
 	// kept is the files as they were read, so that keeping the project
 	// writes only those that changed; nil for a new project.
 	kept []db.VenusFileRow
+	// now is when it was read: what its estimate counts down to (G8).
+	now time.Time
 	// before is the catalog's song chosen before the song was imported,
 	// "" while the song is not imported (replaceUnusable).
 	before string
@@ -123,7 +125,11 @@ func (p *venusProject) answer() domain.VenusProject {
 		files = append(files, venusFile(file))
 		countFile(&counts, file)
 	}
-	answer := domain.VenusProject{VenusSummary: venusSummary(p.row, counts), Settings: p.settings, Files: files}
+	answer := domain.VenusProject{VenusSummary: venusSummary(p.row, counts, p.now), Settings: p.settings, Files: files}
+	// {标签}, once the film is made (G6).
+	if state := answer.State; state == domain.VenusReady || state == domain.VenusExporting || state == domain.VenusExported {
+		answer.Tag = p.row.Tag
+	}
 	answer.ExportProgress, answer.ExportFailure = p.exportProgress(), p.exportFailure()
 	return answer
 }
@@ -182,7 +188,7 @@ func countFile(counts *db.VenusCounts, file db.VenusFileRow) {
 	}
 }
 
-func venusSummary(row db.VenusProjectRow, counts db.VenusCounts) domain.VenusSummary {
+func venusSummary(row db.VenusProjectRow, counts db.VenusCounts, now time.Time) domain.VenusSummary {
 	summary := domain.VenusSummary{
 		ID: row.ID, Name: row.Name, State: domain.VenusState(row.State), Created: row.Created, Updated: row.Updated,
 		FileCount: counts.Files, FilesRead: counts.Read,
@@ -192,6 +198,12 @@ func venusSummary(row db.VenusProjectRow, counts db.VenusCounts) domain.VenusSum
 	if summary.State == domain.VenusGenerating && row.FilledSlots != nil && row.TotalSlots != nil && *row.TotalSlots > 0 {
 		percent := min(*row.FilledSlots*100 / *row.TotalSlots, 100)
 		summary.Progress.Percent = &percent
+	}
+	// How long it still takes, as the sweep last worked it out, counted down
+	// since; and whether it is 比预计慢 (G8, 决策 7). None while queued.
+	if (summary.State == domain.VenusUploading || summary.State == domain.VenusGenerating) && row.Estimate != nil && !now.IsZero() {
+		remaining, slow := domain.VenusShownEstimate(domain.VenusKeptEstimate(*row.Estimate), now)
+		summary.Progress.RemainingSeconds, summary.Progress.Slow = &remaining, slow
 	}
 	// What the film tells once made (#852, 决策 4).
 	if summary.State == domain.VenusReady || summary.State == domain.VenusExporting || summary.State == domain.VenusExported {
@@ -236,7 +248,7 @@ func (s *Store) VenusProjects(ctx context.Context, owner string) ([]domain.Venus
 	}
 	out := make([]domain.VenusSummary, 0, len(rows)+1)
 	for _, row := range rows {
-		out = append(out, venusSummary(row.VenusProjectRow, row.VenusCounts))
+		out = append(out, venusSummary(row.VenusProjectRow, row.VenusCounts, s.now()))
 	}
 	if hidden {
 		return out, nil
@@ -298,7 +310,8 @@ func (s *Store) readVenus(ctx context.Context, q venusQueryer, owner, id string)
 	if err != nil {
 		return nil, err
 	}
-	project := &venusProject{row: row, files: files, kept: slices.Clone(files), read: s.now()}
+	now := s.now()
+	project := &venusProject{row: row, files: files, kept: slices.Clone(files), now: now, read: now}
 	// Waiting its turn, its export is queued while another one renders.
 	if project.state() == domain.VenusExporting && row.ExportStarted == nil {
 		if project.exportQueued, err = q.VenusExportRendering(ctx, id); err != nil {
@@ -753,6 +766,10 @@ func (s *Store) GenerateVenus(ctx context.Context, owner, id, requestKey string)
 			return domain.ErrVenusSongUnusable
 		}
 		project.row.State = string(domain.VenusUploading)
+		// Uploading begins: what the estimate's upload speed counts from (G8).
+		if err := tx.SetVenusUploadStarted(ctx, id, s.now()); err != nil {
+			return err
+		}
 		return tx.AddVenusRequest(ctx, owner, requestKey, request, id)
 	})
 }
@@ -760,11 +777,17 @@ func (s *Store) GenerateVenus(ctx context.Context, owner, id, requestKey string)
 // DeleteVenusProject deletes owner's project id (M1-2): its work stops, and
 // its film, timeline and imported song go with it; the videos it uploaded
 // stay in the photo library (ADR 0041). The sample is every member's:
-// deleting it takes it out of owner's list alone, and again changes
-// nothing (PRD v0.5).
+// deleting it takes it out of owner's list alone, with the events owner's
+// film page sent for it (#877), and again changes nothing (PRD v0.5). A
+// project's events go with its row.
 func (s *Store) DeleteVenusProject(ctx context.Context, owner, id string) error {
 	if id == VenusSampleID {
-		return s.db.HideVenusSample(ctx, owner, s.now())
+		return s.db.Update(ctx, func(tx *db.Tx) error {
+			if err := tx.HideVenusSample(ctx, owner, s.now()); err != nil {
+				return err
+			}
+			return tx.DeleteVenusEvents(ctx, owner, VenusSampleID)
+		})
 	}
 	unlock, err := s.members.Lock(ctx, owner)
 	if err != nil {
@@ -853,6 +876,8 @@ func (s *Store) SweepVenus(ctx context.Context) error {
 	// the same sweep.
 	errs = append(errs, s.backfillVenusObjects(ctx))
 	errs = append(errs, s.buildMissedVenusJobs(ctx))
+	// How long each project on its way still takes (G8).
+	errs = append(errs, s.estimateVenus(ctx))
 	// The films of projects gone with their account (#886).
 	errs = append(errs, s.removeOrphanFilms(ctx))
 	return errors.Join(errs...)

@@ -98,7 +98,7 @@
 ## 关联
 
 - 规格：[Venus 示例作品](../specs/venus.md#示例作品)、[成片页](../specs/venus-cut.md)
-- 技术设计：[编排 G7 示例作品](../architecture/venus-generate.md#8-示例作品g7)
+- 技术设计：[编排 G7 示例作品](../architecture/venus-generate.md#9-示例作品g7)
 - 决定：[成片页的决定](../decisions/2026-12-02-venus-cut-page.md#示例作品852-g712-05)
 - 代码：[`app/venussample.go`](../../internal/videocut/app/venussample.go)（读取与校验）、[`app/demosample.go`](../../internal/videocut/app/demosample.go)（演示示例）
 - 同类手册：[安装剪辑的内置曲库](install-videocut-catalog.md)

@@ -27,6 +27,37 @@ export const cut = {
   shotCount: (n: number) => `${n} 个镜头`,
   musicTrack: "音乐",
   slow: "比预计慢，仍在处理",
+  // 生成中 (M5-1), as the prototype writes it (#wait): the three bars, then the
+  // estimate line's three parts, which it spaces apart without a dot.
+  makingBars: { upload: "上传", analysis: "分析", generate: "生成" },
+  makingCount: (done: number, of: number) => `${done} / ${of}`,
+  makingPercent: (percent: number) => `${percent}%`,
+  // The generate bar before arranging starts (the contract's percent absent).
+  makingNotYet: "—",
+  makingMinutes: (minutes: number) => `约 ${minutes} 分钟`,
+  makingThen: "上传完成后自动分析和生成",
+  makingKeepOpen: "上传期间请勿关闭页面",
+  // 生成失败 (M5-3), as the prototype's #wait-fail: the reason after it.
+  makingFailed: (reason: string) => `生成失败 · ${reason}`,
+  // 素材不足 in its place, with no 重试 (the user's decision P1 of 12-04, #852).
+  tooFewAssets: "素材不足，可以新建一个作品，多选一些素材",
+  // 生成设置 (M5-2), the prototype's five rows and the grey line under them.
+  makingSettings: {
+    song: "配乐",
+    aspect: "比例",
+    length: "成片长度",
+    style: "剪辑风格",
+    files: "素材",
+    songLength: (length: string) => `· ${length}`,
+    filmLength: (length: string) => `主歌 + 副歌 · 约 ${length}`,
+    // Before the song's analysis gives the length (the prepare page's words).
+    filmLengthPending: "主歌 + 副歌 · 分析后得出",
+    // The member's words, cut after 12 characters as the prototype's startGen does.
+    custom: (text: string, cut: boolean) => `自定义：${text}${cut ? "…" : ""}`,
+    filesUnit: "段",
+    none: "—",
+    note: "生成开始后不能改设置；要改请回开始页新建作品",
+  },
   // 生成中 (M5-1), in magenta, for an upload interrupted that wants its files
   // chosen again (PRD A.2): not a banner.
   uploadInterrupted: "上传中断·重新选择文件继续",
@@ -69,6 +100,34 @@ export const cut = {
   // No candidate left, as the prototype writes it: 搜索 is a link to 助手.
   noCandidates: { before: "没有更多候选，试试", search: "搜索", after: "或添加素材" },
   candidatesFailed: "没能读取候选片段",
+  // 添加素材 (M7-4): the button under the candidates and its dialog, in the
+  // prototype's words (#dlg-add, renderAddLib); its two tabs are 已导入素材
+  // and 本机文件.
+  addFootage: "添加素材",
+  // 本机文件 (M7-4): the prototype's drop zone and hint (#add-file), what
+  // the shot card shows meanwhile, its ×, and PRD A.3's line for an upload
+  // interrupted.
+  localFiles: "本机文件",
+  dropFootage: "拖放视频或文件夹到此处，或点击选择",
+  placeAfterUpload: "上传并分析后自动放进镜头",
+  shotUploading: "上传中",
+  shotAnalysing: "分析中",
+  cancelUpload: (slot: number) => `取消镜头 ${slot} 的上传`,
+  footageInterrupted: "素材上传中断，已恢复原镜头",
+  // The slot was changed while the video uploaded: it is not put in, and
+  // stays in 已导入素材 (docs/specs/venus.md#镜头操作, 默认做法; the words
+  // are 待产品确认: PRD A.3 has no line).
+  footageKept: (slot: number) => `镜头 ${slot} 已改过，新素材留在已导入素材里`,
+  placeInto: (slot: number, part: string) => `放进镜头 ${slot} · ${part}`,
+  close: "关闭",
+  importedFootage: "已导入素材",
+  importedByDay: "这趟已导入的素材，按天",
+  importedFailed: "没能读取已导入素材",
+  footageCount: (n: number) => `${n} 段`,
+  footageItem: (day: string, n: number) => `${day} 第 ${n} 段`,
+  // A day's videos past the first five: the tile, and what a click on it shows.
+  footageMoreCount: (n: number) => `+${n}`,
+  footageMore: (day: string, n: number) => `${day} 还有 ${n} 段，展开`,
   bars: (n: number) => `${n} 小节`,
   // The inspector's tabs (M8-1); 分镜 is thisShot. Under 1200 wide its head
   // has the tab's name and 收起; 处理中 shows there after a second (M7).

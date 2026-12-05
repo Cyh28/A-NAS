@@ -5253,8 +5253,6 @@ paths:
           $ref: '#/components/responses/ProductError'
         '409':
           $ref: '#/components/responses/ProductError'
-        '501':
-          $ref: '#/components/responses/ProductError'
   /api/v1/videocut/projects/{projectId}/song/import:
     post:
       operationId: importVideoCutSong
@@ -5421,8 +5419,6 @@ paths:
         '404':
           $ref: '#/components/responses/ProductError'
         '409':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
@@ -5826,8 +5822,6 @@ paths:
         '403':
           $ref: '#/components/responses/ProductError'
         '404':
-          $ref: '#/components/responses/ProductError'
-        '501':
           $ref: '#/components/responses/ProductError'
         '503':
           $ref: '#/components/responses/ProductError'
@@ -20822,7 +20816,7 @@ components:
       required:
         - name
         - at
-      description: 'One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of the page''s choosing: the shot operation''s slot and the seconds since the last one, a search''s words, how many it found, which one was taken (from 1) and how many times the words were changed with none taken, an export''s seconds, bytes and which export it was. Nothing of the videos'' pictures, faces or places.'
+      description: 'One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of the page''s choosing: the shot operation''s slot and the seconds since the last one, a search''s words, how many it found, which one was taken (from 1) and how many times the words were changed with none taken, an export''s seconds and bytes. Which of the work''s exports an export''s events belong to is not sent: VideoCut adds it as it keeps them, counting the work''s exports. Nothing of the videos'' pictures, faces or places.'
       properties:
         name:
           type: string
