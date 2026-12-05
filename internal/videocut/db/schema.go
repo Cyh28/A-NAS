@@ -753,5 +753,15 @@ ALTER TABLE venus_timelines ADD COLUMN redo_json TEXT;
 ALTER TABLE venus_timelines DROP COLUMN redo_json;
 ALTER TABLE venus_timelines DROP COLUMN undo_json;
 `},
+		// A video added on the film page (M7-4 本机文件, #880): a row of
+		// the project's files that is not of the list it was imported with,
+		// never selected, so that generating leaves it out. Going back drops
+		// those rows: their videos stay in the library and in the grant.
+		{Up: `
+ALTER TABLE venus_files ADD COLUMN added_on_cut INTEGER NOT NULL DEFAULT 0 CHECK (added_on_cut IN (0, 1));
+`, Down: `
+DELETE FROM venus_files WHERE added_on_cut;
+ALTER TABLE venus_files DROP COLUMN added_on_cut;
+`},
 	},
 }

@@ -342,11 +342,12 @@
       Give the project a video the browser uploaded to the caller's photo library, and start its analysis. With fileId
       it is that file of the list, while uploading or upload_interrupted (project_state, 409): while interrupted the
       video is kept and the state waits for POST .../resume. Without, it is a video added on the film page (M7-4),
-      while ready or exported, which the page puts in a slot with a place edit once analysed (not served yet: 501).
-      The first video a project is given registers its photo grant with the caller's session; each after is added to
-      it. The same requestKey again changes nothing more; a file already given a video answers it again for the same
-      one and conflict (409) for another. A video the caller cannot see is assets_unavailable (422).
-      It counts as a 报到.
+      while ready or exported (else project_state, 409), which the page puts in a slot with a place edit once its
+      analysis is done; it is not of the project's files, has no fileId, and a video the project has already answers
+      as it is. The first video a project is given registers its photo grant with the caller's session; each after
+      is added to it. The same requestKey again changes nothing more; a file already given a video answers it again
+      for the same one and conflict (409) for another. A video the caller cannot see is assets_unavailable (422).
+      With fileId it counts as a 报到.
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -368,7 +369,6 @@
       "409": { $ref: "../components/common.yaml#/responses/ProductError" }
       "422": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
-      "501": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy:
   get:
     operationId: getVideoCutProxy

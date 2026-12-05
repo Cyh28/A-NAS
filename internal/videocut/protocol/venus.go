@@ -132,7 +132,7 @@ func (h *handler) answerVenus(w http.ResponseWriter, r *http.Request, project do
 }
 
 // addVenusAsset gives a project a video the browser uploaded. Without
-// fileId it is the film page's 添加素材 (M7-4), not served yet.
+// fileId it is the film page's 添加素材 · 本机文件 (M7-4, #880).
 func (h *handler) addVenusAsset(w http.ResponseWriter, r *http.Request, user accounts.User) {
 	var request struct {
 		RequestKey string `json:"requestKey"`
@@ -140,10 +140,6 @@ func (h *handler) addVenusAsset(w http.ResponseWriter, r *http.Request, user acc
 		FileID     string `json:"fileId"`
 	}
 	if !httpjson.Read(w, r, maxVenusBytes, &request) {
-		return
-	}
-	if request.FileID == "" {
-		notImplemented(w, r, user)
 		return
 	}
 	asset, err := h.store.AddVenusAsset(r.Context(), user.ID, accounts.SessionToken(r.Context()), r.PathValue("projectID"),

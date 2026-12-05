@@ -92,6 +92,9 @@ type VenusFileRow struct {
 	Analysed time.Time
 	// AnalysisRetried says a failed analysis was asked for again (J2).
 	AnalysisRetried bool
+	// AddedOnCut says the video was added on the film page (M7-4, #880),
+	// not imported: never selected, nor shown in the list.
+	AddedOnCut bool
 }
 
 // VenusCounts are what the list shows of a project's files.
@@ -166,7 +169,7 @@ func (c *conn) VenusProjectByID(ctx context.Context, id string) (VenusProjectRow
 
 func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow, error) {
 	rows, err := c.q.QueryContext(ctx, `SELECT id, name, size, modified_at, read, read_failed, duration, width, height,
-			taken_at, selected, starred, asset_id, analysis, asset_added_at, object_id, analysed_at, analysis_retried
+			taken_at, selected, starred, asset_id, analysis, asset_added_at, object_id, analysed_at, analysis_retried, added_on_cut
 			FROM venus_files WHERE project_id = ? ORDER BY position`, projectID)
 	if err != nil {
 		return nil, err
@@ -178,7 +181,7 @@ func (c *conn) venusFiles(ctx context.Context, projectID string) ([]VenusFileRow
 		var modified, added, analysed string
 		if err := rows.Scan(&file.ID, &file.Name, &file.Size, &modified, &file.Read, &file.ReadFailed, &file.Duration,
 			&file.Width, &file.Height, &file.TakenAt, &file.Selected, &file.Starred, &file.AssetID, &file.Analysis, &added,
-			&file.ObjectID, &analysed, &file.AnalysisRetried); err != nil {
+			&file.ObjectID, &analysed, &file.AnalysisRetried, &file.AddedOnCut); err != nil {
 			return nil, err
 		}
 		file.AssetAdded, file.Analysed = timeOrZero(added), timeOrZero(analysed)
@@ -200,7 +203,7 @@ func (c *conn) VenusProjects(ctx context.Context, owner string, limit int, lapse
 			SELECT project_id, COUNT(*) AS files, SUM(read) AS read_count, SUM(selected) AS selected_count,
 				SUM(selected AND asset_id <> '') AS uploaded, SUM(selected AND analysis IN ('done', 'skipped')) AS analysed,
 				SUM(selected AND analysis = 'skipped') AS skipped
-			FROM venus_files WHERE project_id IN (SELECT id FROM venus_projects WHERE owner_user_id = ?)
+			FROM venus_files WHERE NOT added_on_cut AND project_id IN (SELECT id FROM venus_projects WHERE owner_user_id = ?)
 			GROUP BY project_id
 		) c ON c.project_id = p.id
 		WHERE p.owner_user_id = ? AND `+notLapsed+` ORDER BY p.updated_at DESC, p.id LIMIT ?`,
@@ -280,8 +283,8 @@ func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, kept, fi
 			continue
 		}
 		_, err := tx.tx.ExecContext(ctx, `INSERT INTO venus_files(project_id, id, position, name, size, modified_at, read, read_failed,
-				duration, width, height, taken_at, selected, starred, asset_id, analysis, asset_added_at, object_id, analysed_at, analysis_retried)
-				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				duration, width, height, taken_at, selected, starred, asset_id, analysis, asset_added_at, object_id, analysed_at, analysis_retried, added_on_cut)
+				VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(project_id, id) DO UPDATE SET position = excluded.position, read = excluded.read,
 				read_failed = excluded.read_failed, duration = excluded.duration, width = excluded.width, height = excluded.height,
 				taken_at = excluded.taken_at, selected = excluded.selected, starred = excluded.starred, asset_id = excluded.asset_id,
@@ -289,7 +292,7 @@ func (tx *Tx) PutVenusProject(ctx context.Context, row VenusProjectRow, kept, fi
 				analysed_at = excluded.analysed_at, analysis_retried = excluded.analysis_retried`,
 			row.ID, file.ID, i, file.Name, file.Size, sqlitedb.FormatTime(file.ModifiedAt), file.Read, file.ReadFailed,
 			file.Duration, file.Width, file.Height, file.TakenAt, file.Selected, file.Starred, file.AssetID, file.Analysis, addedAt(file.AssetAdded),
-			file.ObjectID, addedAt(file.Analysed), file.AnalysisRetried)
+			file.ObjectID, addedAt(file.Analysed), file.AnalysisRetried, file.AddedOnCut)
 		if err != nil {
 			return err
 		}
@@ -451,11 +454,13 @@ type VenusAnalysingFile struct {
 }
 
 // VenusAnalysing are the videos, given to projects uploading, interrupted,
-// queued or generating, whose analysis has not ended, project by project.
+// queued or generating, or added on the film page of one made (M7-4, #880),
+// whose analysis has not ended, project by project.
 func (c *conn) VenusAnalysing(ctx context.Context) ([]VenusAnalysingFile, error) {
 	rows, err := c.q.QueryContext(ctx, `SELECT p.id, p.grant_id, f.id, f.asset_id, f.object_id, f.analysis_retried
 		FROM venus_files f JOIN venus_projects p ON p.id = f.project_id
-		WHERE p.state IN ('uploading', 'upload_interrupted', 'queued', 'generating') AND p.grant_id <> ''
+		WHERE (p.state IN ('uploading', 'upload_interrupted', 'queued', 'generating')
+				OR f.added_on_cut AND p.state IN ('ready', 'exporting', 'exported')) AND p.grant_id <> ''
 			AND f.analysis = 'running' AND f.asset_id <> ''
 		ORDER BY p.id, f.position`)
 	if err != nil {
