@@ -53,6 +53,15 @@ type VenusSearchInput struct {
 	InFilm  map[string]bool
 	Blocked []string
 	Length  float64
+	// Windows are all of each video's windows, start and end in seconds,
+	// answered or not: what a beat too short for any is told by.
+	Windows map[string][][2]float64
+}
+
+// venusSpan is a window of a video.
+type venusSpan struct {
+	video      string
+	start, end float64
 }
 
 // VenusSearch is a search's answer: the beats offered, best first, each with
@@ -63,8 +72,9 @@ type VenusSearch struct {
 }
 
 // VenusSearchHits reads hits, the windows a search for one text found, as
-// the beats of the catalog to offer (决策 3): a beat scores its best window,
-// found at that window's middle (at); relevant if it passes the threshold;
+// the beats of the catalog to offer (决策 3): a beat scores the best of the
+// windows whose middle falls in it, found at that window's middle (at), or
+// one too short for any borrows its video's window nearest it; relevant if it passes the threshold;
 // offered unless the film plays it, the selected shot deleted it, or its
 // video has no known length. The relevant go by score, then in shooting
 // order, those of another orientation than the film's after the rest
@@ -98,16 +108,59 @@ func VenusSearchHits(input VenusSearchInput, hits []VenusWindowHit) VenusSearch 
 			byVideo[card.Video] = append(byVideo[card.Video], b)
 		}
 	}
+	// A window is one beat's: the one its middle falls in, from its start up
+	// to before its end, so that a middle on a boundary is the later beat's
+	// (as agent-demo's vectors.py, the user's decision of 12-05). A window
+	// across a boundary scores one beat only, and at is inside that beat.
 	var scores []float64
+	var valid []VenusWindowHit
+	owned := map[*found]bool{}
 	for _, hit := range hits {
 		if math.IsNaN(hit.Score) || math.IsInf(hit.Score, 0) {
 			continue
 		}
 		scores = append(scores, hit.Score)
+		valid = append(valid, hit)
+		middle := (hit.Start + hit.End) / 2
 		for _, b := range byVideo[hit.Video] {
-			if b.start < hit.End && b.end > hit.Start && hit.Score > b.score {
-				b.score, b.at = hit.Score, (hit.Start+hit.End)/2
+			if b.start <= middle && middle < b.end {
+				owned[b] = true
+				if hit.Score > b.score {
+					b.score, b.at = hit.Score, middle
+				}
+				break
 			}
+		}
+	}
+	// A beat too short for any of its video's windows' middles (all of them,
+	// not only those answered) borrows the window of its video nearest its
+	// middle, the earlier on a tie: scored as that window was answered, if it
+	// was, its frame kept inside the beat. A beat long enough whose windows
+	// were not answered is not found.
+	answered := map[venusSpan]float64{}
+	for _, hit := range valid {
+		key := venusSpan{hit.Video, hit.Start, hit.End}
+		if score, seen := answered[key]; !seen || hit.Score > score {
+			answered[key] = hit.Score
+		}
+	}
+	for _, b := range beats {
+		windows := input.Windows[b.video]
+		if owned[b] || len(windows) == 0 || slices.ContainsFunc(windows, func(w [2]float64) bool {
+			middle := (w[0] + w[1]) / 2
+			return b.start <= middle && middle < b.end
+		}) {
+			continue
+		}
+		middle := (b.start + b.end) / 2
+		nearest := windows[0]
+		for _, w := range windows[1:] {
+			if math.Abs((w[0]+w[1])/2-middle) < math.Abs((nearest[0]+nearest[1])/2-middle) {
+				nearest = w
+			}
+		}
+		if score, ok := answered[venusSpan{b.video, nearest[0], nearest[1]}]; ok {
+			b.score, b.at = score, min(max((nearest[0]+nearest[1])/2, b.start), b.end)
 		}
 	}
 	best := math.Inf(-1)

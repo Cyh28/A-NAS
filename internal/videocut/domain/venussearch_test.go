@@ -131,6 +131,78 @@ func TestASearchSaysWhyItFoundNothing(t *testing.T) {
 	}
 }
 
+// A window across the boundary of two beats is one beat's, the one its
+// middle falls in: the other is not offered with the same frame, nor in
+// place of the first when that one is in the film or deleted from the shot
+// (review round 1, M1).
+func TestAWindowAcrossABoundaryIsOneBeats(t *testing.T) {
+	in := searchFootage(3)
+	in.Cards["c1"] = videocutcompute.CatalogCard{ID: "c1", Video: "v1", Start: 0, End: 20, Times: []float64{0, 9.3}}
+	windows := grid(3)
+	hits := append(lows("v3", 20), hit("v1", 8, 0.9)) // 8–10: its middle, 9, is c1/1's
+	got := domain.VenusSearchHits(domain.VenusSearchInput{In: in, Windows: windows}, hits)
+	if !slices.Equal(offeredBeats(got.Items), []string{"c1/1"}) || *got.Items[0].At != 9 {
+		t.Fatalf("across = %+v", got)
+	}
+	for _, input := range []domain.VenusSearchInput{
+		{In: in, Windows: windows, InFilm: map[string]bool{"c1/1": true}},
+		{In: in, Windows: windows, Blocked: []string{"c1/1"}, Length: 2},
+	} {
+		if got := domain.VenusSearchHits(input, hits); got.None != domain.VenusFoundUsed {
+			t.Fatalf("c1/1 used: %+v", got)
+		}
+	}
+	// A middle on a boundary is the later beat's.
+	on := append(lows("v3", 20), domain.VenusWindowHit{Video: "v1", Start: 8.3, End: 10.3, Score: 0.9})
+	if got := domain.VenusSearchHits(domain.VenusSearchInput{In: in}, on); !slices.Equal(offeredBeats(got.Items), []string{"c1/2"}) || *got.Items[0].At != 9.3 {
+		t.Fatalf("on the boundary = %+v", got)
+	}
+}
+
+// A beat too short for any of its video's windows' middles borrows the
+// window nearest its middle, the earlier on a tie, its frame kept inside it
+// (as agent-demo's vectors.py). A beat long enough borrows nothing: one whose
+// own windows were not answered is not found, though a window over it was.
+func TestAShortBeatBorrowsItsVideosNearestWindow(t *testing.T) {
+	in := searchFootage(3)
+	in.Cards["c1"] = videocutcompute.CatalogCard{ID: "c1", Video: "v1", Start: 0, End: 20, Times: []float64{0, 9.5, 10.5}}
+	windows := grid(3)
+	hits := append(lows("v3", 20), hit("v1", 8, 0.85), hit("v1", 10, 0.9))
+	got := domain.VenusSearchHits(domain.VenusSearchInput{In: in, Windows: windows}, hits)
+	// c1/2 (9.5–10.5) holds no window's middle; 8–10 and 10–12 are as near
+	// its middle, and the earlier is borrowed, its frame 9 kept to 9.5.
+	if beats := offeredBeats(got.Items); !slices.Equal(beats, []string{"c1/3", "c1/1", "c1/2"}) {
+		t.Fatalf("beats = %v", beats)
+	}
+	if at := []float64{*got.Items[0].At, *got.Items[1].At, *got.Items[2].At}; !slices.Equal(at, []float64{11, 9, 9.5}) {
+		t.Fatalf("at = %v", at)
+	}
+	// Its nearest window not answered, it is not found.
+	only := append(lows("v3", 20), hit("v1", 10, 0.9))
+	if beats := offeredBeats(domain.VenusSearchHits(domain.VenusSearchInput{In: in, Windows: windows}, only).Items); !slices.Equal(beats, []string{"c1/3"}) {
+		t.Fatalf("not answered = %v", beats)
+	}
+	// c2/2 (5–5.6) holds the middle of 4–6, which was not answered: the
+	// window 16–18 is c2/3's alone.
+	in.Cards["c2"] = videocutcompute.CatalogCard{ID: "c2", Video: "v2", Start: 0, End: 20, Times: []float64{0, 5, 5.6}}
+	far := append(lows("v3", 20), hit("v2", 16, 0.9))
+	if beats := offeredBeats(domain.VenusSearchHits(domain.VenusSearchInput{In: in, Windows: windows}, far).Items); !slices.Equal(beats, []string{"c2/3"}) {
+		t.Fatalf("far = %v", beats)
+	}
+}
+
+// grid is every window of n videos of 20 s, 2 s each, as the library cuts
+// them.
+func grid(n int) map[string][][2]float64 {
+	out := map[string][][2]float64{}
+	for i := 1; i <= n; i++ {
+		for k := range 10 {
+			out[fmt.Sprintf("v%d", i)] = append(out[fmt.Sprintf("v%d", i)], [2]float64{float64(2 * k), float64(2*k + 2)})
+		}
+	}
+	return out
+}
+
 // A video shorter than the selected shot is offered whole, to be slowed
 // (PRD 3.1: no bound on slowing).
 func TestASearchOffersAShortVideoWhole(t *testing.T) {

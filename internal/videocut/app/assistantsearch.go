@@ -98,10 +98,13 @@ func (s *Store) searchVenus(ctx context.Context, round db.AssistantRoundRow, que
 	// The windows as seconds into their videos, by number, as generating
 	// read them (venusSearched).
 	spans := map[string]map[int][2]float64{}
+	input.Windows = map[string][][2]float64{}
 	for _, video := range generated.videos {
 		spans[video.AssetID] = map[int][2]float64{}
 		for _, window := range video.Windows {
-			spans[video.AssetID][window.Index] = [2]float64{float64(window.StartMs) / 1000, float64(window.EndMs) / 1000}
+			span := [2]float64{float64(window.StartMs) / 1000, float64(window.EndMs) / 1000}
+			spans[video.AssetID][window.Index] = span
+			input.Windows[video.AssetID] = append(input.Windows[video.AssetID], span)
 		}
 	}
 	var found []domain.VenusWindowHit
