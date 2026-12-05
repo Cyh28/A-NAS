@@ -800,8 +800,10 @@ func (s *Store) RemoveAccount(ctx context.Context, userID string) error {
 		if err := tx.ForgetVenusSampleHidden(ctx, userID); err != nil {
 			return err
 		}
-		// A project of theirs that was generating leaves its place (让位).
-		if err := tx.StartQueuedVenus(ctx); err != nil {
+		// A project of theirs that was generating leaves its place (让位), and
+		// the project it starts gets its job (#852). Their own jobs, Venus
+		// ones too, went with their projects and are stopped below.
+		if err := s.startQueuedVenus(ctx, tx); err != nil {
 			return err
 		}
 		// Their planning grant goes too: the name may be another member's later.
@@ -818,6 +820,7 @@ func (s *Store) RemoveAccount(ctx context.Context, userID string) error {
 		s.removeJobFiles(id)
 	}
 	s.syncMarkers(ctx)
+	s.wakeJobs()
 	s.songs.Lock()
 	defer s.songs.Unlock()
 	s.removeUnusedCopies(ctx)

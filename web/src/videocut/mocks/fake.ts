@@ -835,12 +835,12 @@ export class VenusFake {
     // As many retries as asked (M5-3); the page counts them to say 联系我们.
     if (!failure) throw new FakeError(409, "project_state");
     stored.retries = failure.retries + 1;
-    // Back to the step that failed; generating starts over and waits its
-    // turn like any other.
+    // Back to the step that failed, analysis or generating (an upload never
+    // fails a project); generating starts over and waits its turn like any
+    // other.
     stored.project.failure = undefined;
-    if (failure.step === "upload") stored.project.state = "uploading";
-    else this.startMaking(stored);
-    // Back to uploading, it is a 报到 too: the last was before it failed.
+    this.startMaking(stored);
+    // It is a 报到 too, as the contract has it: the last was before it failed.
     this.report(stored);
     this.touch(stored);
     return stored.project;
