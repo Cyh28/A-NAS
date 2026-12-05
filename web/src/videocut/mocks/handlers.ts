@@ -49,6 +49,8 @@ export const partlyServed = new Set([
   // Until proxies are made (step 10a) every proxy is proxy_not_ready: the shot shows 加载中.
   "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/frame",
   "GET /api/v1/videocut/projects/{projectId}/assets/{assetId}/proxy",
+  // A project's own timeline (#883); the sample's, made with the sample (#852 G7), is 501.
+  "GET /api/v1/videocut/projects/{projectId}/timeline",
 ]);
 
 // served are the operations VideoCut serves, as "METHOD path": the Fake
@@ -71,6 +73,9 @@ export const served = new Set([
   "POST /api/v1/videocut/projects/{projectId}/heartbeat",
   "POST /api/v1/videocut/projects/{projectId}/generate",
   "POST /api/v1/videocut/projects/{projectId}/resume",
+  // #852: the song's parts and slots while generating, and retrying a failed project.
+  "GET /api/v1/videocut/projects/{projectId}/song",
+  "POST /api/v1/videocut/projects/{projectId}/retry",
 ]);
 
 // operationOf is a handler's operation as "METHOD path", the contract's way.

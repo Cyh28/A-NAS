@@ -16,6 +16,7 @@ import { useEditor } from "../../app/editor";
 import { useTimeline } from "../../app/features";
 import { frameURL } from "../../app/media";
 import { shotAt } from "../../app/player";
+import { trackPick } from "../../app/track";
 import { clock, duration } from "../../lib/time";
 import { messages } from "../../ui/messages";
 import { DragPartsHint, PartChips } from "./PartOverview";
@@ -154,7 +155,10 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
                 const dropped = droppedCandidate(event.dataTransfer);
                 if (locked || !dropped) return;
                 event.preventDefault();
-                void editor.replace(shot.slot, dropped.beat, dropped.at);
+                void editor
+                  .replace(shot.slot, dropped.beat, dropped.at)
+                  // Only a search result dropped is a result taken.
+                  .then((made) => made && dropped.from === "search" && trackPick(workId, dropped.beat, shot.slot));
               }}
               aria-label={messages.shot(shot.slot)}
               aria-pressed={selected === shot.slot}

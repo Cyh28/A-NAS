@@ -63,7 +63,7 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 		"POST /projects/{projectID}/assets":                       h.addVenusAsset,
 		"GET /projects/{projectID}/assets/{assetID}/proxy":        h.venusProxy,
 		"GET /projects/{projectID}/assets/{assetID}/frame":        h.venusFrame,
-		"GET /projects/{projectID}/timeline":                      notImplemented,
+		"GET /projects/{projectID}/timeline":                      h.venusTimeline,
 		"POST /projects/{projectID}/timeline/edits":               notImplemented,
 		"POST /projects/{projectID}/timeline/redo":                notImplemented,
 		"POST /projects/{projectID}/events":                       notImplemented,
