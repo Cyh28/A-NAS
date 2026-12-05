@@ -9940,7 +9940,7 @@ export interface components {
             /** @description 说说你想要的, with down. */
             text?: string;
         };
-        /** @description One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of the page's choosing: the shot operation's slot and the seconds since the last one, a search's words, how many it found, which one was taken (from 1) and how many times the words were changed with none taken, an export's seconds, bytes and which export it was. Nothing of the videos' pictures, faces or places. */
+        /** @description One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of the page's choosing: the shot operation's slot and the seconds since the last one, a search's words, how many it found, which one was taken (from 1) and how many times the words were changed with none taken, an export's seconds and bytes. Which of the work's exports an export's events belong to is not sent: VideoCut adds it as it keeps them, counting the work's exports. Nothing of the videos' pictures, faces or places. */
         VideoCutEvent: {
             /** @description What happened, such as page.enter, shot.replace, search, export.start or heartbeat: not fixed here. */
             name: string;
@@ -17147,7 +17147,6 @@ export interface operations {
             400: components["responses"]["ProductError"];
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
-            501: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };
