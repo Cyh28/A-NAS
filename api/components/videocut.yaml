@@ -25,7 +25,7 @@ schemas:
     additionalProperties: false
     required: [step, reason, retries]
     properties:
-      step: { type: string, enum: [upload, analysis, generate], description: "The step that failed, which a retry goes back to." }
+      step: { type: string, enum: [analysis, generate], description: "The step that failed, which a retry goes back to. An upload never fails the project: one that cannot go on is upload_interrupted (PRD 3.3)." }
       reason: { $ref: "#/schemas/VideoCutFailureReason" }
       retries: { type: integer, minimum: 0, description: "Retries made, with no limit. From retries 2 on (the third failure counted), the page also says to contact us." }
   VideoCutExportFailureReason:
@@ -66,6 +66,8 @@ schemas:
       percent: { type: integer, minimum: 0, maximum: 100, description: "How far arranging the film is; absent until arranging starts, and the page shows — then (M5-1)." }
       remainingSeconds: { type: integer, minimum: 0, description: "The estimate, renewed every 30 seconds and never growing; absent while there is none." }
       slow: { type: boolean, description: "Past the estimate by half: 比预计慢，仍在处理." }
+      fewAssets: { type: boolean, description: "Once the film is made: its clips were fewer than half its slots, so some videos show more than once (素材较少，成片可能重复, PRD 3.1). Absent before." }
+      starredLeftOut: { type: integer, minimum: 0, maximum: 5, description: "Once the film is made: the starred files it could not use, analysis failed, gone or unreadable (N段星标素材无法使用, PRD M3-3). Absent before, and when none." }
   VideoCutLocalFile:
     type: object
     additionalProperties: false

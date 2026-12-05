@@ -113,8 +113,9 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 		if err != nil {
 			return err
 		}
-		file.AssetID, file.AssetAdded, file.Analysis = assetID, now, venusAnalysisRunning
 		asset := looked[0]
+		// The content it was given as: a job's snapshot names it by it (J1).
+		file.AssetID, file.ObjectID, file.AssetAdded, file.Analysis = assetID, asset.ObjectID, now, venusAnalysisRunning
 		if asset.Duration > 0 {
 			file.Duration = &asset.Duration
 		}
@@ -136,11 +137,20 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 			taken := *asset.TakenAt
 			answer.TakenAt = &taken
 		}
-		return s.keepVenus(ctx, tx, project)
+		if err := s.keepVenus(ctx, tx, project); err != nil {
+			return err
+		}
+		// The last video made it generating: its job, built once that video
+		// is kept, so that the snapshot holds it (#852, 注意先后).
+		if project.state() == domain.VenusGenerating {
+			return s.venusJobFor(ctx, tx, id)
+		}
+		return nil
 	})
 	if err != nil {
 		return domain.VenusAsset{}, err
 	}
+	s.wakeJobs()
 	// Analysing starts now; the generating that waits for it asks again.
 	if err := s.grants.Analyze(ctx, grant.ID, []string{assetID}, false); err != nil {
 		s.logger.WarnContext(ctx, "asking for a Venus video's analysis failed", "project", id, "error", err)
@@ -152,13 +162,24 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 // on to queued or generating when every selected file's video arrived
 // meanwhile. It counts as a 报到.
 func (s *Store) ResumeVenus(ctx context.Context, owner, id string) (domain.VenusProject, error) {
-	return s.changeVenus(ctx, owner, id, true, func(tx *db.Tx, project *venusProject) error {
+	// The job is built once the project is kept, so that its snapshot reads
+	// every video, those given while it was interrupted too (#852).
+	answer, err := s.changeVenusThen(ctx, owner, id, true, func(tx *db.Tx, project *venusProject) error {
 		if err := project.in(domain.VenusUploadInterrupted); err != nil {
 			return err
 		}
 		project.row.State = string(domain.VenusUploading)
 		return s.arrived(ctx, tx, project)
+	}, func(tx *db.Tx, project *venusProject) error {
+		if project.state() != domain.VenusGenerating {
+			return nil
+		}
+		return s.venusJobFor(ctx, tx, id)
 	})
+	if err == nil {
+		s.wakeJobs()
+	}
+	return answer, err
 }
 
 // arrived moves an uploading project whose selected files' videos have all
@@ -180,7 +201,9 @@ func (s *Store) arrived(ctx context.Context, tx *db.Tx, project *venusProject) e
 	}
 	project.row.State = string(domain.VenusGenerating)
 	if busy {
-		project.row.State = string(domain.VenusQueued)
+		// The queue goes by when it was queued (#852, 排队顺序用 queued_at).
+		now := s.now()
+		project.row.State, project.row.QueuedAt = string(domain.VenusQueued), &now
 	}
 	return nil
 }
