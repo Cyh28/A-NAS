@@ -663,6 +663,54 @@ END;
 DROP TRIGGER venus_events_go_with_their_project;
 DROP TABLE venus_events;
 `},
+		// The film page's assistant (#887, docs/architecture/venus-assistant.md,
+		// 决策 5): a row a sentence, registered as its round starts and kept
+		// with its reply, why the model could not be used and the versions it
+		// ran with once the round ends; and the latest 赞 or 踩 of a reply. The
+		// round's token is kept as its SHA-256 alone. The sample is no row of
+		// venus_projects, so a project's sentences go with it by a trigger;
+		// owner_user_id lets a member's sentences on the sample go with their
+		// account. Going back forgets them.
+		{Up: `
+CREATE TABLE assistant_messages (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    slot INTEGER,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    rejections INTEGER NOT NULL DEFAULT 0,
+    ended_at TEXT,
+    intent TEXT NOT NULL DEFAULT '',
+    reply_json TEXT,
+    query TEXT NOT NULL DEFAULT '',
+    result_count INTEGER,
+    error TEXT NOT NULL DEFAULT '',
+    unavailable_reason TEXT NOT NULL DEFAULT '',
+    versions_json TEXT NOT NULL DEFAULT '{}',
+    duration_ms INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX assistant_messages_by_project ON assistant_messages(project_id, created_at);
+CREATE INDEX assistant_messages_by_owner ON assistant_messages(owner_user_id);
+CREATE INDEX assistant_messages_open ON assistant_messages(expires_at) WHERE ended_at IS NULL;
+CREATE TABLE assistant_ratings (
+    message_id TEXT PRIMARY KEY REFERENCES assistant_messages(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL,
+    rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
+    reasons_json TEXT NOT NULL DEFAULT '[]',
+    text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+CREATE TRIGGER assistant_messages_go_with_projects AFTER DELETE ON venus_projects BEGIN
+    DELETE FROM assistant_messages WHERE project_id = OLD.id;
+END;
+`, Down: `
+DROP TRIGGER assistant_messages_go_with_projects;
+DROP TABLE assistant_ratings;
+DROP TABLE assistant_messages;
+`},
 		// A Venus film's export (#886, docs/architecture/venus-cut.md, 决策
 		// 6): when it was asked for, which the exports wait in the order of,
 		// and when rendering it started; how many of its shots are rendered
