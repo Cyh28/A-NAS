@@ -75,7 +75,10 @@ func (s *Store) ReportVenusEvents(ctx context.Context, owner, id, requestKey str
 		return err
 	}
 	if count+len(kept) > maxVenusEventsKept {
-		s.logger.WarnContext(ctx, "a work keeps no more of a member's events", "owner", owner, "project", id, "kept", count)
+		// Said once a member and work in a process, not each heartbeat.
+		if _, said := s.eventsFull.LoadOrStore(owner+"\x00"+id, true); !said {
+			s.logger.WarnContext(ctx, "a work keeps no more of a member's events", "owner", owner, "project", id, "kept", count)
+		}
 		return nil
 	}
 	received := s.now()

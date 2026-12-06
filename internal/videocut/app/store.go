@@ -35,6 +35,9 @@ type Store struct {
 	songs sync.Mutex
 	// wake tells AnalyzeSongs a song arrived.
 	wake chan struct{}
+	// eventsFull is the member and work pairs whose events are past
+	// maxVenusEventsKept and logged so (venusevents.go).
+	eventsFull sync.Map
 	// What jobs work with: the compute Worker's VideoCut operations, the
 	// FFmpeg worker's editing, the planner, and the songs (the store's
 	// own, Chosen, Excerpt and Audio, unless a test sets another).
