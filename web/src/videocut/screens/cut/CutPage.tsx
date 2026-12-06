@@ -203,9 +203,13 @@ function Inspector({ mode, work, close }: { mode: CutMode; work: Project; close:
   }
   // radix Tabs gives the tablist its arrow keys and one tab stop; a
   // disabled tab is skipped. The panel not shown stays in the DOM, hidden.
+  // radix moves the tab stop only when a tab takes focus; a shot card turns
+  // the tabs without, so the stop follows the shown tab here instead
+  // (Shift+Tab would land on 助手 and, focused, turn back to it).
   const tab = (name: InspectorTab, text: string) => (
     <Tabs.Trigger
       value={name}
+      tabIndex={shown === name ? 0 : -1}
       className={styles.tab}
       aria-disabled={name === "shot" && selected === null}
       disabled={mode === "exporting" || (name === "shot" && selected === null)}

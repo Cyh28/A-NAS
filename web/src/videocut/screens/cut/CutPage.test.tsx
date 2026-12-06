@@ -83,6 +83,9 @@ describe("the inspector's tabs (M8-1)", () => {
 
     await showPart("主歌");
     await userEvent.click(card(3));
+    // A shot card turns the tabs without focusing them: the stop follows.
+    expect(tab(messages.thisShot)).toHaveAttribute("tabindex", "0");
+    expect(tab(messages.assistant)).toHaveAttribute("tabindex", "-1");
     await userEvent.click(tab(messages.assistant));
     expect(tab(messages.assistant)).toHaveFocus();
     // One tab stop for the tablist: the shown tab's.
