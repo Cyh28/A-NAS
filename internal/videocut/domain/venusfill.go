@@ -156,7 +156,9 @@ func venusRound3(t float64) float64 { return math.Round(t*1000) / 1000 }
 // most three shots in a row: the beats the planning listed, the other beats
 // of their cards, those of the cards the outline gave the picture, then the
 // catalog's nearest in shooting order; a clip whose orientation is not the
-// film's goes after the others. A picture's shots go in shooting order. With
+// film's goes after the others. A picture's shots go in shooting order, and
+// where that puts more than three of one video in a row, the next shot of
+// another video moves up in front (#837 review). With
 // more slots than clips, a video already used gives another moment of
 // itself. A starred video left out takes the place of the last shot not
 // starred of the picture nearest it in shooting order (author's default).
@@ -211,8 +213,10 @@ func VenusFill(in VenusFillInput) (VenusFilled, error) {
 				used[clip.beat] = true
 				chosen = append(chosen, pick{clip, again})
 			}
-			// A picture's shots in shooting order.
+			// A picture's shots in shooting order, as long as no more than
+			// venusRun in a row come from one video (#837 review, Codex P2).
 			slices.SortStableFunc(chosen, func(a, b pick) int { return in.when(a.clip).Compare(in.when(b.clip)) })
+			breakRuns(chosen, shotVideos(shots), func(c pick) string { return c.clip.video })
 			for i, slotNumber := range group {
 				shot := in.shot(p, slotNumber, chosen[i].clip)
 				if chosen[i].again {
@@ -252,6 +256,42 @@ func (in VenusFillInput) owners() []*VenusFillPicture {
 		}
 	}
 	return owners
+}
+
+// breakRuns reorders items, which follow the videos before, so that as far as
+// one pass from the front can, no more than venusRun in a row come from one
+// video: the first later item of another video moves up in front of the item
+// that would make a run too long. Items of one video keep their order, so a
+// video's shots still play in shooting order (#837 review). The pass is
+// greedy and may leave a long run near the end that another order avoids.
+func breakRuns[T any](items []T, before []string, video func(T) string) {
+	// run is how many in a row, items[i] last, come from items[i]'s video,
+	// counting into before when every item up to i does.
+	run := func(i int) int {
+		v, n, k := video(items[i]), 0, i
+		for ; k >= 0 && video(items[k]) == v; k-- {
+			n++
+		}
+		if k < 0 {
+			for b := len(before) - 1; b >= 0 && before[b] == v; b-- {
+				n++
+			}
+		}
+		return n
+	}
+	for i := range items {
+		if run(i) <= venusRun {
+			continue
+		}
+		for j := i + 1; j < len(items); j++ {
+			if video(items[j]) != video(items[i]) {
+				x := items[j]
+				copy(items[i+1:j+1], items[i:j])
+				items[i] = x
+				break
+			}
+		}
+	}
 }
 
 func shotVideos(shots []VenusShot) []string {
