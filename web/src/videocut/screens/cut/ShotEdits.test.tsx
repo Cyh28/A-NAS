@@ -101,6 +101,16 @@ describe("调整入点 (M7-2)", () => {
     expect(shotIn(2)?.from).toBe(3.237);
     expect(slider).toHaveAttribute("aria-valuenow", "3.237");
 
+    // A hand's tremor is not a drag: moved by a pixel, or to where it was
+    // pressed, and let go, it edits nothing (#925 review).
+    fireEvent.pointerDown(slider, { button: 0, clientX: 50, pointerId: 4 });
+    fireEvent.pointerMove(slider, { clientX: 51, pointerId: 4 });
+    fireEvent.pointerMove(slider, { clientX: 50, pointerId: 4 });
+    fireEvent.pointerUp(slider, { clientX: 50, pointerId: 4 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fake.timeline(workId).revision).toBe(1);
+    expect(slider).toHaveAttribute("aria-valuenow", "3.237");
+
     // Dragged, it follows the pointer: halfway along the bar is halfway along
     // the in points (0 to 10 s).
     fireEvent.pointerDown(slider, { button: 0, clientX: 40, pointerId: 2 });

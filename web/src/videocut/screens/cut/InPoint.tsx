@@ -13,7 +13,7 @@
 // within the track, its centre moving by the track less its own width, so a
 // window as wide as the slot starts at from / source of the bar.
 import { Slider } from "radix-ui";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, type PointerEvent, useRef, useState } from "react";
 
 import type { Shot } from "../../api/client";
 import { useEditor } from "../../app/editor";
@@ -27,11 +27,21 @@ const tenths = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
 // Where a drag or a key lands, in seconds; Shift or PageUp/PageDown take ten.
 const STEP = 0.1;
 
+// How far, in CSS pixels, a pressed pointer goes before it drags. radix takes
+// the in point from where the pointer is on the whole bar, so the first move
+// of a press on the window would put the window under it by that rule: a
+// hand's tremor or a touchpad tap, even a move to the same point, would move
+// the in point by up to the slot and commit it (#925 review).
+const DEAD_ZONE = 3;
+
 export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
   const editor = useEditor(workId);
   const locked = useActionLock();
   // The in point while the window is dragged, before it is let go.
   const [draft, setDraft] = useState<number | null>(null);
+  // Where the pointer was pressed, until it is let go, and whether it has
+  // gone past the dead zone since.
+  const press = useRef<{ x: number; dragging: boolean } | null>(null);
   const length = shot.end - shot.start;
   const source = shot.sourceDuration;
   const slowed = source < length;
@@ -46,6 +56,22 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
   const commit = async ([to]: number[]) => {
     setDraft(to);
     await editor.setInPoint(shot.slot, to);
+    setDraft(null);
+  };
+
+  const pressed = (event: PointerEvent) => {
+    press.current = { x: event.clientX, dragging: false };
+  };
+  // A move inside the dead zone is not radix's to hear: preventDefault stops
+  // its composed handler.
+  const moved = (event: PointerEvent) => {
+    const at = press.current;
+    if (!at || at.dragging) return;
+    if (Math.abs(event.clientX - at.x) < DEAD_ZONE) event.preventDefault();
+    else at.dragging = true;
+  };
+  const released = () => {
+    press.current = null;
     setDraft(null);
   };
 
@@ -71,8 +97,10 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
           onValueCommit={(value) => void commit(value)}
           // A let-go that commits sets the draft again after this; one that
           // does not (back where it was pressed) leaves the timeline's.
-          onPointerUp={() => setDraft(null)}
-          onPointerCancel={() => setDraft(null)}
+          onPointerDown={pressed}
+          onPointerMove={moved}
+          onPointerUp={released}
+          onPointerCancel={released}
         >
           <Slider.Thumb
             className={styles.inPointWindow}
