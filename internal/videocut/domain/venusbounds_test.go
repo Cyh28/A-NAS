@@ -134,8 +134,9 @@ func TestTheStructuralCheckRefusesAShotExportCannotRender(t *testing.T) {
 
 // A slot's edges are rounded to frames at each end, so a slot of exactly 12
 // seconds can come to 361 frames: here 33.05–45.05 s into the film, as 33.05
-// is a hair under 991.5 frames and 45.05 a hair over 1351.5. The limits a
-// frame short of the Worker's keep such a slot one export renders.
+// is a hair under 991.5 frames and 45.05 exactly 1351.5, which rounds up.
+// The limits a frame short of the Worker's keep such a slot one export
+// renders.
 func TestASlotAtTheLimitIsCutAsRoundingCanPushItOver(t *testing.T) {
 	const offset = 27.03
 	var structure videocutcompute.Structure
@@ -174,7 +175,7 @@ func TestTheStructuralCheckRefusesAFilmExportCannotRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, beatsOf(in)); err == nil || !strings.Contains(err.Error(), "longer than a film") {
+	if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, beatsOf(in)); err == nil || !strings.Contains(err.Error(), "the film lasts") {
 		t.Fatalf("a %g-second film: %v", in.Music.Span.Seconds(), err)
 	}
 }
