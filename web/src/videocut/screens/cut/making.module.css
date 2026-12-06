@@ -53,7 +53,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 约 N 分钟 · 上传完成后自动分析和生成 · 上传期间请勿关闭页面, spaced, not dotted. */
+/* 约N分钟·上传完成后自动分析和生成·上传期间请勿关闭页面: one line of words. */
 .estimate {
   display: flex;
   flex-wrap: wrap;
