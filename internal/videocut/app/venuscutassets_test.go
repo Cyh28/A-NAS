@@ -204,3 +204,21 @@ func TestAVideoIsAddedOnTheFilmPageOnlyToAProjectMade(t *testing.T) {
 		t.Fatalf("deleted: %v", err)
 	}
 }
+
+// 已导入素材 (M7-4) lays the videos out by the day shot: the list gives each
+// video when it was shot, as the project's list keeps it.
+func TestTheProjectsVideosSayWhenTheyWereShot(t *testing.T) {
+	e := newVenusJobEnv(t)
+	id, _ := madeFilm(t, e, 1)
+	e.store.Exec(t, "UPDATE venus_files SET taken_at = '2026-11-02T20:00:00+08:00' WHERE project_id = ? AND asset_id <> ''", id)
+	assets, err := e.store.VenusProjectAssets(t.Context(), alice, id)
+	if err != nil || len(assets) == 0 {
+		t.Fatalf("assets %+v %v", assets, err)
+	}
+	want := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	for _, asset := range assets {
+		if asset.TakenAt == nil || !asset.TakenAt.Equal(want) {
+			t.Fatalf("%s taken at %v, want %v", asset.AssetID, asset.TakenAt, want)
+		}
+	}
+}
