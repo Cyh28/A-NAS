@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http as anyRequest } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
 import { VenusFake } from "../../mocks/fake";
@@ -71,6 +71,31 @@ describe("调整入点 (M7-2)", () => {
     release();
     await waitFor(() => expect(shotIn(2)?.from).toBe(10));
     expect(slider).toHaveAttribute("aria-valuenow", "10");
+  });
+
+  it("moves nothing for a press on the window let go without moving, off the hundredths too (#847 D1)", async () => {
+    // An in point the server gave, not a whole hundredth of a second.
+    const shot = shotIn(2);
+    if (shot) Object.assign(shot, { from: 3.237, to: 5.237 });
+    const panel = await openShot(2);
+    const slider = within(panel).getByRole("slider", { name: messages.inPoint });
+    // jsdom lays nothing out: the bar is 120 px wide, 10 px a second of the 12 s video.
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 28));
+
+    // Pressed inside the window (3.237 s to 5.237 s) and let go there: no edit.
+    fireEvent.pointerDown(slider, { button: 0, clientX: 40, pointerId: 1 });
+    fireEvent.pointerUp(slider, { clientX: 40, pointerId: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fake.timeline(workId).revision).toBe(1);
+    expect(shotIn(2)?.from).toBe(3.237);
+    expect(slider).toHaveAttribute("aria-valuenow", "3.237");
+
+    // Dragged, it moves by as far as the pointer went: 2 s to the right.
+    fireEvent.pointerDown(slider, { button: 0, clientX: 40, pointerId: 2 });
+    fireEvent.pointerMove(slider, { clientX: 60, pointerId: 2 });
+    fireEvent.pointerUp(slider, { clientX: 60, pointerId: 2 });
+    await waitFor(() => expect(shotIn(2)?.from).toBe(5.23));
+    expect(fake.timeline(workId).revision).toBe(2);
   });
 
   it("fills the bar and does not move for a video shorter than the slot (the spec's 原片太短)", async () => {

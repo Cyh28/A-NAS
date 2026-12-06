@@ -57,22 +57,29 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
   const press = (event: PointerEvent<HTMLDivElement>) => {
     if (fixed || event.button !== 0) return;
     event.preventDefault();
-    const at = timeAt(event.clientX);
+    const startX = event.clientX;
+    const at = timeAt(startX);
     // Held by the window, it keeps its hold; a press elsewhere centres the window on it.
-    const hold = at >= shot.from && at <= shot.from + length ? at - shot.from : length / 2;
+    const onWindow = at >= shot.from && at <= shot.from + length;
+    const hold = onWindow ? at - shot.from : length / 2;
     const element = event.currentTarget;
     element.setPointerCapture?.(event.pointerId);
+    // A press on the window moves nothing until the pointer does: let go where
+    // it was pressed, the in point is left as it is, whatever it rounds to.
+    let moved = !onWindow;
     let to = within(at - hold, latest);
-    setDraft(to);
-    const move = (moved: globalThis.PointerEvent) => {
-      to = within(timeAt(moved.clientX) - hold, latest);
+    if (moved) setDraft(to);
+    const move = (next: globalThis.PointerEvent) => {
+      if (!moved && next.clientX === startX) return;
+      moved = true;
+      to = within(timeAt(next.clientX) - hold, latest);
       setDraft(to);
     };
     const end = () => {
       element.removeEventListener("pointermove", move);
       element.removeEventListener("pointerup", end);
       element.removeEventListener("pointercancel", cancel);
-      void commit(to);
+      if (moved) void commit(to);
     };
     const cancel = () => {
       element.removeEventListener("pointermove", move);
