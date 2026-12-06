@@ -451,13 +451,16 @@ type VenusAnalysingFile struct {
 	ObjectID string
 	// Retried says its failed analysis was asked for again already.
 	Retried bool
+	// AddedOnCut says it was added on the film page (M7-4, #880): no job
+	// waits on it.
+	AddedOnCut bool
 }
 
 // VenusAnalysing are the videos, given to projects uploading, interrupted,
 // queued or generating, or added on the film page of one made (M7-4, #880),
 // whose analysis has not ended, project by project.
 func (c *conn) VenusAnalysing(ctx context.Context) ([]VenusAnalysingFile, error) {
-	rows, err := c.q.QueryContext(ctx, `SELECT p.id, p.grant_id, f.id, f.asset_id, f.object_id, f.analysis_retried
+	rows, err := c.q.QueryContext(ctx, `SELECT p.id, p.grant_id, f.id, f.asset_id, f.object_id, f.analysis_retried, f.added_on_cut
 		FROM venus_files f JOIN venus_projects p ON p.id = f.project_id
 		WHERE (p.state IN ('uploading', 'upload_interrupted', 'queued', 'generating')
 				OR f.added_on_cut AND p.state IN ('ready', 'exporting', 'exported')) AND p.grant_id <> ''
@@ -470,7 +473,7 @@ func (c *conn) VenusAnalysing(ctx context.Context) ([]VenusAnalysingFile, error)
 	var out []VenusAnalysingFile
 	for rows.Next() {
 		var file VenusAnalysingFile
-		if err := rows.Scan(&file.ProjectID, &file.GrantID, &file.FileID, &file.AssetID, &file.ObjectID, &file.Retried); err != nil {
+		if err := rows.Scan(&file.ProjectID, &file.GrantID, &file.FileID, &file.AssetID, &file.ObjectID, &file.Retried, &file.AddedOnCut); err != nil {
 			return nil, err
 		}
 		out = append(out, file)

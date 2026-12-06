@@ -119,7 +119,7 @@ const domains = {
     not_implemented: "这项功能还在开发中",
     project_state: "作品的状态已经变化，页面已刷新",
     sample_read_only: "示例作品不能修改",
-    too_many_files: "一个作品最多 200 段素材",
+    too_many_files: "一个作品最多 200 段素材，成片页加的也算在内",
     file_too_large: "单段素材不能超过 4 GB",
     too_many_stars: "最多星标 5 段",
     too_many_projects: "作品已满999个，请先删除一些不要的作品",
