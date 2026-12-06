@@ -619,8 +619,9 @@ describe("the shot track (M6-2)", () => {
     const column = found(card(5).parentElement, "column");
     expect(column.style.flexGrow).toBe("2");
     expect(getComputedStyle(column).minWidth).toBe("48px");
-    // No beats in the contract yet (#842): the band has no ticks.
-    expect(shotTrack().querySelector("[data-beat]")).toBeNull();
+    // The song's beats, a tick each on the band: four in a 2-second slot at
+    // 120 a minute (#846 review: they were never handed to the track).
+    await waitFor(() => expect(column.querySelectorAll("[data-beat]")).toHaveLength(4));
   });
 
   it("moves the playhead to a card's start, playing or not, and keeps it selected as the film plays into the next part", async () => {
@@ -797,16 +798,24 @@ describe("the shot track (M6-2)", () => {
     expect(store.get().dragging).toBe(false);
   });
 
-  it("draws a tick for each beat once the song has them", () => {
+  it("draws a tick for each of the song's beats, and its loudness by the film's seconds (#846 review)", () => {
     const client = new QueryClient();
     const timeline = fake.timeline(workId);
     client.setQueryData(keys.timeline(workId), timeline);
+    // Three samples a second apart: the first three seconds of the film, not
+    // the whole track.
+    client.setQueryData(keys.song(workId), {
+      ...fake.songStructure(workId),
+      beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
+      energy: [0.25, 0.75, 0.5],
+      energyStep: 1,
+    });
     render(
       <QueryClientProvider client={client}>
         <ToastProvider>
           <CutProvider store={createCutStore({ mode: "ready" })}>
-            <ShotTrack workId={workId} beats={[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]} />
-            <MusicTrack workId={workId} making={false} energy={[0.1, 0.8, 0.4]} />
+            <ShotTrack workId={workId} />
+            <MusicTrack workId={workId} making={false} />
           </CutProvider>
         </ToastProvider>
       </QueryClientProvider>,
@@ -815,17 +824,27 @@ describe("the shot track (M6-2)", () => {
     expect(ticks(1)).toHaveLength(4);
     expect(ticks(2)).toHaveLength(4);
     expect((ticks(1)[1] as HTMLElement).style.left).toBe("25%");
-    expect(screen.getByRole("region", { name: messages.musicTrack }).querySelector("[data-energy]")).not.toBeNull();
+    const energy = found(
+      screen.getByRole("region", { name: messages.musicTrack }).querySelector("[data-energy]"),
+      "loudness",
+    );
+    expect(energy.getAttribute("viewBox")).toBe(`0 0 ${timeline.duration} 1`);
+    expect(energy.querySelector("polygon")?.getAttribute("points")).toBe("0,1 0,0.75 1,0.25 2,0.5 2,1");
   });
 });
 
 describe("the music track (M6-4)", () => {
-  it("shows the parts' bounds and the playhead, and no loudness until the contract has it", async () => {
+  it("shows the parts' bounds, the song's loudness and the playhead", async () => {
     await openFilm();
     const music = screen.getByRole("region", { name: messages.musicTrack });
     expect(within(music).getByText(messages.musicTrack)).toBeInTheDocument();
     expect(music.querySelectorAll("[data-bound]")).toHaveLength(3);
-    expect(music.querySelector("[data-energy]")).toBeNull();
+    // The loudness of the made film's song, on the film's axis (#846 review:
+    // it was never handed to the track).
+    const { duration } = fake.timeline(workId);
+    await waitFor(() =>
+      expect(music.querySelector("[data-energy]")?.getAttribute("viewBox")).toBe(`0 0 ${duration} 1`),
+    );
     expect(within(music).queryByRole("button")).toBeNull();
     await userEvent.click(card(2));
     expect(found(music.querySelector<HTMLElement>("[data-playhead]"), "playhead").style.left).toMatch(/^6\.66/);

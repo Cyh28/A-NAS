@@ -13,7 +13,7 @@ import type { Shot } from "../../api/client";
 import { select, useCut, useCutStore } from "../../app/cutStore";
 import { carriesCandidate, droppedCandidate } from "../../app/drag";
 import { useEditor } from "../../app/editor";
-import { useTimeline } from "../../app/features";
+import { useSongStructure, useTimeline } from "../../app/features";
 import { useFootageHost, useLocalFootage } from "../../app/localFootage";
 import { frameURL } from "../../app/media";
 import { shotAt } from "../../app/player";
@@ -31,14 +31,13 @@ const SHORT_OF_END = 0.001;
 const fractionIn = (shot: Shot, t: number, last: boolean): number | null =>
   t >= shot.start && (t < shot.end || (last && t <= shot.end)) ? (t - shot.start) / (shot.end - shot.start) : null;
 
-/**
- * beats are the song's beats in seconds into the film, for the ticks on the
- * band: the contract has none yet (#842 adds VideoCutSongStructure.beats),
- * and the band is drawn without them.
- */
-export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly number[] }) {
+// The ticks on the band are the song's beats, in seconds into the film
+// (VideoCutSongStructure.beats); while the song's structure has none, the
+// band is drawn without them.
+export function ShotTrack({ workId }: { workId: string }) {
   const store = useCutStore();
   const timeline = useTimeline(workId, false).data;
+  const beats = useSongStructure(workId).data?.beats;
   const activePart = useCut((state) => state.activePart);
   const selected = useCut((state) => state.selectedSlot);
   // While an edit is made, the cards cannot be clicked (M7); while the film
