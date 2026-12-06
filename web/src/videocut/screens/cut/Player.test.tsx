@@ -414,6 +414,61 @@ describe("the player (M6-1)", () => {
     expect(seeks(next)).toEqual([from + 0.5]);
   });
 
+  it("keeps the frame it shows through a seek, and plays from where it is paused without one (#846 review)", async () => {
+    await openFilm();
+    for (const picture of pictures()) load(picture);
+    // As Chromium does: setting currentTime drops readyState to
+    // HAVE_METADATA at once, until the seek is done.
+    const setTime = found(Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")?.set, "setter");
+    const seeks = new Map<HTMLMediaElement, number[]>();
+    vi.spyOn(HTMLMediaElement.prototype, "currentTime", "set").mockImplementation(function (
+      this: HTMLMediaElement,
+      t: number,
+    ) {
+      setTime.call(this, t);
+      seeks.set(this, [...(seeks.get(this) ?? []), t]);
+      if (this instanceof HTMLVideoElement) loaded.set(this, HTMLMediaElement.HAVE_METADATA);
+    });
+    const player = screen.getByRole("region", { name: messages.player });
+    const first = front();
+    const behind = found(
+      pictures().find((picture) => picture !== first),
+      "picture behind",
+    );
+
+    // Play pressed where the picture is paused: no seek, so no grey.
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(seeks.get(first)).toBeUndefined();
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+
+    // A jump within the shot: one seek of the picture in front, none of the
+    // one waiting behind, and the last frame stays up meanwhile.
+    // (jsdom's picture does not move on: here it is put back with the song.)
+    songAt(1.2);
+    seeks.clear();
+    await userEvent.click(card(1));
+    expect(front()).toBe(first);
+    expect(seeks.get(first)).toEqual([fake.timeline(workId).shots[0].from]);
+    expect(seeks.get(behind)).toBeUndefined();
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+
+    // Dragged within the shot: one seek a move, none behind, still no grey.
+    // jsdom lays nothing out: each card's column is 100 px wide, in slot order.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const left = this.dataset.slot ? (Number(this.dataset.slot) - 1) * 100 : 0;
+      return { left, right: left + 100, width: 100, x: left, top: 0, bottom: 96, height: 96, y: 0 } as DOMRect;
+    });
+    const band = found(card(1).parentElement?.querySelector("[data-drag]"), "band");
+    const row = found(band.closest("[data-slot]")?.parentElement, "row");
+    fireEvent.pointerDown(band, { clientX: 30, pointerId: 3 });
+    fireEvent.pointerMove(row, { clientX: 60, pointerId: 3 });
+    fireEvent.pointerUp(row, { clientX: 60, pointerId: 3 });
+    expect(playhead()).toHaveTextContent(/^0:01\.2$/);
+    expect(seeks.get(first)).toHaveLength(3);
+    expect(seeks.get(behind)).toBeUndefined();
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+  });
+
   it("plays the film from where in the song it starts", async () => {
     server.use(
       http.get("/api/v1/videocut/projects/{projectId}/song", ({ params, response }) =>
