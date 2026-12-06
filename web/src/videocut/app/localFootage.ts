@@ -178,9 +178,13 @@ function createFootage(store: CutStore) {
     end(job);
   }
 
+  // Videos analysed together go in one after another: the page's lock
+  // refuses an edit while another is made rather than waiting for it, so two
+  // woken by the same edit's end would leave the second out (review of #895).
+  let placing = Promise.resolve();
   const queue = (job: Waiting, assetId: string) => {
     job.queued = true;
-    void putIn(job, assetId);
+    placing = placing.then(() => putIn(job, assetId)).catch(() => undefined);
   };
 
   async function run(job: Waiting) {
