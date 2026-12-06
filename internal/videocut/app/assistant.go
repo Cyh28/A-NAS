@@ -196,8 +196,9 @@ func (s *Store) RegisterRound(ctx context.Context, owner, id, text string, slot 
 		return AssistantRound{}, domain.ErrProjectState
 	}
 	// The sample's slots are checked against its installed timeline (#852,
-	// G7), as a project's against its own: 404 when none is installed, or
-	// when its videos.json is missing, as the shot's facts are read there.
+	// G7), as a project's against its own: 404 when none is installed. The
+	// page sends a slot with every sentence, so a sample without its
+	// videos.json is not refused here: only 问素材 is unavailable on it.
 	if slot != nil {
 		timeline, err := s.VenusTimeline(ctx, owner, id)
 		if err != nil {
@@ -205,11 +206,6 @@ func (s *Store) RegisterRound(ctx context.Context, owner, id, text string, slot 
 		}
 		if *slot > len(timeline.Shots) {
 			return AssistantRound{}, domain.ErrInvalid
-		}
-		if id == VenusSampleID {
-			if _, err := s.sampleVideos(); err != nil {
-				return AssistantRound{}, err
-			}
 		}
 	}
 	encoded, err := json.Marshal(versions)

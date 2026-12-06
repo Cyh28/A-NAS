@@ -48,7 +48,7 @@
 - 每一步都不改时间线、不改选中（契约：“Nothing changes until the page makes an edit”）。
 - 网页 30 秒超时就放弃这次请求；服务端照常做完、照常存档，结果没人用（规格的失败路径）。
 - **模型用不了时不改契约结构**：回 503，`ProductError.code` 写 `assistant_unavailable`（`code` 是自由字符串，不加枚举）。网页 #849 遇到请求失败已显示“这次没查到，请再发一次”，不用改。只改 `askVideoCutAssistant` 的说明：现在写“503 is only VideoCut itself being out of reach”，改成“VideoCut 或助手的模型暂时用不了”，生成的类型不变。这一轮也存档，记下真实原因。
-- 示例作品照常能问、能赞踩；问素材按装好的 `timeline.json` 与 `videos.json` 回答，示例没有分析，所以不带描述，只回日期、时长与尺寸（#901 预审）；只装了 `timeline.json`、缺 `videos.json` 的示例算没装，问某一镜时登记回 404，已登记的一轮回 `unavailable`、兜底回答（#917 Codex）；搜索暂时回 `search_unavailable`，等 #852 G7 之后给示例素材建检索数据（决策 3 第 8 条）。不能放入由网页管，服务端在 `replace` 已回 `sample_read_only`。
+- 示例作品照常能问、能赞踩；问素材按装好的 `timeline.json` 与 `videos.json` 回答，示例没有分析，所以不带描述，只回日期、时长与尺寸（#901 预审）；只装了 `timeline.json`、缺 `videos.json` 的示例照常登记（网页每句都带镜号），问素材回 `unavailable`、兜底回答，不回尺寸为 0 的回答（#917、#923 Codex）；搜索暂时回 `search_unavailable`，等 #852 G7 之后给示例素材建检索数据（决策 3 第 8 条）。不能放入由网页管，服务端在 `replace` 已回 `sample_read_only`。
 
 ## 核心决策
 

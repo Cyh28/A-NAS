@@ -358,20 +358,20 @@ func TestWithoutSearchingAndOnTheSampleASearchIsUnavailable(t *testing.T) {
 	}
 }
 
-// A sample installed in part, its timeline without its videos.json, is as
-// none installed to a question about one of its shots: the round is not
-// taken, and one taken before videos.json went answers no facts, not a
-// size of 0 (#917 Codex).
+// A sample installed in part, its timeline without its videos.json, still
+// takes the assistant's sentences, as the page sends each with a slot; but
+// a question about one of its shots answers no facts, not a size of 0
+// (#917, #923 Codex).
 func TestOnASampleWithoutItsVideosAShotIsNotAnswered(t *testing.T) {
 	e := newAssistantEnv(t, false)
 	e.installSample()
-	ask := e.register("user:alice", app.VenusSampleID, "这段是哪天拍的", new(2))
 	if err := os.Remove(filepath.Join(e.root, app.SampleDir, app.SampleVideosFile)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.RegisterRound(t.Context(), "user:alice", app.VenusSampleID, "这段是哪天拍的", new(2), nil); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("a shot of a sample without its videos: %v", err)
+	if _, err := e.store.RegisterRound(t.Context(), "user:alice", app.VenusSampleID, "撤销", new(2), nil); err != nil {
+		t.Fatalf("a sentence on a sample without its videos: %v", err)
 	}
+	ask := e.register("user:alice", app.VenusSampleID, "这段是哪天拍的", new(2))
 	if got := e.call("user:alice", "shot_info", map[string]any{"token": ask.Token}); got.Status != domain.ToolStatusUnavailable || !got.Final {
 		t.Fatalf("shot_info: %+v", got)
 	}
