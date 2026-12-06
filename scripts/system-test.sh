@@ -43,6 +43,9 @@ set -euo pipefail
 if [[ "${1:-}" != --inside ]]; then
   image=${1:-anas-systemd:trixie}
   repo=$(cd "$(dirname "$0")/.." && pwd)
+  # The image and the assistant runtime must match this checkout, or the test
+  # would run in an environment nobody built for it (scripts/check-system-test-env.sh).
+  bash "$repo/scripts/check-system-test-env.sh" --image "$image" || exit 2
   shopt -s nullglob
   products=("$repo"/build/packages/a-nas_*.deb)
   ((${#products[@]} == 1)) || { echo "build/packages needs exactly one a-nas package: run make packages" >&2; exit 2; }
@@ -639,6 +642,8 @@ check "systemd accepts every installed A-NAS unit" \
 check "the Host Agent writes its Samba configuration once it serves" \
   journal_wait 60 "$installed_at" 'data volume reconciled' -u anas-host-agent
 check "smbd then listens only on the loopback and SMB interface's addresses" smbd_listens_only_on_its_interfaces
+check "Samba disables SMB3 directory leases for changes made through Web files (#9)" \
+  test "$(testparm -s --parameter-name='smb3 directory leases' /etc/samba/smb.conf 2>/dev/null)" = No
 
 # --- Every service runs under its production unit (issue #38).
 # One unit per check: systemctl is-active A B succeeds when any of them is (#423).
