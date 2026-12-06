@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { http as anyRequest, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
@@ -63,7 +63,12 @@ beforeEach(() => {
   fetched = vi.spyOn(globalThis, "fetch");
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Leave the page here, while this test's clock, spies and handler hold:
+  // setup.ts's cleanup runs after this hook (hooks run as a stack), and the
+  // leave it sends would reach the next test's handler.
+  cleanup();
+  await sending(fetched.mock.calls.length);
   server.events.removeListener("response:mocked", count);
   vi.useRealTimers();
   vi.restoreAllMocks();
