@@ -360,7 +360,7 @@ PRD 3.1：每个卡位 6 到 8 个，不含已在片中的同一片段与黑名�
 ### J2 上传期间由谁推进分析状态
 
 - **结论**（建树 12-04）：同意。M5-1 的验收靠它；任务的 `analysis` 步骤只读 `venus_files`，照下面“本设计跟着改的”简化。这一轮做。
-- **改什么**：从上传中起，由清扫（`app/venus.go` 的 `sweepVenusEvery`，每 30 秒）给上传中、上传中断、排队中、生成中的作品查一次相册里 `analysis = 'running'` 的段的分析状态，写进 `venus_files.analysis`（`done` 或 `skipped`）与 `analysed_at`；单段失败时以 `retry=true` 请相册再分析一次，再失败标 `skipped`。涉及 `app/venus.go`、`app/venusassets.go`、`db/venus.go`；[Venus 规格“分析”](../specs/venus.md#分析)补一句“上传期间由服务端定时向相册取分析状态，单段失败重试一次”，[开始页与准备页技术设计](venus-start-prepare.md)补“谁推进分析状态”。
+- **改什么**：从上传中起，由清扫（`app/venus.go` 的 `sweepVenusEvery`，每 30 秒）给上传中、上传中断、排队中、生成中的作品，以及已完成、导出中、已导出作品里成片页新加的视频（#880，[决定记录](../decisions/2026-12-02-venus-cut-page.md)第 39 条），查一次相册里 `analysis = 'running'` 的段的分析状态，写进 `venus_files.analysis`（`done` 或 `skipped`）与 `analysed_at`；单段失败时以 `retry=true` 请相册再分析一次，再失败标 `skipped`。涉及 `app/venus.go`、`app/venusassets.go`、`db/venus.go`；[Venus 规格“分析”](../specs/venus.md#分析)补一句“上传期间由服务端定时向相册取分析状态，单段失败重试一次”，[开始页与准备页技术设计](venus-start-prepare.md)补“谁推进分析状态”。
 - **为什么**：`AddVenusAsset` 每段交上来时标 `running`、请相册开始分析，之后没有代码再把它改成 `done` 或 `skipped`（只有 `app/venus.go` 读计数、`db/venus.go` 统计）。本设计的任务要到生成中才建，所以上传中和排队中“分析 N/M”一直是 0。PRD 3.2 要求每段上传完就分析，M5-1 的验收是“传 20 段 → 分析计数在最后一段传完前已经在变”，过不了；估时的分析一段也靠这些数据。
 - **本设计跟着改的**：任务的 `analysis` 步骤直接读 `venus_files` 的结果，只等还在 `running` 的段，不再自己请相册分析；被删、进回收站仍由 `checkAssets` 处理（决策 1）。
 
