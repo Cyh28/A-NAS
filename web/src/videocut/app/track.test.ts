@@ -3,7 +3,7 @@ import { http as anyRequest, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 import { server } from "../../test/server";
-import type { Edit, PageEvent, Project } from "../api/client";
+import type { AssistantReply, Edit, PageEvent, Project } from "../api/client";
 import { VenusFake } from "../mocks/fake";
 import {
   HEARTBEAT_EVERY,
@@ -12,6 +12,8 @@ import {
   RESEND_AT_ONCE,
   SEND_AT,
   SEND_WITHIN,
+  trackPick,
+  trackSearch,
   trackShot,
   useTracking,
 } from "./track";
@@ -332,6 +334,28 @@ describe("what is kept", () => {
     await wait(SEND_WITHIN);
     await sending(1);
     expect(sent[0].events[1].data).toEqual({ slot: 2, sinceLast: expect.any(Number) });
+  });
+
+  it("keeps a reply that comes once the page is back from the browser's cache, and a result taken of it", async () => {
+    const { work } = open();
+    await wait(SEND_WITHIN);
+    await sending(1);
+    const searched = trackSearch(work.id, "找海边");
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    act(() => void window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+    // The page shows the reply as it comes, the opening it was asked in gone.
+    const reply = {
+      id: "reply:1",
+      kind: "results",
+      group: { title: "海边", items: [{ beat: "a/1" }, { beat: "a/2" }] },
+    } as unknown as AssistantReply;
+    searched(reply);
+    trackPick(work.id, reply.id, "a/2", 3);
+    await wait(SEND_WITHIN);
+    await vi.waitFor(() => expect(names()).toContain("search.pick"));
+    const kept = sent.flatMap((batch) => batch.events);
+    expect(kept.find((e) => e.name === "search")?.data).toMatchObject({ query: "找海边", keyword: "海边", results: 2 });
+    expect(kept.find((e) => e.name === "search.pick")?.data).toMatchObject({ keyword: "海边", rank: 2, slot: 3 });
   });
 
   it("keeps nothing of a work whose film page is not open", async () => {

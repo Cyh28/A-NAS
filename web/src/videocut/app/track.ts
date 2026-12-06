@@ -357,8 +357,10 @@ export function trackSearch(
   opening.rewrites = opening.untaken ? opening.rewrites + 1 : 0;
   const { rewrites } = opening;
   return (reply) => {
-    // A reply that comes after the page was left is not this opening's.
-    if (openings.get(workId) !== opening) return;
+    // The page open now keeps it: after a return from the browser's cache
+    // (pageshow) that is another opening, whose page shows the reply too.
+    const shown = openings.get(workId);
+    if (!shown) return;
     const came =
       "failed" in reply
         ? { failed: reply.failed }
@@ -371,12 +373,12 @@ export function trackSearch(
           };
     track(workId, "search", { query, ...came, rewrites });
     if ("failed" in reply || !reply.group) return;
-    opening.groups.push({
+    shown.groups.push({
       messageId: reply.id,
       beats: reply.group.items.map((item) => item.beat),
       keyword: reply.group.title,
     });
-    opening.untaken = true;
+    shown.untaken = true;
   };
 }
 
