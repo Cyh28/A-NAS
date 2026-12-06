@@ -151,6 +151,7 @@ class Outbox {
 
 // A group of search results shown (M8-2), to know which one a pick took.
 interface Group {
+  messageId: string; // the reply that showed it
   beats: string[];
   keyword: string;
 }
@@ -323,47 +324,61 @@ export function trackShot(workId: string, op: Edit | "undo" | "redo" | "refresh"
 
 /**
  * trackSearch keeps a sentence sent to the assistant (M8) and what came of
- * it: the reply's kind and category, the keyword searched and how many it
- * found, or why no reply came. rewrites is how many sentences, this one
- * too, were sent after results were shown with none taken since (未点即改写).
+ * it: it is called as the sentence is sent, and answers what keeps the
+ * reply's kind and category, the keyword searched and how many it found, or
+ * why no reply came, once that is known. rewrites is how many sentences,
+ * this one too, were sent after results were shown with none taken since
+ * (未点即改写), counted as it is sent: a result taken while the reply is
+ * awaited does not take this sentence back.
  */
-export function trackSearch(workId: string, query: string, reply: AssistantReply | { failed: "timeout" | "error" }) {
+export function trackSearch(
+  workId: string,
+  query: string,
+): (reply: AssistantReply | { failed: "timeout" | "error" }) => void {
   const opening = openings.get(workId);
-  if (!opening) return;
+  if (!opening) return () => undefined;
   opening.rewrites = opening.untaken ? opening.rewrites + 1 : 0;
-  const came =
-    "failed" in reply
-      ? { failed: reply.failed }
-      : {
-          kind: reply.kind,
-          category: reply.category,
-          messageId: reply.id,
-          keyword: reply.group?.title,
-          results: reply.group?.items.length ?? 0,
-        };
-  track(workId, "search", { query, ...came, rewrites: opening.rewrites });
-  if ("failed" in reply || !reply.group) return;
-  opening.groups.push({ beats: reply.group.items.map((item) => item.beat), keyword: reply.group.title });
-  opening.untaken = true;
+  const { rewrites } = opening;
+  return (reply) => {
+    // A reply that comes after the page was left is not this opening's.
+    if (openings.get(workId) !== opening) return;
+    const came =
+      "failed" in reply
+        ? { failed: reply.failed }
+        : {
+            kind: reply.kind,
+            category: reply.category,
+            messageId: reply.id,
+            keyword: reply.group?.title,
+            results: reply.group?.items.length ?? 0,
+          };
+    track(workId, "search", { query, ...came, rewrites });
+    if ("failed" in reply || !reply.group) return;
+    opening.groups.push({
+      messageId: reply.id,
+      beats: reply.group.items.map((item) => item.beat),
+      keyword: reply.group.title,
+    });
+    opening.untaken = true;
+  };
 }
 
 /**
  * trackPick keeps a search result taken into slot (M8-2), clicked or
  * dragged: which one of its group it was, from 1, and the sentences sent
- * before it with none taken. A beat no group showed is not a pick.
+ * before it with none taken. messageId is the reply that showed it: an
+ * earlier reply's result is that reply's, though a later one showed the
+ * same beat. A beat that reply did not show is not a pick.
  */
-export function trackPick(workId: string, beat: string, slot: number) {
+export function trackPick(workId: string, messageId: string, beat: string, slot: number) {
   const opening = openings.get(workId);
-  if (!opening) return;
-  for (const group of [...opening.groups].reverse()) {
-    const at = group.beats.indexOf(beat);
-    if (at < 0) continue;
-    const { rewrites } = opening;
-    track(workId, "search.pick", { rank: at + 1, results: group.beats.length, keyword: group.keyword, slot, rewrites });
-    opening.untaken = false;
-    opening.rewrites = 0;
-    return;
-  }
+  const group = opening?.groups.find((shown) => shown.messageId === messageId);
+  const at = group?.beats.indexOf(beat) ?? -1;
+  if (!opening || !group || at < 0) return;
+  const { rewrites } = opening;
+  track(workId, "search.pick", { rank: at + 1, results: group.beats.length, keyword: group.keyword, slot, rewrites });
+  opening.untaken = false;
+  opening.rewrites = 0;
 }
 
 /**
