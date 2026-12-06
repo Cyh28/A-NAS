@@ -73,6 +73,40 @@ describe("the inspector's tabs (M8-1)", () => {
     expect(within(shotPanel()).getByText(messages.shot(5))).toBeInTheDocument();
   });
 
+  it("moves between the tabs with the arrow keys, one tab stop for both (#843 A1)", async () => {
+    await openFilm();
+    // Nothing selected: → passes over the greyed 分镜 and stays on 助手.
+    act(() => tab(messages.assistant).focus());
+    await userEvent.keyboard("{ArrowRight}");
+    expect(tab(messages.assistant)).toHaveFocus();
+    expect(tab(messages.assistant)).toHaveAttribute("aria-selected", "true");
+
+    await showPart("主歌");
+    await userEvent.click(card(3));
+    await userEvent.click(tab(messages.assistant));
+    expect(tab(messages.assistant)).toHaveFocus();
+    // One tab stop for the tablist: the shown tab's.
+    expect(tab(messages.assistant)).toHaveAttribute("tabindex", "0");
+    expect(tab(messages.thisShot)).toHaveAttribute("tabindex", "-1");
+
+    await userEvent.keyboard("{ArrowRight}");
+    expect(tab(messages.thisShot)).toHaveFocus();
+    expect(tab(messages.thisShot)).toHaveAttribute("aria-selected", "true");
+    expect(within(shotPanel()).getByText(messages.shot(3))).toBeInTheDocument();
+    expect(tab(messages.thisShot)).toHaveAttribute("tabindex", "0");
+    expect(tab(messages.assistant)).toHaveAttribute("tabindex", "-1");
+
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(tab(messages.assistant)).toHaveFocus();
+    expect(screen.getByRole("region", { name: messages.assistant })).toBeInTheDocument();
+    expect(card(3)).toHaveAttribute("aria-pressed", "true");
+
+    // Tab leaves the tablist: it does not stop on 分镜.
+    await userEvent.tab();
+    expect(tab(messages.thisShot)).not.toHaveFocus();
+    expect(tab(messages.assistant)).not.toHaveFocus();
+  });
+
   it("folds into the rail's icons under 1200 wide: 分镜 greyed but says why", async () => {
     await openFilm();
     // jsdom applies the stylesheet's base rules but no container query, so
