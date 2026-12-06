@@ -124,6 +124,9 @@ export const cut = {
   importedFailed: "没能读取已导入素材",
   footageCount: (n: number) => `${n} 段`,
   footageItem: (day: string, n: number) => `${day} 第 ${n} 段`,
+  // A video whose preview proxy could not be made: listed, greyed, not put in (#848, 12-06).
+  unpreviewable: "无法预览",
+  footageUnpreviewable: (day: string, n: number) => `${day} 第 ${n} 段，无法预览`,
   // A day's videos past the first five: the tile, and what a click on it shows.
   footageMoreCount: (n: number) => `+${n}`,
   footageMore: (day: string, n: number) => `${day} 还有 ${n} 段，展开`,
