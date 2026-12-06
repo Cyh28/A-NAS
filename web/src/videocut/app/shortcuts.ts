@@ -16,6 +16,16 @@ const typing = (target: EventTarget | null) =>
   target instanceof HTMLSelectElement ||
   (target instanceof HTMLElement && target.isContentEditable);
 
+// Controls whose own key is the space bar (WAI-ARIA): a tab, a checkbox, a
+// radio, a switch, a menu item, an option. Radix renders its Tabs,
+// Checkbox, RadioGroup and Switch as buttons with these roles, and
+// Checkbox and RadioGroup take Enter away, so taking the space bar too
+// would leave them no key at all.
+const SPACE_ROLES = ["tab", "checkbox", "radio", "switch", "menuitem", "menuitemcheckbox", "menuitemradio", "option"]
+  .map((role) => `[role="${role}"]`)
+  .join(", ");
+const spaceIsTheirs = (target: EventTarget | null) => target instanceof Element && target.matches(SPACE_ROLES);
+
 // pressedHere is whether the key was pressed in the window (the page, on its
 // own), or with focus on nothing, as after a click on a button that greyed.
 const pressedHere = (target: EventTarget | null, scope?: Element | null) =>
@@ -34,7 +44,8 @@ const dialogOpen = (frame?: Element | null) =>
 // The film's keys: Ctrl+Z (⌘Z) undoes, Ctrl+Shift+Z and Ctrl+Y (⌘⇧Z, ⌘Y)
 // redo (M6-5); the space bar plays and pauses, a focused button's too, so
 // after a click on the play button it does not click it again (M6-1), and
-// a focused shot card is not clicked (M6-2); Esc takes the selection away
+// a focused shot card is not clicked (M6-2), but not a control whose own
+// key it is (a tab, a checkbox: SPACE_ROLES); Esc takes the selection away
 // (M6-2).
 interface Keys {
   undo?: () => void;
@@ -67,6 +78,7 @@ export function useShortcuts(page: RefObject<HTMLElement | null>, keys: Keys) {
     // Inside a desktop window, only the focused one; a page on its own, as in a test, always.
     if (frame && focusedWindow()?.id !== frame.getAttribute(WINDOW_ID)) return;
     if (!pressedHere(event.target, frame ?? page.current) || typing(event.target) || dialogOpen(frame)) return;
+    if (event.key === " " && spaceIsTheirs(event.target)) return;
     event.preventDefault();
     if (event.key === " ") spaceTaken.current = true;
     // Held down, the space bar plays or pauses once.

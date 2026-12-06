@@ -170,6 +170,20 @@ describe("the player (M6-1)", () => {
     expect(within(player).getByText(messages.playingShot("前奏", 1))).toBeInTheDocument();
   });
 
+  it("leaves the space bar to a control whose own key it is, as the inspector's tabs (#846 review)", async () => {
+    await openFilm();
+    const player = screen.getByRole("region", { name: messages.player });
+    await userEvent.click(card(1));
+    const assistant = screen.getByRole("tab", { name: messages.assistant });
+    expect(assistant).toHaveAttribute("aria-selected", "false");
+    act(() => assistant.focus());
+    await userEvent.keyboard(" ");
+    // The tab takes it: 助手 is shown, and the film does not play.
+    expect(assistant).toHaveAttribute("aria-selected", "true");
+    expect(playing.has(song())).toBe(false);
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
+  });
+
   it("frames a 9:16 film in 16:9, and puts the picture alone in full screen", async () => {
     // A made film's settings cannot be changed: set as if chosen on the prepare page.
     fake.project(workId).settings.aspect = "9:16";
