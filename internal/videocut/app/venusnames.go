@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/go-ego/gse"
 	"github.com/go-ego/gse/hmm/pos"
@@ -16,10 +17,24 @@ import (
 // a second to load: once a film, which takes minutes to make, the second
 // costs less than keeping the memory (measured on shared-dev, 2026-12-05).
 
+// newVenusSegmenter is venusSegmenter, which tests replace.
+var newVenusSegmenter = venusSegmenter
+
 // venusNames are a run's film's part names and {标签} (G6): without the
-// segmenter, which the job does not fail for, 段落 N and 海.
-func (s *Store) venusNames(ctx context.Context, run *jobRun, in domain.VenusFillInput, shots []domain.VenusShot) ([]string, string) {
-	segment, err := venusSegmenter()
+// segmenter, which the job does not fail for, 段落 N and 海. The segmenter
+// is a library working on what the model wrote; a panic in it falls back
+// the same way rather than end anas-api, which serves every product service
+// and would run the same film into the same panic each time it started
+// again (#837 review).
+func (s *Store) venusNames(ctx context.Context, run *jobRun, in domain.VenusFillInput, shots []domain.VenusShot) (labels []string, tag string) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.logger.WarnContext(ctx, "a Venus film's parts go unnamed: the segmenter panicked", "job", run.id,
+				"project", run.venusProjectID, "panic", fmt.Sprint(r))
+			labels, tag = nil, domain.VenusTagDefault
+		}
+	}()
+	segment, err := newVenusSegmenter()
 	if err != nil {
 		s.logger.WarnContext(ctx, "a Venus film's parts go unnamed", "job", run.id, "project", run.venusProjectID, "error", err)
 		return nil, domain.VenusTagDefault
