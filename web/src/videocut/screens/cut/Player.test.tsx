@@ -516,6 +516,38 @@ describe("the player (M6-1)", () => {
     expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
   });
 
+  it("waits for another shot of the same video, and says it failed when its seek never ends (#919 review)", async () => {
+    // The film's shots are all of one video (a.mp4): 主歌's first shot has
+    // the address the picture in front has, at another time.
+    await openFilm(400);
+    for (const picture of pictures()) load(picture);
+    // As Chromium does: setting currentTime drops readyState to
+    // HAVE_METADATA at once, until the seek is done; here it never is.
+    const setTime = found(Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")?.set, "setter");
+    vi.spyOn(HTMLMediaElement.prototype, "currentTime", "set").mockImplementation(function (
+      this: HTMLMediaElement,
+      t: number,
+    ) {
+      setTime.call(this, t);
+      if (this instanceof HTMLVideoElement) loaded.set(this, HTMLMediaElement.HAVE_METADATA);
+    });
+    const player = screen.getByRole("region", { name: messages.player });
+    const address = front().getAttribute("src");
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+
+    // The frame on screen is the shot before's: 加载中, then after the wait it failed.
+    await showPart("主歌");
+    expect(front().getAttribute("src")).toBe(address);
+    expect(front().currentTime).toBe(fake.timeline(workId).shots[2].from);
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+
+    // Its seek done at last: the shot shows.
+    load(front());
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+    expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
+  });
+
   it("plays the film from where in the song it starts", async () => {
     server.use(
       http.get("/api/v1/videocut/projects/{projectId}/song", ({ params, response }) =>

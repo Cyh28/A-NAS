@@ -91,10 +91,12 @@ interface Picture {
   shot?: string; // the shot it is loaded for (keyOf)
   failed: boolean; // its video could not be loaded
   retried?: string; // the address 重试 gave that shot: kept while it stays loaded here
-  // Whether it has shown a frame of its address. A seek keeps the last
-  // frame on screen, so it is not grey again until the address changes,
-  // though a browser drops readyState below HAVE_CURRENT_DATA the moment
-  // currentTime is set (Chromium does, until seeked).
+  // Whether it has shown a frame of its shot. A seek within the shot keeps
+  // the last frame on screen, so it is not grey again until it is given
+  // another shot, though a browser drops readyState below HAVE_CURRENT_DATA
+  // the moment currentTime is set (Chromium does, until seeked). Another
+  // shot of the same video keeps the address but not the frame: until its
+  // seek is done, what shows is the shot before (#919 review).
   framed: boolean;
 }
 
@@ -499,9 +501,9 @@ export class FilmPlayer {
     const moved = element.getAttribute("src") !== url;
     if (moved) {
       picture.failed = false;
-      picture.framed = false;
       element.src = url;
     }
+    if (moved || picture.shot !== key) picture.framed = false;
     // Waiting for this shot at its in point already (the next shot behind,
     // laid again on a jump within this one): no seek.
     const waiting = !moved && picture.shot === key && Math.abs(element.currentTime - shot.from) <= SAME;
