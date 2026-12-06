@@ -195,9 +195,9 @@ func (s *Store) RegisterRound(ctx context.Context, owner, id, text string, slot 
 	if project.State != domain.VenusReady && project.State != domain.VenusExported {
 		return AssistantRound{}, domain.ErrProjectState
 	}
-	// The sample has no timeline here yet (#852, G7): its slots are not
-	// checked.
-	if slot != nil && id != VenusSampleID {
+	// The sample's slots are checked against its installed timeline (#852,
+	// G7), as a project's against its own: 404 when none is installed.
+	if slot != nil {
 		timeline, err := s.VenusTimeline(ctx, owner, id)
 		if err != nil {
 			return AssistantRound{}, err
@@ -349,8 +349,8 @@ func (s *Store) endRound(ctx context.Context, round db.AssistantRoundRow, outcom
 // shotInfo is 问素材 (决策 4) on the slot the round was registered with:
 // the shot's facts as the film has it now. Without a slot there is no shot
 // to ask about, and trying again changes nothing: fallback, final; so too
-// for a shot that cannot be read now, as the sample's, whose film is not
-// VideoCut's yet (#852, G7), or one gone since the round began. The model
+// for a shot that cannot be read now, as one gone since the round began or
+// the sample's when none is installed. The model
 // is told only that it was answered (决策 8).
 func shotInfo(ctx context.Context, s *Store, round db.AssistantRoundRow, _ map[string]any) assistantOutcome {
 	if round.Slot == nil {
@@ -375,9 +375,6 @@ func shotInfo(ctx context.Context, s *Store, round db.AssistantRoundRow, _ map[s
 // what analysis saw in the shot's seconds. problem says why there are none
 // for a reason the member's project gives, err for VideoCut's own.
 func (s *Store) shotFacts(ctx context.Context, owner, id string, slot int) (domain.AssistantShotFacts, string, error) {
-	if id == VenusSampleID {
-		return domain.AssistantShotFacts{}, "the sample's film is not VideoCut's yet", nil
-	}
 	timeline, err := s.VenusTimeline(ctx, owner, id)
 	switch {
 	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrProjectState):
@@ -391,6 +388,9 @@ func (s *Store) shotFacts(ctx context.Context, owner, id string, slot int) (doma
 	facts := domain.AssistantShotFacts{Slot: slot, TakenAt: shot.TakenAt}
 	if shot.SourceDuration > 0 {
 		facts.SourceDuration = &shot.SourceDuration
+	}
+	if id == VenusSampleID {
+		return s.sampleShotFacts(facts, shot.AssetID)
 	}
 	project, err := s.liveVenus(ctx, s.db, owner, id)
 	if err != nil {
@@ -411,6 +411,35 @@ func (s *Store) shotFacts(ctx context.Context, owner, id string, slot int) (doma
 		}
 	}
 	facts.Description = s.beatDescription(ctx, id, shot.Beat)
+	return facts, "", nil
+}
+
+// sampleShotFacts are facts, of a shot of the sample's, with its video's
+// size and, where the timeline has none, when it was taken and how long it
+// is, from the installed videos.json. The sample has no analysis, so no
+// description: M8-5 then answers the date and length alone.
+func (s *Store) sampleShotFacts(facts domain.AssistantShotFacts, assetID string) (domain.AssistantShotFacts, string, error) {
+	videos, err := s.sampleVideos()
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return facts, "", nil
+	case err != nil:
+		return domain.AssistantShotFacts{}, "", err
+	}
+	for _, video := range videos {
+		if video.AssetID != assetID {
+			continue
+		}
+		if video.Width != nil && video.Height != nil {
+			facts.Width, facts.Height = *video.Width, *video.Height
+		}
+		if facts.TakenAt == nil {
+			facts.TakenAt = video.TakenAt
+		}
+		if facts.SourceDuration == nil && video.Duration != nil && *video.Duration > 0 {
+			facts.SourceDuration = video.Duration
+		}
+	}
 	return facts, "", nil
 }
 

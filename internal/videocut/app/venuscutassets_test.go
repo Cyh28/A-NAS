@@ -171,6 +171,24 @@ func TestAVideoAddedOnTheFilmPageIsSkippedWhenItsAnalysisFailsTwice(t *testing.T
 	}
 }
 
+// A video added on the film page that the photo library cannot analyse, its
+// local model missing, is skipped: no job waits on it to fail the project,
+// and the page would say 分析中 for ever (#905 review, 12-06).
+func TestAVideoAddedOnTheFilmPageIsSkippedWithoutALocalModel(t *testing.T) {
+	e := newVenusJobEnv(t)
+	id, _ := madeFilm(t, e, 1)
+	added := "asset:nomodel"
+	e.lib.add(added, alice, "object:nomodel", 9)
+	e.lib.set(func() { e.lib.states[added] = photos.AnalysisUnavailable })
+	if _, err := e.addCut(id, "cut", added); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepAfter(time.Second)
+	if listed, _ := assetOf(t, e, id, added); listed.Analysis != "skipped" {
+		t.Fatalf("without a local model %+v", listed)
+	}
+}
+
 // Only a project made takes a video on the film page: exporting, generating
 // or another's is refused, the sample is read only, one deleted is gone,
 // and another member's video is refused.
