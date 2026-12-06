@@ -358,6 +358,29 @@ func TestWithoutSearchingAndOnTheSampleASearchIsUnavailable(t *testing.T) {
 	}
 }
 
+// A sample installed in part, its timeline without its videos.json, is as
+// none installed to a question about one of its shots: the round is not
+// taken, and one taken before videos.json went answers no facts, not a
+// size of 0 (#917 Codex).
+func TestOnASampleWithoutItsVideosAShotIsNotAnswered(t *testing.T) {
+	e := newAssistantEnv(t, false)
+	e.installSample()
+	ask := e.register("user:alice", app.VenusSampleID, "这段是哪天拍的", new(2))
+	if err := os.Remove(filepath.Join(e.root, app.SampleDir, app.SampleVideosFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.RegisterRound(t.Context(), "user:alice", app.VenusSampleID, "这段是哪天拍的", new(2), nil); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a shot of a sample without its videos: %v", err)
+	}
+	if got := e.call("user:alice", "shot_info", map[string]any{"token": ask.Token}); got.Status != domain.ToolStatusUnavailable || !got.Final {
+		t.Fatalf("shot_info: %+v", got)
+	}
+	ended, err := e.store.EndAssistantRound(t.Context(), "user:alice", ask.Token, true, "")
+	if err != nil || ended.Reply == nil || ended.Reply.Kind != domain.AssistantFallback || ended.Reply.Answer != nil {
+		t.Fatalf("ended: %+v, %v", ended, err)
+	}
+}
+
 // installSample installs the demo sample, as VideoCut's development builds
 // write it (WriteDemoSample).
 func (e *assistantEnv) installSample() {

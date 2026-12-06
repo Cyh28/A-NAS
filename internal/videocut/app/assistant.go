@@ -196,7 +196,8 @@ func (s *Store) RegisterRound(ctx context.Context, owner, id, text string, slot 
 		return AssistantRound{}, domain.ErrProjectState
 	}
 	// The sample's slots are checked against its installed timeline (#852,
-	// G7), as a project's against its own: 404 when none is installed.
+	// G7), as a project's against its own: 404 when none is installed, or
+	// when its videos.json is missing, as the shot's facts are read there.
 	if slot != nil {
 		timeline, err := s.VenusTimeline(ctx, owner, id)
 		if err != nil {
@@ -204,6 +205,11 @@ func (s *Store) RegisterRound(ctx context.Context, owner, id, text string, slot 
 		}
 		if *slot > len(timeline.Shots) {
 			return AssistantRound{}, domain.ErrInvalid
+		}
+		if id == VenusSampleID {
+			if _, err := s.sampleVideos(); err != nil {
+				return AssistantRound{}, err
+			}
 		}
 	}
 	encoded, err := json.Marshal(versions)
@@ -417,12 +423,13 @@ func (s *Store) shotFacts(ctx context.Context, owner, id string, slot int) (doma
 // sampleShotFacts are facts, of a shot of the sample's, with its video's
 // size and, where the timeline has none, when it was taken and how long it
 // is, from the installed videos.json. The sample has no analysis, so no
-// description: M8-5 then answers the date and length alone.
+// description: M8-5 then answers the date and length alone. A sample whose
+// videos.json is missing, installed in part, is no film to read, as none is.
 func (s *Store) sampleShotFacts(facts domain.AssistantShotFacts, assetID string) (domain.AssistantShotFacts, string, error) {
 	videos, err := s.sampleVideos()
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
-		return facts, "", nil
+		return domain.AssistantShotFacts{}, "no film to read: " + err.Error(), nil
 	case err != nil:
 		return domain.AssistantShotFacts{}, "", err
 	}
