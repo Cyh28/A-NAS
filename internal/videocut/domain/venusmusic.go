@@ -97,17 +97,21 @@ func (m VenusMusic) Slots() int {
 // takes a slot a bar, the other sections one every two bars, counted from
 // the part's start, the film's last part counted back from its end so that
 // its last shot is whole (music.py's parts); a slot shorter than half a
-// second is merged into the one before (the first into the next). The
-// slots cover the span end to end, every edge on a downbeat. False when
-// the song has no span.
+// second is merged into the one before (the first into the next). A slot
+// longer than the FFmpeg Worker renders (12 seconds, as a slow song's two
+// bars or a gap in the downbeats can make) is cut at the downbeat nearest
+// its middle, a beat without one, its middle without beats, until none is
+// (#899 review). The slots cover the span end to end, every edge on a
+// downbeat but those cuts. False when the song has no span.
 func VenusMusicOf(structure videocutcompute.Structure) (VenusMusic, bool) {
 	span, ok := VenusFilmSpan(structure)
 	if !ok {
 		return VenusMusic{}, false
 	}
 	downbeats := sortedPositive(structure.Downbeats)
+	beats := sortedPositive(structure.Beats)
 	music := VenusMusic{Span: span, Tempo: structure.BPM, Bar: medianStep(downbeats), Beats: []float64{}}
-	for _, beat := range sortedPositive(structure.Beats) {
+	for _, beat := range beats {
 		if beat >= span.Start-0.005 && beat <= span.End+0.005 {
 			music.Beats = append(music.Beats, venusRound(max(beat-span.Start, 0)))
 		}
@@ -183,6 +187,7 @@ func VenusMusicOf(structure videocutcompute.Structure) (VenusMusic, bool) {
 			}
 			cuts = slices.Delete(cuts, drop, drop+1)
 		}
+		cuts = venusSplitLong(cuts, downbeats, beats)
 		part := VenusMusicPart{Section: section, Label: p.label, Level: level, Start: venusRound(p.start - span.Start), End: venusRound(p.end - span.Start)}
 		for i := 1; i < len(cuts); i++ {
 			bars := 1
@@ -284,6 +289,44 @@ func VenusPlanMusic(title string, music VenusMusic) json.RawMessage {
 // venusRound keeps a time to the hundredth of a second allin1 gives it in,
 // so that a slot's end and the next one's start are the same number.
 func venusRound(t float64) float64 { return math.Round(t*100) / 100 }
+
+// venusSplitLong is cuts with every slot longer than venusMaxSlotSeconds cut
+// in two, again and again, at the downbeat nearest its middle that leaves
+// both halves venusMinSlot at least, the beat nearest it without one, its
+// middle without either.
+func venusSplitLong(cuts, downbeats, beats []float64) []float64 {
+	var split func(start, end float64) []float64
+	split = func(start, end float64) []float64 {
+		if end-start <= venusMaxSlotSeconds {
+			return []float64{end}
+		}
+		middle := (start + end) / 2
+		at := middle
+		if line, ok := venusNearestWithin(downbeats, middle, start+venusMinSlot, end-venusMinSlot); ok {
+			at = line
+		} else if beat, ok := venusNearestWithin(beats, middle, start+venusMinSlot, end-venusMinSlot); ok {
+			at = beat
+		}
+		return append(split(start, at), split(at, end)...)
+	}
+	out := []float64{cuts[0]}
+	for _, end := range cuts[1:] {
+		out = append(out, split(out[len(out)-1], end)...)
+	}
+	return out
+}
+
+// venusNearestWithin is the time nearest at strictly between low and high;
+// false when none is.
+func venusNearestWithin(times []float64, at, low, high float64) (float64, bool) {
+	best, found := 0.0, false
+	for _, t := range times {
+		if t > low && t < high && (!found || math.Abs(t-at) < math.Abs(best-at)) {
+			best, found = t, true
+		}
+	}
+	return best, found
+}
 
 // medianStep is the median time between consecutive times, a bar for
 // downbeats; 0 for fewer than two.

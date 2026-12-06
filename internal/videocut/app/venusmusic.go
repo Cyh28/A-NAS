@@ -19,7 +19,7 @@ import (
 
 // venusMusicVersion is the version of how venus-song cuts the parts and
 // slots; a new one redoes the step and the planning after it.
-const venusMusicVersion = "venus-music/v1"
+const venusMusicVersion = "venus-music/v2"
 
 // venusSongResult is what the venus-song step keeps: the song it read and
 // the film's music.

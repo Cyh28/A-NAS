@@ -517,7 +517,8 @@ func (in VenusFillInput) shotWhen(s VenusShot) time.Time {
 // each the slot's start, end and bars, end to end over the span; each
 // window inside its whole video and as long as the slot at its speed; a beat
 // from the catalog, and no beat twice unless there were fewer beats than
-// slots.
+// slots; and nothing export cannot render, a shot over 12 seconds or a film
+// over 150 (#899 review).
 func VenusCheck(music VenusMusic, shots []VenusShot, catalog map[string]videocutcompute.CatalogCard, beats int) error {
 	if len(shots) != music.Slots() {
 		return fmt.Errorf("%d shots for %d slots", len(shots), music.Slots())
@@ -537,6 +538,9 @@ func VenusCheck(music VenusMusic, shots []VenusShot, catalog map[string]videocut
 				return fmt.Errorf("shot %d takes %g–%g of %g s at %g", n, s.From, s.To, s.SourceDuration, s.Speed)
 			case math.Abs((s.To-s.From)/s.Speed-(s.End-s.Start)) > 0.01:
 				return fmt.Errorf("shot %d lasts %g s at %g for a slot of %g s", n, s.To-s.From, s.Speed, s.End-s.Start)
+			case venusFrame(s.End)-venusFrame(s.Start) > MaxVenusSegmentFrames:
+				// What export could never render (VenusSegments).
+				return fmt.Errorf("shot %d lasts %g s, longer than a film's shot is exported", n, s.End-s.Start)
 			}
 			card, _, ok := SplitBeat(s.Beat)
 			if c, found := catalog[card]; !ok || !found || c.Video != s.AssetID {
@@ -552,8 +556,14 @@ func VenusCheck(music VenusMusic, shots []VenusShot, catalog map[string]videocut
 	if math.Abs(at-music.Span.Seconds()) > 0.005 {
 		return fmt.Errorf("the shots end at %g, the film at %g", at, music.Span.Seconds())
 	}
+	if venusFrame(at) > MaxVenusFilmFrames {
+		return fmt.Errorf("the film lasts %g s, longer than a film is exported", at)
+	}
 	return nil
 }
+
+// venusFrame is seconds as the film's frame, rounded as VenusSegments does.
+func venusFrame(seconds float64) int { return int(math.Round(seconds * FilmRate)) }
 
 // VenusTimeline is a film's timeline as kept (VideoCutTimeline and what
 // editing keeps with it): revision 1 as generating writes it. Candidates are

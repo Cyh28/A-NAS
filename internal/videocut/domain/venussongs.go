@@ -19,6 +19,15 @@ const VenusHighlightSeconds = 15.0
 // chorus a film takes (docs/specs/venus.md, 生成).
 const venusNoSectionsSeconds = 60.0
 
+// venusMaxFilmSeconds and venusMaxSlotSeconds keep a film one the FFmpeg
+// Worker renders (MaxVenusFilmFrames, MaxVenusSegmentFrames): a frame short
+// of each, so that rounding a slot's edges to frames stays within (#899
+// review: a film the Worker refuses could not be exported, ever).
+const (
+	venusMaxFilmSeconds = float64(MaxVenusFilmFrames-1) / FilmRate
+	venusMaxSlotSeconds = float64(MaxVenusSegmentFrames-1) / FilmRate
+)
+
 // VenusSpan is a stretch of a song, in seconds from its start.
 type VenusSpan struct {
 	Start float64 `json:"start"`
@@ -33,7 +42,9 @@ func (s VenusSpan) Seconds() float64 { return s.End - s.Start }
 // one, to the end of the choruses that follow one another from there, each
 // end on its nearest downbeat so that every cut falls on a bar line. A song
 // with downbeats but no chorus takes its first 60 seconds, to the nearest
-// downbeat. Without downbeats there is no span: the song cannot be used.
+// downbeat. A span longer than the FFmpeg Worker renders (150 seconds) ends
+// on the last downbeat within it. Without downbeats there is no span: the
+// song cannot be used.
 func VenusFilmSpan(structure videocutcompute.Structure) (VenusSpan, bool) {
 	downbeats := sortedPositive(structure.Downbeats)
 	if len(downbeats) < 2 {
@@ -50,7 +61,7 @@ func VenusFilmSpan(structure videocutcompute.Structure) (VenusSpan, bool) {
 		for last+1 < len(sections) && sections[last+1].Label == "chorus" {
 			last++
 		}
-		if end := Nearest(downbeats, sections[last].End); end > start {
+		if end := venusCapped(downbeats, start, Nearest(downbeats, sections[last].End)); end > start {
 			return VenusSpan{Start: start, End: end}, true
 		}
 	}
@@ -59,7 +70,24 @@ func VenusFilmSpan(structure videocutcompute.Structure) (VenusSpan, bool) {
 	if end <= start {
 		end = downbeats[len(downbeats)-1]
 	}
-	return VenusSpan{Start: start, End: end}, true
+	return VenusSpan{Start: start, End: venusCapped(downbeats, start, end)}, true
+}
+
+// venusCapped is end, or when the film from start to it would last longer
+// than venusMaxFilmSeconds, the last downbeat within that; with none, the
+// limit itself.
+func venusCapped(downbeats []float64, start, end float64) float64 {
+	limit := start + venusMaxFilmSeconds
+	if end <= limit {
+		return end
+	}
+	capped := limit
+	for _, line := range downbeats {
+		if line > start && line <= limit {
+			capped = line
+		}
+	}
+	return capped
 }
 
 // VenusHighlight is where 试听 starts: the beat nearest the first chorus,
