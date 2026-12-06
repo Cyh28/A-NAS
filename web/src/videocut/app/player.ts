@@ -136,6 +136,7 @@ export class FilmPlayer {
   private dragging = false; // whether the member was dragging the playhead
   private frame = 0;
   private attempt = 0; // a play refused late does not pause a later play
+  private buffering = false; // playing, the song is out of data: the pictures wait for it
 
   constructor(private readonly store: CutStore) {}
 
@@ -243,6 +244,30 @@ export class FilmPlayer {
     // paused or not (PRD A.3: 配乐加载或播放失败); play pressed on it later
     // is refused and told again.
     on(audio, "error", () => this.songFailed());
+    // The song is the clock, and others may stop or start it: a media key,
+    // the system's media controls, a headset's button. Paused or played
+    // from outside, the film follows; the player's own pause and play have
+    // already set playing by the time these come.
+    on(audio, "pause", () => {
+      if (this.view.playing) this.pause();
+    });
+    on(audio, "play", () => {
+      if (this.view.playing) return;
+      if (this.film) this.play();
+      else halt(audio);
+    });
+    // Out of data (a seek, the first play before it has loaded): the
+    // pictures wait with it, and go on from where it is once it plays again.
+    on(audio, "waiting", () => {
+      if (!this.view.playing) return;
+      this.buffering = true;
+      for (const picture of this.pictures) halt(picture.element);
+    });
+    on(audio, "playing", () => {
+      if (!this.buffering) return;
+      this.buffering = false;
+      this.tick();
+    });
     for (const picture of this.pictures) {
       on(picture.element, "error", () => {
         picture.failed = true;
@@ -323,6 +348,7 @@ export class FilmPlayer {
 
   readonly pause = () => {
     this.attempt++;
+    this.buffering = false;
     cancelAnimationFrame(this.frame);
     const audio = this.audio;
     const film = this.film;
@@ -381,6 +407,7 @@ export class FilmPlayer {
     const film = this.film;
     if (!film) return;
     this.attempt++;
+    this.buffering = false;
     cancelAnimationFrame(this.frame);
     if (this.audio) halt(this.audio);
     this.setView({ playing: false });
@@ -510,8 +537,9 @@ export class FilmPlayer {
     const drifted = element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !element.seeking;
     if (jump || (playing && drifted && Math.abs(element.currentTime - at) > DRIFT)) element.currentTime = at;
     if (element.playbackRate !== rateOf(shot)) element.playbackRate = rateOf(shot);
-    if (playing && element.paused) begin(element);
-    else if (!playing) halt(element);
+    const moving = playing && !this.buffering;
+    if (moving && element.paused) begin(element);
+    else if (!moving) halt(element);
   }
 
   // lookAgain says whether the front picture has a frame to show: one loaded

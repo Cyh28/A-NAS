@@ -269,6 +269,40 @@ describe("the player (M6-1)", () => {
     await waitFor(() => expect(screen.getAllByText(messages.songFailed)).toHaveLength(2));
   });
 
+  it("follows the song paused or played from outside, and holds the pictures while the song waits for data (#846 review)", async () => {
+    await openFilm();
+    for (const picture of pictures()) load(picture);
+    const player = screen.getByRole("region", { name: messages.player });
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(playing.has(front())).toBe(true);
+
+    // The song runs out of data: the picture waits for it, the film still plays.
+    act(() => {
+      song().dispatchEvent(new Event("waiting"));
+    });
+    expect(playing.has(front())).toBe(false);
+    expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
+    act(() => {
+      song().dispatchEvent(new Event("playing"));
+    });
+    expect(playing.has(front())).toBe(true);
+
+    // A media key pauses the song: the film pauses with it.
+    act(() => {
+      playing.delete(song());
+      song().dispatchEvent(new Event("pause"));
+    });
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
+    expect(playing.has(front())).toBe(false);
+    // And plays it again: the film plays with it.
+    act(() => {
+      playing.add(song());
+      song().dispatchEvent(new Event("play"));
+    });
+    expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
+    expect(playing.has(front())).toBe(true);
+  });
+
   it("says nothing when a play is cut short by a pause", async () => {
     await openFilm();
     const player = screen.getByRole("region", { name: messages.player });
