@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http as anyRequest, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import "../../../test/resizeObserver";
 import { http, server } from "../../../test/server";
 import type { PageEvent } from "../../api/client";
 import { VenusFake } from "../../mocks/fake";

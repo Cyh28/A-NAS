@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http as anyRequest } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import "../../../test/resizeObserver";
 import { http, server } from "../../../test/server";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
@@ -40,7 +41,7 @@ describe("调整入点 (M7-2)", () => {
     expect(slider).toHaveAttribute("aria-valuenow", "0");
 
     slider.focus();
-    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
     await waitFor(() => expect(shotIn(2)).toMatchObject({ from: 1, to: 3, anchor: true }));
     await waitFor(() => expect(slider).toHaveAttribute("aria-valuenow", "1"));
     // The preview plays again from the shot's start (PRD A.3 has no toast for it).
@@ -73,16 +74,26 @@ describe("调整入点 (M7-2)", () => {
     expect(slider).toHaveAttribute("aria-valuenow", "10");
   });
 
+  // jsdom lays nothing out: the bar is 120 px wide, 10 px a second of the 12 s
+  // video, and an element pressed holds the pointer until it is let go.
+  function laidOut(slider: HTMLElement) {
+    const bar = slider.closest<HTMLElement>("[dir]");
+    if (!bar) throw new Error("no bar");
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 28));
+    for (const element of [bar, slider])
+      Object.assign(element, { hasPointerCapture: () => true, releasePointerCapture: () => undefined });
+    return bar;
+  }
+
   it("moves nothing for a press on the window let go without moving, off the hundredths too (#847 D1)", async () => {
     // An in point the server gave, not a whole hundredth of a second.
     const shot = shotIn(2);
     if (shot) Object.assign(shot, { from: 3.237, to: 5.237 });
     const panel = await openShot(2);
     const slider = within(panel).getByRole("slider", { name: messages.inPoint });
-    // jsdom lays nothing out: the bar is 120 px wide, 10 px a second of the 12 s video.
-    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 28));
+    const bar = laidOut(slider);
 
-    // Pressed inside the window (3.237 s to 5.237 s) and let go there: no edit.
+    // Pressed on the window and let go there: no edit.
     fireEvent.pointerDown(slider, { button: 0, clientX: 40, pointerId: 1 });
     fireEvent.pointerUp(slider, { clientX: 40, pointerId: 1 });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -90,12 +101,46 @@ describe("调整入点 (M7-2)", () => {
     expect(shotIn(2)?.from).toBe(3.237);
     expect(slider).toHaveAttribute("aria-valuenow", "3.237");
 
-    // Dragged, it moves by as far as the pointer went: 2 s to the right.
+    // Dragged, it follows the pointer: halfway along the bar is halfway along
+    // the in points (0 to 10 s).
     fireEvent.pointerDown(slider, { button: 0, clientX: 40, pointerId: 2 });
     fireEvent.pointerMove(slider, { clientX: 60, pointerId: 2 });
     fireEvent.pointerUp(slider, { clientX: 60, pointerId: 2 });
-    await waitFor(() => expect(shotIn(2)?.from).toBe(5.23));
+    await waitFor(() => expect(shotIn(2)?.from).toBe(5));
     expect(fake.timeline(workId).revision).toBe(2);
+
+    // A press on the bar elsewhere moves it there and commits on let-go.
+    fireEvent.pointerDown(bar, { button: 0, clientX: 108, pointerId: 3 });
+    fireEvent.pointerUp(bar, { clientX: 108, pointerId: 3 });
+    await waitFor(() => expect(shotIn(2)?.from).toBe(9));
+  });
+
+  it("steps by the keys from an in point off the tenths, and not past the end (#847 D9)", async () => {
+    // The server's in point and its latest are not whole tenths of a second.
+    const shot = shotIn(2);
+    if (shot) Object.assign(shot, { from: 3.237, to: 5.237, sourceDuration: 12.005 });
+    const panel = await openShot(2);
+    const slider = within(panel).getByRole("slider", { name: messages.inPoint });
+    slider.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await waitFor(() => expect(shotIn(2)?.from).toBe(3.3));
+    await waitFor(() => expect(slider).toHaveAttribute("aria-valuenow", "3.3"));
+    await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+    await waitFor(() => expect(shotIn(2)?.from).toBe(2.3));
+    await waitFor(() => expect(slider).toHaveAttribute("aria-valuenow", "2.3"));
+    // End lands on the last whole tenth; → from there goes to the very end.
+    await userEvent.keyboard("{End}");
+    await waitFor(() => expect(shotIn(2)?.from).toBe(10));
+    await waitFor(() => expect(slider).toHaveAttribute("aria-valuenow", "10"));
+    await userEvent.keyboard("{ArrowRight}");
+    await waitFor(() => expect(shotIn(2)?.from).toBe(10.005));
+    await waitFor(() => expect(slider).toHaveAttribute("aria-valuenow", "10.005"));
+    // At the end, → neither moves it back nor sends an edit.
+    const revision = fake.timeline(workId).revision;
+    await userEvent.keyboard("{ArrowRight}");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fake.timeline(workId).revision).toBe(revision);
+    expect(slider).toHaveAttribute("aria-valuenow", "10.005");
   });
 
   it("fills the bar and does not move for a video shorter than the slot (the spec's 原片太短)", async () => {
@@ -103,10 +148,8 @@ describe("调整入点 (M7-2)", () => {
     if (shot) Object.assign(shot, { sourceDuration: 1.2, speed: 0.6 });
     const panel = await openShot(2);
     expect(within(panel).getByText("源素材只有 1.2 秒，已放慢")).toBeInTheDocument();
-    const slider = within(panel).getByRole("slider", { name: messages.inPoint });
-    expect(slider).toHaveAttribute("aria-disabled", "true");
-    slider.focus();
-    await userEvent.keyboard("{ArrowRight}");
+    // Nothing to adjust: the window is drawn, but there is no slider to move.
+    expect(within(panel).queryByRole("slider", { name: messages.inPoint })).toBeNull();
     expect(fake.timeline(workId).revision).toBe(1);
   });
 });

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import "../../../test/resizeObserver";
 import { http, server } from "../../../test/server";
 import type { Project } from "../../api/client";
 import { CutProvider, type CutState, createCutStore } from "../../app/cutStore";

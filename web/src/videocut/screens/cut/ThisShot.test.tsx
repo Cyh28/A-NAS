@@ -5,6 +5,7 @@ import { HttpResponse } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import "../../../test/resizeObserver";
 import { publishFocusedWindow } from "../../../desktop/focusedWindow";
 import { WINDOW_ID } from "../../../desktop/windowSnapshot";
 import { http, server } from "../../../test/server";
