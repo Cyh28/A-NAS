@@ -45,7 +45,7 @@ func VenusSegments(timeline VenusTimeline) ([]VenusSegment, int, error) {
 	if len(timeline.Shots) == 0 {
 		return nil, 0, errors.New("the timeline has no shots")
 	}
-	frame := func(seconds float64) int { return int(math.Round(seconds * FilmRate)) }
+	frame := venusFrame
 	segments := make([]VenusSegment, 0, len(timeline.Shots))
 	at := 0
 	for i, shot := range timeline.Shots {
