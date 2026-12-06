@@ -167,6 +167,38 @@ func TestTwoVenusEditsOnOneRevision(t *testing.T) {
 	}
 }
 
+// Once made, a film has a length before any export, as its timeline plays,
+// in the list and the project alike: the start page's card says it, not
+// 0:00 (VideoCutFilm, #842). There is no file to download until exported.
+func TestAMadeFilmHasItsLengthBeforeAnyExport(t *testing.T) {
+	e := newVenusJobEnv(t)
+	project := e.generating("k1", "a.mov", "b.mov", "c.mov", "d.mov")
+	if got := e.project("user:alice", project.ID); got.Film != nil {
+		t.Fatalf("a film while generating: %+v", got.Film)
+	}
+	e.sweepAfter(time.Second)
+	if made := e.runVenus(project.ID); made.State != domain.VenusReady {
+		t.Fatalf("made: %s %+v", made.State, made.Failure)
+	}
+	timeline := e.timelineOf(project.ID)
+	got := e.project("user:alice", project.ID)
+	if got.Film == nil || got.Film.Duration != timeline.Duration || timeline.Duration <= 0 || got.Film.ExportedAt != nil || got.Film.Size != nil {
+		t.Fatalf("made: %+v, timeline %.3f s", got.Film, timeline.Duration)
+	}
+	items, err := e.store.VenusProjects(t.Context(), "user:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.ID == project.ID && (item.Film == nil || item.Film.Duration != timeline.Duration || item.Film.ExportedAt != nil) {
+			t.Fatalf("listed: %+v", item.Film)
+		}
+	}
+	if _, err := e.store.OpenVenusFilm(t.Context(), "user:alice", project.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a film to download before any export: %v", err)
+	}
+}
+
 // Exporting reads only; an edit of an exported film takes it back to ready
 // (M9-1, M9-2). Another member, and the sample, cannot edit.
 func TestVenusEditsAndTheProjectState(t *testing.T) {
@@ -191,8 +223,10 @@ func TestVenusEditsAndTheProjectState(t *testing.T) {
 	if _, err := e.store.EditVenusTimeline(ctx, alice, id, 1, remove); err != nil {
 		t.Fatal(err)
 	}
-	// Its film is no longer the timeline's: none to download (M9-1, 12-05).
-	if got := e.project(alice, id); got.State != domain.VenusReady || got.Film != nil {
+	// Its film is no longer the timeline's: none to download (M9-1, 12-05),
+	// the film's length alone, as its timeline plays now (#842).
+	if got := e.project(alice, id); got.State != domain.VenusReady || got.Film == nil || got.Film.ExportedAt != nil || got.Film.Size != nil ||
+		got.Film.Duration == 4 {
 		t.Fatalf("after editing an exported film: %s %+v", got.State, got.Film)
 	}
 	if _, err := e.store.OpenVenusFilm(ctx, alice, id); !errors.Is(err, domain.ErrNotFound) {
