@@ -108,8 +108,10 @@ func gone(asset db.JobAsset, looked assetState, found bool) bool {
 
 // checkVenusAssets looks up a Venus job's videos, before each step and
 // every lifecycleCheck while one runs: one gone, in the trash or changed is
-// skipped, and the job goes on (决策 1). What is left the steps after it
-// read; too little of it fails the project there.
+// skipped (决策 1). A video newly skipped stops the step and runs the job
+// again at once, so its analysis key changes and the steps after it are
+// made again without that video (#837 review). What is left the steps after
+// it read; too little of it fails the project there.
 func (s *Store) checkVenusAssets(ctx context.Context, job claimed) error {
 	grantID, _, err := s.jobGrant(ctx, job.id)
 	if err != nil {
@@ -136,6 +138,7 @@ func (s *Store) checkVenusAssets(ctx context.Context, job claimed) error {
 	if err != nil {
 		return venusPhotosError(err, ids)
 	}
+	skipped := false
 	for _, asset := range assets {
 		if !slices.Contains(ids, asset.AssetID) {
 			continue
@@ -144,7 +147,15 @@ func (s *Store) checkVenusAssets(ctx context.Context, job claimed) error {
 			if err := s.skipVenusVideo(ctx, job, asset.AssetID); err != nil {
 				return err
 			}
+			skipped = true
 		}
+	}
+	if skipped {
+		// The steps done read the video skipped now: the run stops here
+		// and the job runs again at once, its analysis key changed by the
+		// skip, so that the plan and the film are made without it (#837
+		// review, Codex P1). Not an attempt: nothing failed.
+		return &stepWait{reason: WaitAnalysis, detail: "a video was skipped; the film is made again without it"}
 	}
 	return nil
 }

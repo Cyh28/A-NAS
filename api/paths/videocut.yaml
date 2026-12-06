@@ -565,7 +565,9 @@
       What the assistant did with a sentence is the server's own record, not sent here. Names are not fixed by the
       contract, so a new one needs no change here; nothing of the videos' pictures, faces or places is sent. Kept
       with the project, and deleted with it. The sample takes them too. Events of a batch already taken (the same
-      requestKey) are not kept twice.
+      requestKey) are not kept twice. A work keeps at most 100,000 of a member's events: a batch past that is
+      answered 204 and not kept. A member's batches past a burst of 30, one more a second, are rate_limited
+      (429), which the page keeps to send again (author's default, can change).
     parameters: [{ $ref: "../components/videocut.yaml#/parameters/VideoCutProjectID" }, { $ref: "../components/common.yaml#/parameters/CSRFToken" }]
     requestBody:
       required: true
@@ -583,6 +585,7 @@
       "400": { $ref: "../components/common.yaml#/responses/ProductError" }
       "403": { $ref: "../components/common.yaml#/responses/ProductError" }
       "404": { $ref: "../components/common.yaml#/responses/ProductError" }
+      "429": { $ref: "../components/common.yaml#/responses/ProductError" }
       "503": { $ref: "../components/common.yaml#/responses/ProductError" }
 /api/v1/videocut/projects/{projectId}/export:
   post:

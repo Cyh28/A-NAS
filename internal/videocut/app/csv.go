@@ -94,7 +94,7 @@ func writeVenusEventsCSV(ctx context.Context, database *db.DB, out *csv.Writer) 
 		if event.ExportNumber > 0 {
 			number = strconv.Itoa(event.ExportNumber)
 		}
-		copy(row, []string{event.Project, event.Owner, event.RequestKey, strconv.Itoa(event.Position), event.Name,
+		copy(row, []string{event.Project, event.Owner, csvText(event.RequestKey), strconv.Itoa(event.Position), event.Name,
 			sqlitedb.FormatTime(event.At), sqlitedb.FormatTime(event.Received), number})
 		var data map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(event.Data), &data); err != nil {
@@ -112,7 +112,23 @@ func writeVenusEventsCSV(ctx context.Context, database *db.DB, out *csv.Writer) 
 func csvValue(value json.RawMessage) string {
 	var text string
 	if json.Unmarshal(value, &text) == nil {
-		return text
+		return csvText(text)
 	}
 	return string(value)
+}
+
+// csvText is text a member or a page wrote, as a cell a spreadsheet shows
+// rather than runs: one beginning as a formula does (=, +, -, @, a tab or a
+// carriage return, or their full-width forms) gets a leading apostrophe,
+// which spreadsheets take as "text" (CSV injection, OWASP). Numbers, ids
+// and times are written as they are, so a -3 stays a number.
+func csvText(text string) string {
+	if text == "" {
+		return text
+	}
+	switch []rune(text)[0] {
+	case '=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠':
+		return "'" + text
+	}
+	return text
 }

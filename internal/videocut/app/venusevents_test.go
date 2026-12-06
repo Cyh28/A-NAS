@@ -310,3 +310,68 @@ func TestTheCSVExportWritesOnlyTheTablesItHas(t *testing.T) {
 		t.Fatal("a store not there was read")
 	}
 }
+
+// What a member or a page wrote cannot run as a formula in a spreadsheet
+// (CSV injection): text beginning as one is written after an apostrophe,
+// numbers as they are.
+func TestTheCSVWritesTextASpreadsheetDoesNotRun(t *testing.T) {
+	root := t.TempDir()
+	store := openStore(t, root, newLibrary(), time.Now)
+	ctx := t.Context()
+	project, _, err := store.CreateVenusProject(ctx, "user:alice", "k1", []domain.VenusLocalFile{localFile("a.mov", 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := []app.VenusEvent{event("assistant.search", "2026-12-05T09:00:00Z",
+		`{"query":"=HYPERLINK(\"http://x\",\"点我\")","wide":"＝1+1","plain":"海边","sinceLast":-3}`)}
+	if err := store.ReportVenusEvents(ctx, "user:alice", project.ID, "=1+1", batch); err != nil {
+		t.Fatal(err)
+	}
+	rows := eventsCSV(t, root)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %v", rows)
+	}
+	want := map[string]string{
+		"request_key":    "'=1+1",
+		"data.query":     `'=HYPERLINK("http://x","点我")`,
+		"data.wide":      "'＝1+1",
+		"data.plain":     "海边",
+		"data.sinceLast": "-3",
+	}
+	for column, cell := range want {
+		if rows[0][column] != cell {
+			t.Errorf("%s = %q, want %q", column, rows[0][column], cell)
+		}
+	}
+}
+
+// A work keeps a bounded number of a member's events: a batch beyond it is
+// answered as kept and is not, another member's events and another work's
+// are still kept.
+func TestAWorkKeepsABoundedNumberOfEvents(t *testing.T) {
+	app.KeepVenusEvents(t, 3)
+	root := t.TempDir()
+	store := openStore(t, root, newLibrary(), time.Now)
+	ctx := t.Context()
+	project, _, err := store.CreateVenusProject(ctx, "user:alice", "k1", []domain.VenusLocalFile{localFile("a.mov", 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := []app.VenusEvent{event("heartbeat", "2026-12-05T09:00:00Z", ""), event("heartbeat", "2026-12-05T09:00:30Z", "")}
+	for _, key := range []string{"b1", "b2"} {
+		if err := store.ReportVenusEvents(ctx, "user:alice", project.ID, key, two); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ReportVenusEvents(ctx, "user:alice", app.VenusSampleID, "b3", two); err != nil {
+		t.Fatal(err)
+	}
+	rows := eventsCSV(t, root)
+	kept := map[string]int{}
+	for _, row := range rows {
+		kept[row["project_id"]+" "+row["request_key"]]++
+	}
+	if len(rows) != 4 || kept[project.ID+" b1"] != 2 || kept[project.ID+" b2"] != 0 || kept[app.VenusSampleID+" b3"] != 2 {
+		t.Fatalf("kept = %v", kept)
+	}
+}

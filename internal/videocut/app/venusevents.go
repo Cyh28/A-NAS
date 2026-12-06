@@ -24,6 +24,13 @@ const (
 	maxVenusEventText   = 500
 )
 
+// maxVenusEventsKept is how many of a member's events one work keeps. An
+// open film page sends a few thousand a day, so a member who works on a film
+// for weeks stays far below it; a page or script gone wrong stops here
+// rather than at a full data volume. A batch beyond it is answered as kept
+// and not kept, as the page cannot do anything about it.
+var maxVenusEventsKept = 100_000
+
 var (
 	venusEventName  = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`)
 	venusEventField = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,31}$`)
@@ -60,6 +67,19 @@ func (s *Store) ReportVenusEvents(ctx context.Context, owner, id, requestKey str
 	kept, err := checkVenusEvents(events)
 	if err != nil {
 		return err
+	}
+	// Counted before the write, so the count does not hold the write lock;
+	// the bound is a rough one, and a batch more past it does no harm.
+	count, err := s.db.VenusEventCount(ctx, owner, id)
+	if err != nil {
+		return err
+	}
+	if count+len(kept) > maxVenusEventsKept {
+		// Said once a member and work in a process, not each heartbeat.
+		if _, said := s.eventsFull.LoadOrStore(owner+"\x00"+id, true); !said {
+			s.logger.WarnContext(ctx, "a work keeps no more of a member's events", "owner", owner, "project", id, "kept", count)
+		}
+		return nil
 	}
 	received := s.now()
 	return s.db.Update(ctx, func(tx *db.Tx) error {

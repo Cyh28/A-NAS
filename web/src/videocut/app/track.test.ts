@@ -199,9 +199,9 @@ describe("sending the film page's events", () => {
     expect(names()).toEqual(["page.enter", "heartbeat", "page.leave", "page.enter"]);
   });
 
-  it("sends again with the same key what failed for the network or a busy server", async () => {
+  it.each([503, 429])("sends again with the same key what failed for a busy server (%i)", async (answer) => {
     const { work } = open();
-    status = 503;
+    status = answer;
     await wait(SEND_WITHIN);
     await sending(1);
     status = 204;
