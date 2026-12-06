@@ -12,7 +12,7 @@ import (
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
 
-// The sample's film (#852 G7, docs/architecture/venus-generate.md#g7-示例作品):
+// The sample's film (#852 G7, docs/architecture/venus-generate.md#9-示例作品g7):
 // every member's, read only, installed in SampleDir under the store's root
 // as the song catalog is (docs/runbooks/install-videocut-sample.md): its
 // timeline as kept, with the slots' candidates; its videos as the film page

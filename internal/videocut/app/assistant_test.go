@@ -249,10 +249,11 @@ func TestARejectedCallSaysWhatTheToolTakes(t *testing.T) {
 
 // Registering checks what the model is never asked: whose project it is,
 // that its film is made and not being exported, and that the slot is one
-// of its shots (决策 4). The sample's slots are not checked: it has no
-// timeline of its own yet.
+// of its shots (决策 4); the sample's slot one of its installed timeline's
+// (#852, G7).
 func TestRegisteringARoundChecksTheProjectAndTheSlot(t *testing.T) {
 	e := newAssistantEnv(t, false)
+	e.installSample()
 	ready := e.made("user:alice", "k1", 3, domain.VenusReady)
 	exported := e.made("user:alice", "k2", 2, domain.VenusExported)
 	exporting := e.made("user:alice", "k3", 2, domain.VenusExporting)
@@ -266,7 +267,8 @@ func TestRegisteringARoundChecksTheProjectAndTheSlot(t *testing.T) {
 		{"user:alice", ready, "这段是哪天拍的", new(3), nil},
 		{"user:alice", ready, "这段是哪天拍的", nil, nil},
 		{"user:alice", exported, "撤销", new(2), nil},
-		{"user:alice", app.VenusSampleID, "这段是哪天拍的", new(99), nil},
+		{"user:alice", app.VenusSampleID, "这段是哪天拍的", new(3), nil},
+		{"user:alice", app.VenusSampleID, "这段是哪天拍的", new(99), domain.ErrInvalid},
 		{"user:alice", ready, "这段是哪天拍的", new(4), domain.ErrInvalid},
 		{"user:alice", ready, "这段是哪天拍的", new(0), domain.ErrInvalid},
 		{"user:alice", ready, "", nil, domain.ErrInvalid},
@@ -320,9 +322,11 @@ func TestATokenOnlyReachesItsMembersRoundInTime(t *testing.T) {
 }
 
 // Without the photo library's search, searching does not work, and a search
-// on the sample, whose videos have no search data yet, answers so; a
-// question about one of the sample's shots falls back, its film not being
-// VideoCut's yet. Both are final, and the search's words are kept.
+// on the sample, whose videos have no search data yet, answers so, final,
+// the search's words kept. A question about one of the sample's shots
+// answers from its installed timeline and videos, with no description, as
+// the sample has no analysis (#852, G7); with no sample installed it is not
+// taken.
 func TestWithoutSearchingAndOnTheSampleASearchIsUnavailable(t *testing.T) {
 	e := newAssistantEnv(t, false)
 	if status := e.store.AssistantStatus(t.Context()); status.Search {
@@ -336,12 +340,30 @@ func TestWithoutSearchingAndOnTheSampleASearchIsUnavailable(t *testing.T) {
 		record["reply_json"] != `{"id":"`+search.MessageID+`","kind":"search_unavailable"}` || record["error"] == "" {
 		t.Fatalf("search kept %+v", record)
 	}
+	if _, err := e.store.RegisterRound(t.Context(), "user:alice", app.VenusSampleID, "这段是哪天拍的", new(2), nil); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a shot of no sample installed: %v", err)
+	}
+	e.installSample()
 	ask := e.register("user:alice", app.VenusSampleID, "这段是哪天拍的", new(2))
-	if got := e.call("user:alice", "shot_info", map[string]any{"token": ask.Token}); got.Status != domain.ToolStatusUnavailable || !got.Final {
+	if got := e.call("user:alice", "shot_info", map[string]any{"token": ask.Token}); got.Status != domain.ToolStatusAccepted || !got.Final {
 		t.Fatalf("shot_info: %+v", got)
 	}
-	if record := e.archived(ask.MessageID); record["intent"] != "answer" || record["reply_json"] != `{"id":"`+ask.MessageID+`","kind":"fallback"}` {
-		t.Fatalf("question kept %+v", record)
+	ended, err := e.store.EndAssistantRound(t.Context(), "user:alice", ask.Token, true, "")
+	if err != nil || ended.Reply == nil || ended.Reply.Kind != domain.AssistantAnswer || ended.Reply.Answer == nil {
+		t.Fatalf("ended: %+v, %v", ended, err)
+	}
+	if facts := *ended.Reply.Answer; facts.Slot != 2 || facts.TakenAt == nil || facts.SourceDuration == nil || *facts.SourceDuration != 20 ||
+		facts.Width != 1920 || facts.Height != 1080 || facts.Description != "" {
+		t.Fatalf("the sample's shot: %+v", facts)
+	}
+}
+
+// installSample installs the demo sample, as VideoCut's development builds
+// write it (WriteDemoSample).
+func (e *assistantEnv) installSample() {
+	e.t.Helper()
+	if err := app.WriteDemoSample(filepath.Join(e.root, app.SampleDir)); err != nil {
+		e.t.Fatal(err)
 	}
 }
 
@@ -585,6 +607,7 @@ func TestTheArchiveGoesWithItsProjectAndItsMember(t *testing.T) {
 // written, and a round still open is not either.
 func TestTheAssistantsCSVsAreTheSentencesAndTheRatings(t *testing.T) {
 	e := newAssistantEnv(t, true)
+	e.installSample()
 	ctx := t.Context()
 	e.model.script(nil, standInCall{"reply", map[string]any{"kind": "unsupported", "category": "effect", "effect": "subtitle"}})
 	reply, err := e.store.AskAssistant(ctx, "user:alice", app.VenusSampleID, "加字幕, \"好看\"的", new(2))
