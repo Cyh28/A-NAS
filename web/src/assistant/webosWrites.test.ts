@@ -130,6 +130,15 @@ const RULES: Array<[rule: string, answered: Write[], lookAlikes: Write[]]> = [
     [["POST", "/api/v1/music/playlists/p1/tracks", GOES]],
     [["DELETE", "/api/v1/music/playlists/p1", DELETES]],
   ],
+  [
+    "POST videocut/projects/{id}/events",
+    [["POST", "/api/v1/videocut/projects/p1/events", GOES]],
+    [
+      ["POST", "/api/v1/videocut/projects/p1/export", ANY],
+      ["POST", "/api/v1/videocut/projects/p1/events/e1", ANY],
+      ["DELETE", "/api/v1/videocut/projects/p1", DELETES],
+    ],
+  ],
   ["POST shares", [["POST", "/api/v1/shares", SHARES]], [["DELETE", "/api/v1/shares", DELETES]]],
   [
     "POST shares/{id}/(messages|revoke)",
