@@ -17,7 +17,7 @@ import { type CSSProperties, type PointerEvent, useRef, useState } from "react";
 
 import type { Shot } from "../../api/client";
 import { useEditor } from "../../app/editor";
-import { clock } from "../../lib/time";
+import { clock, timecode } from "../../lib/time";
 import { useActionLock } from "../../ui/lock";
 import { messages } from "../../ui/messages";
 import styles from "./cut.module.css";
@@ -59,8 +59,12 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
     setDraft(null);
   };
 
+  // radix moves the thumb for any button: only the main one moves it here
+  // (a right press opens the menu). A press while an edit is answered is
+  // radix's to ignore and not one to be let go.
   const pressed = (event: PointerEvent) => {
-    press.current = { x: event.clientX, dragging: false };
+    if (event.button !== 0) return event.preventDefault();
+    if (!locked) press.current = { x: event.clientX, dragging: false };
   };
   // A move inside the dead zone is not radix's to hear: preventDefault stops
   // its composed handler.
@@ -70,7 +74,12 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
     if (Math.abs(event.clientX - at.x) < DEAD_ZONE) event.preventDefault();
     else at.dragging = true;
   };
+  // A let-go that commits sets the draft again after this; one that does
+  // not (back where it was pressed) leaves the timeline's. Only a press that
+  // began here: a click on the locked bar leaves the window where it was let
+  // go until the edit is answered.
   const released = () => {
+    if (!press.current) return;
     press.current = null;
     setDraft(null);
   };
@@ -95,8 +104,6 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
           disabled={locked}
           onValueChange={([to]) => setDraft(to)}
           onValueCommit={(value) => void commit(value)}
-          // A let-go that commits sets the draft again after this; one that
-          // does not (back where it was pressed) leaves the timeline's.
           onPointerDown={pressed}
           onPointerMove={moved}
           onPointerUp={released}
@@ -106,8 +113,11 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
             className={styles.inPointWindow}
             style={{ "--share": length / source } as CSSProperties}
             aria-label={messages.inPoint}
-            aria-valuetext={clock(from)}
+            aria-valuetext={timecode(from)}
             aria-disabled={locked || undefined}
+            // radix drops a disabled thumb's tabindex: kept focusable, the
+            // focus stays on it while the edit a key sent is answered.
+            tabIndex={locked ? -1 : 0}
           />
         </Slider.Root>
       )}

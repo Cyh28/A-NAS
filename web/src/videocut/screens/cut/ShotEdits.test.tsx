@@ -46,11 +46,15 @@ describe("调整入点 (M7-2)", () => {
     await waitFor(() => expect(slider).toHaveAttribute("aria-valuenow", "1"));
     // The preview plays again from the shot's start (PRD A.3 has no toast for it).
     expect(screen.getByRole("status", { name: messages.playhead })).toHaveTextContent("0:02.0");
+    // Read out to the tenth, as the keys step (#925 review).
+    await userEvent.keyboard("{ArrowRight}");
+    await waitFor(() => expect(shotIn(2)?.from).toBe(1.1));
+    expect(slider).toHaveAttribute("aria-valuetext", "0:01.1");
     await userEvent.keyboard("{End}");
     await waitFor(() => expect(shotIn(2)?.from).toBe(10));
     // It can be undone.
     await userEvent.click(screen.getByRole("button", { name: messages.undo }));
-    await waitFor(() => expect(shotIn(2)?.from).toBe(1));
+    await waitFor(() => expect(shotIn(2)?.from).toBe(1.1));
   });
 
   it("keeps the window where it was let go until the server answers (review round 1)", async () => {
@@ -65,23 +69,39 @@ describe("调整入点 (M7-2)", () => {
     );
     const panel = await openShot(2);
     const slider = within(panel).getByRole("slider", { name: messages.inPoint });
+    const bar = laidOut(slider);
     slider.focus();
     await userEvent.keyboard("{End}");
     // While the edit is answered, the window stays at the end, not back at 0.
     expect(slider).toHaveAttribute("aria-valuenow", "10");
+    // It keeps the focus, greyed (#925 review).
+    expect(slider).toHaveAttribute("tabindex", "-1");
+    expect(slider).toHaveFocus();
+    // A click on the locked bar neither moves it nor puts it back (#925 review).
+    fireEvent.pointerDown(bar, { button: 0, clientX: 30, pointerId: 1 });
+    fireEvent.pointerUp(bar, { clientX: 30, pointerId: 1 });
+    expect(slider).toHaveAttribute("aria-valuenow", "10");
     release();
     await waitFor(() => expect(shotIn(2)?.from).toBe(10));
     expect(slider).toHaveAttribute("aria-valuenow", "10");
+    await waitFor(() => expect(slider).toHaveAttribute("tabindex", "0"));
   });
 
   // jsdom lays nothing out: the bar is 120 px wide, 10 px a second of the 12 s
-  // video, and an element pressed holds the pointer until it is let go.
+  // video. Nor does it capture a pointer: an element holds it from when it
+  // asks until it lets it go, as radix asks on a press it takes.
   function laidOut(slider: HTMLElement) {
     const bar = slider.closest<HTMLElement>("[dir]");
     if (!bar) throw new Error("no bar");
     vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 28));
-    for (const element of [bar, slider])
-      Object.assign(element, { hasPointerCapture: () => true, releasePointerCapture: () => undefined });
+    for (const element of [bar, slider]) {
+      const held = new Set<number>();
+      Object.assign(element, {
+        setPointerCapture: (id: number) => held.add(id),
+        hasPointerCapture: (id: number) => held.has(id),
+        releasePointerCapture: (id: number) => held.delete(id),
+      });
+    }
     return bar;
   }
 
@@ -117,6 +137,12 @@ describe("调整入点 (M7-2)", () => {
     fireEvent.pointerMove(slider, { clientX: 60, pointerId: 2 });
     fireEvent.pointerUp(slider, { clientX: 60, pointerId: 2 });
     await waitFor(() => expect(shotIn(2)?.from).toBe(5));
+    expect(fake.timeline(workId).revision).toBe(2);
+
+    // A right press on the bar moves nothing (#925 review).
+    fireEvent.pointerDown(bar, { button: 2, clientX: 108, pointerId: 5 });
+    fireEvent.pointerUp(bar, { button: 2, clientX: 108, pointerId: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(fake.timeline(workId).revision).toBe(2);
 
     // A press on the bar elsewhere moves it there and commits on let-go.
