@@ -1,11 +1,13 @@
 package domain_test
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
 
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+	"github.com/zhongwater123/A-NAS/internal/videocutcompute"
 )
 
 // exportable checks music's slots cover its span end to end and that a
@@ -45,8 +47,9 @@ func TestAFilmLongerThanExportRendersEndsOnABarLineWithin(t *testing.T) {
 	exportable(t, music)
 }
 
-// A slow song's two bars, longer than export renders (12 s), are cut at the
-// bar line between them (#899 review).
+// A slow song's two bars, at the limit export renders (12 s), which rounding
+// to frames can push over, are cut at the bar line between them (#899
+// review).
 func TestASlowSongsTwoBarsAreCutInTwo(t *testing.T) {
 	// 40 bpm: a bar is 6 seconds, two of them 12.
 	structure, _ := bars(40, "verse", 8, "chorus", 4, "outro", 1)
@@ -78,6 +81,23 @@ func TestAGapWithoutDownbeatsIsCutUntilEverySlotIsExported(t *testing.T) {
 	structure.Downbeats = without(structure.Downbeats)
 	music, _ := domain.VenusMusicOf(structure)
 	exportable(t, music)
+	// Neither downbeats nor beats in the gap: the slot from 4 to 30 s is
+	// halved at its middle, and each half again.
+	bare := structure
+	bare.Beats = without(structure.Beats)
+	music, _ = domain.VenusMusicOf(bare)
+	exportable(t, music)
+	var inGap []float64
+	for _, part := range music.Parts {
+		for _, slot := range part.Slots {
+			if slot.End > 4 && slot.End < 30 {
+				inGap = append(inGap, slot.End)
+			}
+		}
+	}
+	if fmt.Sprint(inGap) != "[10.5 17 23.5]" {
+		t.Fatalf("cuts in the gap %v, want its middles [10.5 17 23.5]", inGap)
+	}
 	// Some beats left in the gap: the cuts fall on them.
 	structure.Beats = append(without(structure.Beats), 11, 19, 25)
 	music, _ = domain.VenusMusicOf(structure)
@@ -109,5 +129,52 @@ func TestTheStructuralCheckRefusesAShotExportCannotRender(t *testing.T) {
 	}
 	if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, beatsOf(in)); err == nil || !strings.Contains(err.Error(), "longer than") {
 		t.Fatalf("a 16-second shot: %v", err)
+	}
+}
+
+// A slot's edges are rounded to frames at each end, so a slot of exactly 12
+// seconds can come to 361 frames: here 33.05–45.05 s into the film, as 33.05
+// is a hair under 991.5 frames and 45.05 a hair over 1351.5. The limits a
+// frame short of the Worker's keep such a slot one export renders.
+func TestASlotAtTheLimitIsCutAsRoundingCanPushItOver(t *testing.T) {
+	const offset = 27.03
+	var structure videocutcompute.Structure
+	structure.BPM = 40
+	for _, at := range []float64{0, 3.05, 9.05, 15.05, 21.05, 27.05, 33.05, 39.05, 45.05, 51.05, 57.05, 63.05, 69.05, 75.05, 81.05, 87.05} {
+		structure.Downbeats = append(structure.Downbeats, offset+at)
+		structure.Beats = append(structure.Beats, offset+at)
+	}
+	structure.Segments = []videocutcompute.Section{
+		{Start: offset, End: offset + 57.05, Label: "verse"},
+		{Start: offset + 57.05, End: offset + 81.05, Label: "chorus"},
+		{Start: offset + 81.05, End: offset + 87.05, Label: "outro"},
+	}
+	music, ok := domain.VenusMusicOf(structure)
+	if !ok {
+		t.Fatal("no music")
+	}
+	exportable(t, music)
+}
+
+// The structural check refuses a film longer than export renders, its
+// slots each short enough (#899 review).
+func TestTheStructuralCheckRefusesAFilmExportCannotRender(t *testing.T) {
+	seconds := make([]float64, 40)
+	for i := range seconds {
+		seconds[i] = 60
+	}
+	in := fillInputAt(t, 120, seconds...)
+	structure, _ := bars(120, "intro", 2, "verse", 40, "chorus", 40, "outro", 4)
+	in.Music, _ = domain.VenusMusicOf(structure)
+	last := &in.Music.Parts[len(in.Music.Parts)-1]
+	end := last.Slots[len(last.Slots)-1].End
+	last.Slots = append(last.Slots, domain.VenusMusicSlot{Start: end, End: end + 4, Bars: 2})
+	last.End, in.Music.Span.End = end+4, in.Music.Span.End+4
+	filled, err := domain.VenusFill(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.VenusCheck(in.Music, filled.Shots, in.Cards, beatsOf(in)); err == nil || !strings.Contains(err.Error(), "longer than a film") {
+		t.Fatalf("a %g-second film: %v", in.Music.Span.Seconds(), err)
 	}
 }
