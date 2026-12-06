@@ -1,7 +1,7 @@
 # 在实验 NAS 上验收已部署的功能
 
 状态：draft
-更新时间：2026-12-03
+更新时间：2026-12-06
 
 ## 目的
 
@@ -74,6 +74,7 @@
 - 超大图片（#265）：上传超出解码预算的图片（如 16384 × 16384 的 16 位 PNG）被拒绝并说明原因，相册服务没有因内存上限重启（[调查](../investigations/2026-10-26-photo-decode-memory-budget.md)）。
 - 视频（#146）：用 iPhone（HEVC、竖拍、实况 MOV）、安卓与摄像机的真实文件验收导入、封面、播放与转码负载。Catalog 已到第 13 次迁移，回滚到更早的 release 前须先彻底删除视频资产。
 - 向量索引（#411）：按[启用向量索引第 5 步](enable-vector-index.md#步骤)核对相册排序从索引读的结果与精确扫描一致（[读路径](../architecture/vector-index.md#读路径)）。
+- 向量索引的就绪判断：部署后运行一周，`journalctl -u 'anas-vectors@*'` 中每条 `Qdrant exited before it accepted connections` 之前都有同一次启动的 `Main process exited`，正常运行的 Qdrant 不再被判启动失败（[调查](../investigations/2026-12-06-vector-readiness-takes-a-starting-qdrant-for-exited.md)）。
 - 读文字（OCR 步骤 6）：按[实施方案](../architecture/photo-ocr.md)在实验 NAS 上验收，含 VNAS 用读出的文字回答（[助手的工具](../architecture/photo-ocr.md#助手的工具)）。
 
 ### 家庭中心
