@@ -27,14 +27,14 @@ export const cut = {
   shotCount: (n: number) => `${n} 个镜头`,
   musicTrack: "音乐",
   slow: "比预计慢，仍在处理",
-  // 生成中 (M5-1), as the prototype writes it (#wait): the three bars, then the
-  // estimate line's three parts, which it spaces apart without a dot.
+  // 生成中 (M5-1): the three bars, then the estimate line's three parts,
+  // joined by · as the spec and the prepare page write them (12-06).
   makingBars: { upload: "上传", analysis: "分析", generate: "生成" },
   makingCount: (done: number, of: number) => `${done} / ${of}`,
   makingPercent: (percent: number) => `${percent}%`,
   // The generate bar before arranging starts (the contract's percent absent).
   makingNotYet: "—",
-  makingMinutes: (minutes: number) => `约 ${minutes} 分钟`,
+  makingMinutes: (minutes: number) => `约${minutes}分钟`,
   makingThen: "上传完成后自动分析和生成",
   makingKeepOpen: "上传期间请勿关闭页面",
   // 生成失败 (M5-3), as the prototype's #wait-fail: the reason after it.
@@ -54,13 +54,12 @@ export const cut = {
     filmLengthPending: "主歌 + 副歌 · 分析后得出",
     // The member's words, cut after 12 characters as the prototype's startGen does.
     custom: (text: string, cut: boolean) => `自定义：${text}${cut ? "…" : ""}`,
+    // A preset with the member's words after it, cut the same way (12-06).
+    preset: (name: string, text: string, cut: boolean) => `${name} · ${text}${cut ? "…" : ""}`,
     filesUnit: "段",
     none: "—",
     note: "生成开始后不能改设置；要改请回开始页新建作品",
   },
-  // 生成中 (M5-1), in magenta, for an upload interrupted that wants its files
-  // chosen again (PRD A.2): not a banner.
-  uploadInterrupted: "上传中断·重新选择文件继续",
   generated: "生成完成",
   skipped: (count: number) => `${count} 段无法分析，已跳过`,
   pickShotFirst: "先在时间轴上点一个镜头",

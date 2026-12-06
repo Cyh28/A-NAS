@@ -59,21 +59,26 @@ describe("生成中 (M5-1)", () => {
   it("walks 上传 → 分析 → 生成 → 已完成: — until arranging starts, the estimate, then the film", async () => {
     const id = generating("a");
     await open(id);
-    // Uploading: nothing counted yet, no estimate, generate —.
+    // Uploading: nothing counted yet, nothing to analyse, no estimate, generate —.
     expect(await screen.findByText(messages.status.generating)).toBeInTheDocument();
     expect(bar(messages.makingBars.upload)).toHaveAttribute("aria-valuetext", "0 / 1");
-    expect(bar(messages.makingBars.analysis)).toHaveAttribute("aria-valuetext", "0 / 1");
+    expect(bar(messages.makingBars.analysis)).toHaveAttribute("aria-valuetext", "0 / 0");
+    // Nothing uploaded: the analysis bar has no range, only its words.
+    expect(bar(messages.makingBars.analysis)).not.toHaveAttribute("aria-valuemax");
+    expect(bar(messages.makingBars.analysis)).not.toHaveAttribute("aria-valuenow");
     expect(bar(messages.makingBars.generate)).toHaveAttribute("aria-valuetext", messages.makingNotYet);
-    expect(screen.getByText(messages.makingThen)).toBeInTheDocument();
-    expect(screen.getByText(messages.makingKeepOpen)).toBeInTheDocument();
-    expect(screen.queryByText(/^约 \d+ 分钟$/)).toBeNull();
+    // The estimate line's parts joined by ·, and without an estimate yet, the rest alone.
+    expect(screen.getByText(`${messages.makingThen}·${messages.makingKeepOpen}`)).toBeInTheDocument();
+    expect(screen.queryByText(/约\d+分钟/)).toBeNull();
 
     // Uploaded and analysed: arranging has not started, the server estimates a minute.
     fake.step(id);
     await waitFor(() => expect(bar(messages.makingBars.upload)).toHaveAttribute("aria-valuetext", "1 / 1"));
     expect(bar(messages.makingBars.analysis)).toHaveAttribute("aria-valuetext", "1 / 1");
     expect(bar(messages.makingBars.generate)).toHaveAttribute("aria-valuetext", messages.makingNotYet);
-    expect(screen.getByText(messages.makingMinutes(1))).toBeInTheDocument();
+    expect(
+      screen.getByText(`${messages.makingMinutes(1)}·${messages.makingThen}·${messages.makingKeepOpen}`),
+    ).toBeInTheDocument();
 
     // Arranging: the server's percent, shown as it is.
     fake.step(id);
@@ -92,11 +97,24 @@ describe("生成中 (M5-1)", () => {
     fake.step(id);
     fake.project(id).progress.remainingSeconds = 61;
     await open(id);
-    expect(await screen.findByText(messages.makingMinutes(2))).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(`^${messages.makingMinutes(2)}·`))).toBeInTheDocument();
+    expect(messages.makingMinutes(2)).toBe("约2分钟");
     fake.project(id).progress.slow = true;
-    expect(await screen.findByText(messages.slow)).toBeInTheDocument();
-    expect(screen.queryByText(messages.makingMinutes(2))).toBeNull();
-    expect(screen.getByText(messages.makingThen)).toBeInTheDocument();
+    expect(
+      await screen.findByText(`${messages.slow}·${messages.makingThen}·${messages.makingKeepOpen}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(messages.makingMinutes(2)))).toBeNull();
+  });
+
+  it("counts analysis of the files uploaded, not of all chosen", async () => {
+    const id = generating("m");
+    Object.assign(fake.project(id).progress, { files: 3, uploaded: 2, analysed: 1 });
+    await open(id);
+    await screen.findByRole("progressbar", { name: messages.makingBars.upload });
+    expect(bar(messages.makingBars.upload)).toHaveAttribute("aria-valuetext", "2 / 3");
+    expect(bar(messages.makingBars.analysis)).toHaveAttribute("aria-valuetext", "1 / 2");
+    expect(bar(messages.makingBars.analysis)).toHaveAttribute("aria-valuemax", "2");
+    expect(bar(messages.makingBars.analysis)).toHaveAttribute("aria-valuenow", "1");
   });
 
   it("says 排队中 in the estimate line while another project generates, and goes on once it is done", async () => {
@@ -109,34 +127,24 @@ describe("生成中 (M5-1)", () => {
     expect(await screen.findByText(messages.queued)).toBeInTheDocument();
     // The bars go on as they are; only the estimate line is replaced.
     expect(bar(messages.makingBars.upload)).toHaveAttribute("aria-valuetext", "1 / 1");
-    expect(screen.queryByText(messages.makingThen)).toBeNull();
+    expect(screen.queryByText(new RegExp(messages.makingThen))).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
 
     fake.step(first);
     fake.step(first);
     fake.step(queued);
     await waitFor(() => expect(screen.queryByText(messages.queued)).toBeNull());
-    expect(screen.getByText(messages.makingThen)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(messages.makingThen))).toBeInTheDocument();
   });
 
-  it("says 上传中断 in its place, not a banner, once this tab's upload stopped on a failure", async () => {
+  it("says nothing of an upload this tab stopped: the prepare page does, once the server interrupts it", async () => {
     const id = generating("e");
     const stopped = { [id]: { files: 1, given: 0, missing: 0, failure: "refused", stopped: true } };
     vi.spyOn(venusUpload, "getSnapshot").mockReturnValue(stopped);
     await open(id);
-    const line = await screen.findByText(messages.uploadInterrupted);
-    expect(line).toHaveAttribute("role", "status");
-    // In the 生成中 view, under the bars; the banners say nothing of it.
-    expect(line.parentElement).toContainElement(bar(messages.makingBars.upload));
-    expect(screen.getAllByText(messages.uploadInterrupted)).toHaveLength(1);
-  });
-
-  it("says nothing of the upload while it goes on", async () => {
-    const id = generating("f");
-    vi.spyOn(venusUpload, "getSnapshot").mockReturnValue({ [id]: { files: 1, given: 0, missing: 0 } });
-    await open(id);
     await screen.findByRole("progressbar", { name: messages.makingBars.upload });
-    expect(screen.queryByText(messages.uploadInterrupted)).toBeNull();
+    expect(screen.queryByText(/上传中断/)).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });
 
@@ -241,6 +249,31 @@ describe("生成设置 (M5-2)", () => {
     expect(within(settings()).queryByRole("textbox")).toBeNull();
     // No 助手 or 分镜 while the film is made.
     expect(screen.queryByRole("tab")).toBeNull();
+  });
+
+  it("shows a preset with the member's first 12 characters after it, uncut emoji included", async () => {
+    const id = fake.create("n", [file("n.mp4")]).project.id;
+    fake.settings(id, { style: "people", styleText: "先风景后人物" });
+    fake.generate(id, "n:g");
+    await open(id);
+    await screen.findByRole("progressbar", { name: messages.makingBars.upload });
+    await waitFor(() => expect(row(messages.makingSettings.style)).toHaveTextContent(/^人物优先 · 先风景后人物$/));
+
+    // Longer: cut after 12 characters, an emoji counting as one.
+    // The fake refuses settings once generating: the server's snapshot changes here only.
+    fake.project(id).settings.styleText = "🌅海边日落的慢镜头，配合音乐节奏切换画面";
+    await waitFor(() =>
+      expect(row(messages.makingSettings.style)).toHaveTextContent(/^人物优先 · 🌅海边日落的慢镜头，配合…$/),
+    );
+  });
+
+  it("shows a preset alone when the member wrote nothing", async () => {
+    const id = fake.create("o", [file("o.mp4")]).project.id;
+    fake.settings(id, { style: "scenery", styleText: "  " });
+    fake.generate(id, "o:g");
+    await open(id);
+    await screen.findByRole("progressbar", { name: messages.makingBars.upload });
+    await waitFor(() => expect(row(messages.makingSettings.style)).toHaveTextContent(/^风景优先$/));
   });
 
   it("shows a custom style with no words as 智能推荐", async () => {

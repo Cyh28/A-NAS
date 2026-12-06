@@ -57,19 +57,27 @@ export function SettingsReadOnly({ work }: { work: Project }) {
   );
 }
 
-// styleLabel is the style as the prototype shows it: a preset by its name;
-// 自定义 with the member's first words, or as 智能推荐 (the catalog's default)
-// when they wrote none, which is how the server takes it.
+// styleLabel is the style as the prototype shows it: a preset by its name,
+// followed by the member's first words when they wrote some, which follow
+// whichever style is chosen (#778; the user's decision of 12-06); 自定义
+// with those words alone, or as 智能推荐 (the catalog's default) when they
+// wrote none, which is how the server takes it.
 function styleLabel(
   style: string,
   text: string,
   styles: { id: string; label: string }[] | undefined,
   fallback: string | undefined,
 ) {
-  if (style !== CUSTOM) return nameOf(styles, style);
+  // By characters, so an emoji is never cut in two.
   const characters = Array.from(text.trim());
+  const shown = characters.slice(0, CUSTOM_SHOWN).join("");
+  const cut = characters.length > CUSTOM_SHOWN;
+  if (style !== CUSTOM) {
+    const name = nameOf(styles, style);
+    return styles && characters.length > 0 ? words.preset(name, shown, cut) : name;
+  }
   if (characters.length === 0) return fallback ? nameOf(styles, fallback) : words.none;
-  return words.custom(characters.slice(0, CUSTOM_SHOWN).join(""), characters.length > CUSTOM_SHOWN);
+  return words.custom(shown, cut);
 }
 
 // nameOf is an aspect's or a style's name in the catalog: — until the
