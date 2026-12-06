@@ -130,7 +130,7 @@ describe("添加素材 · 已导入素材 (M7-4)", () => {
     await waitFor(() => expect(stillOf(panel)).toBe(before));
   });
 
-  it("shows a day's first five and +N, which shows the rest (待产品确认)", async () => {
+  it("shows a day's first five and +N, which shows the rest (confirmed 12-06)", async () => {
     workId = fake.made(
       "seven",
       Array.from({ length: 7 }, (_, i) => file(`d${i}.mp4`, `2026-11-04T0${i}:00:00+08:00`)),
@@ -227,6 +227,35 @@ describe("添加素材 · 已导入素材 (M7-4)", () => {
     await waitFor(() => expect(add).toBeDisabled());
     finish();
     await waitFor(() => expect(add).toBeEnabled());
+  });
+
+  it("lists a video whose preview could not be made greyed, 无法预览, and puts nothing in (#848, 12-06)", async () => {
+    const c = fake.assetsOf(workId).find((asset) => asset.takenAt === "2026-11-02T08:00:00+08:00");
+    if (!c) throw new Error("no c.mp4");
+    fake.setProxy(workId, c.assetId, "failed");
+    const edits = sentEdits();
+    const panel = await openShot(2);
+    await userEvent.click(within(panel).getByRole("button", { name: messages.addFootage }));
+    const dialog = await screen.findByRole("dialog", { name: messages.addFootage });
+    const imported = within(dialog).getByRole("region", { name: messages.importedFootage });
+
+    // Still listed, in its place, and a screen reader hears why it is grey.
+    const failed = await within(imported).findByRole("button", { name: "11-02 周一 第 1 段，无法预览" });
+    expect(failed).toBeDisabled();
+    expect(failed).toHaveTextContent(messages.unpreviewable);
+    expect(imported).toHaveTextContent("2 段");
+    const other = within(imported).getByRole("button", { name: /^11-02 周一 第 2 段$/ });
+    expect(other).toBeEnabled();
+    expect(other).not.toHaveTextContent(messages.unpreviewable);
+
+    // Neither a click nor the keyboard puts it in: it takes no focus.
+    await userEvent.click(failed);
+    failed.focus();
+    expect(failed).not.toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: messages.addFootage })).toBeInTheDocument();
+    expect(edits).toHaveLength(0);
+    expect(fake.timeline(workId).shots.find((s) => s.slot === 2)?.assetId).not.toBe(c.assetId);
   });
 });
 

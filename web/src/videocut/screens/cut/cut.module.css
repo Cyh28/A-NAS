@@ -352,11 +352,24 @@ button.export:hover:not(:disabled) {
 }
 
 .importedVideo {
+  position: relative;
   min-width: 0;
   min-height: 0;
   padding: 0;
   border: 0;
   overflow: hidden;
+}
+
+/* 无法预览: over a video whose preview proxy failed, greyed by ActionButton. */
+.unpreviewable {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--vn-text);
+  font-size: var(--vn-text-12);
 }
 
 .importedVideo img {
