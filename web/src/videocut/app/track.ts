@@ -19,10 +19,11 @@
 // left, the page sends what is left with keepalive, as workspace/PageView
 // does, so a closing tab does not wait for the answer (sendBeacon cannot
 // carry the CSRF header): only the newest 60 KiB, what browsers take, and
-// the rest the next time the page sends in this tab. A batch that failed for the network or a busy
-// server is sent again with its key on the next send, at most 500 events
-// kept, the oldest dropped first; one the server refuses, or does not take
-// yet (501), is dropped, unsaid.
+// the rest the next time the page sends in this tab. A batch that failed for
+// the network or a busy server is sent again with its key, three at a time,
+// the oldest first, and after a 429 (too many) not before the next
+// heartbeat (#877); at most 500 events kept, the oldest dropped first. One
+// the server refuses, or does not take yet (501), is dropped, unsaid.
 import { useEffect, useRef } from "react";
 
 import { APIError } from "../../api/client";
@@ -34,6 +35,10 @@ export const HEARTBEAT_EVERY = 30_000;
 export const SEND_WITHIN = 2_000;
 export const SEND_AT = 50;
 export const KEEP_AT_MOST = 500;
+// RESEND_AT_ONCE is how many batches that failed a send takes again, the
+// oldest first: all of them each time would be hundreds of requests a
+// minute once the network is back, against a server that limits them (429).
+export const RESEND_AT_ONCE = 3;
 // The contract's bounds: events in one request, fields of one event, and
 // characters of one value.
 const BATCH = 100;
@@ -69,6 +74,10 @@ const again = (error: unknown) =>
   error.status === 429 ||
   (error.status >= 500 && error.status !== 501);
 
+// How a send is made: soon after an event, as a heartbeat, or as the page
+// is hidden or left.
+type Sending = "soon" | "heartbeat" | "leaving";
+
 // Outbox is a work's events not sent yet, and the batches to send again. It
 // outlives the page in this tab: a batch that failed as the member left goes
 // the next time the page sends.
@@ -77,6 +86,9 @@ class Outbox {
   private failed: Batch[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private made = 0;
+  // limited is whether the server said too many (429) since the last
+  // heartbeat: until the next, what failed is not sent again.
+  private limited = false;
 
   constructor(private readonly workId: string) {}
 
@@ -87,13 +99,17 @@ class Outbox {
     else if (soon) this.timer ??= setTimeout(() => this.send(), SEND_WITHIN);
   }
 
-  // send sends what waits and what failed. leaving, the page is closing: it
-  // sends the newest batches within LEAVING_BUDGET with keepalive, and keeps
-  // the rest for the next time the page sends in this tab.
-  send(leaving = false) {
+  // send sends what waits, and RESEND_AT_ONCE of the batches that failed,
+  // the oldest first; none of those after a 429 until the next heartbeat.
+  // leaving, the page is closing: it sends the newest batches within
+  // LEAVING_BUDGET with keepalive, the failed among them, and keeps the rest
+  // for the next time the page sends in this tab.
+  send(sending: Sending = "soon") {
     clearTimeout(this.timer);
     this.timer = undefined;
-    const batches = this.failed.splice(0);
+    const leaving = sending === "leaving";
+    if (sending === "heartbeat") this.limited = false;
+    const batches = leaving ? this.failed.splice(0) : this.limited ? [] : this.failed.splice(0, RESEND_AT_ONCE);
     try {
       while (this.waiting.length > 0) batches.push(this.batch());
     } catch {
@@ -117,6 +133,7 @@ class Outbox {
     for (const batch of now) {
       void reportEvents(this.workId, batch.key, batch.events, leaving).catch((error: unknown) => {
         if (!again(error)) return;
+        if (error instanceof APIError && error.status === 429) this.limited = true;
         this.failed.push(batch);
         this.failed.sort((a, b) => a.made - b.made);
         this.trim();
@@ -238,7 +255,7 @@ function open(workId: string, state: Project["state"]): () => void {
   track(workId, "page.enter", { page, state });
   const tick = setInterval(() => {
     heartbeat(workId, opening);
-    opening.outbox.send();
+    opening.outbox.send("heartbeat");
   }, HEARTBEAT_EVERY);
   const shownOrHidden = () => {
     if (!document.hidden) {
@@ -247,7 +264,7 @@ function open(workId: string, state: Project["state"]): () => void {
     }
     heartbeat(workId, opening);
     opening.shownSince = undefined;
-    opening.outbox.send(true);
+    opening.outbox.send("leaving");
   };
   document.addEventListener("visibilitychange", shownOrHidden);
   return () => {
@@ -256,7 +273,7 @@ function open(workId: string, state: Project["state"]): () => void {
     heartbeat(workId, opening);
     track(workId, "page.leave", { page, seconds: seconds(opening.shown) }, false);
     if (openings.get(workId) === opening) openings.delete(workId);
-    opening.outbox.send(true);
+    opening.outbox.send("leaving");
   };
 }
 

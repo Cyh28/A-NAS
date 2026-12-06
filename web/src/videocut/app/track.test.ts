@@ -5,7 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { server } from "../../test/server";
 import type { Edit, PageEvent, Project } from "../api/client";
 import { VenusFake } from "../mocks/fake";
-import { HEARTBEAT_EVERY, KEEP_AT_MOST, LEAVING_BUDGET, SEND_AT, SEND_WITHIN, trackShot, useTracking } from "./track";
+import {
+  HEARTBEAT_EVERY,
+  KEEP_AT_MOST,
+  LEAVING_BUDGET,
+  RESEND_AT_ONCE,
+  SEND_AT,
+  SEND_WITHIN,
+  trackShot,
+  useTracking,
+} from "./track";
 
 // How the film page's events are sent (app/track.ts; the user's decisions
 // of 12-05): when, in what batches, and what is sent again.
@@ -212,11 +221,55 @@ describe("sending the film page's events", () => {
     status = 204;
     trackShot(work.id, edit(2));
     await wait(SEND_WITHIN);
-    await sending(3);
-    // The batch that failed, with its key, and the new one.
-    const [failed, ...later] = sent;
-    expect(later.find((batch) => batch.key === failed.key)).toEqual(failed);
-    expect(later.find((batch) => batch.key !== failed.key)?.events.map((e) => e.name)).toEqual(["shot.remove"]);
+    await sending(fetched.mock.calls.length);
+    const [failed] = sent;
+    const tries = () => sent.filter((batch) => batch.key === failed.key);
+    // A busy server's batch goes with the next send; after too many (429),
+    // not before the next heartbeat, though the new event goes at once.
+    expect(tries()).toHaveLength(answer === 429 ? 1 : 2);
+    expect(sent.find((batch) => batch.key !== failed.key)?.events.map((e) => e.name)).toEqual(["shot.remove"]);
+    await wait(HEARTBEAT_EVERY);
+    await sending(fetched.mock.calls.length);
+    expect(tries()).toHaveLength(2);
+    expect(tries()[1]).toEqual(failed);
+  });
+
+  it("keeps to a few requests a send while the server says too many (429), and loses nothing (#877)", async () => {
+    const { work } = open();
+    status = 429;
+    // Five minutes of a member's work, an operation every 3 seconds, every
+    // request answered too many: each failed batch waits.
+    const operations = 100;
+    const sends: number[] = [];
+    for (let slot = 1; slot <= operations; slot++) {
+      const before = fetched.mock.calls.length;
+      trackShot(work.id, edit(slot));
+      await wait(3_000);
+      await sending(fetched.mock.calls.length);
+      sends.push(fetched.mock.calls.length - before);
+    }
+    // A step sends at most twice (the operation's send, and a heartbeat's),
+    // each its new batch and at most RESEND_AT_ONCE of those that failed.
+    const most = 2 * (1 + RESEND_AT_ONCE);
+    expect(Math.max(...sends)).toBeLessThanOrEqual(most);
+    // Sending every failed batch each time made thousands; after a 429 only
+    // a heartbeat takes failed ones again, so it is about one a step.
+    const beats = Math.ceil((operations * 3_000) / HEARTBEAT_EVERY);
+    expect(fetched.mock.calls.length).toBeLessThanOrEqual(2 * (operations + beats * (1 + RESEND_AT_ONCE)));
+
+    // Taken again, the member still working: all of it arrives, a few at a time.
+    status = 204;
+    const refused = sent.length;
+    for (let slot = 1_001; slot <= 1_000 + operations; slot++) {
+      const before = fetched.mock.calls.length;
+      trackShot(work.id, edit(slot));
+      await wait(3_000);
+      await sending(fetched.mock.calls.length);
+      expect(fetched.mock.calls.length - before).toBeLessThanOrEqual(most);
+    }
+    // Every request since was taken (204).
+    const taken = new Set(sent.slice(refused).flatMap((batch) => batch.events.map((e) => e.data?.slot)));
+    for (let slot = 1; slot <= operations; slot++) expect(taken).toContain(slot);
   });
 
   it.each([501, 400, 403])("drops what the server answers %i to, unsaid", async (answer) => {
@@ -242,11 +295,15 @@ describe("sending the film page's events", () => {
     sent = [];
     trackShot(work.id, edit(9_999));
     await wait(SEND_WITHIN);
-    // The batches failed and the new one go out at once, taken in any order:
-    // wait for the one with 9999, then for every answer.
+    // The new batch and the oldest failed go first, the rest a few at a time
+    // with the heartbeats that follow.
     await vi.waitFor(() => expect(sent.some((batch) => batch.events.some((e) => e.data?.slot === 9_999))).toBe(true));
+    for (let beat = 0; beat < Math.ceil(KEEP_AT_MOST / SEND_AT / RESEND_AT_ONCE); beat++) {
+      await sending(fetched.mock.calls.length);
+      await wait(HEARTBEAT_EVERY);
+    }
     await sending(fetched.mock.calls.length);
-    const slots = sent.flatMap((batch) => batch.events.map((e) => e.data?.slot));
+    const slots = sent.flatMap((batch) => batch.events.map((e) => e.data?.slot)).filter((s) => s !== undefined);
     expect(slots.length).toBeLessThanOrEqual(KEEP_AT_MOST);
     // The first batches failed are the ones gone.
     expect(slots).not.toContain(1);
