@@ -21,12 +21,12 @@
 // - its analysis is skipped: 1 段无法分析，已跳过 (M5-1's line);
 // - another video chosen for the same slot takes the first one's place;
 //   the same file chosen for two slots is uploaded once.
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { errorText } from "../../api/errorMessages";
 import { requestKey } from "../../api/requestKey";
-import { addFootage, listImported, type Timeline } from "../api/client";
+import { addFootage, listImported, type ProjectAsset, type Timeline } from "../api/client";
 import { messages } from "../ui/messages";
 import { useToast } from "../ui/Toast";
 import { photoAlbum } from "./album";
@@ -46,7 +46,7 @@ export type FootagePhase = "uploading" | "analysing";
  */
 export const localFootageServed = { value: true };
 
-/** How often the project's videos are read while one is analysed; the tests shorten it. */
+/** How often the project's videos are read while one is analysed (useFootageHost's query); the tests shorten it. */
 export const footageTiming = { poll: 3_000 };
 
 interface Waiting {
@@ -56,6 +56,10 @@ interface Waiting {
   // The slot's shot when the file was chosen: another one there by the
   // time the video is analysed means the slot was changed meanwhile.
   was: string | undefined;
+  // The video in the library, once uploaded; queued once its analysis is
+  // done and it waits its turn to go in.
+  assetId?: string;
+  queued: boolean;
   ended: boolean;
 }
 
@@ -73,8 +77,6 @@ interface Sending {
   video: Promise<string>;
   users: number;
 }
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function createFootage(store: CutStore) {
   let host: Host | undefined;
@@ -162,6 +164,25 @@ function createFootage(store: CutStore) {
       });
     });
 
+  // putIn puts an analysed video in its slot, unless the slot was changed
+  // meanwhile. Under the page's lock, as any edit: its toast, or why it was
+  // refused.
+  async function putIn(job: Waiting, assetId: string) {
+    await idle();
+    if (job.ended || !host) return;
+    if (shotOf(job.slot) !== job.was) {
+      end(job);
+      return host.toast(messages.footageKept(job.slot));
+    }
+    await host.place(job.slot, assetId);
+    end(job);
+  }
+
+  const queue = (job: Waiting, assetId: string) => {
+    job.queued = true;
+    void putIn(job, assetId);
+  };
+
   async function run(job: Waiting) {
     let assetId: string;
     try {
@@ -181,42 +202,11 @@ function createFootage(store: CutStore) {
       return host?.toast(errorText(error, "videocut"));
     }
     if (job.ended) return;
-    // Given: the upload is done, and nothing is left to cancel.
+    // Given: the upload is done, and nothing is left to cancel. The page's
+    // query reads the project's videos while one is analysed (analysed).
+    job.assetId = assetId;
     job.phase = "analysing";
     changed();
-    for (;;) {
-      await wait(footageTiming.poll);
-      if (job.ended || !host) return;
-      const { workId, client } = host;
-      let analysis: string | undefined;
-      try {
-        // The cache 已导入素材 reads, so the dialog lists it as well.
-        const videos = await client.fetchQuery({
-          queryKey: keys.imported(workId),
-          queryFn: ({ signal }) => listImported(workId, signal),
-          staleTime: 0,
-        });
-        analysis = videos.find((video) => video.assetId === assetId)?.analysis;
-      } catch {
-        // A read that failed is tried again at the next look.
-        continue;
-      }
-      if (job.ended) return;
-      if (analysis === "skipped") {
-        end(job);
-        return host.toast(messages.skipped(1));
-      }
-      if (analysis === "done") break;
-    }
-    await idle();
-    if (job.ended || !host) return;
-    if (shotOf(job.slot) !== job.was) {
-      end(job);
-      return host.toast(messages.footageKept(job.slot));
-    }
-    // Under the page's lock, as any edit: its toast, or why it was refused.
-    await host.place(job.slot, assetId);
-    end(job);
   }
 
   return {
@@ -227,6 +217,18 @@ function createFootage(store: CutStore) {
         listeners.delete(listener);
       };
     },
+    /** The project's videos as last read: an analysed one goes in its slot, a skipped one is said. */
+    analysed(videos: readonly ProjectAsset[]) {
+      // end takes a job out as it goes, which a Map's iteration allows.
+      for (const job of jobs.values()) {
+        if (job.ended || job.queued || job.phase !== "analysing" || !job.assetId) continue;
+        const analysis = videos.find((video) => video.assetId === job.assetId)?.analysis;
+        if (analysis === "skipped") {
+          end(job);
+          host?.toast(messages.skipped(1));
+        } else if (analysis === "done") queue(job, job.assetId);
+      }
+    },
     bind(next: Host) {
       if (!host) window.addEventListener("offline", onOffline);
       host = next;
@@ -235,7 +237,7 @@ function createFootage(store: CutStore) {
     add(slot: number, file: File) {
       if (!host) return;
       const before = jobs.get(slot);
-      const job: Waiting = { slot, file, phase: "uploading", was: shotOf(slot), ended: false };
+      const job: Waiting = { slot, file, phase: "uploading", was: shotOf(slot), queued: false, ended: false };
       jobs.set(slot, job);
       // Taken before the one it replaces lets go, so the same file is not canceled.
       void run(job);
@@ -274,6 +276,24 @@ export function useFootageHost(workId: string) {
   // StrictMode remount, whose cleanup left.
   useEffect(() => footage.bind({ workId, client, toast, place: placeUploaded }));
   useEffect(() => () => footage.leave(), [footage]);
+  // While a video is analysed, the project's videos are read every
+  // footageTiming.poll, in the cache 已导入素材 reads (so the dialog lists it
+  // as well), and handed to the waiting. A read that failed is tried again
+  // at the next look; it goes on in the background, as the waiting does.
+  const waiting = useSyncExternalStore(footage.subscribe, footage.getSnapshot);
+  const analysing = Object.values(waiting).includes("analysing");
+  const { data: videos } = useQuery({
+    queryKey: keys.imported(workId),
+    queryFn: ({ signal }) => listImported(workId, signal),
+    enabled: analysing,
+    refetchInterval: analysing && footageTiming.poll,
+    refetchIntervalInBackground: true,
+  });
+  // Again when the waiting changes: a video given again may be in the list
+  // already, read before it waited.
+  useEffect(() => {
+    if (analysing && videos) footage.analysed(videos);
+  }, [footage, analysing, videos, waiting]);
 }
 
 /** Which slots wait for a video from this computer, and how far it got; add and cancel. */

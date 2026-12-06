@@ -394,6 +394,31 @@ describe("添加素材 · 本机文件 (M7-4, #880)", () => {
     expect(card(3)).not.toHaveTextContent(messages.shotAnalysing);
   });
 
+  it("reads the project's videos only while one is analysed", async () => {
+    const reads: string[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "GET" && /\/projects\/[^/]+\/assets$/.test(new URL(request.url).pathname)) {
+        reads.push(request.url);
+      }
+    });
+    const panel = await openShot(3);
+    await chooseLocal(panel);
+    await waitFor(() => expect(album.uploads).toHaveLength(1));
+    // Uploading: nothing to read yet (the dialog's own read is its own).
+    const beforeGiven = reads.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(reads).toHaveLength(beforeGiven);
+
+    act(() => album.uploads[0].resolve("photo:new"));
+    expect(await screen.findByText(messages.done.place(3))).toBeInTheDocument();
+    expect(reads.length).toBeGreaterThan(beforeGiven);
+    // Put in: the reads stop.
+    await waitFor(() => expect(card(3)).not.toHaveTextContent(messages.shotAnalysing));
+    const afterPut = reads.length;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(reads).toHaveLength(afterPut);
+  });
+
   it("says the upload was interrupted when the page is left", async () => {
     const panel = await openShot(3);
     const file = await chooseLocal(panel);
