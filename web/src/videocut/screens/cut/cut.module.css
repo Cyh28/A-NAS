@@ -599,3 +599,10 @@ button.export:hover:not(:disabled) {
   margin: 0;
   color: var(--vn-danger);
 }
+
+/* The inspector's tab panels (CutPage, radix Tabs): the tab not shown keeps
+   its panel, hidden. layout.module.css's .inspectorPanel is display: grid,
+   which would show it as a grid row; this rule is the more specific. */
+.tabPanel[hidden] {
+  display: none;
+}
