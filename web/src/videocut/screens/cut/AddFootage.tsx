@@ -167,12 +167,15 @@ function LocalFiles({ onPick }: { onPick: (files: File[]) => void }) {
 }
 
 // A day shows its first five videos and +N for the rest, as the prototype's
-// row of six; +N shows the whole day (the user's decision of 12-04, 待产品确认:
-// the prototype's +N does nothing).
+// row of six; +N shows the whole day (the user's decision of 12-04,
+// confirmed 12-06; the prototype's +N does nothing).
 const SHOWN = 5;
 
 // Imported: 这趟已导入的素材，按天, each day's videos at the middle frame, the
-// piece that goes in.
+// piece that goes in. A video whose preview proxy could not be made
+// (proxy = failed) is still listed, greyed and marked 无法预览, and cannot be
+// put in: the shot would only ever say 这段画面加载失败 (the user's decision
+// of 12-06, #848).
 function Imported({ workId, onPick }: { workId: string; onPick: (assetId: string) => void }) {
   const imported = useImported(workId);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
@@ -204,16 +207,27 @@ function Imported({ workId, onPick }: { workId: string; onPick: (assetId: string
                 <span>{messages.footageCount(videos.length)}</span>
               </p>
               <div className={styles.importedGrid}>
-                {shown.map((video, i) => (
-                  <ActionButton
-                    key={video.assetId}
-                    className={styles.importedVideo}
-                    aria-label={messages.footageItem(label, i + 1)}
-                    onClick={() => onPick(video.assetId)}
-                  >
-                    <img src={frameURL(workId, video.assetId, (video.duration ?? 0) / 2)} alt="" />
-                  </ActionButton>
-                ))}
+                {shown.map((video, i) => {
+                  const failed = video.proxy === "failed";
+                  return (
+                    <ActionButton
+                      key={video.assetId}
+                      className={styles.importedVideo}
+                      aria-label={
+                        failed ? messages.footageUnpreviewable(label, i + 1) : messages.footageItem(label, i + 1)
+                      }
+                      disabled={failed}
+                      onClick={() => onPick(video.assetId)}
+                    >
+                      <img src={frameURL(workId, video.assetId, (video.duration ?? 0) / 2)} alt="" />
+                      {failed && (
+                        <span className={styles.unpreviewable} aria-hidden>
+                          {messages.unpreviewable}
+                        </span>
+                      )}
+                    </ActionButton>
+                  );
+                })}
                 {more > 0 && (
                   <button
                     type="button"

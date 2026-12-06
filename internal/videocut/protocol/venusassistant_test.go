@@ -142,7 +142,11 @@ func TestRegisteringARoundAnswersAsTheSharedSampleSays(t *testing.T) {
 		} `json:"refusals"`
 	}
 	readAssistantSample(t, "register-round.json", &sample)
-	_, api, _ := newAssistantAPI(t)
+	_, api, root := newAssistantAPI(t)
+	// The sample's slot is checked against its installed timeline (#852 G7).
+	if err := app.WriteDemoSample(filepath.Join(root, app.SampleDir)); err != nil {
+		t.Fatal(err)
+	}
 	method, path, _ := strings.Cut(sample.Path, " ")
 	got := sendAs(t, api, "user:alice", method, path, encode(t, sample.Request))
 	var body map[string]any

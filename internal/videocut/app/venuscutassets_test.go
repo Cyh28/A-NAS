@@ -171,6 +171,24 @@ func TestAVideoAddedOnTheFilmPageIsSkippedWhenItsAnalysisFailsTwice(t *testing.T
 	}
 }
 
+// A video added on the film page that the photo library cannot analyse, its
+// local model missing, is skipped: no job waits on it to fail the project,
+// and the page would say 分析中 for ever (#905 review, 12-06).
+func TestAVideoAddedOnTheFilmPageIsSkippedWithoutALocalModel(t *testing.T) {
+	e := newVenusJobEnv(t)
+	id, _ := madeFilm(t, e, 1)
+	added := "asset:nomodel"
+	e.lib.add(added, alice, "object:nomodel", 9)
+	e.lib.set(func() { e.lib.states[added] = photos.AnalysisUnavailable })
+	if _, err := e.addCut(id, "cut", added); err != nil {
+		t.Fatal(err)
+	}
+	e.sweepAfter(time.Second)
+	if listed, _ := assetOf(t, e, id, added); listed.Analysis != "skipped" {
+		t.Fatalf("without a local model %+v", listed)
+	}
+}
+
 // Only a project made takes a video on the film page: exporting, generating
 // or another's is refused, the sample is read only, one deleted is gone,
 // and another member's video is refused.
@@ -202,5 +220,23 @@ func TestAVideoIsAddedOnTheFilmPageOnlyToAProjectMade(t *testing.T) {
 	}
 	if _, err := e.addCut(id, "r6", "asset:new"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("deleted: %v", err)
+	}
+}
+
+// 已导入素材 (M7-4) lays the videos out by the day shot: the list gives each
+// video when it was shot, as the project's list keeps it.
+func TestTheProjectsVideosSayWhenTheyWereShot(t *testing.T) {
+	e := newVenusJobEnv(t)
+	id, _ := madeFilm(t, e, 1)
+	e.store.Exec(t, "UPDATE venus_files SET taken_at = '2026-11-02T20:00:00+08:00' WHERE project_id = ? AND asset_id <> ''", id)
+	assets, err := e.store.VenusProjectAssets(t.Context(), alice, id)
+	if err != nil || len(assets) == 0 {
+		t.Fatalf("assets %+v %v", assets, err)
+	}
+	want := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	for _, asset := range assets {
+		if asset.TakenAt == nil || !asset.TakenAt.Equal(want) {
+			t.Fatalf("%s taken at %v, want %v", asset.AssetID, asset.TakenAt, want)
+		}
 	}
 }

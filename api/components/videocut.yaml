@@ -530,8 +530,8 @@ schemas:
       One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of
       the page's choosing: the shot operation's slot and the seconds since the last one, a search's words, how many
       it found, which one was taken (from 1) and how many times the words were changed with none taken, an export's
-      seconds and bytes. Which of the work's exports an export's events belong to is not sent: VideoCut adds it as
-      it keeps them, counting the work's exports. Nothing of the videos' pictures, faces or places.
+      seconds and bytes. Which of the work's exports an export's events belong to is not sent: VideoCut counts it
+      as it exports the events, from all the work's events kept then, and does not keep it. Nothing of the videos' pictures, faces or places.
     properties:
       name: { type: string, pattern: "^[a-z][a-z0-9_.]{0,63}$", description: "What happened, such as page.enter, shot.replace, search, export.start or heartbeat: not fixed here." }
       at: { type: string, format: date-time, description: "When, by the browser's clock." }

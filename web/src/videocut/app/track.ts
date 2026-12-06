@@ -369,8 +369,8 @@ export function trackPick(workId: string, beat: string, slot: number) {
 /**
  * exportStarted keeps an export started (M9-1). Which of the work's exports
  * it is the page cannot tell (it counts the work's exports, not this
- * opening's): the server adds it as it keeps the events (the user's decision
- * of 12-05).
+ * opening's): the server counts it as it exports the events, from all the
+ * work's events kept then (the user's decisions 32 and 33 of 12-05).
  */
 export function exportStarted(workId: string) {
   const opening = openings.get(workId);

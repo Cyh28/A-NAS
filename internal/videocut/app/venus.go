@@ -219,9 +219,15 @@ func venusSummary(row db.VenusProjectRow, counts db.VenusCounts, now time.Time) 
 	if summary.State == domain.VenusFailed && row.FailureReason != "" {
 		summary.Failure = &domain.VenusFailure{Step: row.FailureStep, Reason: row.FailureReason, Retries: row.FailureRetries}
 	}
-	// The film the last export made, to download (#886, M9-1).
-	if row.Exported != nil && row.FilmDuration != nil {
+	// The film the last export made, to download (#886, M9-1); before the
+	// first export, and once an edit made that one no longer the timeline's,
+	// the film as made, its length alone (VideoCutFilm, #842): the start
+	// page's card says how long it is.
+	switch made := summary.State == domain.VenusReady || summary.State == domain.VenusExporting || summary.State == domain.VenusExported; {
+	case row.Exported != nil && row.FilmDuration != nil:
 		summary.Film = &domain.VenusFilm{Duration: *row.FilmDuration, ExportedAt: row.Exported, Size: row.FilmSize}
+	case made && row.TimelineDuration != nil:
+		summary.Film = &domain.VenusFilm{Duration: *row.TimelineDuration}
 	}
 	return summary
 }

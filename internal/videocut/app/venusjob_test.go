@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"path/filepath"
@@ -510,5 +511,45 @@ func TestOldVideosTheLibraryCannotBeAskedForFailAfterFifteenMinutes(t *testing.T
 	e.sweepAfter(time.Second)
 	if _, state := e.venusJob(project.ID); state != app.JobQueued {
 		t.Fatalf("after the retry: %q", state)
+	}
+}
+
+// trashingPlanner puts a video in the trash as the first plan is made: after
+// the analysis was read and before the film is.
+type trashingPlanner struct {
+	*planner
+	once  sync.Once
+	trash func()
+}
+
+func (p *trashingPlanner) Shots(ctx context.Context, input domain.PlanInput) (json.RawMessage, error) {
+	p.once.Do(p.trash)
+	return p.planner.Shots(ctx, input)
+}
+
+// A video put in the trash after the analysis was read is skipped, and the
+// film is planned and made again without it: none of its shots is in the
+// film made (#837 review, Codex P1).
+func TestAVideoTrashedWhileTheFilmIsPlannedIsNotInTheFilm(t *testing.T) {
+	plans := &trashingPlanner{planner: &planner{}}
+	e := newVenusJobEnvWith(t, plans, &compute{})
+	trashed := "asset:k1:b.mov"
+	plans.trash = func() { e.lib.trash(trashed) }
+	project := e.generating("k1", "a.mov", "b.mov", "c.mov", "d.mov")
+	e.sweepAfter(time.Second)
+	if made := e.runVenus(project.ID); made.State != domain.VenusReady {
+		t.Fatalf("made: %s %+v", made.State, made.Failure)
+	}
+	var kept domain.VenusTimeline
+	if err := json.Unmarshal([]byte(e.store.Text(t, "SELECT timeline_json FROM venus_timelines WHERE project_id = ?", project.ID)), &kept); err != nil {
+		t.Fatal(err)
+	}
+	for _, shot := range kept.Shots {
+		if shot.AssetID == trashed {
+			t.Fatalf("a shot of the video in the trash: %+v", shot)
+		}
+	}
+	if got := analyses(e.project("user:alice", project.ID)); got[1] != "skipped" {
+		t.Fatalf("analyses %v", got)
 	}
 }

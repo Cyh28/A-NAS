@@ -159,6 +159,11 @@
   min-height: 0;
 }
 
+/* The tab not shown keeps its panel, hidden (radix Tabs): not a grid row. */
+.inspectorPanel[hidden] {
+  display: none;
+}
+
 .tabs {
   display: flex;
   flex: 1;
