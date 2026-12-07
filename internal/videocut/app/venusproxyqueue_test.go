@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -15,19 +15,19 @@ import (
 )
 
 // proxyMaker stands in for the FFmpeg Worker's proxy operation (#933): it
-// sends data, the fragmented proxy FFmpeg made in testdata unless set, in
-// pieces after the original's length, and says it sent sent bytes (all it
-// sent when -1). err ends it after cut bytes (all when -1).
+// answers the original's length, then a stream of data, the fragmented
+// proxy FFmpeg made in testdata unless set, cut after cut bytes (all when
+// -1), which ends in err once read, io.EOF when nil. ErrProxyUnreadable
+// with no cut comes from Proxy itself.
 type proxyMaker struct {
 	seconds float64
 	data    []byte
-	sent    int64
 	cut     int
 	err     error
 	during  func()
-	made    []string
-	// wait, when set, has it say so on wait and wait for ctx to end once
-	// it sent the first bytes.
+	made    int
+	// wait, when set, has the stream say so on wait once it sent its
+	// first bytes, and end with ctx.
 	wait chan struct{}
 }
 
@@ -37,44 +37,50 @@ func newProxyMaker(t *testing.T) *proxyMaker {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &proxyMaker{seconds: 2, data: data, sent: -1, cut: -1}
+	return &proxyMaker{seconds: 2, data: data, cut: -1}
 }
 
-func (m *proxyMaker) Proxy(ctx context.Context, source *os.File, started func(float64) error, each func([]byte) error) (int64, error) {
-	m.made = append(m.made, source.Name())
-	if m.err != nil && m.cut < 0 && errors.Is(m.err, app.ErrProxyUnreadable) {
-		return 0, m.err
-	}
-	if err := started(m.seconds); err != nil {
-		return 0, err
+func (m *proxyMaker) Proxy(ctx context.Context, _ *os.File) (float64, io.ReadCloser, error) {
+	m.made++
+	if m.cut < 0 && errors.Is(m.err, app.ErrProxyUnreadable) {
+		return 0, nil, m.err
 	}
 	data := m.data
 	if m.cut >= 0 {
 		data = data[:m.cut]
 	}
-	var sent int64
-	for chunk := range slices.Chunk(data, 4096) {
-		if err := each(chunk); err != nil {
-			return sent, err
-		}
-		sent += int64(len(chunk))
-		if m.wait != nil {
-			m.wait <- struct{}{}
-			<-ctx.Done()
-			return sent, ctx.Err()
-		}
-	}
-	if m.during != nil {
-		m.during()
-	}
-	if m.err != nil {
-		return sent, m.err
-	}
-	if m.sent >= 0 {
-		return m.sent, nil
-	}
-	return sent, nil
+	return m.seconds, &proxyStream{ctx: ctx, maker: m, left: data}, nil
 }
+
+// proxyStream is what proxyMaker sends.
+type proxyStream struct {
+	ctx   context.Context
+	maker *proxyMaker
+	left  []byte
+	sent  bool
+}
+
+func (s *proxyStream) Read(p []byte) (int, error) {
+	if s.sent && s.maker.wait != nil {
+		s.maker.wait <- struct{}{}
+		<-s.ctx.Done()
+		return 0, s.ctx.Err()
+	}
+	if len(s.left) == 0 {
+		if s.maker.during != nil {
+			s.maker.during()
+		}
+		if s.maker.err != nil {
+			return 0, s.maker.err
+		}
+		return 0, io.EOF
+	}
+	n := copy(p, s.left[:min(len(s.left), 4096)])
+	s.left, s.sent = s.left[n:], true
+	return n, nil
+}
+
+func (s *proxyStream) Close() error { return nil }
 
 // newProxyEnv is uploadEnv whose store makes proxies with a stand-in, and a
 // project given its video a.mov.
@@ -133,8 +139,8 @@ func TestAVideoGivenIsMadeIntoItsProxy(t *testing.T) {
 	if state, reason, _ := e.proxyRow(id); state != "ready" || reason != "" {
 		t.Fatalf("%s %s", state, reason)
 	}
-	if len(maker.made) != 1 {
-		t.Fatalf("made %v", maker.made)
+	if maker.made != 1 {
+		t.Fatalf("made %d", maker.made)
 	}
 	made, err := os.ReadFile(e.store.ProxyPath(id, proxyVideo))
 	if err != nil {
@@ -174,7 +180,8 @@ func TestAProxyTheWorkerFailsIsTriedTwiceMore(t *testing.T) {
 		t.Fatal("tried again at once")
 	}
 	e.clock.advance(time.Minute)
-	maker.cut, maker.err, maker.sent = -1, nil, int64(len(maker.data)+1)
+	// All of it came, but the worker's answer does not add up.
+	maker.cut, maker.err = -1, errors.New("the stream was cut short")
 	if !e.proxyOnce() {
 		t.Fatal("not tried again after a minute")
 	}
@@ -189,7 +196,7 @@ func TestAProxyTheWorkerFailsIsTriedTwiceMore(t *testing.T) {
 		t.Fatal("tried again before two minutes")
 	}
 	e.clock.advance(time.Minute)
-	maker.sent, maker.err = -1, errors.New("the worker failed again")
+	maker.err = errors.New("the worker failed again")
 	if !e.proxyOnce() {
 		t.Fatal("not tried the third time")
 	}

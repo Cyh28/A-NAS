@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -20,17 +21,19 @@ import (
 // which sends a fragmented MP4 back. VideoCut writes it to
 // proxies/<project>/.incoming/<asset>.frag.mp4 as it comes, counting it
 // against a bound, keeps it only once the worker says it finished and sent
-// as much as came, rewrites it as a plain MP4 whose index comes first
-// (flattenProxy), and puts it in its place before setting it ready.
+// all that came (the stream's io.EOF), rewrites it as a plain MP4 whose
+// index comes first (flattenProxy), and puts it in its place before
+// setting it ready.
 
 // ProxyMaker makes a video's proxy (the FFmpeg Worker's proxy operation,
-// #933): it calls started with the original's length in seconds before the
-// first bytes and each with the fragmented MP4's bytes in order, and
-// answers how many bytes it sent once the worker says it finished. An
-// original it cannot read is ErrProxyUnreadable; anything else, a worker
-// down, stopped or failing, is an error tried again.
+// #933, ffmpegworker.Proxying): it answers once the worker read how long
+// source is, in seconds, with the fragmented MP4 to read, which ends in
+// io.EOF only once the worker says it finished and sent all that came. An
+// original it cannot read is ErrProxyUnreadable, from Proxy or the stream;
+// anything else, a worker down, stopped or failing, is an error tried
+// again. The stream is closed once read; ctx ending stops the worker.
 type ProxyMaker interface {
-	Proxy(ctx context.Context, source *os.File, started func(seconds float64) error, each func([]byte) error) (int64, error)
+	Proxy(ctx context.Context, source *os.File) (seconds float64, stream io.ReadCloser, err error)
 }
 
 // ErrProxyUnreadable: the worker could not read the original, its length
@@ -63,9 +66,6 @@ func proxyLimit(seconds float64) int64 {
 
 // errProxyTooLarge: the worker sent more than proxyLimit.
 var errProxyTooLarge = errors.New("the proxy is larger than its bound")
-
-// errProxyShort: the worker's answer does not say it sent what came.
-var errProxyShort = errors.New("the proxy came short of what the worker sent")
 
 // wakeProxies tells RunVenusProxies a proxy may be due.
 func (s *Store) wakeProxies() {
@@ -292,45 +292,50 @@ func (s *Store) openProxySource(ctx context.Context, proxy db.VenusProxyRow, gra
 
 // receiveProxy writes the fragmented MP4 the worker makes of source into
 // name in root, created afresh, and answers how long source is. It is
-// whole only once the worker says it finished and sent what came.
+// whole once the stream ends without an error.
 func (s *Store) receiveProxy(ctx context.Context, root *os.Root, name string, source *os.File) (float64, error) {
-	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	seconds, stream, err := s.proxyMaker.Proxy(ctx, source)
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = out.Close() }()
-	var (
-		seconds  float64
-		limit    int64 = -1
-		received int64
-	)
-	sent, err := s.proxyMaker.Proxy(ctx, source, func(length float64) error {
-		if length <= 0 {
-			return ErrProxyUnreadable
-		}
-		seconds, limit = length, proxyLimit(length)
-		return nil
-	}, func(chunk []byte) error {
-		if limit < 0 {
-			return errors.New("the worker sent the proxy before the video's length")
-		}
-		if received+int64(len(chunk)) > limit {
-			return errProxyTooLarge
-		}
-		received += int64(len(chunk))
-		_, err := out.Write(chunk)
-		return err
-	})
+	defer func() { _ = stream.Close() }()
+	if seconds <= 0 {
+		return 0, fmt.Errorf("%w: the worker read no length", ErrProxyUnreadable)
+	}
+	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return seconds, err
 	}
-	if sent != received {
-		return seconds, fmt.Errorf("%w: %d bytes of %d", errProxyShort, received, sent)
+	defer func() { _ = out.Close() }()
+	bounded := &boundedWriter{w: out, left: proxyLimit(seconds)}
+	received, err := io.Copy(bounded, stream)
+	if bounded.over {
+		return seconds, errProxyTooLarge
+	}
+	if err != nil {
+		return seconds, err
 	}
 	if received == 0 {
 		return seconds, fmt.Errorf("%w: the worker sent nothing", ErrProxyUnreadable)
 	}
 	return seconds, out.Close()
+}
+
+// boundedWriter writes to w until left bytes are written; more is
+// errProxyTooLarge.
+type boundedWriter struct {
+	w    io.Writer
+	left int64
+	over bool
+}
+
+func (b *boundedWriter) Write(p []byte) (int, error) {
+	if int64(len(p)) > b.left {
+		b.over = true
+		return 0, errProxyTooLarge
+	}
+	b.left -= int64(len(p))
+	return b.w.Write(p)
 }
 
 // flattenProxyIn rewrites the fragmented MP4 from in root as the plain MP4
