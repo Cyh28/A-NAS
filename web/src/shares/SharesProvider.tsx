@@ -118,14 +118,20 @@ function Provider({
   onOpen: () => void;
   children: ReactNode;
 }) {
+  const [queries] = useState(sharesQueryClient);
   const [documentVisible, setDocumentVisible] = useState(document.visibilityState !== "hidden");
   useEffect(() => {
-    const change = () => setDocumentVisible(document.visibilityState !== "hidden");
+    const change = () => {
+      const visible = document.visibilityState !== "hidden";
+      // Discard an unfinished batch so it can be delivered from the last cursor on return.
+      if (!visible) void queries.cancelQueries({ queryKey: noticesKey });
+      setDocumentVisible(visible);
+    };
     document.addEventListener("visibilitychange", change);
+    change();
     return () => document.removeEventListener("visibilitychange", change);
-  }, []);
+  }, [queries]);
   const pollWindow = windowVisible && documentVisible;
-  const [queries] = useState(sharesQueryClient);
   const [focus, setFocus] = useState<Focus>();
   const [draft, setDraft] = useState<FileEntry[]>();
   // A notice or a local change reloads the list, the unread counts and the
@@ -162,6 +168,7 @@ function Provider({
   const notices = useQuery(
     {
       queryKey: noticesKey,
+      enabled: documentVisible,
       queryFn: async ({ signal }): Promise<Notices> => {
         const previous = queries.getQueryData<Notices>(noticesKey);
         let cursor = previous?.cursor ?? stored;
@@ -220,8 +227,15 @@ function Provider({
   // a page at a time. A failed read keeps the last counts; the notice poll
   // reports connection trouble.
   const unread =
-    useQuery({ queryKey: unreadKey, queryFn: ({ signal }) => countUnread(signal), refetchInterval: 30_000 }, queries)
-      .data ?? noUnread;
+    useQuery(
+      {
+        queryKey: unreadKey,
+        queryFn: ({ signal }) => countUnread(signal),
+        enabled: documentVisible,
+        refetchInterval: 30_000,
+      },
+      queries,
+    ).data ?? noUnread;
   // What was unread when the desktop opened is summarised once instead of
   // replaying every notice since this browser last looked.
   const [summary, setSummary] = useState<Unread>();

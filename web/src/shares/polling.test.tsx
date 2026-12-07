@@ -32,10 +32,11 @@ async function tick(ms = 0) {
   }
 }
 
-// page sets whether the browser shows the page; the queries read it when their
-// poll comes round.
 function page(state: DocumentVisibilityState) {
   Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
 }
 
 // paths records the path of each request the test makes from here on.
@@ -295,14 +296,50 @@ it("sends a share's view receipt once, from the window in front, and again after
   expect(views).toBe(2);
 });
 
-it("stops reading notices while the page is hidden", async () => {
+it("starts desktop reads only when the page becomes visible and pauses them when hidden", async () => {
   vi.useFakeTimers();
-  let reads = 0;
+  page("hidden");
+  onTestFinished(() => page("visible"));
+  server.use(...sharesHandlers());
+  const seen = paths();
+  const counts = () =>
+    ["notifications", "unread"].map((name) => seen.filter((p) => p === `/api/v1/shares/${name}`).length);
+  render(
+    <SharesProvider userId="bob" active={false} onOpen={() => undefined}>
+      <div />
+    </SharesProvider>,
+  );
+  await tick(30_000);
+  expect(counts()).toEqual([0, 0]);
+  page("visible");
+  await tick();
+  expect(counts()).toEqual([1, 1]);
+  page("hidden");
+  await tick(30_000);
+  expect(counts()).toEqual([1, 1]);
+  page("visible");
+  await tick();
+  expect(counts()).toEqual([2, 2]);
+});
+
+it("replays an interrupted notice page from the committed cursor when the page returns", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => page("visible"));
+  const key = "anas:shares:notifications:bob";
+  const requests: number[] = [];
+  let releasePage!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    releasePage = resolve;
+  });
+  const items = Array.from({ length: 102 }, (_, i) => notice(i + 1, { messageId: i + 1 }));
   server.use(...sharesHandlers());
   server.use(
-    http.get("/api/v1/shares/notifications", ({ response }) => {
-      reads++;
-      return response(200).json({ items: [] });
+    http.get("/api/v1/shares/notifications", async ({ query, response }) => {
+      const after = Number(query.get("after"));
+      requests.push(after);
+      if (after === 0) return response(200).json({ items: items.slice(0, 1) });
+      await pending;
+      return response(200).json({ items: items.slice(after, after + 100) });
     }),
   );
   render(
@@ -311,14 +348,20 @@ it("stops reading notices while the page is hidden", async () => {
     </SharesProvider>,
   );
   await tick();
-  expect(reads).toBe(1);
-  page("hidden");
-  onTestFinished(() => page("visible"));
-  await tick(20_000);
-  expect(reads).toBe(1);
-  page("visible");
+  expect(localStorage.getItem(key)).toBe("1");
   await tick(5000);
-  expect(reads).toBe(2);
+  expect(requests).toEqual([0, 1]);
+  page("hidden");
+  releasePage();
+  await tick(5000);
+  expect(requests).toEqual([0, 1]);
+  expect(localStorage.getItem(key)).toBe("1");
+  expect(screen.queryByLabelText("关闭分享通知")).toBeNull();
+  page("visible");
+  await tick();
+  expect(requests).toEqual([0, 1, 1, 101]);
+  expect(localStorage.getItem(key)).toBe("102");
+  expect(screen.getByText("101 条")).toBeTruthy();
 });
 
 it("shows a failed notice read until it is closed or a read succeeds, and again when the next one fails", async () => {
