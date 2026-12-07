@@ -19,6 +19,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -78,10 +79,6 @@ const (
 	MaxScore = 500
 	// Recent is how many of a rater's latest scores the ruler shows.
 	Recent = 12
-	// DefaultMinLongEdge is the shortest longer side, in pixels, of a photo
-	// to score; smaller ones are skipped on import. Anchors are exempt: they
-	// are shown, never scored.
-	DefaultMinLongEdge = 2400
 	// maxOriginalBytes skips files no camera writes; the decode budget
 	// bounds the pixels separately.
 	maxOriginalBytes = 1 << 30
@@ -113,26 +110,31 @@ type Options struct {
 	Now       func() time.Time
 	// Random returns a uniform float in [0, 1).
 	Random func() float64
-	// MinLongEdge replaces DefaultMinLongEdge when it is not 0.
-	MinLongEdge int
 	// Admits checks the data-volume reserve; nil uses capacity.Admits.
 	Admits func(path string, incoming int64) (bool, error)
 }
 
 // Store is the module's state in dir.
 type Store struct {
-	db          *sql.DB
-	dir         string
-	photosDir   string
-	photos      Photos
-	logger      *slog.Logger
-	now         func() time.Time
-	random      func() float64
-	minLongEdge int
-	admits      func(string, int64) (bool, error)
-	wake        chan struct{}
+	db        *sql.DB
+	dir       string
+	photosDir string
+	photos    Photos
+	logger    *slog.Logger
+	now       func() time.Time
+	random    func() float64
+	admits    func(string, int64) (bool, error)
+	wake      chan struct{}
 	// importPaused is set while imports wait for space on the data volume.
 	importPaused atomic.Bool
+	// life ends at Close, which then waits for the background work Start
+	// began: an import or a backup still writing into dir after Close
+	// would outlive the store.
+	life       context.Context
+	stop       context.CancelFunc
+	mu         sync.Mutex
+	closed     bool
+	background sync.WaitGroup
 }
 
 // Open opens or creates the store in dir, which must exist.
@@ -151,14 +153,11 @@ func Open(dir string, options Options) (*Store, error) {
 	}
 	store := &Store{
 		db: db, dir: dir, photosDir: filepath.Clean(options.PhotosDir), photos: options.Photos,
-		logger: options.Logger, now: options.Now, random: options.Random, minLongEdge: options.MinLongEdge, admits: options.Admits,
+		logger: options.Logger, now: options.Now, random: options.Random, admits: options.Admits,
 		wake: make(chan struct{}, 1),
 	}
 	if store.admits == nil {
 		store.admits = capacity.Admits
-	}
-	if store.minLongEdge == 0 {
-		store.minLongEdge = DefaultMinLongEdge
 	}
 	if store.logger == nil {
 		store.logger = slog.Default()
@@ -173,11 +172,35 @@ func Open(dir string, options Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	store.life, store.stop = context.WithCancel(context.Background())
 	return store, nil
 }
 
-// Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
+// Start runs the store's background work, imports and daily backups, until
+// ctx ends or the store closes. A closed store starts nothing.
+func (s *Store) Start(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	context.AfterFunc(s.life, cancel)
+	s.background.Go(func() { s.runImports(ctx) })
+	s.background.Go(func() { s.runBackups(ctx) })
+}
+
+// Close stops the background work, waits for it and then closes the
+// database. Work that does not watch its context, such as decoding one
+// original, finishes first.
+func (s *Store) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.stop()
+	s.background.Wait()
+	return s.db.Close()
+}
 
 func (s *Store) timestamp() string { return sqlitedb.FormatTime(s.now()) }
 

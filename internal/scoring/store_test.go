@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/filesystem"
@@ -60,18 +61,12 @@ type harness struct {
 	full atomic.Bool
 }
 
-// newHarness takes photos of any size, so that tests render small ones.
 func newHarness(t *testing.T) *harness {
-	t.Helper()
-	return newHarnessWith(t, 1)
-}
-
-func newHarnessWith(t *testing.T, minLongEdge int) *harness {
 	t.Helper()
 	h := &harness{photos: t.TempDir(), clock: &clock{now: time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)}}
 	h.random = func() float64 { return 0.99 }
 	store, err := Open(t.TempDir(), Options{
-		PhotosDir: h.photos, Photos: filesystem.NewRootFileSystem(h.photos, false), Now: h.clock.Now, MinLongEdge: minLongEdge,
+		PhotosDir: h.photos, Photos: filesystem.NewRootFileSystem(h.photos, false), Now: h.clock.Now,
 		Admits: func(string, int64) (bool, error) { return !h.full.Load(), nil },
 		Random: func() float64 {
 			h.mu.Lock()
@@ -1076,37 +1071,23 @@ func TestAVersionOneDatabaseScoresOverallAlone(t *testing.T) {
 	}
 }
 
-func TestImportSkipsPhotosTooSmallToScoreButNotAnchors(t *testing.T) {
-	if DefaultMinLongEdge != 2400 {
-		t.Fatalf("photos to score need a longer side of 2400 pixels, not %d", DefaultMinLongEdge)
-	}
-	photos := t.TempDir()
-	defaults, err := Open(t.TempDir(), Options{PhotosDir: photos, Photos: filesystem.NewRootFileSystem(photos, false)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = defaults.Close()
-	if defaults.minLongEdge != DefaultMinLongEdge {
-		t.Fatalf("the default minimum is %d", defaults.minLongEdge)
-	}
-	h := newHarnessWith(t, 100)
+func TestImportTakesPhotosOfAnySize(t *testing.T) {
+	h := newHarness(t)
 	source := filepath.Join(h.photos, "大小")
 	write(t, filepath.Join(source, "横.jpg"), jpegPicture(t, 120, 80, 1))
-	write(t, filepath.Join(source, "竖.png"), picture(t, 60, 100, 2, png.Encode))
-	write(t, filepath.Join(source, "小.png"), picture(t, 99, 60, 3, png.Encode))
-	write(t, filepath.Join(source, AnchorFolder, "2-小锚点.jpg"), jpegPicture(t, 30, 20, 4))
+	write(t, filepath.Join(source, "小.png"), picture(t, 1, 1, 2, png.Encode))
 	batch, err := h.store.CreateBatch(context.Background(), "user:admin", BatchInput{Name: "大小", Source: "大小", Required: 1, Dimensions: []string{Overall}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.importAll(t)
 	batch, err = h.store.Batch(context.Background(), batch.ID)
-	if err != nil || batch.Photos != 2 || batch.Anchors != 1 || !maps.Equal(batch.SkippedBy, map[string]int{"too_small": 1}) {
+	if err != nil || batch.Photos != 2 || len(batch.SkippedBy) != 0 {
 		t.Fatalf("batch %+v, %v", batch, err)
 	}
 	previews, _ := filepath.Glob(filepath.Join(h.store.dir, "previews", "*", "*.jpg"))
-	if len(previews) != 3 {
-		t.Fatalf("a photo too small to score was rendered: %v", previews)
+	if len(previews) != 2 {
+		t.Fatalf("previews %v", previews)
 	}
 }
 
@@ -1274,6 +1255,53 @@ func TestBackupsAreDailyAndKeepTheLatestFourteen(t *testing.T) {
 	if len(entries) != backupsKept || entries[0].Name() != "scoring-2026-11-18.db" {
 		t.Fatalf("backups %d, first %s", len(entries), entries[0].Name())
 	}
+}
+
+// Close ends the background work Start began and returns only once it has
+// ended. A backup still copying after Close wrote into the store while its
+// owner removed it (TestWithoutTheScoringFolderTheSourcesSayItIsMissing,
+// 2026-12-02).
+func TestCloseStopsTheBackgroundWorkAndWaitsForIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		photos := t.TempDir()
+		var first sync.Once
+		copying, release := make(chan struct{}), make(chan struct{})
+		store, err := Open(t.TempDir(), Options{
+			PhotosDir: photos, Photos: filesystem.NewRootFileSystem(photos, false),
+			// The first space check is the backup's, which Start begins at
+			// once; the store has no batch to import.
+			Admits: func(string, int64) (bool, error) {
+				first.Do(func() { close(copying) })
+				<-release
+				return true, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The context never ends: Close alone stops the work.
+		store.Start(context.Background())
+		<-copying
+		closed := make(chan error, 1)
+		go func() { closed <- store.Close() }()
+		synctest.Wait()
+		select {
+		case err := <-closed:
+			t.Fatalf("Close returned during the backup: %v", err)
+		default:
+		}
+		close(release)
+		// The bubble's clock moves only while every goroutine in it waits,
+		// so the hour passes only when Close never returns.
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Hour):
+			t.Fatal("Close did not stop the background work")
+		}
+	})
 }
 
 func TestOnlyAnUnratedBatchIsDeletedAndItsPreviewsGo(t *testing.T) {
