@@ -81,7 +81,7 @@
 
 两层节流分开算，所以成员 10 秒内换看另一个镜头，那个镜头照样排到第一。
 
-### 5. FFmpeg Worker 的 `proxy` 操作：出分段 MP4，剪辑中心写文件
+### 5. FFmpeg Worker 的 `proxy` 操作与文件格式
 
 `internal/ffmpegworker` 是公共代码，从 `main` 拉分支提主干 PR（[剪辑中心分支规则](../development/videocut-center-branch.md)）。
 
@@ -90,20 +90,26 @@
 | 输入 | 1 个只读描述符：原片。不传可写的描述符，守住不变量 16 |
 | 参数 | 没有可调的。请求按 `DisallowUnknownFields` 解码，规格全由 Worker 定 |
 | 命令 | 编码照 [#841 的复现命令](../research/venus-cut-preview-proxy.md#复现)：libx264 veryfast、crf 23、`-maxrate 4M -bufsize 8M`、`-g 30`、`yuv420p`、`-an -sn -dn`。缩放改成封顶：短边不足 720 不放大（`min(720, 短边)`），#841 的命令会放大。按拍摄方向转正；线程照 `editThreads`，nice 10，`Background` 优先级 |
-| 输出 | 照 `stream` 出分段 MP4：`-movflags frag_keyframe+empty_moov+default_base_moof`，关键帧每秒一个，所以每秒一个分段，`moov` 在文件开头。经管道写回连接，FFmpeg 不打开任何输出文件 |
+| 输出 | 照 `stream` 出分段 MP4：`-movflags frag_keyframe+empty_moov+default_base_moof`，关键帧每秒一个，所以每秒一个分段。经管道写回连接，FFmpeg 不打开任何输出文件。分段 MP4 不是最终的代理片，剪辑中心收完再整理（见下） |
 | 时限 | 先读原片时长，60 秒加时长的 4 倍，不设固定封顶。4 倍是给 4 线程、和分析同时跑留的余量，部署到实验 NAS 量过速度后再收紧 |
 | 编码方式 | 只在一个函数里选，现在只有 libx264。以后加核显转码只改这里，剪辑中心不用动 |
 
 剪辑中心收到后边收边写进自己目录里的临时文件（决策 6），所以磁盘满时它自己就能看到 `ENOSPC`。
 
-**输出上限**由剪辑中心边写边数，超过就停下、按 `unreadable` 记：上限是（原片时长 × 4 Mbit/s + 8 Mbit）× 1.5 + 1 MiB。照 `assemble` 的推法（[剪辑中心技术设计](videocut-center.md#ffmpeg-worker-的新操作)）：码率上限 4 Mbit/s 乘时长；VBV 缓冲开头约九成满，最多再多出一个 `bufsize` 8 Mbit；1.5 倍留给分段的 `moof` 与估算误差；1 MiB 给 `moov`、`mfra` 这些索引。不加 8 Mbit 时，3 秒左右、画面复杂的 1080p 短片就会被误判超限。
+**收完后整理成普通 MP4**（12-07 [决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）：代理片要整段转完、标成 `ready` 后才给网页，用不着“边传边能播”的分段格式。所以剪辑中心收完整段分段 MP4 后，改写成索引（`moov`）在文件开头的普通 MP4，和 #841 实测的 `+faststart` 文件是同一种：浏览器读到开头就知道每一秒在哪，从中间开播一步跳到。
 
-**分段 MP4 能不能满足 M6-1 要先实测**：#841 量的是 `+faststart` 的普通 MP4。分段 MP4 的开头一样有 `moov`，浏览器拿到开头就能播；从中间开播要靠分段，FFmpeg 写完会在末尾加 `mfra` 索引。第 1 个子 issue 要在 Edge 上照 #841 的脚本量开播与连播。达不到的话，换成剪辑中心收完后用成熟的 Go MP4 库把分段 MP4 整理成普通的 faststart MP4（见“考虑过的替代方案”）。
+- 只是重新封装：画面数据原样搬，不解码、不重新编码，所以不违反“FFmpeg 只在 Worker 里跑”。
+- 用成熟的 Go MP4 库做（候选 Eyevinn 的 `mp4ff`、abema 的 `go-mp4`），不手写解析器（AGENTS.md“不重复造轮子”）。第 1 个子 issue 先确认选哪个、它能不能直接做这件事。
+- Worker 的输出来自用户上传的原片，要当不可信的输入解析：整理前先过输出上限；解析或整理失败按 `unreadable` 记；整理函数加 fuzz 测试。
+- 整理时多一份临时文件，磁盘上同时有两份，整理完删掉分段那份。
+
+**输出上限**由剪辑中心边写边数，超过就停下、按 `unreadable` 记：上限是（原片时长 × 4 Mbit/s + 8 Mbit）× 1.5 + 1 MiB。照 `assemble` 的推法（[剪辑中心技术设计](videocut-center.md#ffmpeg-worker-的新操作)）：码率上限 4 Mbit/s 乘时长；VBV 缓冲开头约九成满，最多再多出一个 `bufsize` 8 Mbit；1.5 倍留给分段的 `moof` 与估算误差；1 MiB 给 `moov` 这些索引。不加 8 Mbit 时，3 秒左右、画面复杂的 1080p 短片就会被误判超限。
+
 
 ### 6. 存放：每个项目一个目录，先写临时文件
 
-- 正式文件：`videocut/proxies/<项目 ID>/<素材 ID>.mp4`；临时文件：`videocut/proxies/<项目 ID>/.incoming/<素材 ID>.mp4`，由剪辑中心以 `O_EXCL`、0600 创建。
-- 转完：临时文件 `fsync`，改名成正式文件，再 `fsync` 目录，最后在库里设 `ready`。设 `ready` 的事务里再查一次这行还在，不在了就删掉文件。
+- 正式文件：`videocut/proxies/<项目 ID>/<素材 ID>.mp4`；临时文件都在 `videocut/proxies/<项目 ID>/.incoming/` 下：收到的分段 MP4 是 `<素材 ID>.frag.mp4`，整理出的普通 MP4 是 `<素材 ID>.mp4`，都由剪辑中心以 `O_EXCL`、0600 创建。
+- 收完：整理成普通 MP4，删掉分段那份；整理出的文件 `fsync`，改名成正式文件，再 `fsync` 目录，最后在库里设 `ready`。设 `ready` 的事务里再查一次这行还在，不在了就删掉文件。
 - `Open` 只在库里是 `ready` 时开正式文件，并核对传进来的 `objectID` 与这行的 `object_id` 相同；任何一边为空时不核对（见 `Proxies` 的注释）。
 
 ### 7. 网页：等待中的镜头转好后自动重载
@@ -126,7 +132,9 @@
      grants.Open(授权, 素材) ──只读描述符──▶ FFmpeg Worker `proxy`
                                           │ 分段 MP4，经连接写回
                                           ▼
-         剪辑中心边收边写 .incoming/<素材>.mp4（边写边数上限）
+       剪辑中心边收边写 .incoming/<素材>.frag.mp4（边写边数上限）
+                                          ▼
+      收完：用 Go MP4 库整理成索引在开头的普通 MP4（只搬数据，不重编码）
                                           ▼
              fsync、改名 → 库里设 ready（或 failed + 原因）
                                           ▼
@@ -139,7 +147,7 @@
 
 | 情况 | 怎么判断 | 结果 |
 |---|---|---|
-| 原片读不了 | Worker 回 `unreadable`，或转出来是空的（0 字节、没有视频帧） | `failed(unreadable)`，不重试 |
+| 原片读不了 | Worker 回 `unreadable`，转出来是空的（0 字节、没有视频帧），或收到的分段 MP4 整理不了 | `failed(unreadable)`，不重试 |
 | 输出超限 | 剪辑中心边写边数，超过决策 5 的上限 | 停下、删临时文件，`failed(unreadable)` |
 | 原片在回收站 | `grants.Open` 回资产不在，再用授权的 `lookup`（`assetStates`）查到它在回收站 | 仍 `pending`，`due_at` 设成 10 分钟后，不计次数。恢复后接着转 |
 | 原片不在了 | `grants.Open` 回资产不在，`lookup` 也查不到它（已彻底删除或看不到了）；或打开的 `object_id` 和这行不同（这行 `object_id` 为空时不比） | `failed(source_gone)` |
@@ -163,6 +171,7 @@
 | `internal/ffmpegworker/proxy.go`（主干 PR） | `OpProxy`、`ProxyRequest`、命令拼接；经管道写回，照 `serveStream`；`protocol.go` 的 `Validate` 与时限；命令参数测试与真实 FFmpeg 测试 |
 | `internal/videocut/db/` | `venus_proxies` 表与迁移；交来、取下一段、设状态、插队、让路、列出项目的代理片状态 |
 | `internal/videocut/app/venusproxy.go` | `RunVenusProxies`、后台名额、边收边写与上限、`Proxies` 的默认实现、启动时的清理与对账；`Options.Proxies` 留给测试替换 |
+| `internal/videocut/app/venusproxyfile.go` | 把分段 MP4 整理成普通 MP4（调用选定的 Go MP4 库），带 fuzz 测试 |
 | `internal/videocut/app/venusassets.go`、`venusexport.go`、`venus.go`、`projects.go` | 交来时插一行；导出拿名额；删项目、删账号时删代理片 |
 | `internal/videocut/app/venusmedia.go` | 去掉“owner is still to be decided”的注释；回 `ErrProxyNotReady` 时插队 |
 | `api/components/videocut.yaml` | `proxy` 改回必填；运行 `make api` 更新生成的类型 |
@@ -175,21 +184,22 @@
 
 | # | 内容 | 依赖 | 怎样验证 |
 |---|---|---|---|
-| 1 | FFmpeg Worker 的 `proxy` 操作（主干 PR） | 无 | 命令参数测试；真实 FFmpeg 转横拍、竖拍、HEVC 10-bit、短边不足 720、2 秒以内画面复杂的 1080p 各一段，ffprobe 核对规格与 `moov` 位置；系统测试里经以动态用户运行的真实 Worker 转一段；在 Edge 上照 #841 的脚本量开播与连播 |
+| 1 | FFmpeg Worker 的 `proxy` 操作（主干 PR）；同时选定第 8 项用的 Go MP4 库 | 无 | 命令参数测试；真实 FFmpeg 转横拍、竖拍、HEVC 10-bit、短边不足 720、2 秒以内画面复杂的 1080p 各一段，ffprobe 核对规格；系统测试里经以动态用户运行的真实 Worker 转一段 |
 | 2 | 代理片状态与契约：`venus_proxies` 表与迁移、交来插一行、素材列表给 `proxy`、`Proxies` 的默认实现、`proxy` 改回必填 | 无 | 单元测试：状态、同一资产交来两次只有一行、`Open` 的三种结果与 Range；契约测试 |
 | 3 | 转码队列：`RunVenusProxies`、边收边写与上限、重试、回收站、磁盘满、重启清理、日志；先用假的转码接口测通 | 2；接真实转码要 1 | 单元测试：状态推进、各类失败、重启 |
 | 4 | 导出让路与成片页插队 | 3 | 单元测试：导出取消正在转的那段、导出完它最先转；插队顺序与两层节流 |
 | 5 | 清理：删项目、删账号、启动对账 | 3 | 单元测试：文件和正在转的任务都没了 |
 | 6 | 验收：shared-dev 限 8 线程自测，实验 NAS 完整走一遍，记下用时 | 1–5、7 | 规格的验收证据；用时写进[调研记录](../research/venus-cut-preview-proxy.md) |
 | 7 | 网页：等待中的镜头转好后自动重载（决策 7） | 2 的契约 | 网页单元测试：`pending` 不报失败、变 `ready` 后重载、没有 `pending` 时不轮询 |
+| 8 | 收完后整理成普通 MP4（决策 5） | 1 选定的库；可先用 FFmpeg 生成的分段样片测 | 单元测试：整理后 `moov` 在 `mdat` 之前，帧数、时长、关键帧与分段文件一致；坏输入回 `unreadable`；fuzz 测试 |
 
-第 1 项要等维护者审，最先提；2、3、7 不等它，先用假的转码接口和替身做。
+第 1 项要等维护者审，最先提；2、3、7、8 不等它，先用假的转码接口、替身和分段样片做。
 
 ## 考虑过的替代方案
 
 - **Worker 直接写剪辑中心传来的可写文件**（本文第一稿）：剪辑中心收文件最简单。但违反不变量 16 与 ADR 0017，`ReadOnly` 会在发送前拦下；而且 Worker 是动态用户，经 `/proc/self/fd/N` 重开剪辑中心 0600 的文件会被拒绝，每段都转不出来（RonaldS-8 与 Codex 的评审）。没选。
 - **照 `assemble` 先写进 Worker 的 memfd、转完整段回传**：能出 `+faststart` 的普通 MP4，和 #841 量的一样。但单段不限时长，4 GiB 的原片能转出几百 MB，计入 Worker 2 GiB 的内存上限，几路一起就会被杀。没选。
-- **剪辑中心收分段 MP4 后整理成普通 MP4**：开播表现和 #841 一致。要在剪辑中心解析 MP4，用成熟的 Go 库（不手写），多一道整理和一份临时文件。留作分段 MP4 实测不达标时的退路。
+- **直接用分段 MP4 当代理片，不整理**：少一道工序、少写代码。但从中间开播要先找分段，#841 没量过这种文件，能不能 0.5 秒出画面没把握；而代理片本来就要整段转完才给网页，“边传边能播”的分段格式用不上。12-07 定收完后整理（[决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）。没选。
 - **放进剪辑中心的持久任务**：能复用租约、重试和重启恢复。但调度协程同一时刻只跑一步，转一套素材要二十多分钟，这期间别的项目的生成都得等。没选。
 - **状态挂在 `venus_files` 上**：少一张表。但那张表整行保存，状态会被写回旧值；同一资产两行会转两次（评审意见）。没选。
 - **导出来时等正在转的那段转完**：不浪费已转的部分。但 20 分钟的 4K 原片在 NAS 上约要 16 分钟，导出要跟着等这么久。选了停下重转，最多浪费一段。
@@ -200,7 +210,7 @@
 
 ## 风险
 
-- **分段 MP4 的开播与连播没量过**：#841 量的是普通 MP4。应对：第 1 个子 issue 先在 Edge 上量，不达标就走剪辑中心整理成普通 MP4 的退路。
+- **整理工序**：剪辑中心要解析 Worker 交回的文件，而它来自用户上传的原片。应对：用成熟的 Go 库，整理前先过上限，失败按 `unreadable` 记，加 fuzz 测试。整理期间磁盘上同时有两份，整理完即删。
 - **后台槽位被占得更久**：全机后台请求只有 2 个槽位。转码和相册的分析同时跑时，相册的缩略图、影视与音乐扫描要等，而一套素材要转二十多分钟。应对：每段是一个单独的请求，段与段之间别的后台工作能拿到槽位；在实验 NAS 上量缩略图等了多久，太久再调槽位（[FFmpeg 槽位的决定](../decisions/2026-10-21-ffmpeg-worker-slots-and-memory.md)）。
 - **耗时**：只用 CPU，30 分钟大疆 4K 素材在 NAS 上约 24 分钟（#841 按 8 线程推算），4 线程、和分析同时跑时更慢，没量过。30 分钟指标不包括代理片，但这段时间里成片页会有灰块，靠插队缓解。部署到 NAS 后做核显转码。
 - **磁盘**：#841 量的代理片每分钟素材约 20–30 MB，一套 30 分钟的素材约 0.6–0.9 GB，存在数据卷，删项目时回收。
