@@ -212,9 +212,13 @@ export const filmURL = (projectId: string) => `/api/v1/videocut/projects/${encod
 export const frameURL = (projectId: string, assetId: string, t = 0) =>
   `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/frame?t=${t}`;
 
-// proxyURL is one of the project's videos as the film page's preview plays it, with Range.
-export const proxyURL = (projectId: string, assetId: string) =>
-  `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/proxy`;
+// proxyURL is one of the project's videos as the film page's preview plays
+// it, with Range. The next shot's, loaded ahead, says prefetch=1: asked for
+// while not yet made, the server moves only the project up its queue, so
+// the shot being watched is still made first
+// (docs/architecture/venus-preview-proxy.md, decision 4).
+export const proxyURL = (projectId: string, assetId: string, prefetch = false) =>
+  `/api/v1/videocut/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/proxy${prefetch ? "?prefetch=1" : ""}`;
 
 // projectSongURL is the project's own song, with Range: the preview's clock.
 export const projectSongURL = (projectId: string) =>

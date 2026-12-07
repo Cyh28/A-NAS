@@ -71,10 +71,8 @@ const keyOf = (shot: Shot) => `${shot.slot}:${shot.assetId}:${shot.from}:${shot.
 // withQuery adds a query to an address, which may have one already.
 const withQuery = (url: string, query: string) => `${url}${url.includes("?") ? "&" : "?"}${query}`;
 
-// Proxy is whether a video's preview proxy is made. The list may not say:
-// VideoCut said nothing while it made no proxies, and the page then takes
-// the proxy as made (#934 makes it said again).
-type Proxy = NonNullable<ProjectAsset["proxy"]>;
+// Proxy is whether a video's preview proxy is made.
+type Proxy = ProjectAsset["proxy"];
 
 export interface PlayerView {
   playing: boolean;
@@ -355,7 +353,7 @@ export class FilmPlayer {
    */
   setProxies(assets: readonly ProjectAsset[]) {
     const before = this.proxies;
-    this.proxies = new Map(assets.map((asset) => [asset.assetId, asset.proxy ?? "ready"]));
+    this.proxies = new Map(assets.map((asset) => [asset.assetId, asset.proxy]));
     const film = this.film;
     this.pictures.forEach((picture, index) => {
       const shot = film?.shots.find((s) => keyOf(s) === picture.shot);
@@ -366,8 +364,9 @@ export class FilmPlayer {
     this.lookAgain();
   }
 
-  // proxyOf is whether a shot's proxy is made; a video the list does not
-  // have, as the sample's, is taken as made.
+  // proxyOf is whether a shot's proxy is made. A video the list does not
+  // have, as before it is read, is taken as made: asked for, it shows, or
+  // says it failed after the wait.
   private proxyOf(shot: Shot | undefined): Proxy {
     return (shot && this.proxies.get(shot.assetId)) ?? "ready";
   }

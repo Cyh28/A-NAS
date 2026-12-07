@@ -1,18 +1,9 @@
 // Where the page loads a project's media from: frames for shot cards and
 // candidates, the preview's song and pictures, and the exported film. The
 // page gets these from here, never from api/.
-import { filmURL, projectSongURL, proxyURL as proxy, frameURL as served, songAudioURL } from "../api/client";
+import { filmURL, projectSongURL, proxyURL, frameURL as served, songAudioURL } from "../api/client";
 
-export { filmURL, projectSongURL, songAudioURL };
-
-// proxyURL is one of the project's videos as the preview plays it. The next
-// shot's, loaded ahead, says prefetch=1: asked for while not yet made, the
-// server moves only the project up its queue, so the shot being watched is
-// still made first (docs/architecture/venus-preview-proxy.md, decision 4).
-// The query is added by hand until the contract gives getVideoCutProxy its
-// prefetch (#934).
-export const proxyURL = (workId: string, assetId: string, prefetch = false) =>
-  prefetch ? `${proxy(workId, assetId)}?prefetch=1` : proxy(workId, assetId);
+export { filmURL, projectSongURL, proxyURL, songAudioURL };
 
 // downloadFilm starts the download of a project's exported film, named by
 // the server (作品名.mp4). A browser may block it without saying so, and the
