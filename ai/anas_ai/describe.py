@@ -194,14 +194,34 @@ def parse(text, answer_schema, spans):
         raise InvalidAnswer(f"not JSON: {error}") from error
     if isinstance(answer, dict) and isinstance(answer.get("occlusion"), list):
         most = answer_schema["properties"]["occlusion"]["items"]["properties"]["image"]["maximum"]
-        answer["occlusion"] = [item for item in answer["occlusion"]
-                               if not (isinstance(item, dict) and "image" in item and not image(item["image"], most))]
+        items = [item for item in answer["occlusion"]
+                 if not (isinstance(item, dict) and "image" in item and not image(item["image"], most))]
+        answer["occlusion"] = items if len(items) <= most else heaviest(items)
     check(answer, answer_schema)
     if len(answer["beats"]) != len(spans):
         raise InvalidAnswer(f"{len(answer['beats'])} beats for {len(spans)} groups")
     for n, beat in enumerate(answer["beats"]):
         beat["frames"] = [spans[n][0], spans[n][-1]]
     return answer
+
+
+def heaviest(items):
+    """items with each key frame once, its heaviest item first written kept, in order.
+
+    Only for a list longer than the frames: llama-server's grammar keeps to
+    the schema's maxItems, a remote describer that writes one frame over and
+    over may not, and the catalog would take the heavier anyway.
+    """
+    def weight(item):
+        return OCCLUDED.index(item["occluded"]) if item.get("occluded") in OCCLUDED else -1
+
+    best = {}
+    for item in items:
+        if not isinstance(item, dict) or "image" not in item:
+            return items  # the check says what is wrong with it
+        if item["image"] not in best or weight(item) > weight(best[item["image"]]):
+            best[item["image"]] = item
+    return [item for item in items if best.get(item["image"]) is item]
 
 
 def image(value, most):

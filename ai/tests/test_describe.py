@@ -88,9 +88,17 @@ class DescribeTest(unittest.TestCase):
                      {"image": 1, "occluded": "大部分", "by": 3}, "第 1 张"):
             with self.subTest(item=item), self.assertRaises(describe.InvalidAnswer):
                 describe.parse(self.answer(occlusion=[item]), schema, spans)
-        for occlusion in (None, {}, [blocked[0]] * 4):
+        for occlusion in (None, {}):
             with self.subTest(occlusion=occlusion), self.assertRaises(describe.InvalidAnswer):
                 describe.parse(self.answer(occlusion=occlusion), schema, spans)
+        # More items than frames, as a remote describer may write: each frame
+        # once, the heaviest kept, not the card lost.
+        edge = {"image": 2, "occluded": "边缘", "by": "手指"}
+        answer = describe.parse(self.answer(occlusion=[edge, blocked[0], edge, blocked[1], blocked[1]]), schema, spans)
+        self.assertEqual(answer["occlusion"], blocked)
+        # Within the frames' number the answer is kept as written.
+        self.assertEqual(describe.parse(self.answer(occlusion=[edge, blocked[0]]), schema, spans)["occlusion"],
+                         [edge, blocked[0]])
         with self.assertRaises(describe.InvalidAnswer):
             describe.parse(json.dumps({k: v for k, v in json.loads(self.answer()).items() if k != "occlusion"}), schema, spans)
 
