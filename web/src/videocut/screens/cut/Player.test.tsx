@@ -8,7 +8,7 @@ import "../../../test/resizeObserver";
 import { http, server } from "../../../test/server";
 import type { Timeline } from "../../api/client";
 import { CutProvider, createCutStore, select } from "../../app/cutStore";
-import { PictureWait, SLOWEST } from "../../app/player";
+import { PictureWait, ProxyPoll, SLOWEST } from "../../app/player";
 import { keys } from "../../app/works";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
@@ -93,11 +93,14 @@ function load(video: HTMLVideoElement, ok = true) {
 
 // openFilm opens the film page; wait is how long a shot may show no frame
 // before it says it failed (10 seconds on the page, by default far longer
-// than a test here).
-async function openFilm(wait = 60_000) {
+// than a test here), and poll how often the video list is read again while
+// a shot waits for its proxy (5 seconds on the page).
+async function openFilm(wait = 60_000, poll = 60_000) {
   render(
     <PictureWait.Provider value={wait}>
-      <VideoCutPanel poll={30} />
+      <ProxyPoll.Provider value={poll}>
+        <VideoCutPanel poll={30} />
+      </ProxyPoll.Provider>
     </PictureWait.Provider>,
   );
   await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
@@ -123,10 +126,12 @@ describe("the player (M6-1)", () => {
     const length = within(player).getByText(/\/ 0:30/);
     expect(length.closest(`.${layout.wideOnly}`)).toBeNull();
     expect(within(player).getByText(messages.playingShot("前奏", 1))).toBeInTheDocument();
-    // Two pictures: the first shot in front, the next one waiting behind at its in point.
+    // Two pictures: the first shot in front, the next one waiting behind at
+    // its in point, asked for as a prefetch.
     const [first, second] = pictures();
     expect(front()).toBe(first);
-    expect(second.getAttribute("src")).toMatch(/\/proxy$/);
+    expect(first.getAttribute("src")).toMatch(/\/proxy$/);
+    expect(second.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
 
     await userEvent.click(within(player).getByRole("button", { name: messages.play }));
     expect(playing.has(song())).toBe(true);
@@ -627,6 +632,133 @@ describe("the player (M6-1)", () => {
     expect(song().currentTime).toBe(6);
     expect(playhead()).toHaveTextContent(/^0:06\.0$/);
     expect(playing.has(song())).toBe(true);
+  });
+});
+
+// The server makes each video's proxy ahead of time, which takes minutes:
+// the film page waits for it (docs/architecture/venus-preview-proxy.md,
+// decision 7). The film here is made of three videos taking turns: a in
+// slot 1, b in slot 2, c in slot 3, a again in slot 4.
+describe("while a video's proxy is being made (#937)", () => {
+  let a: string;
+  let b: string;
+  let c: string;
+  // reads counts the reads of the video list.
+  let reads: () => number;
+
+  beforeEach(() => {
+    fake = new VenusFake();
+    server.use(...videocutHandlers(fake, http));
+    workId = fake.made("k", [
+      { name: "a.mp4", size: 1000, modifiedAt: "2026-11-20T08:00:00Z", read: true, duration: 8 },
+      { name: "b.mp4", size: 2000, modifiedAt: "2026-11-20T09:00:00Z", read: true, duration: 8 },
+      { name: "c.mp4", size: 3000, modifiedAt: "2026-11-20T10:00:00Z", read: true, duration: 8 },
+    ]).id;
+    const shots = fake.timeline(workId).shots;
+    [a, b, c] = shots.map((shot) => shot.assetId);
+    const list = vi.spyOn(fake, "assetsOf");
+    reads = () => list.mock.calls.length;
+  });
+
+  const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  it("asks for a shot's proxy not made yet, says 加载中 past the wait, and loads it again once made", async () => {
+    fake.setProxy(workId, a, "pending");
+    await openFilm(50, 50);
+    const player = screen.getByRole("region", { name: messages.player });
+    // Asked for all the same, as the one watched: the server moves it up its queue.
+    expect(front().getAttribute("src")).toMatch(/\/proxy$/);
+    // The browser is told 409; nothing fails, and nothing is asked again.
+    load(front(), false);
+    await pause(200);
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
+    expect(front().getAttribute("src")).toMatch(/\/proxy$/);
+    // The video list is read again while it waits.
+    expect(reads()).toBeGreaterThan(2);
+
+    // Made: the shot is loaded again from a new address, and shows.
+    fake.setProxy(workId, a, "ready");
+    await waitFor(() => expect(front().getAttribute("src")).toMatch(/\/proxy\?retry=1$/));
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    load(front());
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+    // Nothing waits any more: the list is not read again.
+    await pause(100);
+    const after = reads();
+    await pause(200);
+    expect(reads()).toBe(after);
+  });
+
+  it("says 这段画面加载失败 at once when the proxy could not be made, and counts no failure towards 联系我们", async () => {
+    // The server gives up on it after two more reads of the list.
+    fake.setProxy(workId, a, "pending", { to: "failed", looks: 2 });
+    await openFilm(60_000, 50);
+    const player = screen.getByRole("region", { name: messages.player });
+    load(front(), false);
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    // Long before the wait of a minute.
+    expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+    await userEvent.click(within(player).getByRole("button", { name: messages.retry }));
+    await userEvent.click(within(player).getByRole("button", { name: messages.retry }));
+    expect(within(player).getByText(messages.pictureFailed)).toBeInTheDocument();
+    expect(screen.queryByText(messages.tooManyRetries)).toBeNull();
+  });
+
+  it("reads the list again for the next shot's proxy, and asks for it again as the one watched once it is in front", async () => {
+    fake.setProxy(workId, b, "pending");
+    await openFilm(50, 50);
+    const player = screen.getByRole("region", { name: messages.player });
+    load(front());
+    const behind = found(
+      pictures().find((picture) => picture !== front()),
+      "picture behind",
+    );
+    expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
+    load(behind, false);
+    await waitFor(() => expect(reads()).toBeGreaterThan(2));
+
+    // Played into it: 加载中, asked for again without prefetch, and no failure past the wait.
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    songAt(2.1);
+    expect(front()).toBe(behind);
+    expect(behind.getAttribute("src")).toMatch(/\/proxy\?retry=1$/);
+    load(behind, false);
+    await pause(200);
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
+    expect(playing.has(song())).toBe(true);
+
+    fake.setProxy(workId, b, "ready");
+    await waitFor(() => expect(behind.getAttribute("src")).toMatch(/\/proxy\?retry=2$/));
+    load(behind);
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+  });
+
+  it("loads the next shot again once its proxy is made, still as a prefetch", async () => {
+    fake.setProxy(workId, b, "pending");
+    await openFilm(50, 50);
+    const behind = found(
+      pictures().find((picture) => picture !== front()),
+      "picture behind",
+    );
+    load(behind, false);
+    fake.setProxy(workId, b, "ready");
+    await waitFor(() => expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1&retry=1$/));
+  });
+
+  it("does not read the list again while no shot showing or next waits", async () => {
+    // c's is slot 3: neither the shot showing nor the next.
+    fake.setProxy(workId, a, "ready");
+    fake.setProxy(workId, b, "ready");
+    fake.setProxy(workId, c, "pending");
+    await openFilm(60_000, 50);
+    await waitFor(() => expect(reads()).toBe(1));
+    await pause(300);
+    expect(reads()).toBe(1);
+    // Slot 2 showing, c's is next: it is read again.
+    await userEvent.click(card(2));
+    await waitFor(() => expect(reads()).toBeGreaterThan(2));
   });
 });
 
