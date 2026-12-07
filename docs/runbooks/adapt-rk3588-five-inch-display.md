@@ -1,7 +1,7 @@
 # 适配 RK3588 的五寸触控显示
 
 状态：draft
-更新时间：2026-11-18
+更新时间：2026-12-07
 
 公开记录中的 `REDACTED` 值是实例标识的占位符。执行前须从本地封存清单恢复真实值并重新核对目标，不直接安装脱敏的参考配置。
 
@@ -13,7 +13,7 @@
 
 ## 识别与准备
 
-1. 再查 CID、DRM connector/mode、触控名称和已登录图形会话。当前厂商 GNOME 将两个 DSI 拼接，缩放约 2.3077；GPU 为 `/dev/mali0` 的专有 Mali-G610，DRM card0 是 rockchip-drm、card1 是 RKNPU，不能把 NPU render node 当作 GPU。
+1. 再查 CID、DRM connector/mode、触控名称和已登录图形会话。11 月 18 日切换前，厂商 GNOME 将两个 DSI 拼接，缩放约 2.3077；GPU 为 `/dev/mali0` 的专有 Mali-G610，DRM card0 是 rockchip-drm、card1 是 RKNPU，不能把 NPU render node 当作 GPU。
 2. 使用新建 root 专属 `/root/anas-fiveinch-before-20261118` 保存 `site.conf`、现有 kiosk drop-in、默认 target、GDM/kiosk 的启用与运行状态、输入和 GPU 节点权限。已有备份目录则停止，不覆盖。保留 ADB/UART 恢复通道。
 3. 只做临时图形会话切换：先停止 GDM，再启动专用账号的 `anas-kiosk@tty1`，不同时运行两个图形会话，不在验证前永久停用厂商桌面。Chromium 保持 sandbox，账号不得加入 input/video 全局组。
 
@@ -46,9 +46,9 @@ SUBSYSTEM=="dma_heap", KERNEL=="system-uncached", MODE:="0660", TAG+="seat", TAG
 
 已验证图形输出后，可先按原生竖向的临时默认值验证开机：备份并核对 `/etc/systemd/system/display-manager.service` 原来只链接 `/lib/systemd/system/gdm3.service`，再用 `/dev/null` 的链接屏蔽该入口，启用 `anas-kiosk@tty1`，避免厂商桌面与控制台争用屏幕。仅本机 drop-in 增加与 `gdm.service` 的冲突及 `TZ=Asia/Shanghai`；保持原 graphical 默认目标。回滚先停用 kiosk，核对并移除本次 `/dev/null` 链接，恢复保存的原链接、配置、udev 规则和 ACL，再启动 GDM。
 
-此项曾因缺少明确授权被自动审批拒绝，拒绝后未执行；取得[用户授权](../decisions/2026-11-18-rk3588-boot-console.md)后重新提交并成功执行。原 display-manager 链接及切换前 drop-in 保存在 `/root/anas-fiveinch-before-20261118`；当前入口链接 `/dev/null`，专用控制台 enabled，GDM 不再与其争用屏幕。
+本板于 11 月 18 日按[开机入口决定](../decisions/2026-11-18-rk3588-boot-console.md)切换并重启。原 display-manager 链接及切换前 drop-in 保存在 `/root/anas-fiveinch-before-20261118`；当时切换后的入口链接 `/dev/null`，专用控制台 enabled，GDM 不再与其争用屏幕。
 
-第一次正常重启已显示登录页且数据卷自动挂载，但发现无网线时 Host Agent 的沙箱路径 `/run/samba` 不存在。对此板新建 `/etc/tmpfiles.d/anas-rk3588-runtime.conf`，内容为 `d /run/samba 0755 root root -`；创建前核对 CID、卷 UUID、配置文件和目录均不存在，使用 `systemd-tmpfiles --create` 应用后重启 Host Agent。只为现有沙箱提供运行目录，不放宽隔离、不取消 SMB 地址门禁。该配置回滚只移除本次新增规则；不递归删除正在使用的 `/run/samba`。根因、首轮失败与第二轮回归见[无网线启动调查](../investigations/2026-11-18-rk3588-offline-host-agent-start.md)。
+第一次正常重启已显示登录页且数据卷自动挂载，但发现无网线时 Host Agent 的沙箱路径 `/run/samba` 不存在。对此板新建 `/etc/tmpfiles.d/anas-rk3588-runtime.conf`，内容为 `d /run/samba 0755 root root -`；创建前核对 CID、卷 UUID、配置文件和目录均不存在，使用 `systemd-tmpfiles --create` 应用后重启 Host Agent。只为现有沙箱提供运行目录，不放宽隔离、不取消 SMB 地址门禁。该配置回滚只移除本次新增规则；不递归删除正在使用的 `/run/samba`。这项板端规则用于旧候选。装有 #717 修复的产品包会自行创建运行目录，升级后的核对见[产品包调查](../investigations/2026-11-30-host-agent-needs-run-samba-before-smbd.md#后续工作)。根因、首轮失败与第二轮回归见[无网线启动调查](../investigations/2026-11-18-rk3588-offline-host-agent-start.md)。
 
 正常重启验证管理员、数据卷 UUID、网页、显示和常开策略。最终方向、物理触控与文字输入仍等用户确认；纯触控是否需要屏幕键盘必须明确，不把外接键鼠假设当作已验收。
 

@@ -1,7 +1,7 @@
 # 助手目录写满配额时 Hermes 被 SIGBUS 结束
 
 状态：open；机制已在开发机复现，修复方案等维护者选择
-更新时间：2026-11-24
+更新时间：2026-12-07
 
 ## 症状与影响
 
@@ -78,7 +78,7 @@ Hermes 用 SQLite 的 WAL，WAL 的索引文件 `-shm` 经共享映射写入。B
 
 ## 后续工作
 
-- 整个数据卷写满时，卷上所有用 WAL 的 SQLite 进程都可能这样结束：各成员的 Hermes，以及经 [`internal/sqlitedb`](../../internal/sqlitedb/sqlitedb.go) 打开数据库的服务，它对每个库都用 WAL。数据卷的保留容量只在文件服务中执行，其他写入绕过它（[#181](https://github.com/zhongwater123/A-NAS/issues/181)）。
+- 整个数据卷写满时，卷上所有用 WAL 的 SQLite 进程都可能这样结束：各成员的 Hermes，以及经 [`internal/sqlitedb`](../../internal/sqlitedb/sqlitedb.go) 打开数据库的服务，它对每个库都用 WAL。文件服务、相册和[助手更改](../specs/ai-assistant.md)等写入入口会检查整卷保留容量，SMB 向客户端报告扣除保留量后的可用空间（[#181](https://github.com/zhongwater123/A-NAS/issues/181)）。这些措施作用于整卷；每账号的子卷上限与 Hermes 状态如何计量仍见[配额决定记录](../decisions/2026-11-24-assistant-hermes-state-under-quota.md)。
 
 ## 关联
 

@@ -1,14 +1,14 @@
 # RK3588 迁移可行性评估（2026-11）
 
-> 状态：Debian 系统与固定主干 `5a3ceb79` 的 24 包已安装；管理员与 NVMe 数据卷已创建，Landlock ABI 6、文件代理 45 项、Btrfs/ACL/快照及正式 Worker 的两次 4B 请求通过运行检查。自动休眠已修，五寸屏 Mali 控制台已启动；触控、输入、联网与完整功能验收未完成。
-> 更新日期：2026-11-18
+> 2026-11-18 板端实测：Debian 系统与基于 `5a3ceb79` 加 ARM 适配的 24 个候选包已安装；管理员与 NVMe 数据卷已创建，Landlock ABI 6、文件代理 45 项、Btrfs/ACL/快照及正式 Worker 的两次 4B 请求通过运行检查。自动休眠已修，五寸屏 Mali 控制台已启动；触控、输入、联网与完整功能验收未完成。
+> 以下板端状态、性能、依赖版本与分阶段记录均对应当时的候选；最终通过范围见[冻结里程碑](../releases/rk3588-arm64-milestone-2026-11-18.md)。
 > 已部署候选基准：`5a3ceb79daa9e8c2a1881e890f0ab78f4c21c346`，加本文说明的本地 ARM 适配与测试时钟修复；`b9209e01` 和 `c738affa140b` 候选保留作对应版本证据与回退。
 > 目标：正点原子 ATK-DLRK3588，实测约 8GB RAM、64GB eMMC 与 256GB NVMe；已由原 Buildroot/Linux 5.10 启动至 Debian 13 与补齐能力的 `6.12.69-anas1`，保留原分区表和 recovery。
 > 代码位置：本文写到的 ARM 构建（ARM 依赖锁与清单、`scripts/lib/target.sh`、按架构的模型内存预算）只在 [#563](https://github.com/zhongwater123/A-NAS/pull/563) 的提交 [`855dca6c`](https://github.com/zhongwater123/A-NAS/tree/855dca6ce358ebce3af756fb9359701daac65b50) 中，没有进入 `main`；指向这些代码的链接固定到该提交。`main` 上的 arm64 构建按 [#712](https://github.com/zhongwater123/A-NAS/issues/712) 重做。
 
 ## 结论
 
-**候选 Debian 系统、补齐后的内核与最新主干 24 包已在目标板安装，核心服务与数据卷已启动；完整产品仍需触控、网络及功能验收。** `6.12.69-anas1` 补齐厂商原镜像缺少的 Landlock、Btrfs 等能力，真机 ABI 为 6，普通用户文件代理测试 45 项通过。原厂独立 4B 探针的票据全文约 126 秒，全文加一次字段提取约 254 秒；正式 Worker 的 cgroup 实测单独记录，不沿用此性能承诺。小图漏读与严格字段断言失败均保留，不能称全部质量检查通过。后续按[候选验收手册](../runbooks/prepare-rk3588-candidate.md)执行。
+**候选 Debian 系统、补齐后的内核与基于 `5a3ceb79` 的 24 个候选包已在目标板安装，核心服务与数据卷已启动；完整产品仍需触控、网络及功能验收。** `6.12.69-anas1` 补齐厂商原镜像缺少的 Landlock、Btrfs 等能力，真机 ABI 为 6，普通用户文件代理测试 45 项通过。原厂独立 4B 探针的票据全文约 126 秒，全文加一次字段提取约 254 秒；正式 Worker 的 cgroup 实测单独记录，不沿用此性能承诺。小图漏读与严格字段断言失败均保留，不能称全部质量检查通过。后续按[候选验收手册](../runbooks/prepare-rk3588-candidate.md)执行。
 
 | 范围 | 当前判断 | 决定性证据与未完成条件 |
 |---|---|---|
@@ -46,7 +46,7 @@
 
 旧 OCR 合计准入预算 3.5 GiB 来自 x86，低于本次 ARM 匿名峰值。新增可选 `memoryBytesByArchitecture`，ARM 语言模型预算 3.5 GiB，加 mmproj 0.75 GiB，合计 **4.25 GiB**；其他架构保持原预算。此值给准入留出余量，仍须在 Debian 产品服务的真实 cgroup 中确认。[预算清单](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/deploy/models/qwen3.5-4b-q4_k_m.json)、[清单解析](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/ai/anas_ai/providers.py)、[回归测试](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/ai/tests/test_model_memory.py)
 
-原始证据在本机 `.cache/rk3588-board-20261117/` 的 `board-4b-results.json`、`board-4b-resource-summary.json`、两份监控 JSONL 与服务器日志；失败结果未删除。最新主干与旧候选的模型权重、运行时和生产 OCR 提示词一致，本轮只修正 ARM 内存准入声明。
+原始证据在本机 `.cache/rk3588-board-20261117/` 的 `board-4b-results.json`、`board-4b-resource-summary.json`、两份监控 JSONL 与服务器日志；失败结果未删除。11 月 18 日候选与旧候选的模型权重、运行时和生产 OCR 提示词一致，本轮只修正 ARM 内存准入声明。
 
 ### 正式 Worker 的 4B 实测
 
@@ -67,7 +67,7 @@
 
 两次请求都能完成，证实当前产品限制下 4B 可运行；触及上限并发生回收，仍需检验真实图库并发、长时稳定性与精度。正式测试与原厂独立探针有启动、缓存和整机服务差异，不能把全部耗时差归因于 cgroup。测试后通过现有 release 协议退出 Worker，socket 保持 active，MemAvailable 恢复约 6.7 GiB。完整输入、输出、logprobs、资源 JSONL、汇总及安装证据保存在本机 `.cache/rk3588-board-20261117/installed-board-evidence/`。
 
-### 最新主干与补齐后的内核
+### 11 月 18 日候选与补齐后的内核
 
 固定 `5a3ceb79` 已通过原生完整 `make check-steps`（Go 1.27.4；Web 1020 项、Go 全包、静态与漏洞检查、AI 和 SDK）；修复了伙伴测试中完成气泡仍处于 5 秒合并窗口的问题，只改变测试时钟。首次 ARM 结果保留 13 项失败：三个 Landlock 用例属于 linux-user 限制，九项 Web 用例源于原生首轮提前失败导致未生成静态资源，一项照片搜索未定位。完成原生门禁并重新生成资源后，ARM Web 全包通过；照片搜索在 QEMU 和板端各重复五次通过。不能把原始 ARM 遍历写为全绿。
 
@@ -183,7 +183,7 @@ go test -p 2 -count=1 -timeout 10m -json \
 
 llama 启动单独使用仅解包、不安装到系统的 Ubuntu QEMU 8.2.2，以 `-cpu cortex-a76` 限定指令集。ARM64 压缩包按官方发布的 SHA-256 `5b3b62ede4f1ea1e33a1f50018f536d45a1b11ece980b1f9d9adefe43817ffa6` 核验；所需 ARM 库按 Debian 索引中的大小和 SHA-256 核验。本次实际发现并补齐 `zlib1g`、`libzstd1` 等库；ARM 发行包应根据制品依赖声明它们。清单与日志为 `llama-inputs/inputs.json`、`native-qemu-inputs/inputs.json`、`logs/llama-qemu-version.log`、`logs/llama-version.log` 和 `logs/llama-devices.log`。
 
-此前最新主干的本机 amd64 回归也通过了 `internal/hoststate/linux`、`internal/photos/textread`，以及 18 个 Fake llama-server 协议/生命周期用例（`.cache/rk3588-current`）。旧分支 `20674e0115e9` 的 ARM 结果仅为历史证据（`.cache/rk3588-probe`）；本节最新结果已独立重跑。以上均不验证真实 4B 模型、RK3588 性能、ARM systemd 完整隔离、驱动、散热、磁盘或板级启动，也不是 `make check` 完整发行门禁。
+当时基线的本机 amd64 回归也通过了 `internal/hoststate/linux`、`internal/photos/textread`，以及 18 个 Fake llama-server 协议/生命周期用例（`.cache/rk3588-current`）。旧分支 `20674e0115e9` 的 ARM 结果仅为历史证据（`.cache/rk3588-probe`）；本节 11 月的结果已独立重跑。以上均不验证真实 4B 模型、RK3588 性能、ARM systemd 完整隔离、驱动、散热、磁盘或板级启动，也不是 `make check` 完整发行门禁。
 
 ## 目标硬件与系统
 
@@ -213,7 +213,7 @@ llama 启动单独使用仅解包、不安装到系统的 Ubuntu QEMU 8.2.2，�
 | 容器网络与存储 | `CONFIG_BRIDGE`、`CONFIG_VETH`、`CONFIG_OVERLAY_FS` 均未启用 | 当前配置不足以承载预期 Docker 应用路径，不能仅安装 Docker 即视为通过 |
 | 部分基础能力 | NVMe、POSIX ACL、命名空间、seccomp 已启用 | 只证明编译配置存在；实际 SSD 枚举、权限和服务仍须板端测试 |
 
-**这份原始镜像不能作为完整 A-NAS 验收基线直接部署。** 本次已用 SDK 补齐并编译内核，结果见[最新内核验证](#最新主干与补齐后的内核)；启动后仍须运行只读预检与实际受限文件操作。GPU/NPU/MPP 的完整驱动及运行时匹配尚未验收。
+**这份原始镜像不能作为完整 A-NAS 验收基线直接部署。** 本次已用 SDK 补齐并编译内核，结果见[最新内核验证](#11-月-18-日候选与补齐后的内核)；启动后仍须运行只读预检与实际受限文件操作。GPU/NPU/MPP 的完整驱动及运行时匹配尚未验收。
 
 用户提供的《【正点原子】ATK-DLRK3588_嵌入式Linux驱动开发指南V1.0.pdf》（111 页，修订表日期 2026-04-15）已检查相关完整页面与截图：第 9 页明确以 Linux 6.1.141 / Buildroot 为例，并将 SDK 编译细节转交《ATK-DLRK3588B_SDK 开发手册V1.0.pdf》；第 13 页给出 `./build.sh lunch` 与 `./build.sh kernel` 的入口，第 15–20 页说明 `alientek_rk3588_defconfig`、`menuconfig` 与配置保存。该指南可用于理解修改流程，但不包含匹配本镜像的 6.12.69 源码、完整环境准备或更新包交付验证；仍须取得对应版本 SDK 与开发手册，不能照搬示例的工具链、配置名和模块路径。
 
@@ -236,7 +236,7 @@ SDK `atk_dlrk3588_linux6.12_sdk_release_v1.2.0_20261104.tar.gz` 已下载完成�
 | [ARM Qdrant 清单](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/deploy/qdrant/qdrant-arm64.json) | 独立固定 v1.20.0 ARM musl 制品，真实服务已用于仿真测试 | 真机持久化、资源和恢复验收 |
 | [ARM 上游清单](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/deploy/upstream/packages-arm64.json) | 五个同版本 ARM 包经签名索引、大小、SHA 和架构核对 | 实机 Docker/Caddy 与网络验收 |
 | [Python 运行环境构建](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/scripts/lib/python-runtime.sh)、[内容身份](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/scripts/lib/content.sh) | ARM 独立哈希锁和平台 ID，原 amd64 ID 不变；真实 ARM Hermes pin 已生成 | Debian 13 用户空间、实际 systemd 沙箱与质量回归 |
-| [软件源发布](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/scripts/apt-repository.sh) | 正式发布仍固定 `amd64` 索引 | 当前候选手工安装，不配置既有 amd64 源；ARM 签名更新另验 |
+| [软件源发布](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/scripts/apt-repository.sh) | 该候选的发布脚本固定 `amd64` 索引 | 当前候选手工安装，不配置既有 amd64 源；ARM 签名更新另验 |
 | [mkosi 配置](../../deploy/image/mkosi.conf) | `Architecture=x86-64`、`linux-image-amd64`，systemd-boot/UKI 启动 | 板级 bootloader、DTB、分区/启动介质及更新回滚另行适配，不能直接将现有镜像刷到 RK3588 |
 
 先用厂商匹配镜像验证用户空间，再接入 A-NAS 软件包，可以把板级启动问题与产品问题分开。后续若交付整机镜像，还必须完成板级更新和恢复验证；Debian 的用户空间兼容不意味着现有 UKI 更新方案已经可用。[设备镜像手册](../runbooks/build-device-image.md)、[镜像与系统更新验证](sysupdate-image-verification.md)
@@ -247,7 +247,7 @@ SDK `atk_dlrk3588_linux6.12_sdk_release_v1.2.0_20261104.tar.gz` 已下载完成�
 
 建议先验证 **64GB eMMC 放系统、M.2 NVMe 承载独立 Btrfs 数据卷**。这与产品不在系统盘目录上替代离线数据卷的边界相容；单块 SSD 不提供硬盘损坏冗余。[数据卷定义](../../CONTEXT.md)、[存储实现](../../internal/storage/service.go)
 
-最新主干的[无法识别磁盘测试](../../internal/hoststate/linux/unidentified_test.go)已覆盖 eMMC/启动设备缺 `MODEL` 或稳定身份的场景：未知设备不再使整机状态读取失败。旧分支中“eMMC 缺字段会阻塞所有观察”的结论已经过时，不能沿用。
+主线的[无法识别磁盘测试](../../internal/hoststate/linux/unidentified_test.go)已覆盖 eMMC/启动设备缺 `MODEL` 或稳定身份的场景：未知设备不再使整机状态读取失败。旧分支中“eMMC 缺字段会阻塞所有观察”的结论已经过时，不能沿用。
 
 但是，[Linux 观察器](../../internal/hoststate/linux/reader.go)的传输映射仍主要识别 `nvme`、`sata`/`ata`、`usb`；其他值归为未知。[数据卷初始化](../../internal/storage/service.go)仍拒绝未知传输、USB、可移除、已使用或非可分配磁盘。因此上板要只读核对真实 `lsblk`/挂载关系、根设备、稳定 ID、eMMC 分区名与 NVMe 传输；出现未知值应按设备实际身份适配，不能直接放宽安全检查。若 SSD 通过 USB 桥连接，当前初始化路径不支持。
 
@@ -255,11 +255,11 @@ SDK `atk_dlrk3588_linux6.12_sdk_release_v1.2.0_20261104.tar.gz` 已下载完成�
 
 ## AI 依赖
 
-2026-11-18 时，[当时的 Python 依赖](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/ai/requirements.txt)有 18 个固定版本，不再使用旧分支的 `ai/requirements.lock`；本节的数字都是那时的。`main` 后来改为 uv 生成、带哈希的锁，并按 x86_64 的 CPU wheel 地址固定 PyTorch，ARM 要另配这两项（[#712](https://github.com/zhongwater123/A-NAS/issues/712)）。判断 wheel 时必须包含 `py3-none` 通用标签、兼容的 `abi3` 标签与 aarch64 平台；只搜 `cp313-cp313` 会错误排除有效候选，尤其不能据此声称 MediaPipe 缺 ARM wheel。
+2026-11-18 时，[当时的 Python 依赖](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/ai/requirements.txt)有 18 个固定版本，不再使用旧分支的 `ai/requirements.lock`；本节的数字都是那时的。`main` 后来改为 uv 生成、带哈希的锁，并按 x86_64 的 CPU wheel 地址固定 PyTorch，为 arm64 重新锁定时，需同时指定解析平台和对应架构的 wheel（[#712](https://github.com/zhongwater123/A-NAS/issues/712)）。判断 wheel 时必须包含 `py3-none` 通用标签、兼容的 `abi3` 标签与 aarch64 平台；只搜 `cp313-cp313` 会错误排除有效候选，尤其不能据此声称 MediaPipe 缺 ARM wheel。
 
 准备阶段查询 18 个固定版本的官方 PyPI JSON，按 CPython 3.13、Linux aarch64、manylinux 的 glibc 下限不高于 2.41 筛选，18 项均有候选，但原锁仅 9 项包含对应候选哈希。因此已生成独立的 [AI ARM 锁](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/ai/requirements-arm64.txt)和[搜索 ARM 锁](https://github.com/zhongwater123/A-NAS/blob/855dca6ce358ebce3af756fb9359701daac65b50/deploy/search/requirements-arm64.txt)，保持既有版本，按完整哈希安装；不复用 x86 哈希集合。最初的静态候选审计保留在 `.cache/rk3588-current/`，最终执行证据以[本地验证](#本地验证边界)为准。
 
-其中 MediaPipe 1.1.0 的候选为 `mediapipe-1.1.0-py3-none-manylinux_2_28_aarch64.whl`；ONNX Runtime 1.31.0 为 `onnxruntime-1.31.0-cp313-cp313-manylinux_2_28_aarch64.whl`，两者 ARM 候选哈希均不在当前锁中。[MediaPipe 官方版本元数据](https://pypi.org/pypi/mediapipe/1.1.0/json)、[ONNX Runtime 官方版本元数据](https://pypi.org/pypi/onnxruntime/1.31.0/json)
+其中 MediaPipe 1.1.0 的候选为 `mediapipe-1.1.0-py3-none-manylinux_2_28_aarch64.whl`；ONNX Runtime 1.31.0 为 `onnxruntime-1.31.0-cp313-cp313-manylinux_2_28_aarch64.whl`，两者 ARM 候选哈希均不在当时核对的锁中。[MediaPipe 官方版本元数据](https://pypi.org/pypi/mediapipe/1.1.0/json)、[ONNX Runtime 官方版本元数据](https://pypi.org/pypi/onnxruntime/1.31.0/json)
 
 最终候选已完成真实 ARM 导入、模型执行及包内架构审计；这些结果超过最初的 wheel 静态核查，但仍不代表目标板吞吐、散热、完整数据集质量或系统隔离验收。
 
@@ -271,7 +271,7 @@ Rockchip 官方 RKLLM `release-v1.3.1` 列出的 Python 版本是 3.10/3.11/3.12
 
 ### 保留的基线
 
-当前实现是 **Qwen3.5-4B Q4_K_M 语言模型 + F16 视觉投影 + llama-server b11655**，用于照片全文与结构化字段读取。[语言清单](../../deploy/models/qwen3.5-4b-q4_k_m.json)、[视觉清单](../../deploy/models/qwen3.5-4b-mmproj-f16.json)、[llama 清单](../../deploy/llama/llama.json)
+11 月候选使用 **Qwen3.5-4B Q4_K_M 语言模型 + F16 视觉投影 + llama-server b11655**，用于照片全文与结构化字段读取。[语言清单](../../deploy/models/qwen3.5-4b-q4_k_m.json)、[视觉清单](../../deploy/models/qwen3.5-4b-mmproj-f16.json)、[llama 清单](../../deploy/llama/llama.json)
 
 官方模型卡说明 4B 版本有视觉编码器，并采用 Gated DeltaNet 与全注意力交替的结构；不能把它当成任意同参数量纯文本 Transformer，或把家族中其他 MoE 型号的支持推到该模型。[Qwen 官方模型卡](https://huggingface.co/Qwen/Qwen3.5-4B/tree/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a)
 

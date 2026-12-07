@@ -101,18 +101,16 @@ reasons = collections.Counter()
 for _, _, kind, _, fields, checks, _ in live:
     # A reading without fields, such as a screenshot's, stores null.
     values, results = json.loads(fields or "null") or {}, json.loads(checks or "null") or {}
-    for name, value in values.items():
+    for name in values:
         tally = fields_by_kind[kind]
         tally["fields"] += 1
-        if value:
-            tally["read"] += 1
         check = results.get(name, {})
         if check.get("passed"):
             tally["passed"] += 1
         for reason in check.get("reasons", []):
             reasons[reason] += 1
 for kind, tally in sorted(fields_by_kind.items()):
-    print(f"  {kind}: fields {tally['fields']}, read {tally['read']}, passed {share(tally['passed'], tally['fields'])}")
+    print(f"  {kind}: stored fields {tally['fields']}, passed {share(tally['passed'], tally['fields'])}")
 print("  why not passed (a field can have several):", dict(reasons.most_common()))
 print(
     "  corrections:",

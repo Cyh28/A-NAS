@@ -3,11 +3,11 @@
 公开记录中的 `REDACTED` 值是实例标识的占位符。执行前须从本地封存清单恢复真实值并重新完成目标识别与确认。
 
 状态：draft
-更新时间：2026-11-18
+更新时间：2026-12-07
 
 ## 目的
 
-准备 Debian 13 arm64 主程序、内容包及上游软件包；安装前先验证内核与设备身份，再安装到可恢复的测试系统。当前候选目录、固定源码与通过项见[研究记录](../research/rk3588-deployment-feasibility-2026-11.md#最新主干与补齐后的内核)。候选包不是 Rockchip 烧录镜像，也不是已验收的正式发布。
+准备 Debian 13 arm64 主程序、内容包及上游软件包；安装前先验证内核与设备身份，再安装到可恢复的测试系统。11 月 18 日的候选目录、固定源码与通过项见[研究记录](../research/rk3588-deployment-feasibility-2026-11.md#11-月-18-日候选与补齐后的内核)。候选包不是 Rockchip 烧录镜像，也不是已验收的正式发布。
 
 ## 前提与风险
 
@@ -15,11 +15,11 @@
 - 安装会写入目标系统的 `/usr`、`/opt`、`/etc` 和服务状态；使用可重刷的 eMMC 测试系统，并保留原镜像及厂商恢复入口。SSD 不得含唯一数据。
 - 原厂 Buildroot 不符合部署前提。内核和原系统备份按[内核手册](build-rk3588-kernel.md#原系统备份与激活门禁)准备；只备份 boot 不足以回退整个根文件系统，不能因软件包测试通过就跳过系统恢复验证。
 - 停止条件：目标身份不符、哈希不符、架构错误、Landlock ABI 小于 3、依赖解算失败或安装后的健康检查失败。不能用关闭隔离绕过失败。
-- 构建和软件包检查可在开发机执行，不接触任何真实数据盘。当前全量验证结果以[研究记录](../research/rk3588-deployment-feasibility-2026-11.md)为准。
+- 构建和软件包检查可在开发机执行，不接触任何真实数据盘。该批候选的验证结果以[研究记录](../research/rk3588-deployment-feasibility-2026-11.md)为准。
 
 ## 开发机准备
 
-下面的构建步骤只能在 [#563](https://github.com/zhongwater123/A-NAS/pull/563) 的提交 [`855dca6c`](https://github.com/zhongwater123/A-NAS/tree/855dca6ce358ebce3af756fb9359701daac65b50) 上执行。`main` 还没有 ARM 依赖锁、ARM 清单与 `scripts/lib/target.sh`，`scripts/build-packages.sh` 会拒绝构建 arm64 产品包。`main` 的 arm64 构建按 [#712](https://github.com/zhongwater123/A-NAS/issues/712) 重做后，再改写本节。
+下面的构建步骤只能在 [#563](https://github.com/zhongwater123/A-NAS/pull/563) 的提交 [`855dca6c`](https://github.com/zhongwater123/A-NAS/tree/855dca6ce358ebce3af756fb9359701daac65b50) 上执行。当前[产品包构建器](../../scripts/build-packages.sh)按主包的 [Debian 架构](../../deploy/debian/a-nas/DEBIAN/control)只接受 amd64。[CI](../../.github/workflows/ci.yml) 已独立构建并检查 amd64 和 arm64 热点包。`main` 的 arm64 构建按 [#712](https://github.com/zhongwater123/A-NAS/issues/712) 重做后，再改写本节。
 
 1. 固定源码及未提交改动，记录 `git rev-parse HEAD`、版本和源码补丁。使用 ext4 副本、Go 及 Debian 13 的 ARM 交叉编译器：
 
@@ -84,7 +84,7 @@
 
 1. 再核对 eMMC CID、根为 p6、NVMe 序列号与数据卷 UUID。新建 p8 专用 `/userdata/anas-upgrade-5a3ceb79-20261118`，拒绝覆盖。复制六包及 `UPGRADE-SHA256SUMS`，验证清单摘要和全部包；使用专用 archives 缓存，空 sources/lists 与 `--no-download`，实际模拟只能是 6 升级、0 新装、0 移除。
 2. 保存 dpkg 状态、hold 列表和升级前健康失败名；本板唯一已知失败为未联网的 `unit:smbd.service`，不接受其他失败。维护前通知用户短暂中断。停止本次产品服务后，在 root 专属的新目录保存 `/etc/a-nas`、`/var/lib/a-nas`、`/var/lib/a-nas-host` 与三个数据服务的 SQLite 备份；不把密码、会话或密钥打印或复制到交付报告。备份失败重启旧服务并停止升级。
-3. 固定相同参数实际安装，记录 apt/dpkg 日志和退出值；不执行分区或格式化。升级遵循软件包自身的更新单元设置，不附带长期禁用更新机制；该额外步骤曾被自动审批拒绝，已从实际执行脚本移除。检查六包版本、dpkg audit、数据卷及健康失败集合，不能比基线新增失败。异常时按旧六包清单降级；状态回退只使用刚保存的备份并核对期间没有新增用户数据，不盲目覆盖数据库。
+3. 固定相同参数实际安装，记录 apt/dpkg 日志和退出值；不执行分区或格式化。升级保留软件包的更新单元设置。检查六包版本、dpkg audit、数据卷及健康失败集合，不能比基线新增失败。异常时按旧六包清单降级；状态回退只使用刚保存的备份并核对期间没有新增用户数据，不盲目覆盖数据库。
 4. 一次正常重启验证内核、管理员仍完成设置、NVMe 按 UUID 自动挂载、数据服务和常开策略，恢复主机 ADB 转发并检查 HTTP 200。失败先保留 UART 与 journal；优先恢复包和本次配置，整套系统恢复才使用原 p6/p3 备份，且绝不顺带重建 NVMe。
 
 ## 回滚或恢复

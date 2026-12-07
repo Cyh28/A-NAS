@@ -1,7 +1,7 @@
 # 相册照片中的文字（OCR）实施方案
 
 状态：步骤 1–5 已实现；步骤 6 待实机验收。
-更新时间：2026-11-25
+更新时间：2026-12-07
 
 本文把[相册规格](../specs/photo-library.md)中“做 OCR”的决定细化为可实现的方案。后台在空闲时读出照片中的文字，证件、票据、回单还要读出关键字段；文字和字段可以搜索，可见范围与照片相同。依据：
 - 候选、方法与开销：[模型评估](../research/photo-ocr-model-evaluation.md)；
@@ -436,7 +436,7 @@ AI 助手现在使用云端模型，相册给它的接口里有搜索与照片�
 - **前台与内存**：读文字时可用内存一旦低于余量，会卸载全部模型，正在读的照片退回队列。频繁发生时只是变慢，不会读错。
 - **上游构建**：llama.cpp 上游的发布构建可能与评估用的构建在输出上有细微差异（线程数不同就会造成）。换版本后都要在同一批样本上核对。
 - **敏感数据**：证件号与账号会以文字形式存进目录库。目录库与照片同在数据卷上，照片本身已经包含这些信息，风险没有扩大到设备之外。关键在于两点：给 AI 助手的一律只是句柄，日志里不写文字（见“权限与隐私”）。
-- **句柄的回流**：句柄换成真实的值后，值写进的地方如果以后又被模型读到，值就泄漏了。所以只开放结果不会再回到模型的地方，文件代理在助手读文件时替换回句柄。新开放任何用途前，都要先说明它的结果会不会被模型读到。
+- **句柄的回流**：句柄换成真实的值后，值写进的地方如果以后又被模型读到，值就泄漏了。所以目前由成员的助手窗口显示真实值，Hermes 对话记录保存句柄（见[助手窗口里的号码](#助手窗口里的号码)）。新开放任何用途前，都要先说明它的结果会不会被模型读到。
 
 ## 关联
 
@@ -444,6 +444,6 @@ AI 助手现在使用云端模型，相册给它的接口里有搜索与照片�
 - [模型评估](../research/photo-ocr-model-evaluation.md)、[模型与 Runtime 选型](../research/photo-ai-model-runtime-selection.md#ocr)
 - [#128](https://github.com/zhongwater123/A-NAS/issues/128)（真实样本）、[#321](https://github.com/zhongwater123/A-NAS/pull/321)（内存规则）、[#323](https://github.com/zhongwater123/A-NAS/issues/323)（4B 级候选）
 - [ADR 0033](../adr/0033-keep-photo-text-corrections-per-content-object-with-a-change-log.md)（更正与修改记录）
-- 实机统计：[`scripts/report-photo-text.py`](../../scripts/report-photo-text.py)（只读，只输出数量与类型）
+- 实机统计：[`scripts/report-photo-text.py`](../../scripts/report-photo-text.py)（只读；输出汇总数量、结果写入间隔和 AI 切片的内存统计）
 - 测试：[`internal/photos/textview_test.go`](../../internal/photos/textview_test.go)、[`internal/photos/textread/sensitive_test.go`](../../internal/photos/textread/sensitive_test.go)、[`ai/tests/test_anas_mcp.py`](../../ai/tests/test_anas_mcp.py)、[`web/src/assistant/markdown.test.tsx`](../../web/src/assistant/markdown.test.tsx)
 - 代码：[`internal/photos/search.go`](../../internal/photos/search.go)、[`internal/photos/textsearch.go`](../../internal/photos/textsearch.go)、[`internal/photos/textview.go`](../../internal/photos/textview.go)、[`internal/photos/textread/sensitive.go`](../../internal/photos/textread/sensitive.go)、[`internal/photosapi/text.go`](../../internal/photosapi/text.go)、[`internal/photoservice/gate.go`](../../internal/photoservice/gate.go)、[`internal/photoservice/assistant.go`](../../internal/photoservice/assistant.go)、[`ai/anas_ai/worker.py`](../../ai/anas_ai/worker.py)、[`ai/eval/ocr.py`](../../ai/eval/ocr.py)、[`ai/eval/ocr_nas_bench.sh`](../../ai/eval/ocr_nas_bench.sh)
