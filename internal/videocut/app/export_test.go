@@ -123,13 +123,7 @@ func (s *Store) SetProxy(ctx context.Context, id, assetID, state, reason string)
 // ProxyPath is where Venus project id's video assetID's proxy is kept once
 // made.
 func (s *Store) ProxyPath(id, assetID string) string {
-	return filepath.Join(s.proxyDir(id), assetID+".mp4")
-}
-
-// ProxyRows is how many videos of Venus project id have a proxy row.
-func (s *Store) ProxyRows(ctx context.Context, id string) (int, error) {
-	states, err := s.db.VenusProxyStates(ctx, id)
-	return len(states), err
+	return filepath.Join(proxyDir(s.root, id), proxyName(assetID))
 }
 
 // ProxyOnce makes the proxy due, if one is, as RunVenusProxies would
@@ -151,7 +145,7 @@ func (s *Store) ProxyRow(ctx context.Context, id, assetID string) (state, reason
 }
 
 // ProxiesDir is where Venus project id's proxies are kept.
-func (s *Store) ProxiesDir(id string) string { return s.proxyDir(id) }
+func (s *Store) ProxiesDir(id string) string { return proxyDir(s.root, id) }
 
 // TakeExportPlace takes the background place as an export does, from the
 // proxy being made (#936); release lets it go.

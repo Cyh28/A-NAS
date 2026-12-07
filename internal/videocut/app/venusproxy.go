@@ -79,10 +79,6 @@ func (s *Store) wakeProxies() {
 	}
 }
 
-// proxyDir is where Venus project id's proxies are kept,
-// proxies/<project-id>/ (决策 6).
-func (s *Store) proxyDir(id string) string { return filepath.Join(s.root, proxiesDir, id) }
-
 // tidyProxies, as the service starts and before RunVenusProxies, removes
 // the proxies of projects no longer there, as one deleted while it stopped
 // (启动时对账), and what the proxies being made when it stopped left in
@@ -105,7 +101,7 @@ func (s *Store) tidyProxies(ctx context.Context) error {
 		there[id] = true
 	}
 	for _, entry := range entries {
-		gone := s.proxyDir(entry.Name())
+		gone := proxyDir(s.root, entry.Name())
 		if there[entry.Name()] {
 			if !entry.IsDir() {
 				continue
@@ -306,7 +302,7 @@ func (s *Store) makeProxy(ctx context.Context, proxy db.VenusProxyRow, grantID s
 		return 0, err
 	}
 	defer func() { _ = source.Close() }()
-	dir := s.proxyDir(proxy.ProjectID)
+	dir := proxyDir(s.root, proxy.ProjectID)
 	if err := os.MkdirAll(filepath.Join(dir, proxyIncomingDir), 0o700); err != nil {
 		return 0, storeError(err)
 	}
@@ -322,7 +318,7 @@ func (s *Store) makeProxy(ctx context.Context, proxy db.VenusProxyRow, grantID s
 		return 0, storeError(err)
 	}
 	defer func() { _ = incoming.Close() }()
-	fragmented, plain := proxy.AssetID+".frag.mp4", proxy.AssetID+".mp4"
+	fragmented, plain := proxy.AssetID+".frag.mp4", proxyName(proxy.AssetID)
 	// Left from a try cut short without the service restarting, and what
 	// this one leaves however it ends; the plain one is gone once placed.
 	_ = incoming.Remove(fragmented)
@@ -433,7 +429,7 @@ func flattenProxyIn(root *os.Root, from, to string) error {
 // placeProxy moves the proxy made, name in project's root, to its place in
 // it, dir, and sets it ready; a project deleted meanwhile loses it.
 func (s *Store) placeProxy(ctx context.Context, proxy db.VenusProxyRow, project *os.Root, name, dir string) error {
-	if err := project.Rename(name, proxy.AssetID+".mp4"); err != nil {
+	if err := project.Rename(name, proxyName(proxy.AssetID)); err != nil {
 		return storeError(err)
 	}
 	if err := atomicfile.SyncDir(dir); err != nil {

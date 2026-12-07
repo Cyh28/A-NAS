@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
@@ -33,9 +34,13 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 	if err != nil {
 		return domain.VenusAsset{}, err
 	}
-	// How its proxy stands: pending for one just given, as it stands for one
-	// the project had (#934).
-	if asset.Proxy, err = s.proxyState(ctx, id, asset.AssetID); err != nil {
+	// How its proxy stands, as for one the project had (#934); venusAsset
+	// said pending.
+	proxy, err := s.db.VenusProxy(ctx, id, asset.AssetID)
+	switch {
+	case err == nil:
+		asset.Proxy = proxy.State
+	case !errors.Is(err, db.ErrNotFound):
 		return domain.VenusAsset{}, err
 	}
 	return asset, nil
@@ -320,9 +325,11 @@ func (p *venusProject) holds(assetID string) bool {
 }
 
 // venusAsset is file's video as the contract has it: one added on the film
-// page is of no file of the list.
+// page is of no file of the list. Its proxy is pending, as for a video with
+// no row in venus_proxies yet: the callers that read the row say how it
+// stands (#934).
 func venusAsset(file db.VenusFileRow) domain.VenusAsset {
-	asset := domain.VenusAsset{AssetID: file.AssetID, FileID: file.ID, Analysis: file.Analysis,
+	asset := domain.VenusAsset{AssetID: file.AssetID, FileID: file.ID, Analysis: file.Analysis, Proxy: db.ProxyPending,
 		Duration: file.Duration, Width: file.Width, Height: file.Height, AddedAt: file.AssetAdded}
 	// When it was shot, as the list keeps it (RFC 3339 with the offset it was
 	// told with): 已导入素材 (M7-4) lays the videos out by the day shot.

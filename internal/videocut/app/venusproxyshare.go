@@ -191,7 +191,7 @@ func (s *Store) wantProxy(ctx context.Context, id, assetID string, prefetch bool
 // proxies, its row gone with the project.
 func (s *Store) removeProxies(id string) {
 	s.place.cancelProject(id)
-	if err := os.RemoveAll(s.proxyDir(id)); err != nil {
+	if err := os.RemoveAll(proxyDir(s.root, id)); err != nil {
 		s.logger.Warn("removing a Venus project's proxies failed", "project", id, "error", err)
 	}
 }

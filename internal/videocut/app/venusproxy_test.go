@@ -59,8 +59,8 @@ func TestTheSameVideoGivenTwiceHasOneProxy(t *testing.T) {
 	if err != nil || asset.Proxy != "ready" {
 		t.Fatalf("the same video for b %+v %v", asset, err)
 	}
-	if rows, err := e.store.ProxyRows(ctx, project.ID); err != nil || rows != 1 {
-		t.Fatalf("%d rows, %v", rows, err)
+	if rows := e.store.Count(t, "SELECT COUNT(*) FROM venus_proxies WHERE project_id = ?", project.ID); rows != 1 {
+		t.Fatalf("%d rows", rows)
 	}
 	assets, err := e.store.VenusProjectAssets(ctx, alice, project.ID)
 	if err != nil || len(assets) != 2 || assets[0].Proxy != "ready" || assets[1].Proxy != "ready" {

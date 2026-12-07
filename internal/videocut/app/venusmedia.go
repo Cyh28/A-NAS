@@ -105,6 +105,14 @@ func (s *Store) VenusProxy(ctx context.Context, owner, id, assetID string, prefe
 // (docs/architecture/venus-preview-proxy.md, 决策 6).
 const proxiesDir = "proxies"
 
+// proxyDir is where project projectID's proxies are kept in the store's
+// directory root; proxyName is the name of its video assetID's in it. The
+// video's id is the library's: what opens or writes a proxy does so through
+// an os.Root on proxyDir, which keeps the name inside it whatever it is.
+func proxyDir(root, projectID string) string { return filepath.Join(root, proxiesDir, projectID) }
+
+func proxyName(assetID string) string { return assetID + ".mp4" }
+
 // proxyFiles are the proxies made in the store's directory root, as
 // venus_proxies has them.
 type proxyFiles struct {
@@ -133,23 +141,11 @@ func (p proxyFiles) Open(ctx context.Context, projectID, assetID, objectID strin
 	if objectID != "" && proxy.ObjectID != "" && objectID != proxy.ObjectID {
 		return nil, domain.ErrNotFound
 	}
-	// The video's id is the library's; the root keeps it inside the
-	// project's directory whatever it is.
-	file, err := os.OpenInRoot(filepath.Join(p.root, proxiesDir, projectID), assetID+".mp4")
+	file, err := os.OpenInRoot(proxyDir(p.root, projectID), proxyName(assetID))
 	if err != nil {
 		return nil, fmt.Errorf("the ready proxy of %s's video %s cannot be opened: %w", projectID, assetID, err)
 	}
 	return file, nil
-}
-
-// proxyState is how project id's video assetID's proxy stands: pending
-// while it has no row yet.
-func (s *Store) proxyState(ctx context.Context, id, assetID string) (string, error) {
-	proxy, err := s.db.VenusProxy(ctx, id, assetID)
-	if errors.Is(err, db.ErrNotFound) {
-		return db.ProxyPending, nil
-	}
-	return proxy.State, err
 }
 
 // frameOf is a frame of grant grantID's video assetID at ms milliseconds,
