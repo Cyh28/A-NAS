@@ -379,9 +379,8 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	var exported struct {
 		State string `json:"state"`
 		Film  *struct {
-			Duration   float64 `json:"duration"`
-			ExportedAt string  `json:"exportedAt"`
-			Size       int     `json:"size"`
+			ExportedAt string `json:"exportedAt"`
+			Size       int    `json:"size"`
 		} `json:"film"`
 	}
 	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &exported)
@@ -403,10 +402,22 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	// makes the film again in its place. The summary keeps the timeline's
 	// length only, without exportedAt or size (#924).
 	step("/timeline/edits", `{"baseRevision":5,"edit":{"kind":"set_in_point","slot":1,"from":3}}`, http.StatusOK, 6, true, false)
-	exported.Film = nil
-	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &exported)
-	if exported.State != "ready" || exported.Film == nil || exported.Film.Duration <= 0 || exported.Film.ExportedAt != "" || exported.Film.Size != 0 {
-		t.Fatalf("edited after its export %+v", exported)
+	var edited struct {
+		State string                     `json:"state"`
+		Film  map[string]json.RawMessage `json:"film"`
+	}
+	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &edited)
+	var length struct {
+		Duration float64 `json:"duration"`
+	}
+	decode(t, owner.do(http.MethodGet, path+"/timeline", "", nil, http.StatusOK).Body, &length)
+	var duration float64
+	if err := json.Unmarshal(edited.Film["duration"], &duration); err != nil {
+		t.Fatalf("edited after its export, the film's duration %s: %v", edited.Film["duration"], err)
+	}
+	// Only the length is left, and it is the timeline's (#924).
+	if edited.State != "ready" || len(edited.Film) != 1 || length.Duration <= 0 || duration != length.Duration {
+		t.Fatalf("edited after its export %+v, the timeline's length %v", edited, length.Duration)
 	}
 	owner.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
 	owner.do(http.MethodPost, path+"/export", `{"requestKey":"e6"}`, nil, http.StatusOK)
