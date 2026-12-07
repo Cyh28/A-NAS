@@ -89,6 +89,7 @@ func newProxyEnv(t *testing.T) (*uploadEnv, *proxyMaker, string) {
 	e := newUploadEnv(t)
 	maker := newProxyMaker(t)
 	e.store.SetProxyMaker(maker)
+	e.store.SetRoom(true)
 	project := e.uploadingAs("k1", "a.mov", "b.mov")
 	if _, err := e.give(project, 0); err != nil {
 		t.Fatal(err)
@@ -268,6 +269,53 @@ func TestAProxyWaitsForItsVideoInTheTrashAndFailsForOneGone(t *testing.T) {
 	}
 	if state, reason, _ := e.proxyRow(id); state != "failed" || reason != "source_gone" {
 		t.Fatalf("gone: %s %s", state, reason)
+	}
+}
+
+// A proxy that, at its most, would eat into the room the data volume keeps
+// waits ten minutes, uncounted, rather than filling it.
+func TestAProxyWaitsForRoomOnTheVolume(t *testing.T) {
+	e, _, id := newProxyEnv(t)
+	e.store.SetRoom(false)
+	if !e.proxyOnce() {
+		t.Fatal("nothing was due")
+	}
+	if state, _, tries := e.proxyRow(id); state != "pending" || tries != 0 {
+		t.Fatalf("no room: %s %d", state, tries)
+	}
+	noIncoming(t, e, id)
+	e.clock.advance(9 * time.Minute)
+	if e.proxyOnce() {
+		t.Fatal("looked again too soon")
+	}
+	e.clock.advance(time.Minute)
+	e.store.SetRoom(true)
+	if !e.proxyOnce() {
+		t.Fatal("not looked again")
+	}
+	if state, _, _ := e.proxyRow(id); state != "ready" {
+		t.Fatalf("room again: %s", state)
+	}
+}
+
+// A project whose grant is gone, as from a Catalog restored without it,
+// keeps its proxy pending and asks again only after ten minutes.
+func TestAProxyWhoseGrantIsGoneWaits(t *testing.T) {
+	e, _, id := newProxyEnv(t)
+	e.lib.set(func() {
+		for _, g := range e.lib.grants {
+			g.revoked = true
+		}
+	})
+	if !e.proxyOnce() {
+		t.Fatal("nothing was due")
+	}
+	if state, _, tries := e.proxyRow(id); state != "pending" || tries != 0 {
+		t.Fatalf("grant gone: %s %d", state, tries)
+	}
+	e.clock.advance(9 * time.Minute)
+	if e.proxyOnce() {
+		t.Fatal("asked again too soon")
 	}
 }
 
