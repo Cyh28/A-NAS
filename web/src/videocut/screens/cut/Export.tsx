@@ -2,7 +2,6 @@ import type { Project } from "../../api/client";
 import { useCut } from "../../app/cutStore";
 import { useExport, useFeedback } from "../../app/features";
 import { downloadFilm } from "../../app/media";
-import { isMaking } from "../../lib/pages";
 import { ActionButton } from "../../ui/ActionButton";
 import { ActionLock } from "../../ui/lock";
 import { messages } from "../../ui/messages";
@@ -42,19 +41,21 @@ export function ExportingLine({ work }: { work: Project }) {
 
 /**
  * 反馈 (M9-3): the desktop's 问题反馈 with 作品名·成片页 filled in. Always
- * there, greyed while the film is made or failed to be (the prototype, PRD
- * A.5). Until the desktop opens it from elsewhere (useFeedback), there is
- * none, as on the work cards.
+ * there, greyed only while the film is being made (the prototype, PRD A.5).
+ * Once it failed to be made it can be clicked: from the third failure the
+ * page asks to contact us (the user's decision of 12-06, #850 F2). Until
+ * the desktop opens it from elsewhere (useFeedback), there is none, as on
+ * the work cards.
  */
 export function FeedbackButton({ work }: { work: Project }) {
   const feedback = useFeedback();
-  const making = useCut((state) => isMaking(state.mode));
+  const generating = useCut((state) => state.mode === "generating");
   if (!feedback.available) return null;
   return (
     <button
       type="button"
       className={styles.feedback}
-      disabled={making}
+      disabled={generating}
       onClick={() => feedback.open({ text: work.name, source: messages.cutFeedbackSource })}
     >
       {messages.feedback}
