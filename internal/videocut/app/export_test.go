@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 )
 
 // RunOnce runs the job due first, if one is, as RunJobs would.
@@ -143,3 +146,25 @@ func (s *Store) ProxyRow(ctx context.Context, id, assetID string) (state, reason
 
 // ProxiesDir is where Venus project id's proxies are kept.
 func (s *Store) ProxiesDir(id string) string { return filepath.Join(s.root, proxiesDir, id) }
+
+// TakeExportPlace takes the background place as an export does, from the
+// proxy being made (#936); release lets it go.
+func (s *Store) TakeExportPlace(ctx context.Context) (release func(), err error) {
+	if err := s.place.takeForExport(ctx); err != nil {
+		return nil, err
+	}
+	return func() { s.place.release(); s.wakeProxies() }, nil
+}
+
+// NextProxy is the project and video whose proxy is made next, "" for none.
+func (s *Store) NextProxy(ctx context.Context) (string, string, error) {
+	proxy, _, err := s.db.NextVenusProxy(ctx, s.now())
+	if errors.Is(err, db.ErrNotFound) {
+		return "", "", nil
+	}
+	return proxy.ProjectID, proxy.AssetID, err
+}
+
+// RemoveOrphanProxies removes the proxies of projects no longer there, as
+// the service starting does.
+func (s *Store) RemoveOrphanProxies(ctx context.Context) error { return s.removeOrphanProxies(ctx) }

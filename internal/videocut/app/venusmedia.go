@@ -86,13 +86,19 @@ func (s *Store) VenusFrame(ctx context.Context, owner, id, assetID string, ms in
 
 // VenusProxy opens the preview proxy of owner's project id's video assetID
 // (getVideoCutProxy). ErrNotFound for a video not the project's;
-// ErrProxyNotReady and ErrProxyFailed as Proxies say.
-func (s *Store) VenusProxy(ctx context.Context, owner, id, assetID string) (*os.File, error) {
+// ErrProxyNotReady and ErrProxyFailed as Proxies say. One not ready moves
+// ahead in the queue (#936, 决策 4); prefetch, the page fetching the next
+// shot, moves its project alone.
+func (s *Store) VenusProxy(ctx context.Context, owner, id, assetID string, prefetch bool) (*os.File, error) {
 	_, object, err := s.venusVideo(ctx, owner, id, assetID)
 	if err != nil {
 		return nil, err
 	}
-	return s.proxies.Open(ctx, id, assetID, object)
+	file, err := s.proxies.Open(ctx, id, assetID, object)
+	if errors.Is(err, domain.ErrProxyNotReady) {
+		s.wantProxy(ctx, id, assetID, prefetch)
+	}
+	return file, err
 }
 
 // proxiesDir holds the proxies made, proxies/<project-id>/<asset-id>.mp4

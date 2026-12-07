@@ -160,3 +160,39 @@ func (c *conn) setVenusProxy(ctx context.Context, query string, args ...any) (bo
 	changed, err := result.RowsAffected()
 	return changed > 0, err
 }
+
+// YieldVenusProxy notes that project projectID's video assetID's proxy
+// gave its turn to an export at at (决策 3): it waits, made first once the
+// export ends, the try not counted.
+func (c *conn) YieldVenusProxy(ctx context.Context, projectID, assetID string, at time.Time) (bool, error) {
+	return c.setVenusProxy(ctx, `UPDATE venus_proxies SET yielded_at = ?, due_at = NULL WHERE project_id = ? AND asset_id = ?
+		AND state = 'pending'`, sqlitedb.FormatTime(at), projectID, assetID)
+}
+
+// WantVenusProxy notes that the film page asked for project projectID's
+// video assetID's proxy at at (决策 4), if it waits.
+func (c *conn) WantVenusProxy(ctx context.Context, projectID, assetID string, at time.Time) error {
+	_, err := c.q.ExecContext(ctx, `UPDATE venus_proxies SET wanted_at = ? WHERE project_id = ? AND asset_id = ? AND state = 'pending'`,
+		sqlitedb.FormatTime(at), projectID, assetID)
+	return err
+}
+
+// WantVenusProject notes that the film page asked for project projectID's
+// proxies at at: those waiting but except's (决策 4).
+func (c *conn) WantVenusProject(ctx context.Context, projectID, except string, at time.Time) error {
+	_, err := c.q.ExecContext(ctx, `UPDATE venus_proxies SET wanted_at = ? WHERE project_id = ? AND asset_id <> ? AND state = 'pending'`,
+		sqlitedb.FormatTime(at), projectID, except)
+	return err
+}
+
+// OwnerVenusProjectIDs are the ids of owner's Venus projects.
+func (c *conn) OwnerVenusProjectIDs(ctx context.Context, owner string) ([]string, error) {
+	return column[string](ctx, c.q, "SELECT id FROM venus_projects WHERE owner_user_id = ?", owner)
+}
+
+// VenusProjectExists reports whether Venus project id is there.
+func (c *conn) VenusProjectExists(ctx context.Context, id string) (bool, error) {
+	var found bool
+	err := queryRow(ctx, c.q, "SELECT EXISTS (SELECT 1 FROM venus_projects WHERE id = ?)", id).Scan(&found)
+	return found, err
+}

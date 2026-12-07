@@ -176,6 +176,13 @@ func (s *Store) exportOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer s.removeExportFiles(id)
+	// The background place, taken from the proxy being made (#936, 决策
+	// 3); the queue goes on once the export ends.
+	if err := s.place.takeForExport(ctx); err != nil {
+		return true, err
+	}
+	defer s.wakeProxies()
+	defer s.place.release()
 	size, duration, err := s.renderVenus(ctx, id)
 	if ctx.Err() != nil {
 		return true, ctx.Err()

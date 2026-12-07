@@ -27,7 +27,7 @@ func TestAVideoGivenWaitsForItsProxy(t *testing.T) {
 		t.Fatalf("listed %+v %v", listed, ok)
 	}
 	ctx := t.Context()
-	if _, err := e.store.VenusProxy(ctx, alice, project.ID, "asset:k1:a.mov"); !errors.Is(err, domain.ErrProxyNotReady) {
+	if _, err := e.store.VenusProxy(ctx, alice, project.ID, "asset:k1:a.mov", false); !errors.Is(err, domain.ErrProxyNotReady) {
 		t.Fatalf("pending: %v", err)
 	}
 	for name, ask := range map[string]struct{ owner, asset string }{
@@ -35,7 +35,7 @@ func TestAVideoGivenWaitsForItsProxy(t *testing.T) {
 		"a video not yet given": {alice, "asset:k1:b.mov"},
 		"a video of no project": {alice, "asset:other"},
 	} {
-		if _, err := e.store.VenusProxy(ctx, ask.owner, project.ID, ask.asset); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := e.store.VenusProxy(ctx, ask.owner, project.ID, ask.asset, false); !errors.Is(err, domain.ErrNotFound) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -110,19 +110,19 @@ func TestAProxyOpensOnlyOnceReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A file there before the queue set it ready is not served.
-	if _, err := e.store.VenusProxy(ctx, alice, project.ID, video); !errors.Is(err, domain.ErrProxyNotReady) {
+	if _, err := e.store.VenusProxy(ctx, alice, project.ID, video, false); !errors.Is(err, domain.ErrProxyNotReady) {
 		t.Fatalf("pending: %v", err)
 	}
 	if _, err := e.store.SetProxy(ctx, project.ID, video, "failed", "worker_failed"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.VenusProxy(ctx, alice, project.ID, video); !errors.Is(err, domain.ErrProxyFailed) {
+	if _, err := e.store.VenusProxy(ctx, alice, project.ID, video, false); !errors.Is(err, domain.ErrProxyFailed) {
 		t.Fatalf("failed: %v", err)
 	}
 	if _, err := e.store.SetProxy(ctx, project.ID, video, "ready", ""); err != nil {
 		t.Fatal(err)
 	}
-	file, err := e.store.VenusProxy(ctx, alice, project.ID, video)
+	file, err := e.store.VenusProxy(ctx, alice, project.ID, video, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestAProxyOpensOnlyOnceReady(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.VenusProxy(ctx, alice, project.ID, video); err == nil ||
+	if _, err := e.store.VenusProxy(ctx, alice, project.ID, video, false); err == nil ||
 		errors.Is(err, domain.ErrProxyNotReady) || errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("file gone: %v", err)
 	}

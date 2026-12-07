@@ -26,6 +26,9 @@ type proxyMaker struct {
 	err     error
 	during  func()
 	made    []string
+	// wait, when set, has it say so on wait and wait for ctx to end once
+	// it sent the first bytes.
+	wait chan struct{}
 }
 
 func newProxyMaker(t *testing.T) *proxyMaker {
@@ -37,7 +40,7 @@ func newProxyMaker(t *testing.T) *proxyMaker {
 	return &proxyMaker{seconds: 2, data: data, sent: -1, cut: -1}
 }
 
-func (m *proxyMaker) Proxy(_ context.Context, source *os.File, started func(float64) error, each func([]byte) error) (int64, error) {
+func (m *proxyMaker) Proxy(ctx context.Context, source *os.File, started func(float64) error, each func([]byte) error) (int64, error) {
 	m.made = append(m.made, source.Name())
 	if m.err != nil && m.cut < 0 && errors.Is(m.err, app.ErrProxyUnreadable) {
 		return 0, m.err
@@ -55,6 +58,11 @@ func (m *proxyMaker) Proxy(_ context.Context, source *os.File, started func(floa
 			return sent, err
 		}
 		sent += int64(len(chunk))
+		if m.wait != nil {
+			m.wait <- struct{}{}
+			<-ctx.Done()
+			return sent, ctx.Err()
+		}
 	}
 	if m.during != nil {
 		m.during()
@@ -139,7 +147,7 @@ func TestAVideoGivenIsMadeIntoItsProxy(t *testing.T) {
 	if listed, ok := assetOf(t, e, id, proxyVideo); !ok || listed.Proxy != "ready" {
 		t.Fatalf("listed %+v", listed)
 	}
-	file, err := e.store.VenusProxy(t.Context(), alice, id, proxyVideo)
+	file, err := e.store.VenusProxy(t.Context(), alice, id, proxyVideo, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +196,7 @@ func TestAProxyTheWorkerFailsIsTriedTwiceMore(t *testing.T) {
 	if state, reason, _ := e.proxyRow(id); state != "failed" || reason != "worker_failed" {
 		t.Fatalf("third: %s %s", state, reason)
 	}
-	if _, err := e.store.VenusProxy(t.Context(), alice, id, proxyVideo); !errors.Is(err, domain.ErrProxyFailed) {
+	if _, err := e.store.VenusProxy(t.Context(), alice, id, proxyVideo, false); !errors.Is(err, domain.ErrProxyFailed) {
 		t.Fatalf("served: %v", err)
 	}
 	noIncoming(t, e, id)

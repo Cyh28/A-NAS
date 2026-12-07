@@ -129,18 +129,40 @@ func (s *Store) proxyOnce(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// The background place, which an export takes from it (决策 3): while
+	// an export holds or waits for it, nothing is made, and the export
+	// ending wakes the queue.
+	making, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if !s.place.takeForProxy(proxy.ProjectID, cancel) {
+		return false, nil
+	}
+	defer s.place.release()
 	if err := s.db.StartVenusProxy(ctx, proxy.ProjectID, proxy.AssetID); err != nil {
 		return true, err
 	}
 	started := s.now()
 	log := s.logger.With("project", proxy.ProjectID, "asset", proxy.AssetID)
 	log.InfoContext(ctx, "a Venus proxy is being made")
-	seconds, err := s.makeProxy(ctx, proxy, grantID)
-	if ctx.Err() != nil {
+	seconds, err := s.makeProxy(making, proxy, grantID)
+	settle := context.WithoutCancel(ctx)
+	switch cause := context.Cause(making); {
+	case ctx.Err() != nil:
 		// The store stops: it waits, and is made again when it starts.
 		return true, ctx.Err()
+	case errors.Is(cause, errYieldedToExport):
+		// Made first once the export ends, the try not counted.
+		log.InfoContext(ctx, "a Venus proxy gave its turn to an export", "took", s.now().Sub(started).Round(time.Millisecond).String())
+		if _, err := s.db.YieldVenusProxy(settle, proxy.ProjectID, proxy.AssetID, s.now()); err != nil {
+			return true, err
+		}
+		return true, nil
+	case errors.Is(cause, errProxyProjectGone):
+		log.InfoContext(ctx, "a Venus proxy's project was deleted while it was made")
+		s.removeProxies(proxy.ProjectID)
+		return true, nil
 	}
-	return true, s.settleProxy(context.WithoutCancel(ctx), proxy, seconds, s.now().Sub(started), err)
+	return true, s.settleProxy(settle, proxy, seconds, s.now().Sub(started), err)
 }
 
 // settleProxy keeps what making proxy came to, after took, from an
@@ -354,7 +376,8 @@ func (s *Store) placeProxy(ctx context.Context, proxy db.VenusProxyRow, incoming
 		return err
 	}
 	if !finished {
-		_ = os.Remove(place)
+		// Deleted meanwhile: what was made of it goes too.
+		s.removeProxies(proxy.ProjectID)
 	}
 	return nil
 }
