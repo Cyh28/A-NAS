@@ -1,6 +1,6 @@
 // Resources by how long they live (docs/architecture/videocut-center.md,
 // 资源分级). Register a new one by its level before writing it.
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 // singlePlayer allows one playing element at a time: a new one pauses the
 // last, so nothing plays in the background. It does not clear the source:
@@ -37,6 +37,35 @@ export function usePreview(which: "hover" | "song") {
   const player = which === "hover" ? hoverPreview : songPreview;
   useEffect(() => () => player.stop(), [player]);
   return player;
+}
+
+/**
+ * leave runs when the page goes (页面级): when it unmounts, and when the tab
+ * is closed or the browser leaves it (pagehide), where no unmount comes. It
+ * may run more than once, so it is safe to repeat: a request it sends uses
+ * keepalive to outlive a closing tab. A page the browser kept and shows again
+ * (pageshow with persisted, from the back-forward cache) left already, so
+ * back runs: what leave let go has to begin anew. Hiding the tab
+ * (visibilitychange) is not leaving.
+ */
+export function usePageLeave(leave: () => void, back?: () => void) {
+  const latest = useRef({ leave, back });
+  useLayoutEffect(() => {
+    latest.current = { leave, back };
+  });
+  useEffect(() => {
+    const left = () => latest.current.leave();
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) latest.current.back?.();
+    };
+    window.addEventListener("pagehide", left);
+    window.addEventListener("pageshow", shown);
+    return () => {
+      window.removeEventListener("pagehide", left);
+      window.removeEventListener("pageshow", shown);
+      left();
+    };
+  }, []);
 }
 
 // perPage makes one of something for each film page, by the page's shared
