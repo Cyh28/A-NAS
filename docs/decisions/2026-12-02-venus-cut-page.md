@@ -1,7 +1,7 @@
 # Venus 成片页：窗口下限、示例作品与下载被拦截
 
-状态：decided（2026-12-02，用户（陈信）；12-03、12-04 补充契约细节、预览的代理片、预览、窄窗口与 PRD v0.5 的照改项，部分由产品经理定；12-05 补充导出的默认做法；12-06 补充审查意见里要人定的地方）
-更新时间：2026-12-06
+状态：decided（2026-12-02，用户（陈信）；12-03、12-04 补充契约细节、预览的代理片、预览、窄窗口与 PRD v0.5 的照改项，部分由产品经理定；12-05 补充导出的默认做法；12-06 补充审查意见里要人定的地方；12-07 补充代理片转码的排队与范围）
+更新时间：2026-12-07
 
 ## 问题
 
@@ -256,12 +256,25 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 
 失败的作品回准备页（要在 `lib/pages.ts` 加一条路）不在这里定，仍留在 [#852](https://github.com/zhongwater123/A-NAS/issues/852) J5。
 
+## 代理片转码（#928，12-07）
+
+写[代理片规格](../specs/venus-preview-proxy.md)时，#928 留了四件开工前要定的事。用户（liangjianshu）12-07 定：
+
+| 问题 | 决定 | 原话 |
+|---|---|---|
+| 转码和相册的剪辑分析要不要排先后 | 不排，同时跑。相册的分析是调接口跑的，和转码抢 CPU 不多 | “现在相册的分析是调用api跑的，所以不慌，可以并行” |
+| 成员正看着成片页时，没转好的镜头要不要插队先转 | 要。成片页来要某段视频的代理片而它还没转好时，这个项目还在排队的视频挪到队首，被要的那段最先 | “成片页直接插队” |
+| “上传完到成片可看 ≤30 分钟”包不包括代理片 | 不包括，不再和产品经理确认。代理片不为这条指标提速 | “30分钟这个直接否认拒绝就好” |
+| 硬件转码什么时候做 | 这一版只用 CPU。shared-dev 是 WSL2，用不了核显，测出来也代表不了实验 NAS，还要额外权限；等部署到实验 NAS 后，在 NAS 上测、写核显转码 | “硬件转码我想了一下现在在这台机子上做意义不大，增加工作量，且需要权限，我们又比较着急而且也只是小批量试跑，不如直接等部署到nas上再写nas的硬件转码” |
+
+取代 12-04“预览的代理片”里的第 1 条补充（硬件转码往后放、“30 分钟内可看成片”有风险）：风险不再要应对，硬件转码的时点改成部署到实验 NAS 之后。
+
 ## 关联
 
 - 契约：`api/components/videocut.yaml`、`api/paths/videocut.yaml`；替身 `web/src/videocut/mocks/fake.ts` 与 `handlers.test.ts`（#842）
-- 规格：[Venus 成片页](../specs/venus-cut.md)（不一致表第 10 条、“待定”下的“已定”）、[Venus](../specs/venus.md)（窗口大小、示例作品，随成片页方案合入后改）
+- 规格：[Venus 预览代理片](../specs/venus-preview-proxy.md)（代理片转码）、[Venus 成片页](../specs/venus-cut.md)（不一致表第 10 条、“待定”下的“已定”）、[Venus](../specs/venus.md)（窗口大小、示例作品，随成片页方案合入后改）
 - 技术设计：[Venus 成片页](../architecture/venus-cut.md)（实施顺序第 2 步改骨架的窗口下限）
 - 被部分取代：[2026-11-27 的决定](2026-11-27-venus-prd-gaps.md)第 3 条（窗口下限）、第 4 条（埋点，12-04）
-- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#845](https://github.com/zhongwater123/A-NAS/issues/845)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#847](https://github.com/zhongwater123/A-NAS/issues/847)、[#848](https://github.com/zhongwater123/A-NAS/issues/848)、[#849](https://github.com/zhongwater123/A-NAS/issues/849)、[#850](https://github.com/zhongwater123/A-NAS/issues/850)、[#877](https://github.com/zhongwater123/A-NAS/issues/877)、[#880](https://github.com/zhongwater123/A-NAS/issues/880)、[#910](https://github.com/zhongwater123/A-NAS/issues/910)（12-06 之后的待办）、[#886](https://github.com/zhongwater123/A-NAS/issues/886)（导出的默认做法，代码在 [`app/venusexport.go`](../../internal/videocut/app/venusexport.go)）
+- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#845](https://github.com/zhongwater123/A-NAS/issues/845)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#847](https://github.com/zhongwater123/A-NAS/issues/847)、[#848](https://github.com/zhongwater123/A-NAS/issues/848)、[#849](https://github.com/zhongwater123/A-NAS/issues/849)、[#850](https://github.com/zhongwater123/A-NAS/issues/850)、[#877](https://github.com/zhongwater123/A-NAS/issues/877)、[#880](https://github.com/zhongwater123/A-NAS/issues/880)、[#910](https://github.com/zhongwater123/A-NAS/issues/910)（12-06 之后的待办）、[#928](https://github.com/zhongwater123/A-NAS/issues/928)（代理片转码）、[#886](https://github.com/zhongwater123/A-NAS/issues/886)（导出的默认做法，代码在 [`app/venusexport.go`](../../internal/videocut/app/venusexport.go)）
 - 埋点（第 28–32 条）：[`app/track.ts`](../../web/src/videocut/app/track.ts)，测试 [`app/track.test.ts`](../../web/src/videocut/app/track.test.ts)、[`screens/cut/Tracking.test.tsx`](../../web/src/videocut/screens/cut/Tracking.test.tsx)
 - 代码：预览的空格、结尾、配乐失败、加载失败与自动滚动在 [`app/player.ts`](../../web/src/videocut/app/player.ts)、[`app/shortcuts.ts`](../../web/src/videocut/app/shortcuts.ts)、[`screens/cut/ShotTrack.tsx`](../../web/src/videocut/screens/cut/ShotTrack.tsx)，拍点与强度图（第 1、2 条）在 `ShotTrack.tsx` 和 [`screens/cut/MusicTrack.tsx`](../../web/src/videocut/screens/cut/MusicTrack.tsx)，测试在 [`screens/cut/Player.test.tsx`](../../web/src/videocut/screens/cut/Player.test.tsx)；断网的判断在 [`app/network.ts`](../../web/src/videocut/app/network.ts)；顶栏、窄窗口检查器与生成中的段落块在 [`screens/cut/CutPage.tsx`](../../web/src/videocut/screens/cut/CutPage.tsx)；添加素材（M7-4）在 [`screens/cut/AddFootage.tsx`](../../web/src/videocut/screens/cut/AddFootage.tsx)；文案在 [`ui/messages/cut.ts`](../../web/src/videocut/ui/messages/cut.ts)
