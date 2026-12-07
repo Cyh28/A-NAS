@@ -10,9 +10,10 @@
 // What plays is each video's preview proxy, made by the server ahead of time,
 // which may take minutes after the video is uploaded. Whether it is made is
 // the project's video list's (useImported): a shot whose proxy is pending
-// shows 加载中 for as long as it takes, and the list is read again every
-// ProxyPoll while the shot showing or the next one waits, until it is made
-// and loaded again; one that could not be made says 这段画面加载失败 at once
+// shows 加载中 for as long as it takes, and the list is read again as the
+// page polls (useInterval: not while the window is minimized) while the shot
+// showing or the next one waits, until it is made and loaded again; one that
+// could not be made says 这段画面加载失败 at once
 // (docs/architecture/venus-preview-proxy.md, decision 7).
 //
 // The playhead is the page's (useCutStore): the player writes it as the song
@@ -30,6 +31,7 @@ import { useImported, useSongStructure, useTimeline } from "./features";
 import { projectSongURL, proxyURL } from "./media";
 import { useNetwork } from "./network";
 import { perPage, releaseMedia } from "./resources";
+import { useInterval } from "./works";
 
 // SLOWEST is the slowest a browser plays a video: playbackRate below about
 // 1/16 throws NotSupportedError. A shot slowed more plays at 1/16 and then
@@ -76,7 +78,7 @@ export interface PlayerView {
   front: 0 | 1; // the <video> showing
   picture: boolean; // whether it has a frame to show; without, the shot is grey and says 加载中
   failed: boolean; // no frame for PICTURE_WAIT, or its proxy could not be made: it says 这段画面加载失败, with 重试
-  awaiting: boolean; // the shot showing, or the next, waits for its proxy: the video list is read again every ProxyPoll
+  awaiting: boolean; // the shot showing, or the next, waits for its proxy: the video list is read again as the page polls
 }
 
 // What the player tells the page about: the song failing to play, and a
@@ -90,10 +92,6 @@ const CONTACT_FROM = 3;
 // PictureWait is how long a shot in front may show no frame before it says
 // it failed: 10 seconds (M6-1), less in tests.
 export const PictureWait = createContext(10_000);
-
-// ProxyPoll is how often the video list is read again while a shot showing,
-// or the next, waits for its proxy: 5 seconds, less in tests.
-export const ProxyPoll = createContext(5_000);
 
 interface Film {
   workId: string;
@@ -723,9 +721,10 @@ export function usePlayerMedia(workId: string) {
   const song = useSongStructure(workId);
   const toast = useToast();
   const wait = useContext(PictureWait);
-  const poll = useContext(ProxyPoll);
+  // As every poll of the page, it stops while the window is minimized.
+  const interval = useInterval();
   const awaiting = useSyncExternalStore(player.subscribe, () => player.getView().awaiting);
-  const assets = useImported(workId, awaiting && poll).data;
+  const assets = useImported(workId, awaiting && interval).data;
   // A shot is not said to fail while the network is down, nor while it is
   // in doubt (one read failed at the network): knowing it is down is slower
   // than the shot's wait.

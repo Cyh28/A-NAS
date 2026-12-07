@@ -8,7 +8,7 @@ import "../../../test/resizeObserver";
 import { http, server } from "../../../test/server";
 import type { Timeline } from "../../api/client";
 import { CutProvider, createCutStore, select } from "../../app/cutStore";
-import { PictureWait, ProxyPoll, SLOWEST } from "../../app/player";
+import { PictureWait, SLOWEST } from "../../app/player";
 import { keys } from "../../app/works";
 import { VenusFake } from "../../mocks/fake";
 import { videocutHandlers } from "../../mocks/handlers";
@@ -98,16 +98,16 @@ function load(video: HTMLVideoElement, ok = true) {
 
 // openFilm opens the film page; wait is how long a shot may show no frame
 // before it says it failed (10 seconds on the page, by default far longer
-// than a test here), and poll how often the video list is read again while
-// a shot waits for its proxy (5 seconds on the page).
-async function openFilm(wait = 60_000, poll = 60_000) {
-  render(
+// than a test here). The page polls every 30 ms. inWindow puts it in a
+// desktop window's frame, which can be minimized (its keys then need the
+// window focused).
+async function openFilm(wait = 60_000, inWindow = false) {
+  const page = (
     <PictureWait.Provider value={wait}>
-      <ProxyPoll.Provider value={poll}>
-        <VideoCutPanel poll={30} />
-      </ProxyPoll.Provider>
-    </PictureWait.Provider>,
+      <VideoCutPanel poll={30} />
+    </PictureWait.Provider>
   );
+  render(inWindow ? <div data-window-id="videocut">{page}</div> : page);
   await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
   await screen.findByRole("button", { name: messages.shot(1) });
   // The film is the player's once the song's place in it is read.
@@ -668,7 +668,7 @@ describe("while a video's proxy is being made (#937)", () => {
 
   it("asks for a shot's proxy not made yet, says 加载中 past the wait, and loads it again once made", async () => {
     fake.setProxy(workId, a, "pending");
-    await openFilm(50, 50);
+    await openFilm(50);
     const player = screen.getByRole("region", { name: messages.player });
     // Asked for all the same, as the one watched: the server moves it up its queue.
     expect(front().getAttribute("src")).toMatch(/\/proxy$/);
@@ -694,7 +694,7 @@ describe("while a video's proxy is being made (#937)", () => {
   it("says 这段画面加载失败 at once when the proxy could not be made, and counts no failure towards 联系我们", async () => {
     // The server gives up on it after two more reads of the list.
     fake.setProxy(workId, a, "pending", { to: "failed", looks: 2 });
-    await openFilm(60_000, 50);
+    await openFilm(60_000);
     const player = screen.getByRole("region", { name: messages.player });
     load(front(), false);
     expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
@@ -708,7 +708,7 @@ describe("while a video's proxy is being made (#937)", () => {
 
   it("reads the list again for the next shot's proxy, and asks for it again as the one watched once it is in front", async () => {
     fake.setProxy(workId, b, "pending");
-    await openFilm(50, 50);
+    await openFilm(50);
     const player = screen.getByRole("region", { name: messages.player });
     load(front());
     const behind = back();
@@ -735,7 +735,7 @@ describe("while a video's proxy is being made (#937)", () => {
 
   it("loads the next shot again once its proxy is made, no longer as a prefetch", async () => {
     fake.setProxy(workId, b, "pending");
-    await openFilm(50, 50);
+    await openFilm(50);
     const behind = back();
     load(behind, false);
     fake.setProxy(workId, b, "ready");
@@ -744,7 +744,7 @@ describe("while a video's proxy is being made (#937)", () => {
 
   it("leaves a picture that loaded while the list said its proxy was not made", async () => {
     fake.setProxy(workId, b, "pending");
-    await openFilm(50, 50);
+    await openFilm(50);
     const player = screen.getByRole("region", { name: messages.player });
     load(front());
     const behind = back();
@@ -781,12 +781,25 @@ describe("while a video's proxy is being made (#937)", () => {
     expect(behind.getAttribute("src")).toMatch(new RegExp(`/assets/${encodeURIComponent(c)}/proxy$`));
   });
 
+  it("stops reading the list while the window is minimized, and reads it again once it is back", async () => {
+    fake.setProxy(workId, a, "pending");
+    await openFilm(60_000, true);
+    await waitFor(() => expect(reads()).toBeGreaterThan(2));
+    // The desktop hides a minimized window's frame and keeps the page mounted.
+    const frame = found(document.querySelector<HTMLElement>("[data-window-id]"), "window");
+    act(() => frame.setAttribute("hidden", ""));
+    await stopsReading();
+    act(() => frame.removeAttribute("hidden"));
+    const restored = reads();
+    await waitFor(() => expect(reads()).toBeGreaterThan(restored + 1));
+  });
+
   it("does not read the list again while no shot showing or next waits", async () => {
     // c's is slot 3: neither the shot showing nor the next.
     fake.setProxy(workId, a, "ready");
     fake.setProxy(workId, b, "ready");
     fake.setProxy(workId, c, "pending");
-    await openFilm(60_000, 50);
+    await openFilm(60_000);
     await waitFor(() => expect(reads()).toBe(1));
     await pause(300);
     expect(reads()).toBe(1);
