@@ -58,10 +58,10 @@ func fragmentSample(t testing.TB) []byte {
 // probed is what go-mp4 reads of an MP4: the first track's samples, how
 // long they play and how many are keyframes, and where moov and mdat are.
 type probed struct {
-	samples, keyframes int
-	duration           uint64
-	fragmented         bool
-	moov, mdat         int64
+	samples    int
+	duration   uint64
+	fragmented bool
+	moov, mdat int64
 }
 
 func probe(t *testing.T, data []byte) probed {

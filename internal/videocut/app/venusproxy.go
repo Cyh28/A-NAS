@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/zhongwater123/A-NAS/internal/atomicfile"
-	"github.com/zhongwater123/A-NAS/internal/photos"
 	"github.com/zhongwater123/A-NAS/internal/videocut/db"
 	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
@@ -276,11 +275,11 @@ func (s *Store) makeProxy(ctx context.Context, proxy db.VenusProxyRow, grantID s
 func (s *Store) openProxySource(ctx context.Context, proxy db.VenusProxyRow, grantID string) (*os.File, error) {
 	file, opened, err := s.grants.Open(ctx, grantID, proxy.AssetID)
 	if assetGone(err) {
-		looked, err := s.lookupAssets(ctx, grantID, []string{proxy.AssetID})
+		trashed, err := s.assetTrashed(ctx, grantID, proxy.AssetID)
 		if err != nil {
 			return nil, domain.GrantError(err)
 		}
-		if len(looked) == 1 && looked[0].Status == photos.GrantTrashed {
+		if trashed {
 			return nil, errProxyTrashed
 		}
 		return nil, errProxySourceGone
