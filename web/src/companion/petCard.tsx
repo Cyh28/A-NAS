@@ -468,6 +468,7 @@ function Card({
   // the Tab order and of what a screen reader reads, its hit area and its spoken lines included, so a key
   // that leaves the window does not land on it unseen and ask it something, or put it to sleep.
   const hidden = useBehindWindow();
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   /**
    * A sleep or wake written while the page is hidden or under the local console's screen saver: it is
    * applied when the member is back, its animations being videos too.
@@ -550,7 +551,9 @@ function Card({
     // window shown, is the member coming back to the companion: what waited is told then. It goes by the
     // marks on <main>, which a resize changes without a word about the window on top.
     const stopWindows = watchBehindWindow((behind) => {
-      if (!behind) wake();
+      // MenuAt renders outside the inert layer. Dismiss it when its companion disappears.
+      if (behind) setMenu(null);
+      else wake();
     });
     setCompanionPaused(document.hidden);
     if (!document.hidden) timer = window.setTimeout(rest, IDLE_MS);
@@ -937,7 +940,6 @@ function Card({
   // menu key opens its own small menu (the desktop's Radix menu, ui/Menu.tsx): quiet (it sleeps) or wake,
   // and hide on this device, the same modes as Settings (quiet.ts). Hidden, it is called back in Settings'
   // overview.
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const mode = useCompanionMode();
 
   const ask = useRef<() => boolean>(() => false);

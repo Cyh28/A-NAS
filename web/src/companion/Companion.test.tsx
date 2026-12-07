@@ -1339,6 +1339,28 @@ describe("what VNAS asks of the companion", () => {
   });
 
   describe("its own menu", () => {
+    it("dismisses the open menu when the page narrows and keeps it closed when the page widens", async () => {
+      serve([IDLE]);
+      const { pet } = await mount(
+        <main data-window-shown="">
+          <Companion />
+        </main>,
+      );
+      const desktop = screen.getByRole("main");
+      fireEvent.contextMenu(pet);
+      expect(screen.getByRole("menu", { name: "大肥鱼" })).toContainElement(document.activeElement as HTMLElement);
+
+      act(() => desktop.setAttribute("data-phone", ""));
+      await waitFor(() => expect(pet.closest("[inert]")).not.toBeNull());
+      expect(screen.queryByRole("menu")).toBeNull();
+
+      act(() => desktop.removeAttribute("data-phone"));
+      await waitFor(() => expect(pet.closest("[inert]")).toBeNull());
+      expect(screen.queryByRole("menu")).toBeNull();
+      fireEvent.contextMenu(pet);
+      expect(screen.getByRole("menu", { name: "大肥鱼" })).toBeInTheDocument();
+    });
+
     it("opens on a right click and makes it quiet, then wakes it", async () => {
       serve([IDLE, "睡觉-开始", "睡觉-循环", "睡觉-起来"]);
       const { pet } = await mount();
