@@ -8,7 +8,7 @@ const TYPE = "application/x-venus-candidate";
 export interface DraggedCandidate {
   beat: string; // the beat to put in, as useEditor's replace takes it
   at?: number; // where the search hit, seconds into the video: the shot is cut around it
-  from?: "search"; // a search result (M8-2), as the page's events tell a result taken (app/track.ts)
+  reply?: string; // the reply it is a search result of (M8-2), as the page's events tell a result taken (app/track.ts)
 }
 
 /** Starts a candidate's drag (dragstart): what the drop reads. */
@@ -84,7 +84,7 @@ export function droppedCandidate(data: Pick<DataTransfer, "getData">): DraggedCa
     return undefined;
   }
   if (typeof value !== "object" || value === null) return undefined;
-  const { beat, at, from } = value as Record<string, unknown>;
+  const { beat, at, reply } = value as Record<string, unknown>;
   if (typeof beat !== "string" || (at !== undefined && typeof at !== "number")) return undefined;
-  return { beat, ...(at !== undefined && { at }), ...(from === "search" && { from }) };
+  return { beat, ...(at !== undefined && { at }), ...(typeof reply === "string" && reply !== "" && { reply }) };
 }

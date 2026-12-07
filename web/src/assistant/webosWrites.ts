@@ -28,7 +28,8 @@ const SYSTEM = "这一步会改动设置、账号或系统";
 const ANY = "这一步会改动 NAS 上的内容";
 
 const RULES: Rule[] = [
-  // Harmless: new things, list membership, favorites, tags, play records and marks.
+  // Harmless: new things, list membership, favorites, tags, play records and marks,
+  // and the events VideoCut's film page reports of what was done on it (#877).
   route("POST", `spaces/${ID}/directories`),
   route("POST", `notifications/${ID}/acknowledge`),
   route("POST", `shares/${ID}/(view|read)`),
@@ -51,6 +52,7 @@ const RULES: Rule[] = [
   route("POST", "music/plays"),
   route("POST", "music/playlists"),
   route("POST", `music/playlists/${ID}/tracks`),
+  route("POST", `videocut/projects/${ID}/events`),
   // Asked, with what the member is told.
   route("POST", "shares", SHARES),
   route("POST", `shares/${ID}/(messages|revoke)`, SHARES),

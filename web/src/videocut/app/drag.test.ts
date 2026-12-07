@@ -30,6 +30,18 @@ describe("dragging a candidate onto a shot card (M8-2)", () => {
     expect(droppedCandidate(plain)).toEqual({ beat: "b/1" });
   });
 
+  it("carries the reply a search result is of, and leaves out one that is not a reply's id (#877 S1)", () => {
+    const result = transfer();
+    dragCandidate(result, { beat: "c/2", at: 1, reply: "reply:1" });
+    expect(droppedCandidate(result)).toEqual({ beat: "c/2", at: 1, reply: "reply:1" });
+
+    for (const text of ['{"beat":"c/2","reply":3}', '{"beat":"c/2","reply":""}', '{"beat":"c/2","from":"search"}']) {
+      const data = transfer();
+      data.setData("application/x-venus-candidate", text);
+      expect(droppedCandidate(data)).toEqual({ beat: "c/2" });
+    }
+  });
+
   it("reads nothing from another drag, or from data that is not a candidate", () => {
     const file = transfer();
     file.setData("text/plain", "a.mp4");

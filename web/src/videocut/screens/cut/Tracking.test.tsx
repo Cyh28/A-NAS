@@ -285,4 +285,72 @@ describe("埋点 (PRD 3.6): the film page's user side", () => {
     const exports = kept().filter((event) => event.name.startsWith("export."));
     expect(exports[1].data).toMatchObject({ seconds: expect.any(Number) });
   });
+
+  // opens the work's film page with shot 1 selected and the assistant shown.
+  async function openWithShot1() {
+    render(<VideoCutPanel poll={30} />);
+    await userEvent.click(await screen.findByRole("button", { name: fake.project(workId).name }));
+    await userEvent.click(await screen.findByRole("button", { name: messages.shot(1) }));
+    await userEvent.click(screen.getByRole("tab", { name: messages.assistant }));
+  }
+
+  it("takes a result as the reply that showed it, though a later reply showed it too (#877 S1)", async () => {
+    await openWithShot1();
+    // The stand-in finds the same beats for both sentences.
+    await say("找鲸鱼");
+    const whales = await within(log()).findByRole("region", { name: chat.group("鲸鱼", 6) });
+    await say("找海边");
+    await within(log()).findByRole("region", { name: chat.group("海边", 6) });
+
+    // The first reply's second result clicked into shot 1, and its fourth dragged onto shot 2.
+    await changes(() => userEvent.click(resultsIn(whales)[1]));
+    const carried = dataTransfer();
+    fireEvent.dragStart(resultsIn(whales)[3], { dataTransfer: carried });
+    await changes(() => fireEvent.drop(button(messages.shot(2)), { dataTransfer: carried }));
+
+    await userEvent.click(button(messages.back));
+    await waitFor(() => {
+      expect(named("page.leave")).toHaveLength(1);
+      expect(named("search.pick")).toHaveLength(2);
+    });
+    expect(named("search.pick").map((event) => event.data)).toEqual([
+      expect.objectContaining({ keyword: "鲸鱼", rank: 2, slot: 1 }),
+      expect.objectContaining({ keyword: "鲸鱼", rank: 4, slot: 2 }),
+    ]);
+  });
+
+  it("counts a sentence's 未点即改写 as it is sent, though a result is taken while its reply is awaited (#877 S2)", async () => {
+    await openWithShot1();
+    await say("找鲸鱼");
+    const whales = await within(log()).findByRole("region", { name: chat.group("鲸鱼", 6) });
+
+    // The next reply is held until a result of the first was taken.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      anyRequest.post(
+        `${window.location.origin}/api/v1/videocut/projects/:projectId/assistant`,
+        async ({ params, request }) => {
+          const body = (await request.json()) as { text: string; slot?: number };
+          await held;
+          return HttpResponse.json(fake.ask(String(params.projectId), body.text, body.slot));
+        },
+      ),
+    );
+    await say("找海边");
+    await changes(() => userEvent.click(resultsIn(whales)[0]));
+    release();
+    await within(log()).findByRole("region", { name: chat.group("海边", 6) });
+
+    await userEvent.click(button(messages.back));
+    await waitFor(() => {
+      expect(named("page.leave")).toHaveLength(1);
+      expect(named("search")).toHaveLength(2);
+    });
+    // 找海边 was sent with none of 鲸鱼's taken: a rewrite, and the pick after it counts it.
+    expect(named("search")[1].data).toMatchObject({ query: "找海边", rewrites: 1 });
+    expect(named("search.pick")[0].data).toMatchObject({ keyword: "鲸鱼", rank: 1, rewrites: 1 });
+  });
 });

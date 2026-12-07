@@ -424,16 +424,17 @@ export function useAssistant(workId: string) {
       if (awaitingReply(store.get())) throw new Error("a reply is awaited");
       const add = (entry: ChatEntry) => store.set({ chat: [...store.get().chat, entry] });
       add(slot === undefined ? { from: "member", text } : { from: "member", text, slot });
+      const searched = trackSearch(workId, text);
       const given = new AbortController();
       const timer = setTimeout(() => given.abort(), ASSISTANT_TIMEOUT);
       try {
         const reply = await ask(workId, text, slot, given.signal);
         add({ from: "assistant", reply });
-        trackSearch(workId, text, reply);
+        searched(reply);
         return reply;
       } catch (error) {
         add({ from: "assistant", failed: given.signal.aborted ? messages.chat.timeout : messages.chat.failed });
-        trackSearch(workId, text, { failed: given.signal.aborted ? "timeout" : "error" });
+        searched({ failed: given.signal.aborted ? "timeout" : "error" });
         throw error;
       } finally {
         clearTimeout(timer);

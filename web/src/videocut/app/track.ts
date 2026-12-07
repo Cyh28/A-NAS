@@ -19,10 +19,11 @@
 // left, the page sends what is left with keepalive, as workspace/PageView
 // does, so a closing tab does not wait for the answer (sendBeacon cannot
 // carry the CSRF header): only the newest 60 KiB, what browsers take, and
-// the rest the next time the page sends in this tab. A batch that failed for the network or a busy
-// server is sent again with its key on the next send, at most 500 events
-// kept, the oldest dropped first; one the server refuses, or does not take
-// yet (501), is dropped, unsaid.
+// the rest the next time the page sends in this tab. A batch that failed for
+// the network or a busy server is sent again with its key, three at a time,
+// the oldest first, and after a 429 (too many) not before the next
+// heartbeat (#877); at most 500 events kept, the oldest dropped first. One
+// the server refuses, or does not take yet (501), is dropped, unsaid.
 import { useEffect, useRef } from "react";
 
 import { APIError } from "../../api/client";
@@ -34,6 +35,10 @@ export const HEARTBEAT_EVERY = 30_000;
 export const SEND_WITHIN = 2_000;
 export const SEND_AT = 50;
 export const KEEP_AT_MOST = 500;
+// RESEND_AT_ONCE is how many batches that failed a send takes again, the
+// oldest first: all of them each time would be hundreds of requests a
+// minute once the network is back, against a server that limits them (429).
+export const RESEND_AT_ONCE = 3;
 // The contract's bounds: events in one request, fields of one event, and
 // characters of one value.
 const BATCH = 100;
@@ -69,6 +74,10 @@ const again = (error: unknown) =>
   error.status === 429 ||
   (error.status >= 500 && error.status !== 501);
 
+// How a send is made: soon after an event, as a heartbeat, or as the page
+// is hidden or left.
+type Sending = "soon" | "heartbeat" | "leaving";
+
 // Outbox is a work's events not sent yet, and the batches to send again. It
 // outlives the page in this tab: a batch that failed as the member left goes
 // the next time the page sends.
@@ -77,6 +86,9 @@ class Outbox {
   private failed: Batch[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private made = 0;
+  // limited is whether the server said too many (429) since the last
+  // heartbeat: until the next, what failed is not sent again.
+  private limited = false;
 
   constructor(private readonly workId: string) {}
 
@@ -87,13 +99,17 @@ class Outbox {
     else if (soon) this.timer ??= setTimeout(() => this.send(), SEND_WITHIN);
   }
 
-  // send sends what waits and what failed. leaving, the page is closing: it
-  // sends the newest batches within LEAVING_BUDGET with keepalive, and keeps
-  // the rest for the next time the page sends in this tab.
-  send(leaving = false) {
+  // send sends what waits, and RESEND_AT_ONCE of the batches that failed,
+  // the oldest first; none of those after a 429 until the next heartbeat.
+  // leaving, the page is closing: it sends the newest batches within
+  // LEAVING_BUDGET with keepalive, the failed among them, and keeps the rest
+  // for the next time the page sends in this tab.
+  send(sending: Sending = "soon") {
     clearTimeout(this.timer);
     this.timer = undefined;
-    const batches = this.failed.splice(0);
+    const leaving = sending === "leaving";
+    if (sending === "heartbeat") this.limited = false;
+    const batches = leaving ? this.failed.splice(0) : this.limited ? [] : this.failed.splice(0, RESEND_AT_ONCE);
     try {
       while (this.waiting.length > 0) batches.push(this.batch());
     } catch {
@@ -117,6 +133,7 @@ class Outbox {
     for (const batch of now) {
       void reportEvents(this.workId, batch.key, batch.events, leaving).catch((error: unknown) => {
         if (!again(error)) return;
+        if (error instanceof APIError && error.status === 429) this.limited = true;
         this.failed.push(batch);
         this.failed.sort((a, b) => a.made - b.made);
         this.trim();
@@ -151,6 +168,7 @@ class Outbox {
 
 // A group of search results shown (M8-2), to know which one a pick took.
 interface Group {
+  messageId: string; // the reply that showed it
   beats: string[];
   keyword: string;
 }
@@ -237,7 +255,7 @@ function open(workId: string, state: Project["state"]): () => void {
   track(workId, "page.enter", { page, state });
   const tick = setInterval(() => {
     heartbeat(workId, opening);
-    opening.outbox.send();
+    opening.outbox.send("heartbeat");
   }, HEARTBEAT_EVERY);
   const shownOrHidden = () => {
     if (!document.hidden) {
@@ -246,7 +264,7 @@ function open(workId: string, state: Project["state"]): () => void {
     }
     heartbeat(workId, opening);
     opening.shownSince = undefined;
-    opening.outbox.send(true);
+    opening.outbox.send("leaving");
   };
   document.addEventListener("visibilitychange", shownOrHidden);
   return () => {
@@ -255,7 +273,7 @@ function open(workId: string, state: Project["state"]): () => void {
     heartbeat(workId, opening);
     track(workId, "page.leave", { page, seconds: seconds(opening.shown) }, false);
     if (openings.get(workId) === opening) openings.delete(workId);
-    opening.outbox.send(true);
+    opening.outbox.send("leaving");
   };
 }
 
@@ -323,47 +341,63 @@ export function trackShot(workId: string, op: Edit | "undo" | "redo" | "refresh"
 
 /**
  * trackSearch keeps a sentence sent to the assistant (M8) and what came of
- * it: the reply's kind and category, the keyword searched and how many it
- * found, or why no reply came. rewrites is how many sentences, this one
- * too, were sent after results were shown with none taken since (未点即改写).
+ * it: it is called as the sentence is sent, and answers what keeps the
+ * reply's kind and category, the keyword searched and how many it found, or
+ * why no reply came, once that is known. rewrites is how many sentences,
+ * this one too, were sent after results were shown with none taken since
+ * (未点即改写), counted as it is sent: a result taken while the reply is
+ * awaited does not take this sentence back.
  */
-export function trackSearch(workId: string, query: string, reply: AssistantReply | { failed: "timeout" | "error" }) {
+export function trackSearch(
+  workId: string,
+  query: string,
+): (reply: AssistantReply | { failed: "timeout" | "error" }) => void {
   const opening = openings.get(workId);
-  if (!opening) return;
+  if (!opening) return () => undefined;
   opening.rewrites = opening.untaken ? opening.rewrites + 1 : 0;
-  const came =
-    "failed" in reply
-      ? { failed: reply.failed }
-      : {
-          kind: reply.kind,
-          category: reply.category,
-          messageId: reply.id,
-          keyword: reply.group?.title,
-          results: reply.group?.items.length ?? 0,
-        };
-  track(workId, "search", { query, ...came, rewrites: opening.rewrites });
-  if ("failed" in reply || !reply.group) return;
-  opening.groups.push({ beats: reply.group.items.map((item) => item.beat), keyword: reply.group.title });
-  opening.untaken = true;
+  const { rewrites } = opening;
+  return (reply) => {
+    // The page open now keeps it: after a return from the browser's cache
+    // (pageshow) that is another opening, whose page shows the reply too.
+    const shown = openings.get(workId);
+    if (!shown) return;
+    const came =
+      "failed" in reply
+        ? { failed: reply.failed }
+        : {
+            kind: reply.kind,
+            category: reply.category,
+            messageId: reply.id,
+            keyword: reply.group?.title,
+            results: reply.group?.items.length ?? 0,
+          };
+    track(workId, "search", { query, ...came, rewrites });
+    if ("failed" in reply || !reply.group) return;
+    shown.groups.push({
+      messageId: reply.id,
+      beats: reply.group.items.map((item) => item.beat),
+      keyword: reply.group.title,
+    });
+    shown.untaken = true;
+  };
 }
 
 /**
  * trackPick keeps a search result taken into slot (M8-2), clicked or
  * dragged: which one of its group it was, from 1, and the sentences sent
- * before it with none taken. A beat no group showed is not a pick.
+ * before it with none taken. messageId is the reply that showed it: an
+ * earlier reply's result is that reply's, though a later one showed the
+ * same beat. A beat that reply did not show is not a pick.
  */
-export function trackPick(workId: string, beat: string, slot: number) {
+export function trackPick(workId: string, messageId: string, beat: string, slot: number) {
   const opening = openings.get(workId);
-  if (!opening) return;
-  for (const group of [...opening.groups].reverse()) {
-    const at = group.beats.indexOf(beat);
-    if (at < 0) continue;
-    const { rewrites } = opening;
-    track(workId, "search.pick", { rank: at + 1, results: group.beats.length, keyword: group.keyword, slot, rewrites });
-    opening.untaken = false;
-    opening.rewrites = 0;
-    return;
-  }
+  const group = opening?.groups.find((shown) => shown.messageId === messageId);
+  const at = group?.beats.indexOf(beat) ?? -1;
+  if (!opening || !group || at < 0) return;
+  const { rewrites } = opening;
+  track(workId, "search.pick", { rank: at + 1, results: group.beats.length, keyword: group.keyword, slot, rewrites });
+  opening.untaken = false;
+  opening.rewrites = 0;
 }
 
 /**

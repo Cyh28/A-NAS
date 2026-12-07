@@ -33,7 +33,11 @@ export function Reply({
   const group = reply.kind === "results" ? reply.group : undefined;
   return (
     <article className={styles.reply}>
-      {group ? <Results workId={workId} group={group} /> : <p className={styles.line}>{sentenceOf(reply, tag)}</p>}
+      {group ? (
+        <Results workId={workId} messageId={reply.id} group={group} />
+      ) : (
+        <p className={styles.line}>{sentenceOf(reply, tag)}</p>
+      )}
       <Rating workId={workId} messageId={reply.id} rating={rating} />
     </article>
   );
@@ -113,7 +117,7 @@ function answerOf(answer: NonNullable<AssistantReply["answer"]>): string | undef
 // group asked for one shot replaces the one selected when it is clicked
 // (待产品确认). While the film cannot be edited (the sample, an edit being
 // made, 导出中) they are grey and cannot be dragged.
-function Results({ workId, group }: { workId: string; group: Group }) {
+function Results({ workId, messageId, group }: { workId: string; messageId: string; group: Group }) {
   const store = useCutStore();
   const toast = useToast();
   const editor = useEditor(workId);
@@ -137,14 +141,16 @@ function Results({ workId, group }: { workId: string; group: Group }) {
               dragCandidate(
                 event.dataTransfer,
                 item.at === undefined
-                  ? { beat: item.beat, from: "search" }
-                  : { beat: item.beat, at: item.at, from: "search" },
+                  ? { beat: item.beat, reply: messageId }
+                  : { beat: item.beat, at: item.at, reply: messageId },
               )
             }
             onClick={() => {
               const slot = store.get().selectedSlot;
               if (slot === null) return toast(chat.dragHint);
-              void editor.replace(slot, item.beat, item.at).then((made) => made && trackPick(workId, item.beat, slot));
+              void editor
+                .replace(slot, item.beat, item.at)
+                .then((made) => made && trackPick(workId, messageId, item.beat, slot));
             }}
           >
             <img src={frameURL(workId, item.assetId, item.at ?? item.from)} alt="" draggable={false} />
