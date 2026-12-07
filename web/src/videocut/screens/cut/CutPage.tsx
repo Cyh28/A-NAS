@@ -20,6 +20,7 @@ import { Slot } from "../../ui/Slot";
 import { useToast } from "../../ui/Toast";
 import styles from "../layout.module.css";
 import { Assistant } from "./Assistant";
+import cut from "./cut.module.css";
 import { ExportButtons, ExportingLine, FeedbackButton } from "./Export";
 import { Making, MakingFailed } from "./Making";
 import { MusicTrack } from "./MusicTrack";
@@ -234,10 +235,10 @@ function Inspector({ mode, work, close }: { mode: CutMode; work: Project; close:
           {messages.collapse}
         </button>
       </div>
-      <Tabs.Content value="assistant" className={styles.inspectorPanel}>
+      <Tabs.Content value="assistant" className={`${styles.inspectorPanel} ${cut.tabPanel}`}>
         <Assistant workId={workId} tag={tag} />
       </Tabs.Content>
-      <Tabs.Content value="shot" className={styles.inspectorPanel}>
+      <Tabs.Content value="shot" className={`${styles.inspectorPanel} ${cut.tabPanel}`}>
         {selected !== null && <ThisShot workId={workId} slot={selected} />}
       </Tabs.Content>
     </Tabs.Root>
