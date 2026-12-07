@@ -53,12 +53,17 @@ const (
 	// proxyRecheck is how long a proxy whose original is in the trash, or
 	// that found no room, waits before it is tried again.
 	proxyRecheck = 10 * time.Minute
+	// maxProxySeconds is the longest original a proxy is made of: a day.
+	// The length is the worker's reading of a member's file, which a broken
+	// or crafted one can make anything; past a day, or not a number, it is
+	// unreadable rather than a bound that never fits, or overflows.
+	maxProxySeconds = 24 * 60 * 60
 )
 
-// proxyLimit is the most bytes a proxy of an original seconds long may
-// come to (决策 5, 输出上限): 4 Mbit/s for its length and one more 8 Mbit
-// buffer, half as much again for the fragments and the estimate, and 1 MiB
-// for the index.
+// proxyLimit is the most bytes a proxy of an original seconds long, at most
+// maxProxySeconds, may come to (决策 5, 输出上限): 4 Mbit/s for its length
+// and one more 8 Mbit buffer, half as much again for the fragments and the
+// estimate, and 1 MiB for the index.
 func proxyLimit(seconds float64) int64 {
 	return int64((seconds*4e6/8+8e6/8)*1.5) + 1<<20
 }
@@ -169,7 +174,10 @@ func (s *Store) proxyOnce(ctx context.Context) (bool, error) {
 func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds float64, took time.Duration, cause error) error {
 	project, asset := proxy.ProjectID, proxy.AssetID
 	log := s.logger.With("project", project, "asset", asset, "seconds", seconds, "took", took.Round(time.Millisecond).String())
-	var err error
+	var (
+		kept bool
+		err  error
+	)
 	switch reason := proxyFailure(cause); {
 	case cause == nil:
 		speed := 0.0
@@ -183,28 +191,39 @@ func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds
 		// a Catalog restored without the grant keeps the project, and its
 		// proxy waits rather than asking again and again.
 		log.InfoContext(ctx, "a Venus proxy's project lost its grant", "error", cause)
-		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
+		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case errors.Is(cause, errProxyTrashed):
 		log.InfoContext(ctx, "a Venus proxy waits for its video to leave the trash")
-		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
+		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case noSpace(cause), errors.Is(cause, errProxyNoRoom):
 		log.WarnContext(ctx, "a Venus proxy found no room on the VideoCut store", "error", cause)
-		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
+		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
+	case errors.Is(cause, errProxyStore):
+		// VideoCut's own disk, not the worker: it waits for it, uncounted.
+		log.WarnContext(ctx, "a Venus proxy waits for the VideoCut store to keep it", "error", cause)
+		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case errors.Is(cause, domain.ErrPhotosUnavailable):
 		log.WarnContext(ctx, "a Venus proxy's video could not be reached", "error", cause)
-		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRetry), false)
+		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRetry), false)
 	case reason != "":
 		log.WarnContext(ctx, "a Venus proxy failed", "reason", reason, "error", cause)
-		_, err = s.db.FailVenusProxy(ctx, project, asset, reason)
+		kept, err = s.db.FailVenusProxy(ctx, project, asset, reason)
 	case proxy.Tries+1 >= proxyTries:
 		log.WarnContext(ctx, "a Venus proxy failed", "reason", db.ProxyWorkerFailed, "tries", proxy.Tries+1, "error", cause)
-		_, err = s.db.FailVenusProxy(ctx, project, asset, db.ProxyWorkerFailed)
+		kept, err = s.db.FailVenusProxy(ctx, project, asset, db.ProxyWorkerFailed)
 	default:
 		log.InfoContext(ctx, "a Venus proxy is tried again", "tries", proxy.Tries+1, "error", cause)
-		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(time.Duration(proxy.Tries+1)*proxyRetry), true)
+		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(time.Duration(proxy.Tries+1)*proxyRetry), true)
 	}
 	if err != nil {
 		return fmt.Errorf("settling project %s's proxy of %s (%v): %w", project, asset, cause, err)
+	}
+	if !kept {
+		// Its project was deleted while it was made, before the place was
+		// taken (removeProxies cancels only the proxy holding it): what the
+		// try left in its directory goes too.
+		log.InfoContext(ctx, "a Venus proxy's project was deleted while it was made")
+		s.removeProxies(project)
 	}
 	return nil
 }
@@ -230,7 +249,20 @@ var (
 	// errProxyNoRoom: the proxy, at its most, would eat into the room the
 	// data volume keeps.
 	errProxyNoRoom = errors.New("no room for the proxy")
+	// errProxyStore: VideoCut's own disk could not keep the proxy (a
+	// directory, a file, a write, a rename, the database); not the
+	// worker's failure, so the proxy waits rather than counts a try.
+	errProxyStore = errors.New("the VideoCut store could not keep the proxy")
 )
+
+// storeError is err, VideoCut's own disk failing, as errProxyStore; nil
+// stays nil.
+func storeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errProxyStore, err)
+}
 
 // makeProxy makes proxy, reaching its video by grantID, and puts it in its
 // place, ready: it answers how long the original is, as the worker said.
@@ -246,11 +278,11 @@ func (s *Store) makeProxy(ctx context.Context, proxy db.VenusProxyRow, grantID s
 	dir := filepath.Join(s.root, proxiesDir, proxy.ProjectID)
 	incoming := filepath.Join(dir, proxyIncomingDir)
 	if err := os.MkdirAll(incoming, 0o700); err != nil {
-		return 0, err
+		return 0, storeError(err)
 	}
 	root, err := os.OpenRoot(incoming)
 	if err != nil {
-		return 0, err
+		return 0, storeError(err)
 	}
 	defer func() { _ = root.Close() }()
 	fragmented, plain := proxy.AssetID+".frag.mp4", proxy.AssetID+".mp4"
@@ -303,69 +335,62 @@ func (s *Store) receiveProxy(ctx context.Context, root *os.Root, name string, so
 		return 0, err
 	}
 	defer func() { _ = stream.Close() }()
-	if seconds <= 0 {
-		return 0, fmt.Errorf("%w: the worker read no length", ErrProxyUnreadable)
+	// NaN and the infinities are no length either.
+	if !(seconds > 0 && seconds <= maxProxySeconds) {
+		return 0, fmt.Errorf("%w: the worker read a length of %v seconds", ErrProxyUnreadable, seconds)
 	}
 	// The fragments and the plain MP4 made of them are both kept a while.
 	limit := proxyLimit(seconds)
 	if ok, err := s.admits(root.Name(), 2*limit); err != nil {
-		return seconds, err
+		return seconds, storeError(err)
 	} else if !ok {
 		return seconds, errProxyNoRoom
 	}
 	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return seconds, err
+		return seconds, storeError(err)
 	}
 	defer func() { _ = out.Close() }()
-	bounded := &boundedWriter{w: out, left: limit}
-	received, err := io.Copy(bounded, stream)
-	if bounded.over {
-		return seconds, errProxyTooLarge
+	// One byte past the bound tells a proxy too large; a write that fails
+	// is the store's, a read the worker's.
+	written := &writeErr{w: out}
+	received, err := io.Copy(written, io.LimitReader(stream, limit+1))
+	if written.err != nil {
+		return seconds, storeError(written.err)
 	}
 	if err != nil {
 		return seconds, err
+	}
+	if received > limit {
+		return seconds, errProxyTooLarge
 	}
 	if received == 0 {
 		return seconds, fmt.Errorf("%w: the worker sent nothing", ErrProxyUnreadable)
 	}
-	return seconds, out.Close()
-}
-
-// boundedWriter writes to w until left bytes are written; more is
-// errProxyTooLarge.
-type boundedWriter struct {
-	w    io.Writer
-	left int64
-	over bool
-}
-
-func (b *boundedWriter) Write(p []byte) (int, error) {
-	if int64(len(p)) > b.left {
-		b.over = true
-		return 0, errProxyTooLarge
-	}
-	b.left -= int64(len(p))
-	return b.w.Write(p)
+	return seconds, storeError(out.Close())
 }
 
 // flattenProxyIn rewrites the fragmented MP4 from in root as the plain MP4
-// to, synced.
+// to, synced. What cannot be rewritten is errProxyFlatten; anything else is
+// the store's.
 func flattenProxyIn(root *os.Root, from, to string) error {
 	in, err := root.Open(from)
 	if err != nil {
-		return err
+		return storeError(err)
 	}
 	defer func() { _ = in.Close() }()
 	out, err := root.OpenFile(to, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return storeError(err)
 	}
 	if err := flattenProxy(in, out); err != nil {
 		_ = out.Close()
-		return err
+		if errors.Is(err, errProxyFlatten) {
+			return err
+		}
+		return storeError(err)
 	}
-	return errors.Join(out.Sync(), out.Close())
+	return storeError(errors.Join(out.Sync(), out.Close()))
 }
 
 // placeProxy moves the proxy made, name in incoming, to its place in dir
@@ -373,14 +398,14 @@ func flattenProxyIn(root *os.Root, from, to string) error {
 func (s *Store) placeProxy(ctx context.Context, proxy db.VenusProxyRow, incoming *os.Root, name, dir string) error {
 	// The root made name from the video's id: it is a name in incoming.
 	if _, err := incoming.Stat(name); err != nil {
-		return err
+		return storeError(err)
 	}
 	place := filepath.Join(dir, proxy.AssetID+".mp4")
 	if err := os.Rename(filepath.Join(dir, proxyIncomingDir, name), place); err != nil {
-		return err
+		return storeError(err)
 	}
 	if err := atomicfile.SyncDir(dir); err != nil {
-		return err
+		return storeError(err)
 	}
 	var finished bool
 	err := s.db.Update(ctx, func(tx *db.Tx) error {
@@ -389,7 +414,7 @@ func (s *Store) placeProxy(ctx context.Context, proxy db.VenusProxyRow, incoming
 		return err
 	})
 	if err != nil {
-		return err
+		return storeError(err)
 	}
 	if !finished {
 		// Deleted meanwhile: what was made of it goes too.

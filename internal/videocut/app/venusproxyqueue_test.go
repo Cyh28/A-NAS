@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -214,8 +215,14 @@ func TestAProxyTheWorkerFailsIsTriedTwiceMore(t *testing.T) {
 // cannot be rewritten fail as unreadable at once.
 func TestAnUnreadableProxyFailsAtOnce(t *testing.T) {
 	for name, change := range map[string]func(*proxyMaker){
-		"unreadable":     func(m *proxyMaker) { m.err = app.ErrProxyUnreadable },
-		"no length":      func(m *proxyMaker) { m.seconds = 0 },
+		"unreadable": func(m *proxyMaker) { m.err = app.ErrProxyUnreadable },
+		"no length":  func(m *proxyMaker) { m.seconds = 0 },
+		// A broken or crafted file's length: no bound that never fits or
+		// overflows (past a day, not a number).
+		"not a number":   func(m *proxyMaker) { m.seconds = math.NaN() },
+		"endless":        func(m *proxyMaker) { m.seconds = math.Inf(1) },
+		"past a day":     func(m *proxyMaker) { m.seconds = 1e9 },
+		"overflowing":    func(m *proxyMaker) { m.seconds = 1e13 },
 		"past its bound": func(m *proxyMaker) { m.seconds, m.data = 0.01, make([]byte, 3<<20) },
 		"no MP4":         func(m *proxyMaker) { m.data = []byte("not an MP4 at all") },
 		"nothing":        func(m *proxyMaker) { m.data = nil },
@@ -295,6 +302,52 @@ func TestAProxyWaitsForRoomOnTheVolume(t *testing.T) {
 	}
 	if state, _, _ := e.proxyRow(id); state != "ready" {
 		t.Fatalf("room again: %s", state)
+	}
+}
+
+// VideoCut's own disk failing, here its room unreadable, is not the
+// worker's: the proxy waits ten minutes, uncounted, and never fails as
+// worker_failed for it.
+func TestAProxyTheStoreCannotKeepWaitsUncounted(t *testing.T) {
+	e, maker, id := newProxyEnv(t)
+	e.store.SetRoomError(errors.New("statfs failed"))
+	for range 4 {
+		if !e.proxyOnce() {
+			t.Fatal("nothing was due")
+		}
+		if state, _, tries := e.proxyRow(id); state != "pending" || tries != 0 {
+			t.Fatalf("store failing: %s %d", state, tries)
+		}
+		noIncoming(t, e, id)
+		e.clock.advance(9 * time.Minute)
+		if e.proxyOnce() {
+			t.Fatal("looked again too soon")
+		}
+		e.clock.advance(time.Minute)
+	}
+	if maker.made != 4 {
+		t.Fatalf("made %d", maker.made)
+	}
+	e.store.SetRoom(true)
+	if !e.proxyOnce() {
+		t.Fatal("not looked again")
+	}
+	if state, _, _ := e.proxyRow(id); state != "ready" {
+		t.Fatalf("store back: %s", state)
+	}
+}
+
+// A project deleted before its proxy took the background place, so that
+// deleting it stopped nothing, keeps no directory once the try fails.
+func TestAProxyOfAProjectDeletedBeforeItWasTakenLeavesNothing(t *testing.T) {
+	e, maker, id := newProxyEnv(t)
+	maker.cut, maker.err = 1000, errors.New("the worker stopped")
+	maker.during = func() { e.store.Exec(t, "DELETE FROM venus_projects WHERE id = ?", id) }
+	if !e.proxyOnce() {
+		t.Fatal("nothing was due")
+	}
+	if _, err := os.Stat(e.store.ProxiesDir(id)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("left: %v", err)
 	}
 }
 

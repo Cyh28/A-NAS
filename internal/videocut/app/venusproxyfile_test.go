@@ -14,35 +14,6 @@ import (
 	"github.com/abema/go-mp4"
 )
 
-// memFile is an in-memory io.WriteSeeker.
-type memFile struct {
-	data []byte
-	at   int64
-}
-
-func (m *memFile) Write(p []byte) (int, error) {
-	if end := m.at + int64(len(p)); end > int64(len(m.data)) {
-		m.data = append(m.data, make([]byte, end-int64(len(m.data)))...)
-	}
-	copy(m.data[m.at:], p)
-	m.at += int64(len(p))
-	return len(p), nil
-}
-
-func (m *memFile) Seek(offset int64, whence int) (int64, error) {
-	switch whence {
-	case io.SeekCurrent:
-		offset += m.at
-	case io.SeekEnd:
-		offset += int64(len(m.data))
-	}
-	if offset < 0 {
-		return 0, errors.New("before the start")
-	}
-	m.at = offset
-	return offset, nil
-}
-
 // fragmentSample is the fragmented proxy FFmpeg made as the worker does
 // (frag_keyframe+empty_moov+default_base_moof): 2 seconds, 30 frames a
 // second, a keyframe a second, B-frames.
@@ -104,11 +75,11 @@ func probe(t *testing.T, data []byte) probed {
 // and finds the same keyframes.
 func TestAFragmentedProxyIsRewrittenWithItsIndexFirst(t *testing.T) {
 	fragmented := fragmentSample(t)
-	out := &memFile{}
-	if err := flattenProxy(bytes.NewReader(fragmented), out); err != nil {
+	var out bytes.Buffer
+	if err := flattenProxy(bytes.NewReader(fragmented), &out); err != nil {
 		t.Fatal(err)
 	}
-	before, after := probe(t, fragmented), probe(t, out.data)
+	before, after := probe(t, fragmented), probe(t, out.Bytes())
 	if !before.fragmented || after.fragmented {
 		t.Fatalf("fragmented before %v, after %v", before.fragmented, after.fragmented)
 	}
@@ -123,7 +94,7 @@ func TestAFragmentedProxyIsRewrittenWithItsIndexFirst(t *testing.T) {
 		t.Skip("FFmpeg is not installed")
 	}
 	dir := t.TempDir()
-	for name, data := range map[string][]byte{"frag.mp4": fragmented, "plain.mp4": out.data} {
+	for name, data := range map[string][]byte{"frag.mp4": fragmented, "plain.mp4": out.Bytes()} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -162,7 +133,7 @@ func TestAProxyThatCannotBeRewrittenIsUnreadable(t *testing.T) {
 		"its moov alone":   fragmented[:moovEnd(t, fragmented)],
 		"its samples gone": shrinkLastMdat(t, fragmented),
 	} {
-		if err := flattenProxy(bytes.NewReader(data), &memFile{}); !errors.Is(err, errProxyFlatten) {
+		if err := flattenProxy(bytes.NewReader(data), io.Discard); !errors.Is(err, errProxyFlatten) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -201,11 +172,11 @@ func FuzzFlattenProxy(f *testing.F) {
 	f.Add(fragmented[:len(fragmented)/3])
 	f.Add([]byte{0, 0, 0, 8, 'f', 't', 'y', 'p'})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		out := &memFile{}
-		if err := flattenProxy(bytes.NewReader(data), out); err != nil {
+		var out bytes.Buffer
+		if err := flattenProxy(bytes.NewReader(data), &out); err != nil {
 			return
 		}
-		if _, err := mp4.Probe(bytes.NewReader(out.data)); err != nil {
+		if _, err := mp4.Probe(bytes.NewReader(out.Bytes())); err != nil {
 			t.Fatalf("the rewritten proxy does not read: %v", err)
 		}
 	})

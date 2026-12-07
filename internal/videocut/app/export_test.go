@@ -73,6 +73,12 @@ func (s *Store) SetRoom(room bool) {
 	s.admits = func(string, int64) (bool, error) { return room, nil }
 }
 
+// SetRoomError makes the data volume's room unreadable, err, as from
+// statfs failing.
+func (s *Store) SetRoomError(err error) {
+	s.admits = func(string, int64) (bool, error) { return false, err }
+}
+
 // UseMusic makes jobs take their songs from music rather than the store.
 func (s *Store) UseMusic(music Music) { s.jobMusic = music }
 
