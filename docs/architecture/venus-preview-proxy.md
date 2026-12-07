@@ -32,7 +32,7 @@
 新加协程 `RunVenusProxies`：一次转一段，转完取下一段，没有活时睡到被唤醒或 1 分钟后再看。视频交来、成片页来要、导出结束时唤醒它。
 
 - 不走持久任务：那个调度协程一次只跑一步，转码会挡住生成；任务的“需要处理”“取消”这些语义代理片也用不上。
-- 一次只转一段：转码和导出共用一个进程内名额，见决策 3。
+- 一次只转一段，整个剪辑服务全局一路，不是每个项目一路：转码和导出共用一个进程内名额，见决策 3。FFmpeg Worker 自己不限代理片的并发（12-07 [决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)），靠这里保证转长片时全机 2 个后台名额至少留 1 个给别的剪辑操作。
 
 ### 2. 状态单独一张表，按“项目 + 素材”记
 
@@ -45,7 +45,8 @@
 | `reason` | 失败原因：`unreadable`、`source_gone`、`worker_failed` |
 | `tries` | `worker_failed` 已经试了几次 |
 | `due_at` | 重试、等回收站、磁盘满时，最早什么时候再试 |
-| `wanted_at` | 成片页最近来要的时间，插队用（决策 4） |
+| `wanted_at` | 成片页最近来要这个项目的时间，项目一层的插队（决策 4） |
+| `asked_at` | 成片页最近单独来要这一段的时间，镜头一层的插队（决策 4） |
 | `yielded_at` | 最近一次让给导出的时间（决策 3） |
 
 - **为什么不挂在 `venus_files` 上**：那张表整行保存，挂在上面的列会被别的路径写回旧值；而且同一个资产可能在两个文件行上出现，按文件记会转两次、写同一个文件。按“项目 + 素材”记，一个资产只转一次。
@@ -58,8 +59,10 @@
 **取下一段**：`state = 'pending'`、`due_at` 已到、项目还有授权的行里，按这个先后：
 
 1. `yielded_at` 不为空的（让给导出、被打断的那段）；
-2. `wanted_at` 不为空的，新的先（决策 4 说怎样让正在看的镜头排在预取的前面）；
+2. `wanted_at` 不为空的，新的先；同一个项目里再按 `asked_at`，不为空的、新的先（决策 4 说怎样让正在看的镜头排在预取的前面）；
 3. 其余按交来的先后。
+
+转好或失败时，`due_at`、`wanted_at`、`asked_at`、`yielded_at` 一起清掉。
 
 ### 3. 和导出共用一个后台名额，导出来了转码停下
 
@@ -75,14 +78,14 @@
 
 `VenusProxy` 回 `ErrProxyNotReady` 时：
 
-- 被要的那一行：`wanted_at` 设成现在再加 1 毫秒，排在本项目最前。同一行 10 秒内只写一次。网页预取的下一个镜头不走这一条，只随下面的项目一起排（见本节末）。
-- 这个项目其余 `pending` 的行：`wanted_at` 设成现在。同一个项目 10 秒内只写一次。
+- 项目一层：这个项目所有 `pending` 的行，`wanted_at` 设成现在。同一个项目 10 秒内只写一次。
+- 镜头一层：被要的那一行，`asked_at` 设成现在，在本项目里排最前。同一行 10 秒内只写一次。网页预取的下一个镜头不走这一层，只随项目一起排（见本节末）。
 - 然后唤醒转码协程。正在转的那段不停，转完就轮到插队的。
 - 几个项目先后来要时，后来要的排在前面，就是“后来的成员在看，先顾他”。
 
-两层节流分开算，所以成员 10 秒内换看另一个镜头，那个镜头照样排到第一。
+两层记在两列，节流也分开算，所以成员 10 秒内换看另一个镜头，那个镜头照样排到第一；项目一层后来再被要（比如预取），也只刷新 `wanted_at`，抹不掉正在看的那段在 `asked_at` 上的领先。第一稿两层共用 `wanted_at`、被要的那段多加 1 毫秒，项目一层刷新时会把它和其余拉平，由交来的先后决定谁先，预取的可能排到正在看的前面（#942 评审）。
 
-**正在看的镜头先于预取的**：播放器给当前镜头设好地址后，紧接着给下一个镜头设地址预取（`app/player.ts` 的 `load`）。两个都是 `pending` 时，若都按“新的先”，后到的预取请求会排到正在看的前面。所以预取的地址带 `prefetch=1`（`getVideoCutProxy` 加这个可选查询参数），服务端对它只做项目一层的插队，不做“被要的那一行”那一层。
+**正在看的镜头先于预取的**：播放器给当前镜头设好地址后，紧接着给下一个镜头设地址预取（`app/player.ts` 的 `load`）。两个都是 `pending` 时，若都按“新的先”，后到的预取请求会排到正在看的前面。所以预取的地址带 `prefetch=1`（`getVideoCutProxy` 加这个可选查询参数），服务端对它只做项目一层的插队，不做镜头一层。网页只在素材列表还说下一个镜头是 `pending` 时才带 `prefetch=1`；已知转好的，预取和正在看用同一个地址，浏览器只存一份（#939 评审）。
 
 **`pending` 的镜头网页照样要设地址**：插队靠这次请求触发。决策 7 只是不让它走 10 秒报失败，地址照设，拿到 409 也不重拉；转好后由轮询换上。
 
@@ -94,10 +97,10 @@
 |---|---|
 | 输入 | 1 个只读描述符：原片。不传可写的描述符，守住不变量 16 |
 | 参数 | 没有可调的。请求按 `DisallowUnknownFields` 解码，规格全由 Worker 定 |
-| 命令 | 编码照 [#841 的复现命令](../research/venus-cut-preview-proxy.md#复现)：libx264 veryfast、crf 23、`-maxrate 4M -bufsize 8M`、`-g 30`、`yuv420p`、`-an -sn -dn`。缩放改成封顶：短边不足 720 不放大（`min(720, 短边)`），#841 的命令会放大。按拍摄方向转正；线程照 `editThreads`，nice 10，`Background` 优先级 |
+| 命令 | 编码照 [#841 的复现命令](../research/venus-cut-preview-proxy.md#复现)：libx264 veryfast、crf 23、`-maxrate 4M -bufsize 8M`、`yuv420p`、`-an -sn -dn`。关键帧不用 #841 的 `-g 30`，改用 `-force_key_frames expr:gte(t,n_forced)` 按时间每秒一个：`-g` 数的是帧，24、25 fps 时间隔 1.2 秒以上，5 fps 或可变帧率的录屏会有好几秒，拖动时跳得慢（#943 评审）。缩放改成封顶：短边不足 720 不放大（`min(720, 短边)`），#841 的命令会放大。按拍摄方向转正；线程照 `editThreads`，nice 10，`Background` 优先级 |
 | 输出 | 照 `stream` 出分段 MP4：`-movflags frag_keyframe+empty_moov+default_base_moof`，关键帧每秒一个，所以每秒一个分段。FFmpeg 写进管道、不打开任何输出文件，Worker 照 `frames` 的写法发回：先回一条带原片时长的成功，再把数据分成多条消息发，然后一条空消息，最后一条结果，写明 FFmpeg 是否正常退出、一共发了多少字节。分段 MP4 不是最终的代理片，剪辑中心收完再整理（见下） |
-| 原片时长 | Worker 先用 ffprobe 读原片时长，放进第一条回应。读不出时长回 `unreadable`。剪辑中心用它算输出上限，不用 `venus_files.duration`：那是浏览器报的，可能为空或不准 |
-| 时限 | Worker 用自己读到的时长定：60 秒加时长的 4 倍，到时停下 FFmpeg、结果回超时。4 倍是给 4 线程、和分析同时跑留的余量，部署到实验 NAS 量过速度后再收紧。本身不设固定封顶，但 Worker 实例有 `RuntimeMaxSec=8h`（`anas-ffmpeg@.service`），所以一段最多转 8 小时；按 4 倍算，原片超过约 2 小时就可能先碰到这条，被 systemd 停掉后按 Worker 出故障重试，第 3 次失败记 `worker_failed` |
+| 原片时长 | Worker 先用 ffprobe 读原片时长，放进第一条回应。读不出时长、没有视频流回 `unreadable`；ffprobe 被信号杀掉（如内存不足）回 `failed`，按 Worker 出故障重试，不记 `unreadable`（#943 评审）。剪辑中心用它算输出上限，不用 `venus_files.duration`：那是浏览器报的，可能为空或不准。时长来自成员的文件，坏的或造出来的文件能报出任何数，所以剪辑中心把不是数、不大于 0 或超过一天的时长记 `unreadable`，免得上限永远放不下（每 10 分钟空等一次）或算溢出变成没有上限（#942 评审） |
+| 时限 | Worker 用自己读到的时长定：60 秒加时长的 4 倍，到时停下 FFmpeg、结果回 `failed`。FFmpeg 被信号杀掉也回 `failed`。4 倍是给 4 线程、和分析同时跑留的余量，部署到实验 NAS 量过速度后再收紧。本身不设固定封顶，但 Worker 实例有 `RuntimeMaxSec=8h`（`anas-ffmpeg@.service`），所以一段最多转 8 小时；按 4 倍算，原片超过约 2 小时就可能先碰到这条，被 systemd 停掉后按 Worker 出故障重试，第 3 次失败记 `worker_failed` |
 | 编码方式 | 只在一个函数里选，现在只有 libx264。以后加核显转码只改这里，剪辑中心不用动 |
 
 剪辑中心收到后边收边写进自己目录里的临时文件（决策 6），所以磁盘满时它自己就能看到 `ENOSPC`。
@@ -111,7 +114,7 @@
 - Worker 的输出来自用户上传的原片，要当不可信的输入解析：整理前先过输出上限；解析或整理失败按 `unreadable` 记；整理函数加 fuzz 测试。
 - 整理时多一份临时文件，磁盘上同时有两份，整理完删掉分段那份。
 
-**输出上限**由剪辑中心边写边数，超过就停下、按 `unreadable` 记：上限是（Worker 报来的原片时长 × 4 Mbit/s + 8 Mbit）× 1.5 + 1 MiB。照 `assemble` 的推法（[剪辑中心技术设计](videocut-center.md#ffmpeg-worker-的新操作)）：码率上限 4 Mbit/s 乘时长；VBV 缓冲开头约九成满，最多再多出一个 `bufsize` 8 Mbit；1.5 倍留给分段的 `moof` 与估算误差；1 MiB 给 `moov` 这些索引。不加 8 Mbit 时，3 秒左右、画面复杂的 1080p 短片就会被误判超限。
+**输出上限**由剪辑中心边写边数，超过就停下、按 `unreadable` 记；Worker 按同一个公式也数一遍，下一块会超过时停下 FFmpeg、结果回 `too_large`。公式是：上限是（Worker 报来的原片时长 × 4 Mbit/s + 8 Mbit）× 1.5 + 1 MiB。照 `assemble` 的推法（[剪辑中心技术设计](videocut-center.md#ffmpeg-worker-的新操作)）：码率上限 4 Mbit/s 乘时长；VBV 缓冲开头约九成满，最多再多出一个 `bufsize` 8 Mbit；1.5 倍留给分段的 `moof` 与估算误差；1 MiB 给 `moov` 这些索引。不加 8 Mbit 时，3 秒左右、画面复杂的 1080p 短片就会被误判超限。
 
 
 ### 6. 存放：每个项目一个目录，先写临时文件
@@ -123,7 +126,8 @@
 ### 7. 网页：等待中的镜头转好后自动重载
 
 - 素材列表里 `proxy = pending` 的镜头显示灰块“加载中”，不走 10 秒报失败；地址照设，好让服务端插队（决策 4）。这是 12-04 决定里“网页据此把还没转好的镜头显示成灰块”的本意；10 秒报失败只用于 `ready` 却拉不到的镜头。
-- 当前镜头或下一个镜头是 `pending` 时，网页每 5 秒重拉一次素材列表；变成 `ready` 就重载这个镜头的地址。没有 `pending` 的镜头时不轮询。
+- 当前镜头或下一个镜头是 `pending` 时，网页每 5 秒重拉一次素材列表；变成 `ready` 就重载这个镜头的地址。没有 `pending` 的镜头时不轮询。轮询用页面已有的 `useInterval()`，和别的轮询一样，窗口最小化时停、恢复后接着查（#939 评审）。
+- 只重载还没出过画面或已经失败的镜头。素材列表有缓存、只在等待时才轮询，它说的 `pending` 可能早已过时：服务端早已转好、画面已经出来的镜头，列表后来才说 `ready`，不丢掉已缓冲的画面重拉（#939 评审）。预取的镜头转到前台时同样处理。
 - 素材列表说 `failed` 时，镜头立刻显示“这段画面加载失败”，不再等 10 秒：网页已经知道拉不到了。已导入素材里照[决定记录](../decisions/2026-12-02-venus-cut-page.md)第 46 条置灰、标“无法预览”。
 - 代码在 `app/player.ts` 与素材列表的查询（`useImported`），是网页一侧的改动，单列为实施顺序的第 5 项，在本 PR 里做（12-07 [决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）。成片页规格 M6-1 的“10 秒报失败”跟着加了这个例外。
 
@@ -159,12 +163,15 @@
 | 输出超限 | 剪辑中心边写边数，超过决策 5 的上限 | 停下、删临时文件，`failed(unreadable)` |
 | 原片在回收站 | `grants.Open` 回资产不在，再用授权的 `lookup`（`assetStates`）查到它在回收站 | 仍 `pending`，`due_at` 设成 10 分钟后，不计次数。恢复后接着转 |
 | 原片不在了 | `grants.Open` 回资产不在，`lookup` 也查不到它（已彻底删除或看不到了）；或打开的 `object_id` 和这行不同（这行 `object_id` 为空时不比） | `failed(source_gone)` |
-| 授权被撤销 | `grants.Open` 回授权错误。只有删项目时才会撤销 | 丢弃，不改状态：这行随项目一起删了 |
+| 授权被撤销 | `grants.Open` 回授权错误。只有删项目时才会撤销 | 不记失败：这行通常随项目一起删了；万一项目还在（比如恢复的目录里少了授权），仍 `pending`，10 分钟后再看，不计次数 |
 | Worker 出故障 | `ErrUnavailable`、`ErrInterrupted`、`ErrFailed`、超时、读连接出错；没收到最后那条结果就断了，或结果说失败、字节数对不上（决策 5“怎样算收完整”） | 删临时文件，`tries` 加 1，1 分钟、2 分钟后再试；第 3 次还不行就 `failed(worker_failed)` |
 | 被导出抢走名额 | 转码的上下文被决策 3 取消 | 删临时文件，仍 `pending`，记 `yielded_at`，不计次数 |
-| 磁盘空间不足 | 剪辑中心写临时文件时 `ENOSPC` | 删临时文件，仍 `pending`，`due_at` 设成 10 分钟后，不计次数，记一条警告 |
+| 磁盘空间不足 | 开始前按输出上限估算，会吃进数据卷要留的余量；或写临时文件时 `ENOSPC` | 删临时文件，仍 `pending`，`due_at` 设成 10 分钟后，不计次数，记一条警告 |
+| 剪辑中心自己的存储出错 | 建目录、写、改名、查剩余空间或写库出错（不是 Worker 的错） | 删临时文件，仍 `pending`，10 分钟后再试，不计次数，记一条警告；不会因此记成 `worker_failed`（#942 评审） |
+| 相册暂时连不上 | 打开原片时相册回不可用 | 仍 `pending`，1 分钟后再试，不计次数 |
+| Worker 还不会做代理片 | 滚动更新时新剪辑服务配旧 Worker，旧 Worker 回不认识 `proxy` 操作 | **还没处理**：现在按 Worker 出故障计次，约 3 分钟后记 `failed(worker_failed)`，Worker 更新后也不再转。留到接上真实 Worker（#943）时一起做：适配器把“不认识的操作”映射成单独的错误，队列按“在等 Worker 更新”处理，留在 `pending`、不计次数（12-07 [决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)） |
 | 服务重启 | 启动时 | 删掉所有 `.incoming/`；库里 `pending` 的照常排队 |
-| 删项目 | `DeleteVenusProject` | 表里的行随项目删；事务提交后，正在转的是这个项目就取消，再删 `proxies/<项目 ID>/` |
+| 删项目 | `DeleteVenusProject` | 表里的行随项目删；事务提交后，正在转的是这个项目就取消，再删 `proxies/<项目 ID>/`。队列刚取出这个项目的一段、还没拿到名额时删的，那次转码结束、发现这行已经没了，再删一次这个项目的目录（#942 评审） |
 | 删账号 | `RemoveAccount` | 在事务里先列出这位成员的 Venus 项目 ID，提交后照删项目的做法处理 |
 | 漏删的目录 | 服务启动时对一次账 | `proxies/` 下没有对应项目的目录删掉，照 `removeOrphanFilms` |
 
@@ -231,3 +238,4 @@
 - 调研：[成片页预览的代理片](../research/venus-cut-preview-proxy.md)
 - 代码：[`venusmedia.go`](../../internal/videocut/app/venusmedia.go)、[`venusexport.go`](../../internal/videocut/app/venusexport.go)、[`venusassets.go`](../../internal/videocut/app/venusassets.go)、[`db/venus.go`](../../internal/videocut/db/venus.go)、[`ffmpegworker/command.go`](../../internal/ffmpegworker/command.go)、[`ffmpegworker/client.go`](../../internal/ffmpegworker/client.go)、[`ffmpegworker/edit.go`](../../internal/ffmpegworker/edit.go)、[`ffmpegworker/admission.go`](../../internal/ffmpegworker/admission.go)、[`web/src/videocut/app/player.ts`](../../web/src/videocut/app/player.ts)
 - issue：[#928](https://github.com/zhongwater123/A-NAS/issues/928)（父 issue [#689](https://github.com/zhongwater123/A-NAS/issues/689)）
+- 实现 PR：[#943](https://github.com/zhongwater123/A-NAS/pull/943)（Worker 的 `proxy` 操作，第 1 项）、[#942](https://github.com/zhongwater123/A-NAS/pull/942)（第 2–4 项）、[#939](https://github.com/zhongwater123/A-NAS/pull/939)（第 5 项）；本文标“评审”的地方是这三个 PR 评审后改的做法
