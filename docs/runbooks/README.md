@@ -6,6 +6,7 @@
 
 - [恢复没有成员的家庭](family-recovery.md)（家长恢复码与旧家庭备份恢复）
 - [配置实验 NAS 的 SSH 开发账号](bootstrap-experimental-nas-ssh.md)（verified）
+- [为开发者开、撤实验 NAS 的 SSH 账号](manage-developer-ssh-accounts.md)（draft；实验 NAS 上的账号见[当前状态](../status/CURRENT.md)）
 - [部署 M1 API 到实验 NAS](deploy-m1-api-to-experimental-nas.md)（historical；已被系统服务部署取代）
 - [验证 Debian Linux Adapter](verify-linux-host-state-adapter.md)（verified）
 - [部署 Web 桌面预览到实验 NAS](deploy-web-preview-to-experimental-nas.md)（superseded；仅 SSH 隧道仍适用）
@@ -33,6 +34,7 @@
 - [安装与移除照片打分](install-and-remove-photo-scoring.md)（draft；系统测试已验证，实验 NAS 待执行）
 - [从每天的备份恢复共享工作区](restore-workspace-database.md)（draft；实验 NAS 待执行）
 - [安装剪辑的内置曲库](install-videocut-catalog.md)（draft；原曲不进仓库，内测期间用 10 首测试歌，实验 NAS 待执行）
+- [安装剪辑的示例作品](install-videocut-sample.md)（draft；从导出过的真作品手工取出时间线、素材列表与成片，部署 Venus 时必做，实验 NAS 待执行）
 - [启用配乐分析](enable-videocut-music.md)（draft；allin1 版权待议期间只手动装在实验 NAS 上，待执行）
 - [在实验 NAS 上演示剪辑中心](demo-videocut-center.md)（draft；只在实验 NAS 上用 drop-in 打开，待执行）
 - [内测期间把卡片描述交给外部接口](enable-remote-card-descriptions.md)（draft；#648 内测临时，`videocut-center` 合进 `main` 前随加入它的提交删除，待执行）

@@ -67,6 +67,11 @@ func (w Workers) options(grants Grants, markers app.Markers, logger *slog.Logger
 		client := videocutcompute.Client{SocketPath: w.ComputeSocket}
 		options.Compute, options.JobCompute = client, client
 	}
+	// The FFmpeg Worker makes the videos' preview proxies (#928) when it
+	// has the proxy operation; without it they stay pending.
+	if worker, ok := w.Media.(app.ProxyWorker); ok {
+		options.ProxyMaker = app.WorkerProxyMaker(worker)
+	}
 	if w.PlanAnswers != "" {
 		options.Planner = external.FixedPlanner{Dir: w.PlanAnswers}
 	}
@@ -178,7 +183,9 @@ func Run(ctx context.Context, config Config) error {
 			assistant.Serve(protocol.Assistant(store, config.Logger))
 			return &servedStore{Store: store, assistant: assistant}, nil
 		},
-		API:            func(store *servedStore) http.Handler { return protocol.New(store.Store, config.Logger) },
+		API: func(_ context.Context, store *servedStore) http.Handler {
+			return protocol.New(store.Store, config.Logger)
+		},
 		Remove:         func(store *servedStore) accountremoval.Remove { return RemoveAccount(store.Store) },
 		Upkeep:         func(ctx context.Context, store *servedStore) { store.Upkeep(ctx) },
 		UpkeepInterval: app.UpkeepInterval,
@@ -207,6 +214,11 @@ func Local(ctx context.Context, root string, config LocalConfig) (http.Handler, 
 	// Development has no licensed songs unless they are installed: the demo
 	// catalog stands in for them (docs/runbooks/install-videocut-catalog.md).
 	if err := app.WriteDemoCatalog(filepath.Join(root, app.CatalogDir)); err != nil {
+		return nil, nil, nil, err
+	}
+	// Nor the sample cut from evaluation videos: the demo sample stands in
+	// (docs/runbooks/install-videocut-sample.md, #852 G7).
+	if err := app.WriteDemoSample(filepath.Join(root, app.SampleDir)); err != nil {
 		return nil, nil, nil, err
 	}
 	store, err := app.Open(ctx, root, config.options(config.Grants, nil, config.Logger))

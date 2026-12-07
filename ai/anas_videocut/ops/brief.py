@@ -18,6 +18,10 @@ from ..algo.prompts import CARD_MARKS
 # The template the data and the schema go with (prompts/<TEMPLATE>.md); a recut's (#596) starts from a version's plan.
 TEMPLATE = "plan-v2"
 RECUT_TEMPLATE = "plan-v3"
+# A Venus film's (#852, docs/architecture/venus-generate.md 决策 3): one version, a slot a shot, two spare beats. The
+# request says venus; a first-release request does not and is briefed as before. Starred videos are not marked: the
+# fill puts them in (venusfill.go).
+VENUS_TEMPLATE = "plan-v4"
 # What a member who asked for nothing gets: the eighth version's cases each wrote their own.
 DEFAULT_INSTRUCTION = "按拍摄时间顺序，把这些素材剪成一个有开头、中间和结尾的短片"
 
@@ -48,6 +52,8 @@ def music_parts(m):
 def recut(request, data):
     """A recut's brief also carries the member's sentence and the plan it starts from: base holds the version's
     outline and, for each part and picture, the beats it was cut with, what it shows and how it links."""
+    if request.get("venus"):
+        return data, VENUS_TEMPLATE
     if not request.get("change"):
         return data, TEMPLATE
     base = request.get("base") or {}
@@ -84,7 +90,7 @@ def shots_brief(request):
     case, opts = case_of(request)
     m, picked = request["music"], request["picked"]
     cards = {c["id"]: c for c in numbered(request["cards"])}
-    built = planrules.shots_request(case, opts, picked, cards, m)
+    built = planrules.shots_request(case, opts, picked, cards, m, venus=bool(request.get("venus")))
     slots = built["slots"]
     parts = []
     for n, (p, secs) in enumerate(zip(picked["parts"], built["seconds"], strict=True), 1):

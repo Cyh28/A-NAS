@@ -2,6 +2,8 @@ package db
 
 import (
 	"database/sql"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +81,85 @@ func TestGoingBackBeforeJobKindsForgetsEditsAndRecuts(t *testing.T) {
 	}
 }
 
+// The step that ties jobs to Venus projects (#852) keeps the first
+// release's jobs as they were and queues the projects queued by when they
+// last changed; going back forgets the Venus jobs and what hangs on them,
+// and keeps the rest.
+func TestVenusJobsComeAndGoWithTheirStep(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlitedb.Open(t.TempDir()+"/videocut.db", sqlitedb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	exec := func(statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+	count := func(query string) int {
+		t.Helper()
+		var n int
+		if err := db.QueryRowContext(ctx, query).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return n
+	}
+	before := schema
+	before.Steps = schema.Steps[:13]
+	if err := sqlitedb.Migrate(ctx, db, before); err != nil {
+		t.Fatal(err)
+	}
+	at := "2026-12-01T08:00:00Z"
+	exec(`INSERT INTO projects(id, owner_user_id, name, grant_id, state, created_at, updated_at) VALUES('project:1', 'user:alice', '海边', 'grant:1', 'ready', '`+at+`', '`+at+`')`,
+		`INSERT INTO jobs(id, owner_user_id, project_id, request_key, settings_json, state, not_before, created_at, updated_at)
+			VALUES('job:1', 'user:alice', 'project:1', 'k1', '{}', 'done', '`+at+`', '`+at+`', '`+at+`')`,
+		`INSERT INTO steps(job_id, name, input_key, state, started_at) VALUES('job:1', 'fill', 'k', 'done', '`+at+`')`,
+		`INSERT INTO venus_projects(id, owner_user_id, name, state, settings_json, reported_at, created_at, updated_at)
+			VALUES('venus:1', 'user:alice', '11-02·1天', 'queued', '{}', '`+at+`', '`+at+`', '`+at+`'),
+			('venus:2', 'user:alice', '11-03·1天', 'generating', '{}', '`+at+`', '`+at+`', '`+at+`')`)
+	if err := sqlitedb.Migrate(ctx, db, schema); err != nil {
+		t.Fatal(err)
+	}
+	if count("SELECT COUNT(*) FROM jobs WHERE id = 'job:1' AND project_id = 'project:1' AND venus_project_id IS NULL AND kind = 'generate'") != 1 ||
+		count("SELECT COUNT(*) FROM steps WHERE job_id = 'job:1'") != 1 {
+		t.Fatal("the first release's job did not stay")
+	}
+	if count("SELECT COUNT(*) FROM venus_projects WHERE queued_at = '"+at+"'") != 1 || count("SELECT COUNT(*) FROM venus_projects WHERE queued_at IS NULL") != 1 {
+		t.Fatal("queued_at is not the queued project's updated_at")
+	}
+	// A job is for one project or the other, never both nor neither.
+	for _, bad := range []string{"'project:1', 'venus:2'", "NULL, NULL"} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO jobs(id, owner_user_id, project_id, venus_project_id, request_key, settings_json, state, not_before, created_at, updated_at, kind)
+			VALUES('job:x', 'user:alice', `+bad+`, 'kx', '{}', 'queued', '`+at+`', '`+at+`', '`+at+`', 'venus')`); err == nil {
+			t.Fatalf("a job for %s was taken", bad)
+		}
+	}
+	exec(`INSERT INTO jobs(id, owner_user_id, venus_project_id, request_key, settings_json, state, not_before, created_at, updated_at, kind)
+			VALUES('job:2', 'user:alice', 'venus:2', 'k2', '{}', 'running', '`+at+`', '`+at+`', '`+at+`', 'venus')`,
+		`INSERT INTO job_assets(job_id, asset_id, object_id) VALUES('job:2', 'asset:a', 'object:a')`,
+		`INSERT INTO steps(job_id, name, input_key, state, started_at) VALUES('job:2', 'analysis', 'k', 'done', '`+at+`')`,
+		`INSERT INTO rounds(id, job_id, owner_user_id, attempt_token, state, claimed_at) VALUES('round:1', 'job:2', 'user:alice', 't', 'ended', '`+at+`')`)
+	if err := sqlitedb.Migrate(ctx, db, before); err != nil {
+		t.Fatalf("going back: %v", err)
+	}
+	for query, want := range map[string]int{
+		"SELECT COUNT(*) FROM jobs":                    1,
+		"SELECT COUNT(*) FROM steps":                   1,
+		"SELECT COUNT(*) FROM job_assets":              0,
+		"SELECT COUNT(*) FROM rounds":                  0,
+		"SELECT COUNT(*) FROM venus_projects":          2,
+		"SELECT COUNT(*) FROM jobs WHERE id = 'job:1'": 1,
+	} {
+		if got := count(query); got != want {
+			t.Errorf("%s = %d, want %d", query, got, want)
+		}
+	}
+}
+
 // A build from before the hidden sample (#771) drops who deleted it, and
 // lists the sample for them again; the step applied again starts empty.
 func TestGoingBackBeforeTheHiddenSampleListsItAgain(t *testing.T) {
@@ -94,8 +175,9 @@ func TestGoingBackBeforeTheHiddenSampleListsItAgain(t *testing.T) {
 	if hidden, err := d.VenusSampleHidden(ctx, "user:alice"); err != nil || !hidden {
 		t.Fatalf("hidden = %v, %v", hidden, err)
 	}
+	// The hidden sample is step 12: the steps after it go back with it.
 	before := schema
-	before.Steps = schema.Steps[:len(schema.Steps)-1]
+	before.Steps = schema.Steps[:11]
 	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), before); err != nil {
 		t.Fatalf("going back: %v", err)
 	}
@@ -107,5 +189,70 @@ func TestGoingBackBeforeTheHiddenSampleListsItAgain(t *testing.T) {
 	}
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The videos given before the proxies (#934) wait for theirs once the step
+// is applied: one row a video, however many files were given it; files not
+// given one have none. Going back forgets them, and a row added after is
+// kept once.
+func TestVideosGivenBeforeTheProxiesWaitForThem(t *testing.T) {
+	ctx := t.Context()
+	d, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	// The step that makes the table, found by what it does, so steps added
+	// after it do not move it.
+	step := slices.IndexFunc(schema.Steps, func(s sqlitedb.Step) bool {
+		return strings.Contains(s.Up, "CREATE TABLE venus_proxies")
+	})
+	if step < 0 {
+		t.Fatal("no step makes venus_proxies")
+	}
+	before := schema
+	before.Steps = schema.Steps[:step]
+	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), before); err != nil {
+		t.Fatalf("going back: %v", err)
+	}
+	at := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	file := func(id, asset, object string) VenusFileRow {
+		return VenusFileRow{ID: id, Name: id, Size: 1, ModifiedAt: at, Read: true, Analysis: "none", AssetID: asset, ObjectID: object, AssetAdded: at}
+	}
+	row := VenusProjectRow{ID: "p", Owner: "user:alice", Name: "p", State: "uploading", Settings: "{}", Reported: at, Created: at, Updated: at}
+	files := []VenusFileRow{file("a", "asset:1", "object:1"), file("b", "asset:1", "object:1"), file("c", "asset:2", ""), file("d", "", "")}
+	if err := d.Update(ctx, func(tx *Tx) error { return tx.PutVenusProject(ctx, row, nil, files) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), schema); err != nil {
+		t.Fatalf("going forward: %v", err)
+	}
+	states, err := d.VenusProxyStates(ctx, "p")
+	if err != nil || len(states) != 2 || states["asset:1"] != ProxyPending || states["asset:2"] != ProxyPending {
+		t.Fatalf("states = %v, %v", states, err)
+	}
+	if proxy, err := d.VenusProxy(ctx, "p", "asset:1"); err != nil || proxy.ObjectID != "object:1" || !proxy.Added.Equal(at) {
+		t.Fatalf("asset:1 = %+v, %v", proxy, err)
+	}
+	// Given again, it stands as it did.
+	if ok, err := d.SetVenusProxy(ctx, "p", "asset:1", ProxyReady, ""); err != nil || !ok {
+		t.Fatalf("set %v %v", ok, err)
+	}
+	if err := d.Update(ctx, func(tx *Tx) error { return tx.AddVenusProxy(ctx, "p", "asset:1", "object:1", at.Add(time.Hour)) }); err != nil {
+		t.Fatal(err)
+	}
+	if proxy, err := d.VenusProxy(ctx, "p", "asset:1"); err != nil || proxy.State != ProxyReady || !proxy.Added.Equal(at) {
+		t.Fatalf("given again = %+v, %v", proxy, err)
+	}
+	// They go with their project.
+	if err := d.Update(ctx, func(tx *Tx) error { return tx.DeleteVenusProject(ctx, "p") }); err != nil {
+		t.Fatal(err)
+	}
+	if states, err := d.VenusProxyStates(ctx, "p"); err != nil || len(states) != 0 {
+		t.Fatalf("after deleting = %v, %v", states, err)
+	}
+	if ok, err := d.SetVenusProxy(ctx, "p", "asset:1", ProxyReady, ""); err != nil || ok {
+		t.Fatalf("set after deleting %v %v", ok, err)
 	}
 }
