@@ -29,8 +29,9 @@ import (
 // source is, in seconds, with the fragmented MP4 to read, which ends in
 // io.EOF only once the worker says it finished and sent all that came. An
 // original it cannot read is ErrProxyUnreadable, from Proxy or the stream;
-// anything else, a worker down, stopped or failing, is an error tried
-// again. The stream is closed once read; ctx ending stops the worker.
+// anything else, a worker stopped or failing, is an error tried again
+// (WorkerProxyMaker: a worker away waits uncounted). The stream is closed
+// once read; ctx ending stops the worker.
 type ProxyMaker interface {
 	Proxy(ctx context.Context, source *os.File) (seconds float64, stream io.ReadCloser, err error)
 }
@@ -223,6 +224,9 @@ func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds
 	case errors.Is(cause, domain.ErrPhotosUnavailable):
 		wait = proxyRetry
 		log.WarnContext(ctx, "a Venus proxy's video could not be reached", "error", cause)
+	case errors.Is(cause, errProxyWorkerAway):
+		wait = proxyRetry
+		log.WarnContext(ctx, "a Venus proxy waits for the FFmpeg Worker", "error", cause)
 	case failure != "":
 		reason = failure
 		log.WarnContext(ctx, "a Venus proxy failed", "reason", reason, "error", cause)

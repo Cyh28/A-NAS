@@ -137,6 +137,9 @@ func (s *Store) TidyProxies(ctx context.Context) error { return s.tidyProxies(ct
 // SetProxyMaker makes the store make proxies with maker.
 func (s *Store) SetProxyMaker(maker ProxyMaker) { s.proxyMaker = maker }
 
+// WorkerProxyError is how the queue takes the FFmpeg Worker's answers.
+var WorkerProxyError = workerProxyError
+
 // ProxyRow is Venus project id's video assetID's proxy as kept: its state,
 // why it failed and how often the worker failed it.
 func (s *Store) ProxyRow(ctx context.Context, id, assetID string) (state, reason string, tries int, err error) {
