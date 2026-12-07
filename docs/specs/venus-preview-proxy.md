@@ -70,7 +70,7 @@
   - 数据卷空间不足：10 分钟后再试；
   - 剪辑中心自己的存储出错（建目录、写文件、改名、写库）：10 分钟后再试，不算 Worker 的错；
   - 相册暂时连不上：1 分钟后再试；
-  - FFmpeg Worker 连不上、名额满，或是滚动更新时还不会做代理片的旧版 Worker：1 分钟后再试，Worker 一直不在也不会记 `failed`（见[技术设计 · 失败路径](../architecture/venus-preview-proxy.md#失败路径)）。
+  - FFmpeg Worker 连不上、名额满，或是滚动更新时还不会做代理片的旧版 Worker：1 分钟后再试，其间整条队列一起等，Worker 一直不在也不会记 `failed`（见[技术设计 · 失败路径](../architecture/venus-preview-proxy.md#失败路径)）。
 - 超时按原片时长算，给慢于实时的转码留了余量，单段时长不设上限（Venus 只限单段 4 GiB）。但 FFmpeg Worker 每次最多运行 8 小时，原片超过约 2 小时的可能转不完，按 `worker_failed` 处理。
 
 ### 存放与清理

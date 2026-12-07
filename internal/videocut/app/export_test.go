@@ -128,7 +128,17 @@ func (s *Store) ProxyPath(id, assetID string) string {
 
 // ProxyOnce makes the proxy due, if one is, as RunVenusProxies would
 // (#935).
-func (s *Store) ProxyOnce(ctx context.Context) (bool, error) { return s.proxyOnce(ctx) }
+func (s *Store) ProxyOnce(ctx context.Context) (bool, error) {
+	found, _, err := s.proxyOnce(ctx)
+	return found, err
+}
+
+// ProxyHold is how long the whole queue holds after the proxy due, if one
+// is, is made.
+func (s *Store) ProxyHold(ctx context.Context) (time.Duration, error) {
+	_, hold, err := s.proxyOnce(ctx)
+	return hold, err
+}
 
 // TidyProxies removes what proxies being made left and the proxies of
 // projects no longer there, as the service starting does.

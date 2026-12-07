@@ -168,8 +168,8 @@
 | 被导出抢走名额 | 转码的上下文被决策 3 取消 | 删临时文件，仍 `pending`，记 `yielded_at`，不计次数 |
 | 磁盘空间不足 | 开始前按输出上限估算，会吃进数据卷要留的余量；或写临时文件时 `ENOSPC` | 删临时文件，仍 `pending`，`due_at` 设成 10 分钟后，不计次数，记一条警告 |
 | 剪辑中心自己的存储出错 | 建目录、写、改名、查剩余空间或写库出错（不是 Worker 的错） | 删临时文件，仍 `pending`，10 分钟后再试，不计次数，记一条警告；不会因此记成 `worker_failed`（#942 评审） |
-| 相册暂时连不上 | 打开原片时相册回不可用 | 仍 `pending`，1 分钟后再试，不计次数 |
-| Worker 不在 | Worker 接下这段之前：连不上、名额满（`ErrUnavailable`、`ErrBusy`）；或是滚动更新时的旧版 Worker，回不认识 `proxy` 操作（`ErrInvalid`：`proxy` 请求没有参数，只有旧版会这样回） | 仍 `pending`，1 分钟后再试，不计次数，记一条警告。Worker 停了多久都不会把排队的代理片记成 `worker_failed`（#942 交叉评审；12-07 [决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）。映射在 `internal/videocut/app/venusproxyworker.go`，`internal/videocut/videocut.go` 在 FFmpeg Worker 有 `proxy` 操作时把它交给队列 |
+| 相册暂时连不上 | 打开原片时相册回不可用 | 仍 `pending`，1 分钟后再试，不计次数；整条队列也停 1 分钟，同下 |
+| Worker 不在 | Worker 接下这段之前：连不上、名额满（`ErrUnavailable`、`ErrBusy`）；或是滚动更新时的旧版 Worker，回 `ErrInvalid` 且说不认识这个操作（`unknown operation`；别的 `ErrInvalid` 是这边请求有错，计一次失败） | 仍 `pending`，1 分钟后再试，不计次数，记一条警告。整条队列随之停 1 分钟，其间新加的视频、导出结束都不唤醒它：Worker 不在时只问一次、只记一条，而不是每分钟把到期的代理片挨个问一遍（#947 评审）。Worker 停了多久都不会把排队的代理片记成 `worker_failed`（#942 交叉评审；12-07 [决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）。映射在 `internal/videocut/app/venusproxyworker.go`，`internal/videocut/videocut.go` 在 FFmpeg Worker 有 `proxy` 操作时把它交给队列 |
 | 服务重启 | 启动时 | 删掉所有 `.incoming/`；库里 `pending` 的照常排队 |
 | 删项目 | `DeleteVenusProject` | 表里的行随项目删；事务提交后，正在转的是这个项目就取消，再删 `proxies/<项目 ID>/`。队列刚取出这个项目的一段、还没拿到名额时删的，那次转码结束、发现这行已经没了，再删一次这个项目的目录（#942 评审） |
 | 删账号 | `RemoveAccount` | 在事务里先列出这位成员的 Venus 项目 ID，提交后照删项目的做法处理 |

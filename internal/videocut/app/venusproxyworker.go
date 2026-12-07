@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/zhongwater123/A-NAS/internal/ffmpegworker"
 )
@@ -49,7 +50,7 @@ var errProxyWorkerAway = errors.New("the FFmpeg Worker is not there to make the 
 // workerProxyError is how the queue takes what the worker answered: an
 // original it cannot read, or one whose proxy goes over its bound, as
 // ErrProxyUnreadable, failed at once; a worker not reached, busy, or not
-// knowing the operation (the request has no fields to be invalid) as
+// knowing the operation (oldWorker) as
 // errProxyWorkerAway. A worker lost after it took the proxy
 // (ffmpegworker.ErrInterrupted), or failing, counts a try. io.EOF and nil
 // stay as they are, and so does ctx's error.
@@ -62,10 +63,19 @@ func workerProxyError(err error) error {
 		return fmt.Errorf("%w: %w", ErrProxyUnreadable, err)
 	case errors.Is(err, ffmpegworker.ErrInterrupted):
 		return err
-	case errors.Is(err, ffmpegworker.ErrUnavailable), errors.Is(err, ffmpegworker.ErrInvalid):
+	case errors.Is(err, ffmpegworker.ErrUnavailable), oldWorker(err):
 		return fmt.Errorf("%w: %w", errProxyWorkerAway, err)
 	}
 	return err
+}
+
+// oldWorker says whether err is a worker from before the proxy operation
+// refusing it. The protocol has no code of its own for that, only the
+// message ffmpegworker's Request.Validate gives; any other refusal, such
+// as a file not passed, is this side's fault and counts a try, rather
+// than waiting for a worker that will never take it.
+func oldWorker(err error) bool {
+	return errors.Is(err, ffmpegworker.ErrInvalid) && strings.Contains(err.Error(), "unknown operation")
 }
 
 // The FFmpeg Worker's clients provide the proxy operation.
