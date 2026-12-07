@@ -180,13 +180,15 @@ func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds
 		log.InfoContext(ctx, "a Venus proxy is made", "speed", speed)
 		return nil
 	case errors.Is(cause, domain.ErrGrantRevoked):
-		// Only deleting the project revokes its grant: its row goes with it.
+		// Deleting the project revokes its grant, and its row goes with it;
+		// a Catalog restored without the grant keeps the project, and its
+		// proxy waits rather than asking again and again.
 		log.InfoContext(ctx, "a Venus proxy's project lost its grant", "error", cause)
-		return nil
+		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case errors.Is(cause, errProxyTrashed):
 		log.InfoContext(ctx, "a Venus proxy waits for its video to leave the trash")
 		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
-	case noSpace(cause):
+	case noSpace(cause), errors.Is(cause, errProxyNoRoom):
 		log.WarnContext(ctx, "a Venus proxy found no room on the VideoCut store", "error", cause)
 		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case errors.Is(cause, domain.ErrPhotosUnavailable):
@@ -226,6 +228,9 @@ var (
 	errProxySourceGone = errors.New("the video is no longer in the photo library")
 	// errProxyTrashed: the original is in the trash, for now.
 	errProxyTrashed = errors.New("the video is in the trash")
+	// errProxyNoRoom: the proxy, at its most, would eat into the room the
+	// data volume keeps.
+	errProxyNoRoom = errors.New("no room for the proxy")
 )
 
 // makeProxy makes proxy, reaching its video by grantID, and puts it in its
@@ -302,12 +307,19 @@ func (s *Store) receiveProxy(ctx context.Context, root *os.Root, name string, so
 	if seconds <= 0 {
 		return 0, fmt.Errorf("%w: the worker read no length", ErrProxyUnreadable)
 	}
+	// The fragments and the plain MP4 made of them are both kept a while.
+	limit := proxyLimit(seconds)
+	if ok, err := s.admits(root.Name(), 2*limit); err != nil {
+		return seconds, err
+	} else if !ok {
+		return seconds, errProxyNoRoom
+	}
 	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return seconds, err
 	}
 	defer func() { _ = out.Close() }()
-	bounded := &boundedWriter{w: out, left: proxyLimit(seconds)}
+	bounded := &boundedWriter{w: out, left: limit}
 	received, err := io.Copy(bounded, stream)
 	if bounded.over {
 		return seconds, errProxyTooLarge
