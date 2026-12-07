@@ -70,15 +70,15 @@ export const useCandidates = (workId: string, slot: number | null) =>
 /**
  * 添加素材 · 已导入素材 (M7-4): the project's uploaded and analysed videos,
  * each with whether its preview proxy is made. Read again every poll
- * milliseconds while poll is given: the player asks while the shot showing,
- * or the next, waits for its proxy (docs/architecture/venus-preview-proxy.md,
+ * milliseconds, if given: the player asks while the shot showing, or the
+ * next, waits for its proxy (docs/architecture/venus-preview-proxy.md,
  * decision 7).
  */
-export const useImported = (workId: string, poll?: number) =>
+export const useImported = (workId: string, poll: number | false = false) =>
   useQuery({
     queryKey: keys.imported(workId),
     queryFn: ({ signal }) => listImported(workId, signal),
-    refetchInterval: poll ?? false,
+    refetchInterval: poll,
   });
 
 // useWorkMutation is an operation that answers with the project: the

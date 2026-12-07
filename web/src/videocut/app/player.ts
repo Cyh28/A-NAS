@@ -230,7 +230,7 @@ export class FilmPlayer {
     if (!shot || !picture || keyOf(shot) !== this.failedShot) return;
     this.failedShot = undefined;
     this.waitingFor = undefined;
-    this.load(picture, shot, true);
+    this.load(picture, shot, { again: true });
     this.place(picture, shot, this.written, true);
     this.lookAgain();
   };
@@ -364,7 +364,7 @@ export class FilmPlayer {
       if (!shot || before.get(shot.assetId) !== "pending" || this.proxyOf(shot) !== "ready") return;
       if (loadedWell(picture)) return;
       // Made, it is asked for as any shot is: no prefetch.
-      this.load(picture, shot, true);
+      this.load(picture, shot, { again: true });
       if (index === this.view.front && picture.shot === this.showing) this.place(picture, shot, this.written, true);
     });
     this.lookAgain();
@@ -530,7 +530,7 @@ export class FilmPlayer {
       // plays on from what it has.
       const turned = this.pictures[front];
       if (turned.prefetched && this.proxyOf(shot) === "pending" && !loadedWell(turned)) {
-        this.load(turned, shot, true);
+        this.load(turned, shot, { again: true });
         exact = true;
       }
       this.showing = key;
@@ -538,7 +538,7 @@ export class FilmPlayer {
       const behind = this.pictures[front === 0 ? 1 : 0];
       halt(behind.element);
       const next = film.shots[index + 1];
-      if (next) this.load(behind, next, false, true);
+      if (next) this.load(behind, next, { next: true });
       this.setView({ front });
     }
     this.place(this.pictures[front], shot, t, exact);
@@ -550,7 +550,7 @@ export class FilmPlayer {
   // browser loads it anew. The next shot's is asked for as a prefetch while
   // its proxy is not known to be made; made, it takes the address the shot
   // watched would, and the browser keeps one copy of the video.
-  private load(picture: Picture, shot: Shot, again = false, next = false) {
+  private load(picture: Picture, shot: Shot, { again = false, next = false } = {}) {
     const film = this.film;
     if (!film) return;
     const element = picture.element;
@@ -637,18 +637,14 @@ export class FilmPlayer {
       this.stopWaiting();
       if (shot) this.failures.delete(shot);
       this.failedShot = undefined;
-    } else if (proxy === "pending") {
+    } else if (proxy !== "ready") {
       this.stopWaiting();
-      this.failedShot = undefined;
-    } else if (proxy === "failed") {
-      this.stopWaiting();
-      this.failedShot = shot;
+      this.failedShot = proxy === "failed" ? shot : undefined;
     } else if (shot && shot !== this.waitingFor && shot !== this.failedShot && !this.offline) {
       this.startWaiting(shot);
     }
     const awaiting =
-      shot !== undefined &&
-      [film?.shots[this.shown], film?.shots[this.shown + 1]].some((s) => s && this.proxyOf(s) === "pending");
+      shot !== undefined && (proxy === "pending" || this.proxyOf(film?.shots[this.shown + 1]) === "pending");
     this.setView({ picture: shows, failed: !shows && shot !== undefined && shot === this.failedShot, awaiting });
   }
 
@@ -728,8 +724,8 @@ export function usePlayerMedia(workId: string) {
   const toast = useToast();
   const wait = useContext(PictureWait);
   const poll = useContext(ProxyPoll);
-  const { awaiting } = useSyncExternalStore(player.subscribe, player.getView);
-  const assets = useImported(workId, awaiting ? poll : undefined).data;
+  const awaiting = useSyncExternalStore(player.subscribe, () => player.getView().awaiting);
+  const assets = useImported(workId, awaiting && poll).data;
   // A shot is not said to fail while the network is down, nor while it is
   // in doubt (one read failed at the network): knowing it is down is slower
   // than the shot's wait.

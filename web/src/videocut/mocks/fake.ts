@@ -161,6 +161,9 @@ interface Stored {
   undo?: Step;
   redo?: Step;
   assets: VideoCutProjectAsset[];
+  // What a pending proxy becomes, by video, and after how many more reads
+  // of the video list; one not here stays pending.
+  proxyTurns?: Map<string, ProxyTurn>;
   // The beats replace and place took out of each slot, latest first: candidates again.
   replaced?: Map<number, VideoCutCandidate[]>;
   // The beats deleted from each slot, never offered to it again (PRD 3.1).
@@ -212,17 +215,12 @@ export interface ProxyTurn {
   looks: number;
 }
 
-const turnKey = (id: string, assetId: string) => `${id}\n${assetId}`;
-
 export class VenusFake {
   private readonly stored = new Map<string, Stored>();
   private clock = Date.parse("2026-12-01T09:00:00Z");
   private ids = 0;
   // The member deleted the sample: it is every member's, so it only leaves their list.
   private sampleHidden = false;
-  // What a pending proxy becomes, by project and video, and after how many
-  // more reads of the video list; one not here stays pending.
-  private readonly proxyTurns = new Map<string, ProxyTurn>();
   readonly options: Required<FakeOptions>;
 
   constructor(options: FakeOptions = {}) {
@@ -869,13 +867,12 @@ export class VenusFake {
     const listed = stored.assets.map((asset) => ({ ...asset }));
     for (const asset of stored.assets) {
       if (asset.analysis === "running") asset.analysis = "done";
-      const key = turnKey(id, asset.assetId);
-      const turn = this.proxyTurns.get(key);
+      const turn = stored.proxyTurns?.get(asset.assetId);
       if (asset.proxy !== "pending" || !turn) continue;
       turn.looks -= 1;
       if (turn.looks > 0) continue;
       asset.proxy = turn.to;
-      this.proxyTurns.delete(key);
+      stored.proxyTurns?.delete(asset.assetId);
     }
     return listed;
   }
@@ -899,7 +896,7 @@ export class VenusFake {
       width: 1920,
       height: 1080,
     };
-    this.proxyTurns.set(turnKey(stored.project.id, assetId), { to: "ready", looks: 1 });
+    (stored.proxyTurns ??= new Map()).set(assetId, { to: "ready", looks: 1 });
     if (fileId) asset.fileId = fileId;
     // When it was shot, as its file says: 已导入素材 lists the videos by day (M7-4).
     const takenAt = fileId && stored.project.files.find((file) => file.id === fileId)?.takenAt;
@@ -971,11 +968,12 @@ export class VenusFake {
   // Set pending, it stays so until set again, or, given a turn, until that
   // many more reads of the video list.
   setProxy(id: string, assetId: string, proxy: VideoCutProjectAsset["proxy"], turn?: ProxyTurn) {
-    const asset = this.find(id).assets.find((a) => a.assetId === assetId);
+    const stored = this.find(id);
+    const asset = stored.assets.find((a) => a.assetId === assetId);
     if (!asset) throw new FakeError(404, "not_found");
     asset.proxy = proxy;
-    if (proxy === "pending" && turn) this.proxyTurns.set(turnKey(id, assetId), { ...turn });
-    else this.proxyTurns.delete(turnKey(id, assetId));
+    if (proxy === "pending" && turn) (stored.proxyTurns ??= new Map()).set(assetId, { ...turn });
+    else stored.proxyTurns?.delete(assetId);
   }
 
   // songAudio says whether the project has a song to play.

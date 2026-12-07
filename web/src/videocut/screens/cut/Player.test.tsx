@@ -63,6 +63,11 @@ function found<T>(value: T | null | undefined, what: string): T {
 const song = () => found(document.querySelector("audio"), "song");
 const pictures = () => Array.from(document.querySelectorAll("video"));
 const front = () => found(document.querySelector<HTMLVideoElement>('video[data-front="true"]'), "picture in front");
+const back = () =>
+  found(
+    pictures().find((picture) => picture !== front()),
+    "picture behind",
+  );
 const card = (slot: number) => screen.getByRole("button", { name: messages.shot(slot) });
 const playhead = () => screen.getByRole("status", { name: messages.playhead });
 const shotTrack = () => screen.getByRole("region", { name: messages.shotTrack });
@@ -352,10 +357,7 @@ describe("the player (M6-1)", () => {
     expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
     // Paused, no frame: after the wait it failed (10 seconds on the page).
     expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
-    const behind = found(
-      pictures().find((picture) => picture !== front()),
-      "picture behind",
-    );
+    const behind = back();
     const waiting = behind.getAttribute("src");
 
     // 重试: this shot's picture from a new address; the one waiting behind is left alone.
@@ -450,11 +452,7 @@ describe("the player (M6-1)", () => {
     await openFilm();
     for (const picture of pictures()) load(picture);
     await userEvent.click(screen.getByRole("button", { name: messages.play }));
-    const first = front();
-    const next = found(
-      pictures().find((picture) => picture !== first),
-      "picture behind",
-    );
+    const next = back();
     const from = fake.timeline(workId).shots[1].from;
     expect(next.currentTime).toBe(from);
     const seeks = watchTimes();
@@ -485,10 +483,7 @@ describe("the player (M6-1)", () => {
     });
     const player = screen.getByRole("region", { name: messages.player });
     const first = front();
-    const behind = found(
-      pictures().find((picture) => picture !== first),
-      "picture behind",
-    );
+    const behind = back();
 
     // Play pressed where the picture is paused: no seek, so no grey.
     await userEvent.click(within(player).getByRole("button", { name: messages.play }));
@@ -663,6 +658,14 @@ describe("while a video's proxy is being made (#937)", () => {
 
   const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
+  // stopsReading: once the answer last read is taken in, the list is not read again.
+  async function stopsReading() {
+    await pause(100);
+    const settled = reads();
+    await pause(200);
+    expect(reads()).toBe(settled);
+  }
+
   it("asks for a shot's proxy not made yet, says 加载中 past the wait, and loads it again once made", async () => {
     fake.setProxy(workId, a, "pending");
     await openFilm(50, 50);
@@ -685,10 +688,7 @@ describe("while a video's proxy is being made (#937)", () => {
     load(front());
     expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
     // Nothing waits any more: the list is not read again.
-    await pause(100);
-    const after = reads();
-    await pause(200);
-    expect(reads()).toBe(after);
+    await stopsReading();
   });
 
   it("says 这段画面加载失败 at once when the proxy could not be made, and counts no failure towards 联系我们", async () => {
@@ -711,10 +711,7 @@ describe("while a video's proxy is being made (#937)", () => {
     await openFilm(50, 50);
     const player = screen.getByRole("region", { name: messages.player });
     load(front());
-    const behind = found(
-      pictures().find((picture) => picture !== front()),
-      "picture behind",
-    );
+    const behind = back();
     expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
     load(behind, false);
     await waitFor(() => expect(reads()).toBeGreaterThan(2));
@@ -739,10 +736,7 @@ describe("while a video's proxy is being made (#937)", () => {
   it("loads the next shot again once its proxy is made, no longer as a prefetch", async () => {
     fake.setProxy(workId, b, "pending");
     await openFilm(50, 50);
-    const behind = found(
-      pictures().find((picture) => picture !== front()),
-      "picture behind",
-    );
+    const behind = back();
     load(behind, false);
     fake.setProxy(workId, b, "ready");
     await waitFor(() => expect(behind.getAttribute("src")).toMatch(/\/proxy\?retry=1$/));
@@ -753,10 +747,7 @@ describe("while a video's proxy is being made (#937)", () => {
     await openFilm(50, 50);
     const player = screen.getByRole("region", { name: messages.player });
     load(front());
-    const behind = found(
-      pictures().find((picture) => picture !== front()),
-      "picture behind",
-    );
+    const behind = back();
     expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
     // Made before the list says so: the video comes all the same.
     load(behind);
@@ -774,10 +765,7 @@ describe("while a video's proxy is being made (#937)", () => {
     const before = reads();
     fake.setProxy(workId, b, "ready");
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
-    await pause(100);
-    const settled = reads();
-    await pause(200);
-    expect(reads()).toBe(settled);
+    await stopsReading();
     expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
     expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
   });
@@ -789,10 +777,7 @@ describe("while a video's proxy is being made (#937)", () => {
     // Slot 2 in front, c's laid behind: made, as the list says, it takes
     // the address the shot watched would, and the browser keeps one copy.
     await userEvent.click(card(2));
-    const behind = found(
-      pictures().find((picture) => picture !== front()),
-      "picture behind",
-    );
+    const behind = back();
     expect(behind.getAttribute("src")).toMatch(new RegExp(`/assets/${encodeURIComponent(c)}/proxy$`));
   });
 
