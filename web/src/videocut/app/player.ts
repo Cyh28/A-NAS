@@ -91,7 +91,17 @@ interface Picture {
   shot?: string; // the shot it is loaded for (keyOf)
   failed: boolean; // its video could not be loaded
   retried?: string; // the address 重试 gave that shot: kept while it stays loaded here
+  // Whether it has shown a frame of its shot. A seek within the shot keeps
+  // the last frame on screen, so it is not grey again until it is given
+  // another shot, though a browser drops readyState below HAVE_CURRENT_DATA
+  // the moment currentTime is set (Chromium does, until seeked). Another
+  // shot of the same video keeps the address but not the frame: until its
+  // seek is done, what shows is the shot before (#919 review).
+  framed: boolean;
 }
+
+// hasFrame is whether a picture has the frame at its current time loaded.
+const hasFrame = (picture: Picture) => picture.element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
 
 const halt = (element: HTMLMediaElement) => {
   if (!element.paused) element.pause();
@@ -128,6 +138,7 @@ export class FilmPlayer {
   private dragging = false; // whether the member was dragging the playhead
   private frame = 0;
   private attempt = 0; // a play refused late does not pause a later play
+  private buffering = false; // playing, the song is out of data: the pictures wait for it
 
   constructor(private readonly store: CutStore) {}
 
@@ -223,7 +234,7 @@ export class FilmPlayer {
   /** Gives the player its song and pictures; it answers how to take them back, let go. */
   attach(audio: HTMLAudioElement, first: HTMLVideoElement, second: HTMLVideoElement): () => void {
     this.audio = audio;
-    this.pictures = [first, second].map((element) => ({ element, failed: false }));
+    this.pictures = [first, second].map((element) => ({ element, failed: false, framed: false }));
     const off: (() => void)[] = [];
     const on = (target: EventTarget, type: string, listener: () => void) => {
       target.addEventListener(type, listener);
@@ -235,13 +246,44 @@ export class FilmPlayer {
     // paused or not (PRD A.3: 配乐加载或播放失败); play pressed on it later
     // is refused and told again.
     on(audio, "error", () => this.songFailed());
+    // The song is the clock, and others may stop or start it: a media key,
+    // the system's media controls, a headset's button. Paused or played
+    // from outside, the film follows; the player's own pause and play have
+    // already set playing by the time these come.
+    on(audio, "pause", () => {
+      if (this.view.playing) this.pause();
+    });
+    on(audio, "play", () => {
+      if (this.view.playing) return;
+      if (this.film) this.play();
+      else halt(audio);
+    });
+    // Out of data (a seek, the first play before it has loaded): the
+    // pictures wait with it, and go on from where it is once it plays again.
+    on(audio, "waiting", () => {
+      if (!this.view.playing) return;
+      this.buffering = true;
+      for (const picture of this.pictures) halt(picture.element);
+    });
+    on(audio, "playing", () => {
+      if (!this.buffering) return;
+      this.buffering = false;
+      this.tick();
+    });
     for (const picture of this.pictures) {
       on(picture.element, "error", () => {
         picture.failed = true;
         this.lookAgain();
       });
-      for (const type of ["loadeddata", "canplay", "seeked", "emptied", "waiting", "playing"]) {
-        on(picture.element, type, () => this.lookAgain());
+      on(picture.element, "emptied", () => {
+        picture.framed = false;
+        this.lookAgain();
+      });
+      for (const type of ["loadeddata", "canplay", "seeked", "waiting", "playing"]) {
+        on(picture.element, type, () => {
+          if (hasFrame(picture)) picture.framed = true;
+          this.lookAgain();
+        });
       }
     }
     off.push(this.store.subscribe(() => this.follow()));
@@ -296,7 +338,9 @@ export class FilmPlayer {
       if (aborted(error)) this.pause();
       else this.songFailed();
     });
-    this.show(this.written, true);
+    // A picture paused where the song is plays on from there: a seek would
+    // throw away the frame it shows (#846 review).
+    this.show(this.written, !this.inPlace(this.written));
     const loop = () => {
       this.tick();
       if (this.view.playing) this.frame = requestAnimationFrame(loop);
@@ -306,6 +350,7 @@ export class FilmPlayer {
 
   readonly pause = () => {
     this.attempt++;
+    this.buffering = false;
     cancelAnimationFrame(this.frame);
     const audio = this.audio;
     const film = this.film;
@@ -364,6 +409,7 @@ export class FilmPlayer {
     const film = this.film;
     if (!film) return;
     this.attempt++;
+    this.buffering = false;
     cancelAnimationFrame(this.frame);
     if (this.audio) halt(this.audio);
     this.setView({ playing: false });
@@ -412,13 +458,17 @@ export class FilmPlayer {
     }
     if (jump || key !== this.showing) {
       const back: 0 | 1 = front === 0 ? 1 : 0;
-      if (this.pictures[back].shot === key) front = back;
-      else {
-        // Not the one waiting (a short shot passed between two timeupdates,
-        // as in a tab in the background): loaded now, it is put where the
-        // song is rather than at its in point.
-        this.load(this.pictures[front], shot);
-        exact = true;
+      // Already in front (a jump within the shot, play, the timeline read
+      // again), it is only placed, not loaded again from its in point.
+      if (this.pictures[front].shot !== key) {
+        if (this.pictures[back].shot === key) front = back;
+        else {
+          // Not the one waiting (a short shot passed between two timeupdates,
+          // as in a tab in the background): loaded now, it is put where the
+          // song is rather than at its in point.
+          this.load(this.pictures[front], shot);
+          exact = true;
+        }
       }
       this.showing = key;
       const behind = this.pictures[front === 0 ? 1 : 0];
@@ -447,14 +497,30 @@ export class FilmPlayer {
     // and with them any 重试 address).
     const fresh = this.refreshes > 0 ? `${plain}?refresh=${this.refreshes}` : plain;
     const url = picture.retried ?? fresh;
-    if (element.getAttribute("src") !== url) {
+    const key = keyOf(shot);
+    const moved = element.getAttribute("src") !== url;
+    if (moved) {
       picture.failed = false;
       element.src = url;
     }
-    picture.shot = keyOf(shot);
+    if (moved || picture.shot !== key) picture.framed = false;
+    // Waiting for this shot at its in point already (the next shot behind,
+    // laid again on a jump within this one): no seek.
+    const waiting = !moved && picture.shot === key && Math.abs(element.currentTime - shot.from) <= SAME;
+    picture.shot = key;
     element.defaultPlaybackRate = rateOf(shot);
     element.playbackRate = rateOf(shot);
-    element.currentTime = shot.from;
+    if (!waiting) element.currentTime = shot.from;
+  }
+
+  // inPlace is whether the picture in front is the shot playing at t and
+  // within DRIFT of where the song has it: played from there, it needs no seek.
+  private inPlace(t: number) {
+    const film = this.film;
+    const shot = film ? film.shots[shotIndexAt(film.shots, t)] : undefined;
+    const picture = this.pictures[this.view.front];
+    if (!shot || !picture || picture.shot !== keyOf(shot) || this.showing !== keyOf(shot)) return false;
+    return Math.abs(picture.element.currentTime - sourceAt(shot, t).at) <= DRIFT;
   }
 
   // place keeps the front picture where the song is: at the right frame
@@ -473,17 +539,20 @@ export class FilmPlayer {
     const drifted = element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !element.seeking;
     if (jump || (playing && drifted && Math.abs(element.currentTime - at) > DRIFT)) element.currentTime = at;
     if (element.playbackRate !== rateOf(shot)) element.playbackRate = rateOf(shot);
-    if (playing && element.paused) begin(element);
-    else if (!playing) halt(element);
+    const moving = playing && !this.buffering;
+    if (moving && element.paused) begin(element);
+    else if (!moving) halt(element);
   }
 
-  // lookAgain says whether the front picture has a frame to show. A frame
-  // clears the shot's failures; without one, the shot is waited for from
-  // the moment it came to the front, paused or not (the user's decision of
-  // 12-04 on PRD M6-1's 10 seconds).
+  // lookAgain says whether the front picture has a frame to show: one loaded
+  // now, or the last one shown, which stays on screen through a seek. A
+  // frame clears the shot's failures; without one, the shot is waited for
+  // from the moment it came to the front, paused or not (the user's
+  // decision of 12-04 on PRD M6-1's 10 seconds).
   private lookAgain() {
     const picture = this.pictures[this.view.front];
-    const shows = !!picture && !picture.failed && picture.element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    if (picture && hasFrame(picture)) picture.framed = true;
+    const shows = !!picture && !picture.failed && picture.framed;
     const shot = this.showing;
     if (shows) {
       this.stopWaiting();
