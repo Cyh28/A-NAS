@@ -93,6 +93,42 @@ func TestAnExportStopsTheProxyBeingMadeWhichIsMadeFirstAfter(t *testing.T) {
 	}
 }
 
+// One proxy is made at a time for the whole store, not one a project: while
+// one is made, another of any project, asked for by a second loop, waits
+// and the worker is not asked (the FFmpeg Worker sets no bound of its own).
+func TestOneProxyIsMadeAtATimeWhateverTheProject(t *testing.T) {
+	e, maker, id := newProxyEnv(t)
+	other := e.uploadingAs("k2", "x.mov")
+	if _, err := e.give(other, 0); err != nil {
+		t.Fatal(err)
+	}
+	done := makeInBackground(t, e, maker)
+	// The other project's video asked for comes first in the queue.
+	if _, err := e.store.VenusProxy(t.Context(), alice, other.ID, "asset:k2:x.mov", false); !errors.Is(err, domain.ErrProxyNotReady) {
+		t.Fatal(err)
+	}
+	if next := e.next(); next != "asset:k2:x.mov" {
+		t.Fatalf("next %s", next)
+	}
+	if found, err := e.store.ProxyOnce(t.Context()); err != nil || found {
+		t.Fatalf("a second made at once: %v %v", found, err)
+	}
+	if maker.made != 1 {
+		t.Fatalf("the worker was asked %d times", maker.made)
+	}
+	// The first stops as for an export; the place is free again.
+	release, err := e.store.TakeExportPlace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, done)
+	maker.wait = nil
+	release()
+	if state, _, _ := e.proxyRow(id); state != "pending" {
+		t.Fatalf("the first: %s", state)
+	}
+}
+
 // The film page asking for a proxy not made yet moves it before its
 // project's others, and the project before others asked for earlier; a
 // prefetch moves the project alone, behind the shot watched. Each moves at

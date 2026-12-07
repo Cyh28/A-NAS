@@ -100,7 +100,8 @@ func (s *Store) restartVenusProxies() error {
 	return nil
 }
 
-// RunVenusProxies makes the proxies due, one at a time, until ctx ends.
+// RunVenusProxies makes the proxies due, one at a time for the whole store,
+// never one a project (backgroundPlace says why), until ctx ends.
 func (s *Store) RunVenusProxies(ctx context.Context) {
 	for ctx.Err() == nil {
 		found, err := s.proxyOnce(ctx)

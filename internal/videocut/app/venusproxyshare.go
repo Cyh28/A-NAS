@@ -33,6 +33,12 @@ const wantedEvery = 10 * time.Second
 // backgroundPlace is the one place a Venus export and a proxy take in turn
 // (决策 3). A proxy takes it only while no export holds it or waits for it;
 // an export waiting cancels the proxy holding it.
+//
+// It is one for the store, not one a project: at most one proxy is made at
+// a time, whatever projects wait, however many loops ask. The FFmpeg Worker
+// has two background places and sets no bound of its own on proxies; this
+// queue is what keeps them to one, so that 剪辑 keeps the other (user
+// decision of 12-07, in the review of #943).
 type backgroundPlace struct {
 	mu sync.Mutex
 	// held is whether the place is taken; exports how many exports wait.
