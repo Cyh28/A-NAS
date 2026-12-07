@@ -94,7 +94,7 @@
 
 ## 方案与实施
 
-做法、考虑过的替代方案、风险和实施顺序（8 个子 issue）见[技术设计](../architecture/venus-preview-proxy.md)。
+做法、考虑过的替代方案、风险和实施顺序（6 个子 issue）见[技术设计](../architecture/venus-preview-proxy.md)。
 
 ## 场景
 
