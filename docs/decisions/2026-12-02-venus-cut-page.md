@@ -1,7 +1,7 @@
 # Venus 成片页：窗口下限、示例作品与下载被拦截
 
-状态：decided（2026-12-02，用户（陈信）；12-03、12-04 补充契约细节、预览的代理片、预览、窄窗口与 PRD v0.5 的照改项，部分由产品经理定；12-05 补充导出的默认做法）
-更新时间：2026-12-05
+状态：decided（2026-12-02，用户（陈信）；12-03、12-04 补充契约细节、预览的代理片、预览、窄窗口与 PRD v0.5 的照改项，部分由产品经理定；12-05 补充导出的默认做法；12-06 补充审查意见里要人定的地方）
+更新时间：2026-12-06
 
 ## 问题
 
@@ -158,7 +158,7 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 | 24 | 添加素材（M7-4）这次做多少 | 两个页签都做；只做“已导入素材”，“本机文件”页签放着但灰掉；只做“已导入素材”，不放“本机文件”页签 | ~~只做“已导入素材”，弹层里不放“本机文件”页签：它的几个异常情况还在等产品经理回复，12-06 检查点也可能先砍它~~ **被第 35 条取代** | 用户（陈信）12-04 |
 | 25 | 从已导入素材放进镜头的提示 | A.3 580 行的“新素材已放进镜头 N”；原型 884 行（走 `replaceAt`）的“已替换镜头 N” | “已替换镜头 N”（第 21 条：原型做了的照原型）；“新素材已放进镜头 N”留给本机文件 | 用户（陈信）12-04 |
 | 26 | 已导入素材列不列已经用在成片里的 | 列；不列；PRD 612 行的空态“这趟的素材都在成片里了，试试本机文件” | 全部列出（原型 883 行），不用 612 行的空态 | 用户（陈信）12-04 |
-| 27 | 一天的素材超过 5 段 | 全部列出；先列 5 张加“+N”，点“+N”展开这一天；照原型只列 5 张，“+N”点了没反应 | 先列 5 张加“+N”，点“+N”展开这一天的全部素材。**待产品确认** | 用户（陈信）12-04 |
+| 27 | 一天的素材超过 5 段 | 全部列出；先列 5 张加“+N”，点“+N”展开这一天；照原型只列 5 张，“+N”点了没反应 | 先列 5 张加“+N”，点“+N”展开这一天的全部素材。用户（liangjianshu）12-06 确认（第 45 条） | 用户（陈信）12-04 |
 
 ### 12-05 的决定
 
@@ -229,12 +229,39 @@ PRD 12-04 更新到 v0.5（改动记录 v0.2–v0.5），对照原型 v3（第�
 | 4 | 帧、代理片、山景封面 | 等 #885 合入后再补，这次不做 |
 | 5 | 各接口怎么答 | 时间线（含候选）、素材列表原样只读回答；导出不进导出中，回示例本身，页面直接下载；成片直接回预渲染文件。契约去掉这几个接口的 501，网页挪进 `served` |
 
+## 12-06 的决定
+
+12-06 审查了成片页网页（B 网页）已合进 `feat/venus-cut` 的子 PR，意见以“审查意见（2026-12-06）”评论发在各子票上。其中要人定的，用户 12-06 逐条定了，接着上面的第 39 条编号。本节的“用户”是项目负责人 liangjianshu，不是上面各节的用户（陈信）。“来源”写子票和审查意见里的编号；代码的修复由各子票的修复 PR 做，规格按下表改；以后再做的收在 [#910](https://github.com/zhongwater123/A-NAS/issues/910)。第 40、41、44 条（只读设置的剪辑风格怎么显示、估时行的分隔符与空格、断网提示的文案）是界面文案，按[决定记录说明](README.md)直接写在[成片页规格](../specs/venus-cut.md#生成中态m5) M5，不在这里记，编号空着。
+
+| # | 问题 | 决定 | 谁定的 | 来源 |
+|---|---|---|---|---|
+| 42 | 分析进度的分母：规格写“实际上传的段数”，代码用的是选中的段数（`progress.files`） | 照规格改代码，分母是实际上传的段数；规格原文不动 | 用户 12-06 | #845 建议 4 |
+| 43 | 服务端还是上传中、本标签页的上传已停时，生成中态显示“上传中断·重新选择文件继续”，可成片页上没有选文件的入口 | 去掉这一句；上传中断时照 [Venus 规格](../specs/venus.md#作品状态机)作品状态机“上传中断”那一行切到准备页。规格里没有提到这一句的地方，不用删 | 用户 12-06 | #845 建议 5 |
+| 45 | “已导入素材”一天超过 5 段时的“+N”（第 27 条“待产品确认”） | 确认：点“+N”展开这一天 | 用户 12-06 | [#848](https://github.com/zhongwater123/A-NAS/issues/848) 合并条件 |
+| 46 | 代理片转码失败（`proxy = failed`）的素材也列在“已导入素材”里，放进去以后预览只能报“这段画面加载失败”，成员只能撤销 | 照样列出，但置灰、标“无法预览”，不能放。代码由 #848 的修复改 | 用户 12-06 | #848 建议 2 |
+| 47 | 本机文件等待期间，这一镜改过又撤销回原样，算不算改过（代码按内容比，规格写“被改过就不再自动放入”） | 不算改过，照常自动放入：放入前这一镜的内容和选文件时一样就照放。规格照代码改 | 用户 12-06 | [#880](https://github.com/zhongwater123/A-NAS/issues/880) 建议 4 |
+| 48 | 本机文件的 10 条异常只写在 PR #895 的正文里，标“待产品确认”（第 35 条） | 全部按作者的保守做法定下（这一镜不变、给出明确提示），逐条搬进规格 M7-4，不再待产品确认。代码注释里指向 `build/pr-880-section.md` 的那行由 #880 的修复处理 | 用户 12-06 | #880 建议 6 |
+| 49 | 本机文件：浏览器一报离线就取消上传；分析没有上限，素材不出现就一直等 | 先保持现状，以后再做，记在 #910。规格写明现在的行为 | 用户 12-06 | #880 以后再说 8、9 |
+| 50 | 播放头：规格写一根贯穿三条轨，代码是三根各按自己的比例画、上下对不齐 | 选 A：镜头轨和音乐轴都对齐当前段落，音乐轴只画当前段落那一段，横向位置跟着镜头卡走；一根播放头贯穿刻度带、镜头卡和音乐轴；段落总览保持全片，只留它自己的小播放头标记。代码和规格 M6-2、M6-4 的写法都由 [#846](https://github.com/zhongwater123/A-NAS/issues/846) 的修复 PR 改 | 用户 12-06（先说照规格、规格不动，后改选 A） | #846 C5 |
+| 51 | 规格 M6 没跟上决定 | 补齐：配乐失败的 toast（第 6 条）、当前卡变了就滚到可见（第 12 条）；删掉“默认先用相册现有视频”（与“预览的代理片”全部预转冲突）；M6-4 音乐轴在 1023 宽及以下的高度照代码写 48 | 用户 12-06 | #846 C8 |
+| 52 | 撤销、重做是带边框的 72 px 按钮，刷新是 24 px 纯图标；规格 M6-5 写的是三个纯图标按钮 | 保持现状，不改代码，规格照代码改 | 用户 12-06 | [#847](https://github.com/zhongwater123/A-NAS/issues/847) D7 |
+| 53 | 助手的文案 12-04 改成照原型（第 21 条）后规格没跟上：“搜索中…”、原地“已记录，谢谢”、指路句结尾的“。”、“逐字按 A.3” | 照原型，改规格：对话里不显示“搜索中…”，等回复时输入框占位“处理中…”；“已记录，谢谢”用 toast；指路句结尾不带“。”；固定句、指路句、兜底句原型有的照原型 | 用户 12-06 | [#849](https://github.com/zhongwater123/A-NAS/issues/849) E1 |
+| 54 | 900–1023 宽只剩工具行里的段落标签，拖卡时悬停切段（M8-2）不可用 | 窄窗口不支持悬停切段，规格写明 | 用户 12-06 | #849 E4 |
+| 55 | 规格写“每条回复下方都有赞踩”，超时和请求失败的那一行没有，契约上也没法有 | 规格注明不含超时和失败行 | 用户 12-06 | #849 E8 |
+| 56 | “反馈”在 #774 合入之前整个不显示，规格没写；生成失败时也置灰，规格只说生成中不可点 | #774 之前不显示，规格补一句；生成失败时不置灰，代码由 #850 的修复改 | 用户 12-06 | [#850](https://github.com/zhongwater123/A-NAS/issues/850) F2 |
+| 57 | 埋点：点旧回复里的结果记成新那组的关键词和名次（S1）；等回复期间点了旧结果，改写次数被清零（S2） | 两条都修，代码由 #877 的修复改 | 用户 12-06 | [#877](https://github.com/zhongwater123/A-NAS/issues/877) S1、S2 |
+| 58 | 埋点离开页面时只发最新 60 KiB，规格写“用 `keepalive` 发完”（12-05 已定代码不改） | 规格改成和代码一致：只发最新 60 KiB，其余留在本标签页，这个作品的成片页下次发送时再发；关掉或刷新标签页时还没发出的丢掉 | 用户 12-06 | #877 以后再说 D1 |
+| 59 | 骨架 `app/editor.ts` 的三处接法：`place` 与 `placeUploaded` 只差提示文案；骨架引入了 `track.ts`；`shot.place` 分不出素材来源 | 都按审查建议：`place` 与 `placeUploaded` 合成一个、提示由调用方传入；`useEditor` 改为接收可选的“做成后”回调，由成片页注入埋点；`shot.place` 加来源字段。排在各票修复合入后做，记在 #910 | 用户 12-06 | #848、#880、#877 骨架 |
+| 60 | 骨架里另两处超出“只换插槽”的改动：`Inspector` 的参数改成整个 `work`；`app/localFootage.ts` 从组件外、在异步回调里调用编辑入口 | 都认可，不改 | 用户 12-06 | #845、#880 骨架 |
+
+失败的作品回准备页（要在 `lib/pages.ts` 加一条路）不在这里定，仍留在 [#852](https://github.com/zhongwater123/A-NAS/issues/852) J5。
+
 ## 关联
 
 - 契约：`api/components/videocut.yaml`、`api/paths/videocut.yaml`；替身 `web/src/videocut/mocks/fake.ts` 与 `handlers.test.ts`（#842）
 - 规格：[Venus 成片页](../specs/venus-cut.md)（不一致表第 10 条、“待定”下的“已定”）、[Venus](../specs/venus.md)（窗口大小、示例作品，随成片页方案合入后改）
 - 技术设计：[Venus 成片页](../architecture/venus-cut.md)（实施顺序第 2 步改骨架的窗口下限）
 - 被部分取代：[2026-11-27 的决定](2026-11-27-venus-prd-gaps.md)第 3 条（窗口下限）、第 4 条（埋点，12-04）
-- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#848](https://github.com/zhongwater123/A-NAS/issues/848)、[#877](https://github.com/zhongwater123/A-NAS/issues/877)、[#886](https://github.com/zhongwater123/A-NAS/issues/886)（导出的默认做法，代码在 [`app/venusexport.go`](../../internal/videocut/app/venusexport.go)）
+- Issue：[#689](https://github.com/zhongwater123/A-NAS/issues/689)、[#836](https://github.com/zhongwater123/A-NAS/issues/836)、[#842](https://github.com/zhongwater123/A-NAS/issues/842)、[#843](https://github.com/zhongwater123/A-NAS/issues/843)、[#845](https://github.com/zhongwater123/A-NAS/issues/845)、[#846](https://github.com/zhongwater123/A-NAS/issues/846)、[#847](https://github.com/zhongwater123/A-NAS/issues/847)、[#848](https://github.com/zhongwater123/A-NAS/issues/848)、[#849](https://github.com/zhongwater123/A-NAS/issues/849)、[#850](https://github.com/zhongwater123/A-NAS/issues/850)、[#877](https://github.com/zhongwater123/A-NAS/issues/877)、[#880](https://github.com/zhongwater123/A-NAS/issues/880)、[#910](https://github.com/zhongwater123/A-NAS/issues/910)（12-06 之后的待办）、[#886](https://github.com/zhongwater123/A-NAS/issues/886)（导出的默认做法，代码在 [`app/venusexport.go`](../../internal/videocut/app/venusexport.go)）
 - 埋点（第 28–32 条）：[`app/track.ts`](../../web/src/videocut/app/track.ts)，测试 [`app/track.test.ts`](../../web/src/videocut/app/track.test.ts)、[`screens/cut/Tracking.test.tsx`](../../web/src/videocut/screens/cut/Tracking.test.tsx)
 - 代码：预览的空格、结尾、配乐失败、加载失败与自动滚动在 [`app/player.ts`](../../web/src/videocut/app/player.ts)、[`app/shortcuts.ts`](../../web/src/videocut/app/shortcuts.ts)、[`screens/cut/ShotTrack.tsx`](../../web/src/videocut/screens/cut/ShotTrack.tsx)，测试在 [`screens/cut/Player.test.tsx`](../../web/src/videocut/screens/cut/Player.test.tsx)；断网的判断在 [`app/network.ts`](../../web/src/videocut/app/network.ts)；顶栏、窄窗口检查器与生成中的段落块在 [`screens/cut/CutPage.tsx`](../../web/src/videocut/screens/cut/CutPage.tsx)；添加素材（M7-4）在 [`screens/cut/AddFootage.tsx`](../../web/src/videocut/screens/cut/AddFootage.tsx)；文案在 [`ui/messages/cut.ts`](../../web/src/videocut/ui/messages/cut.ts)
