@@ -379,8 +379,9 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	var exported struct {
 		State string `json:"state"`
 		Film  *struct {
-			ExportedAt string `json:"exportedAt"`
-			Size       int    `json:"size"`
+			Duration   float64 `json:"duration"`
+			ExportedAt string  `json:"exportedAt"`
+			Size       int     `json:"size"`
 		} `json:"film"`
 	}
 	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &exported)
@@ -399,11 +400,12 @@ func TestVideoCutCenterKeepsToTheContract(t *testing.T) {
 	bob.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
 	// Edited, the film is no longer the timeline's: ready, nothing to
 	// download (M9-1; the user's decision of 12-05), until the next export
-	// makes the film again in its place.
+	// makes the film again in its place. The summary keeps the timeline's
+	// length only, without exportedAt or size (#924).
 	step("/timeline/edits", `{"baseRevision":5,"edit":{"kind":"set_in_point","slot":1,"from":3}}`, http.StatusOK, 6, true, false)
 	exported.Film = nil
 	decode(t, owner.do(http.MethodGet, path, "", nil, http.StatusOK).Body, &exported)
-	if exported.State != "ready" || exported.Film != nil {
+	if exported.State != "ready" || exported.Film == nil || exported.Film.Duration <= 0 || exported.Film.ExportedAt != "" || exported.Film.Size != 0 {
 		t.Fatalf("edited after its export %+v", exported)
 	}
 	owner.do(http.MethodGet, path+"/film", "", nil, http.StatusNotFound)
