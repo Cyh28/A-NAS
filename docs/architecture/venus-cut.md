@@ -229,7 +229,7 @@ sudo -u a-nas-videocut /usr/lib/a-nas/anas-api videocut-export events > events.c
 | 8 | 网页 M9：导出、下载、导出失败、反馈 | 1、2；反馈依赖 #774 |
 | 9a | 服务端：生成产出的时间线落库与读时间线（`getVideoCutTimeline`） | #852 的 G1–G4（[生成与编排技术设计](venus-generate.md)，时间线表由它建） |
 | 9b | 服务端：候选、编辑与撤销、锚点与黑名单；生成完成时算段落名与{标签}（`tag`） | 9a、D5 |
-| 10a | 外部依赖，不归成片页：上传阶段把素材转成代理片（预处理，含 FFmpeg Worker 加“转成文件存下来”的操作）；负责人待定，由审核人与总负责人定（决策 1） | 0 |
+| 10a | 外部依赖，不归成片页：上传阶段把素材转成代理片（预处理，含 FFmpeg Worker 加“转成文件存下来”的操作）；负责人待定，由审核人与总负责人定（决策 1）。做法见[代理片技术设计](venus-preview-proxy.md) | 0 |
 | 10 | 服务端：读代理片（素材的 `proxy` 状态，没转好回 409）、帧、生成进度与失败原因 | 0、10a |
 | 11a | 主干 PR（公共代码，目标 `main`）：FFmpeg Worker 按比例出横竖屏、居中裁切、放慢不设上限（决策 6） | 无；合入 `main` 后同步进 `videocut-center` |
 | 11 | 服务端：导出渲染与下载，含 `render.go`、`domain/timeline.go` 按比例校验、按比例判断方向不符（`Narrow`、`Blurred`）与去掉放慢上限 | 9a、11a；不依赖 9b，读到时间线就能出片 |

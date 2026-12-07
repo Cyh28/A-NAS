@@ -9,7 +9,7 @@
 
 成片页的播放器、灰块“加载中”、素材的 `proxy` 状态和 409 都有了（[#837](https://github.com/zhongwater123/A-NAS/issues/837)），但服务端还一份代理片都不出：`Options.Proxies` 为空，每段都回 `proxy_not_ready`。本规格补上这一步，issue 是 [#928](https://github.com/zhongwater123/A-NAS/issues/928)。
 
-为什么要预转、参数为什么这样定，见[成片页技术设计 · 决策 1](../architecture/venus-cut.md#1-预览在网页里接着放代理片以配乐为时钟)、[决定记录](../decisions/2026-12-02-venus-cut-page.md#预览的代理片12-04)和 [#841 的实测](../research/venus-cut-preview-proxy.md)。
+为什么要预转、参数为什么这样定，见[成片页技术设计 · 决策 1](../architecture/venus-cut.md#1-预览在网页里接着放代理片以配乐为时钟)、[决定记录](../decisions/2026-12-02-venus-cut-page.md#预览的代理片12-04)和 [#841 的实测](../research/venus-cut-preview-proxy.md)。怎么做（队列、存放、FFmpeg Worker 的新操作、代码位置与实施顺序）见[技术设计](../architecture/venus-preview-proxy.md)。
 
 ## 非目标
 
@@ -24,7 +24,7 @@
 
 ### 代理片是什么
 
-- 720p（按短边）、H.264、30 帧、无声的 MP4，每秒一个关键帧，`+faststart`。参数照 [#841 的复现命令](../research/venus-cut-preview-proxy.md#复现)：libx264 veryfast、crf 23、`-maxrate 4M -bufsize 8M`、`-g 30`、`yuv420p`。
+- 720p（按短边）、H.264、30 帧、无声的 MP4，每秒一个关键帧，`moov` 在文件开头，浏览器拿到开头就能播。编码参数照 [#841 的复现命令](../research/venus-cut-preview-proxy.md#复现)。
 - 短边不到 720 的素材不放大，照原尺寸转。
 - 竖拍的素材按拍摄方向转正后再缩放，和相册播放时看到的方向一致。
 
@@ -38,9 +38,9 @@
 
 ### 排队、插队与分 CPU
 
-- 这一版只用 CPU。FFmpeg 线程数照编辑操作的上限（`editThreads`，现在是 4），以 nice 10 运行，用 `Background` 优先级，不挤占相册的即时转码和预览取帧。
-- 剪辑中心同一时刻只发 1 个后台 FFmpeg 请求（[剪辑中心技术设计 · 准入与 CPU](../architecture/videocut-center.md#ffmpeg-worker-的新操作)），转码和导出共用这一个名额：
-  - 导出优先：有导出在等时，不再开始新的一段转码；正在转的那段停下，删掉半截文件，回到队首，导出完再转。成员在等导出，代理片晚几分钟只影响灰块。
+- 这一版只用 CPU，以后台优先级运行，不挤占相册的播放和成片页取帧。
+- 一次只转一段。转码和导出共用剪辑中心唯一的后台名额：
+  - 导出优先：有导出在等时，不再开始新的一段转码；正在转的那段停下、丢掉，回到队首，导出完再转。成员在等导出，代理片晚几分钟只影响灰块。
   - 名额空着时才转代理片。
 - **成片页插队**：成片页来要某段视频的代理片（`getVideoCutProxy`）而它还是 `pending` 时，这个项目还在排队的视频挪到队首，被要的这段排第一。正在转的那段不停，转完就轮到它们。几个项目先后来要时，后来要的排在前面。
 - 相册的剪辑分析和转码同时跑，不排先后（[决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）。
@@ -64,34 +64,27 @@
 | `source_gone` | 原片已不在相册、进了回收站，或内容和项目记的 `object_id` 不同 | 直接 `failed` |
 | `worker_failed` | FFmpeg Worker 退出、超时或 I/O 出错 | 1 分钟、2 分钟后各重试一次，仍失败才 `failed` |
 
-- 剪辑项目的数据卷空间不足时，不算这段失败：这段留在 `pending`，转码暂停，每 10 分钟再试。
+- 数据卷空间不足时，不算这段失败：这段留在 `pending`，10 分钟后再试。
 
 ### 存放与清理
 
-- 代理片放在剪辑中心数据目录里，每个项目一个目录：`videocut/proxies/<项目 ID>/<素材 ID>.mp4`。数据目录在数据卷上，不占系统盘。
-- 转的时候先写进同一目录下的临时文件，写完、落盘后再改名成正式文件，所以不会出现半截的“已转好”。
-- 服务启动时：删掉所有临时文件；把上次停在“正在转”的视频放回队里重转。
+- 代理片存在剪辑中心的数据目录里，在数据卷上，不占系统盘。
+- 不会出现转了一半却被当成“已转好”的文件。服务重启后，没转完的从头再转，不留半截文件。
 - 这些时候代理片一起删，正在转的那段停下：
   - 删除项目；
-  - 删除账号（`ForgetStep("videocut")`）；
-  - 视频移出项目。
+  - 删除账号；
+  - 以后有了“把视频移出项目”时，移出的那段（现在上传后的视频移不出项目，只能删整个项目）。
 - 原片留在相册，不删。
-- 服务启动时对一次账：没有对应项目的代理片目录删掉，和配乐副本的回收一样（[剪辑中心技术设计 · 剪辑中心的数据](../architecture/videocut-center.md)）。
-
-### FFmpeg Worker 的新操作
-
-`internal/ffmpegworker` 是公共代码，按[剪辑中心分支规则](../development/videocut-center-branch.md)先从 `main` 拉分支提主干 PR，合进 `main` 后再同步进 `videocut-center`。
-
-- 新操作 `proxy`：输入 2 个描述符，一个是原片（只读），一个是剪辑中心打开的临时文件（读写）。Worker 让 FFmpeg 写进这个描述符；`+faststart` 要回头重写文件头，所以输出必须能重新打开和读写，不能是管道。不像 `assemble` 那样先写进 Worker 的 memfd：4 GB 的原片转出的代理片可能有几百 MB，会占掉 FFmpeg 的 3 GiB 内存上限。
-- 请求里没有可调的参数，规格全由 Worker 定，请求按 `DisallowUnknownFields` 解码。
-- 选编码方式的地方只有一处，现在只有 libx264。以后加硬件转码时只改这一处，剪辑中心的代码不用动。
-- 时限按原片时长算：60 秒加原片时长的 2 倍，最长 2 小时。超时按 `worker_failed` 处理。
-- 输出超过“原片时长 × 4 Mbit/s × 1.5”时停下，回答 `too_large`，按 `unreadable` 处理。
+- 漏删的代理片在服务启动时清掉。
 
 ### 日志
 
 - 每段转码开始、转完、失败各记一条日志：项目 ID、素材 ID、原片时长、用时、速度（原片时长 ÷ 用时）、失败原因。不记文件名。
 - 管理员在日志应用里按 `anas-videocut` 就能看到转到哪一段、为什么失败、排了多久，不用 root。
+
+## 方案与实施
+
+做法、考虑过的替代方案、风险和实施顺序（6 个子 issue）见[技术设计](../architecture/venus-preview-proxy.md)。
 
 ## 场景
 
@@ -135,7 +128,7 @@
 
 - Given：项目里有转好的、正在转的和排队中的代理片。
 - When：成员删除这个项目。
-- Then：正在转的那段停下，`videocut/proxies/<项目 ID>/` 整个删掉，队里这个项目的视频都移走；原片还在相册里。
+- Then：正在转的那段停下，这个项目的代理片全部删掉，队里不再有它的视频；原片还在相册里。
 
 ## 边界与失败
 
@@ -166,7 +159,7 @@
 
 ## 关联
 
-- 架构：[成片页技术设计 · 决策 1](../architecture/venus-cut.md#1-预览在网页里接着放代理片以配乐为时钟)、[剪辑中心技术设计 · FFmpeg Worker 的新操作](../architecture/videocut-center.md#ffmpeg-worker-的新操作)
+- 架构：[代理片技术设计](../architecture/venus-preview-proxy.md)、[成片页技术设计 · 决策 1](../architecture/venus-cut.md#1-预览在网页里接着放代理片以配乐为时钟)、[剪辑中心技术设计 · FFmpeg Worker 的新操作](../architecture/videocut-center.md#ffmpeg-worker-的新操作)
 - ADR：[ADR 0038](../adr/0038-keep-montage-media-in-the-photo-library.md)（原片留在相册）、[ADR 0041](../adr/0041-edit-venus-films-on-one-timeline-per-project.md)
 - 决定：[预览的代理片（12-04）](../decisions/2026-12-02-venus-cut-page.md#预览的代理片12-04)、[代理片转码（12-07）](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)
 - 调研：[成片页预览的代理片](../research/venus-cut-preview-proxy.md)
