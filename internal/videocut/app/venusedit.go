@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,10 +55,7 @@ func (s *Store) VenusProjectAssets(ctx context.Context, owner, id string) ([]dom
 	for _, file := range project.files {
 		if file.AssetID != "" {
 			asset := venusAsset(file)
-			asset.Proxy = proxies[file.AssetID]
-			if asset.Proxy == "" {
-				asset.Proxy = db.ProxyPending
-			}
+			asset.Proxy = cmp.Or(proxies[file.AssetID], db.ProxyPending)
 			assets = append(assets, asset)
 		}
 	}

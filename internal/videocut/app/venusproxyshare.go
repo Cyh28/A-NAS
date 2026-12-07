@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -94,6 +93,26 @@ func (p *backgroundPlace) takeForProxy(project string, cancel context.CancelCaus
 	return true
 }
 
+// busy reports whether the place is held or an export waits for it.
+func (p *backgroundPlace) busy() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.held || p.exports > 0
+}
+
+// takeExportPlace takes the background place for an export, from the proxy
+// being made, until ctx ends; release lets it go and wakes the queue, so
+// that the proxy that gave its turn is made first.
+func (s *Store) takeExportPlace(ctx context.Context) (release func(), err error) {
+	if err := s.place.takeForExport(ctx); err != nil {
+		return nil, err
+	}
+	return func() {
+		s.place.release()
+		s.wakeProxies()
+	}, nil
+}
+
 // cancelProject stops the proxy holding the place if it is of project.
 func (p *backgroundPlace) cancelProject(project string) {
 	p.mu.Lock()
@@ -172,31 +191,7 @@ func (s *Store) wantProxy(ctx context.Context, id, assetID string, prefetch bool
 // proxies, its row gone with the project.
 func (s *Store) removeProxies(id string) {
 	s.place.cancelProject(id)
-	if err := os.RemoveAll(filepath.Join(s.root, proxiesDir, id)); err != nil {
+	if err := os.RemoveAll(s.proxyDir(id)); err != nil {
 		s.logger.Warn("removing a Venus project's proxies failed", "project", id, "error", err)
 	}
-}
-
-// removeOrphanProxies removes the proxies of projects no longer there, as
-// one deleted while the service stopped (启动时对账).
-func (s *Store) removeOrphanProxies(ctx context.Context) error {
-	entries, err := os.ReadDir(filepath.Join(s.root, proxiesDir))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		found, err := s.db.VenusProjectExists(ctx, entry.Name())
-		if err != nil {
-			return err
-		}
-		if !found {
-			if err := os.RemoveAll(filepath.Join(s.root, proxiesDir, entry.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

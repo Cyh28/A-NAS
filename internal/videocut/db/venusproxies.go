@@ -46,18 +46,26 @@ func (tx *Tx) AddVenusProxy(ctx context.Context, projectID, assetID, objectID st
 	return err
 }
 
-// VenusProxy is project projectID's video assetID's proxy; ErrNotFound
-// when the project was not given it.
-func (c *conn) VenusProxy(ctx context.Context, projectID, assetID string) (VenusProxyRow, error) {
+// venusProxyColumns are the columns scanVenusProxy reads, of venus_proxies
+// as x.
+const venusProxyColumns = "x.project_id, x.asset_id, x.object_id, x.added_at, x.state, x.reason, x.tries"
+
+// scanVenusProxy reads a row of venusProxyColumns, then extra.
+func scanVenusProxy(scan func(...any) error, extra ...any) (VenusProxyRow, error) {
 	var (
 		proxy VenusProxyRow
 		added string
 	)
-	err := queryRow(ctx, c.q, `SELECT project_id, asset_id, object_id, added_at, state, reason, tries FROM venus_proxies
-		WHERE project_id = ? AND asset_id = ?`, projectID, assetID).
-		Scan(&proxy.ProjectID, &proxy.AssetID, &proxy.ObjectID, &added, &proxy.State, &proxy.Reason, &proxy.Tries)
+	err := scan(append([]any{&proxy.ProjectID, &proxy.AssetID, &proxy.ObjectID, &added, &proxy.State, &proxy.Reason, &proxy.Tries}, extra...)...)
 	proxy.Added = timeOrZero(added)
 	return proxy, err
+}
+
+// VenusProxy is project projectID's video assetID's proxy; ErrNotFound
+// when the project was not given it.
+func (c *conn) VenusProxy(ctx context.Context, projectID, assetID string) (VenusProxyRow, error) {
+	return scanVenusProxy(queryRow(ctx, c.q, `SELECT `+venusProxyColumns+` FROM venus_proxies x
+		WHERE x.project_id = ? AND x.asset_id = ?`, projectID, assetID).Scan)
 }
 
 // VenusProxyStates are how project projectID's videos' proxies stand, by
@@ -83,13 +91,8 @@ func (c *conn) VenusProxyStates(ctx context.Context, projectID string) (map[stri
 // and why it failed ("" when it did not); false when the project no longer
 // has it, as when it was deleted meanwhile.
 func (c *conn) SetVenusProxy(ctx context.Context, projectID, assetID, state, reason string) (bool, error) {
-	result, err := c.q.ExecContext(ctx, "UPDATE venus_proxies SET state = ?, reason = ? WHERE project_id = ? AND asset_id = ?",
+	return c.setVenusProxy(ctx, "UPDATE venus_proxies SET state = ?, reason = ? WHERE project_id = ? AND asset_id = ?",
 		state, reason, projectID, assetID)
-	if err != nil {
-		return false, err
-	}
-	changed, err := result.RowsAffected()
-	return changed > 0, err
 }
 
 // NextVenusProxy is the proxy to make next at now, and the grant its
@@ -99,18 +102,13 @@ func (c *conn) SetVenusProxy(ctx context.Context, projectID, assetID, state, rea
 // and within a project those it asked for alone, the latest first; then in
 // the order the videos were given. ErrNotFound when none is due.
 func (c *conn) NextVenusProxy(ctx context.Context, now time.Time) (VenusProxyRow, string, error) {
-	var (
-		proxy        VenusProxyRow
-		added, grant string
-	)
-	err := queryRow(ctx, c.q, `SELECT x.project_id, x.asset_id, x.object_id, x.added_at, x.state, x.reason, x.tries, p.grant_id
+	var grant string
+	proxy, err := scanVenusProxy(queryRow(ctx, c.q, `SELECT `+venusProxyColumns+`, p.grant_id
 		FROM venus_proxies x JOIN venus_projects p ON p.id = x.project_id
 		WHERE x.state = 'pending' AND (x.due_at IS NULL OR x.due_at <= ?) AND p.grant_id <> ''
 		ORDER BY x.yielded_at IS NULL, x.yielded_at, x.wanted_at IS NULL, x.wanted_at DESC,
 			x.asked_at IS NULL, x.asked_at DESC, x.added_at, x.project_id, x.asset_id
-		LIMIT 1`, sqlitedb.FormatTime(now)).
-		Scan(&proxy.ProjectID, &proxy.AssetID, &proxy.ObjectID, &added, &proxy.State, &proxy.Reason, &proxy.Tries, &grant)
-	proxy.Added = timeOrZero(added)
+		LIMIT 1`, sqlitedb.FormatTime(now)).Scan, &grant)
 	return proxy, grant, err
 }
 
@@ -135,8 +133,8 @@ func (c *conn) StartVenusProxy(ctx context.Context, projectID, assetID string) e
 
 // FinishVenusProxy makes project projectID's video assetID's proxy ready;
 // false when the project no longer has it.
-func (tx *Tx) FinishVenusProxy(ctx context.Context, projectID, assetID string) (bool, error) {
-	return tx.setVenusProxy(ctx, `UPDATE venus_proxies SET state = 'ready', reason = '', tries = 0, due_at = NULL, wanted_at = NULL,
+func (c *conn) FinishVenusProxy(ctx context.Context, projectID, assetID string) (bool, error) {
+	return c.setVenusProxy(ctx, `UPDATE venus_proxies SET state = 'ready', reason = '', tries = 0, due_at = NULL, wanted_at = NULL,
 		asked_at = NULL, yielded_at = NULL WHERE project_id = ? AND asset_id = ? AND state = 'pending'`, projectID, assetID)
 }
 
@@ -194,9 +192,7 @@ func (c *conn) OwnerVenusProjectIDs(ctx context.Context, owner string) ([]string
 	return column[string](ctx, c.q, "SELECT id FROM venus_projects WHERE owner_user_id = ?", owner)
 }
 
-// VenusProjectExists reports whether Venus project id is there.
-func (c *conn) VenusProjectExists(ctx context.Context, id string) (bool, error) {
-	var found bool
-	err := queryRow(ctx, c.q, "SELECT EXISTS (SELECT 1 FROM venus_projects WHERE id = ?)", id).Scan(&found)
-	return found, err
+// VenusProjectIDs are the ids of every Venus project there.
+func (c *conn) VenusProjectIDs(ctx context.Context) ([]string, error) {
+	return column[string](ctx, c.q, "SELECT id FROM venus_projects")
 }

@@ -276,7 +276,7 @@ func TestStartingRemovesTheProxiesOfProjectsGone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gone, "asset.mp4"), []byte("mp4"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.RemoveOrphanProxies(t.Context()); err != nil {
+	if err := e.store.TidyProxies(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {

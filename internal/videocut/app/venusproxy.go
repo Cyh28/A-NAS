@@ -79,22 +79,41 @@ func (s *Store) wakeProxies() {
 	}
 }
 
-// restartVenusProxies removes what the proxies being made when the service
-// stopped left; it runs before RunVenusProxies. Those proxies still wait in
-// venus_proxies and are made again from the start.
-func (s *Store) restartVenusProxies() error {
-	projects, err := os.ReadDir(filepath.Join(s.root, proxiesDir))
+// proxyDir is where Venus project id's proxies are kept,
+// proxies/<project-id>/ (决策 6).
+func (s *Store) proxyDir(id string) string { return filepath.Join(s.root, proxiesDir, id) }
+
+// tidyProxies, as the service starts and before RunVenusProxies, removes
+// the proxies of projects no longer there, as one deleted while it stopped
+// (启动时对账), and what the proxies being made when it stopped left in
+// .incoming: those still wait in venus_proxies and are made again from the
+// start.
+func (s *Store) tidyProxies(ctx context.Context) error {
+	entries, err := os.ReadDir(filepath.Join(s.root, proxiesDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	for _, project := range projects {
-		if project.IsDir() {
-			if err := os.RemoveAll(filepath.Join(s.root, proxiesDir, project.Name(), proxyIncomingDir)); err != nil {
-				return err
+	ids, err := s.db.VenusProjectIDs(ctx)
+	if err != nil {
+		return err
+	}
+	there := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		there[id] = true
+	}
+	for _, entry := range entries {
+		gone := s.proxyDir(entry.Name())
+		if there[entry.Name()] {
+			if !entry.IsDir() {
+				continue
 			}
+			gone = filepath.Join(gone, proxyIncomingDir)
+		}
+		if err := os.RemoveAll(gone); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -109,10 +128,17 @@ func (s *Store) RunVenusProxies(ctx context.Context) {
 			continue
 		}
 		wait := proxyPoll
-		if err != nil && ctx.Err() == nil {
+		switch {
+		case err != nil && ctx.Err() == nil:
 			s.logger.ErrorContext(ctx, "a Venus proxy could not be taken or settled", "error", err)
-		} else if due, err := s.db.NextVenusProxyDue(ctx); err == nil {
-			wait = min(wait, max(due.Sub(s.now()), time.Second))
+		case s.place.busy():
+			// An export holds the place, or waits for it: its end wakes the
+			// queue, and a proxy due meanwhile waits for that rather than
+			// asking the database every second.
+		default:
+			if due, err := s.db.NextVenusProxyDue(ctx); err == nil {
+				wait = min(wait, max(due.Sub(s.now()), time.Second))
+			}
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -175,46 +201,50 @@ func (s *Store) proxyOnce(ctx context.Context) (bool, error) {
 func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds float64, took time.Duration, cause error) error {
 	project, asset := proxy.ProjectID, proxy.AssetID
 	log := s.logger.With("project", project, "asset", asset, "seconds", seconds, "took", took.Round(time.Millisecond).String())
-	var (
-		kept bool
-		err  error
-	)
-	switch reason := proxyFailure(cause); {
-	case cause == nil:
+	if cause == nil {
 		speed := 0.0
 		if took > 0 {
 			speed = seconds / took.Seconds()
 		}
 		log.InfoContext(ctx, "a Venus proxy is made", "speed", speed)
 		return nil
+	}
+	// It fails for reason, or waits wait, the try counted or not.
+	reason, wait, counted := "", proxyRecheck, false
+	switch failure := proxyFailure(cause); {
 	case errors.Is(cause, domain.ErrGrantRevoked):
 		// Deleting the project revokes its grant, and its row goes with it;
 		// a Catalog restored without the grant keeps the project, and its
 		// proxy waits rather than asking again and again.
 		log.InfoContext(ctx, "a Venus proxy's project lost its grant", "error", cause)
-		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case errors.Is(cause, errProxyTrashed):
 		log.InfoContext(ctx, "a Venus proxy waits for its video to leave the trash")
-		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case noSpace(cause), errors.Is(cause, errProxyNoRoom):
 		log.WarnContext(ctx, "a Venus proxy found no room on the VideoCut store", "error", cause)
-		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case errors.Is(cause, errProxyStore):
 		// VideoCut's own disk, not the worker: it waits for it, uncounted.
 		log.WarnContext(ctx, "a Venus proxy waits for the VideoCut store to keep it", "error", cause)
-		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
 	case errors.Is(cause, domain.ErrPhotosUnavailable):
+		wait = proxyRetry
 		log.WarnContext(ctx, "a Venus proxy's video could not be reached", "error", cause)
-		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRetry), false)
-	case reason != "":
+	case failure != "":
+		reason = failure
 		log.WarnContext(ctx, "a Venus proxy failed", "reason", reason, "error", cause)
-		kept, err = s.db.FailVenusProxy(ctx, project, asset, reason)
 	case proxy.Tries+1 >= proxyTries:
-		log.WarnContext(ctx, "a Venus proxy failed", "reason", db.ProxyWorkerFailed, "tries", proxy.Tries+1, "error", cause)
-		kept, err = s.db.FailVenusProxy(ctx, project, asset, db.ProxyWorkerFailed)
+		reason = db.ProxyWorkerFailed
+		log.WarnContext(ctx, "a Venus proxy failed", "reason", reason, "tries", proxy.Tries+1, "error", cause)
 	default:
+		wait, counted = time.Duration(proxy.Tries+1)*proxyRetry, true
 		log.InfoContext(ctx, "a Venus proxy is tried again", "tries", proxy.Tries+1, "error", cause)
-		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(time.Duration(proxy.Tries+1)*proxyRetry), true)
+	}
+	var (
+		kept bool
+		err  error
+	)
+	if reason != "" {
+		kept, err = s.db.FailVenusProxy(ctx, project, asset, reason)
+	} else {
+		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(wait), counted)
 	}
 	if err != nil {
 		return fmt.Errorf("settling project %s's proxy of %s (%v): %w", project, asset, cause, err)
@@ -276,31 +306,37 @@ func (s *Store) makeProxy(ctx context.Context, proxy db.VenusProxyRow, grantID s
 		return 0, err
 	}
 	defer func() { _ = source.Close() }()
-	dir := filepath.Join(s.root, proxiesDir, proxy.ProjectID)
-	incoming := filepath.Join(dir, proxyIncomingDir)
-	if err := os.MkdirAll(incoming, 0o700); err != nil {
+	dir := s.proxyDir(proxy.ProjectID)
+	if err := os.MkdirAll(filepath.Join(dir, proxyIncomingDir), 0o700); err != nil {
 		return 0, storeError(err)
 	}
-	root, err := os.OpenRoot(incoming)
+	// The video's id is the library's: the roots keep the names made of it
+	// inside the project's directory whatever it is.
+	project, err := os.OpenRoot(dir)
 	if err != nil {
 		return 0, storeError(err)
 	}
-	defer func() { _ = root.Close() }()
+	defer func() { _ = project.Close() }()
+	incoming, err := project.OpenRoot(proxyIncomingDir)
+	if err != nil {
+		return 0, storeError(err)
+	}
+	defer func() { _ = incoming.Close() }()
 	fragmented, plain := proxy.AssetID+".frag.mp4", proxy.AssetID+".mp4"
-	// Left from a try cut short, as by a crash past restartVenusProxies.
-	_ = root.Remove(fragmented)
-	_ = root.Remove(plain)
-	defer func() { _ = root.Remove(fragmented) }()
-	seconds, err := s.receiveProxy(ctx, root, fragmented, source)
+	// Left from a try cut short without the service restarting, and what
+	// this one leaves however it ends; the plain one is gone once placed.
+	_ = incoming.Remove(fragmented)
+	_ = incoming.Remove(plain)
+	defer func() { _ = incoming.Remove(fragmented) }()
+	defer func() { _ = incoming.Remove(plain) }()
+	seconds, err := s.receiveProxy(ctx, incoming, fragmented, source)
 	if err != nil {
 		return seconds, err
 	}
-	if err := flattenProxyIn(root, fragmented, plain); err != nil {
-		_ = root.Remove(plain)
+	if err := flattenProxyIn(incoming, fragmented, plain); err != nil {
 		return seconds, err
 	}
-	_ = root.Remove(fragmented)
-	return seconds, s.placeProxy(ctx, proxy, root, plain, dir)
+	return seconds, s.placeProxy(ctx, proxy, project, filepath.Join(proxyIncomingDir, plain), dir)
 }
 
 // openProxySource opens proxy's original by grantID. One the library no
@@ -394,26 +430,16 @@ func flattenProxyIn(root *os.Root, from, to string) error {
 	return storeError(errors.Join(out.Sync(), out.Close()))
 }
 
-// placeProxy moves the proxy made, name in incoming, to its place in dir
-// and sets it ready; a project deleted meanwhile loses it.
-func (s *Store) placeProxy(ctx context.Context, proxy db.VenusProxyRow, incoming *os.Root, name, dir string) error {
-	// The root made name from the video's id: it is a name in incoming.
-	if _, err := incoming.Stat(name); err != nil {
-		return storeError(err)
-	}
-	place := filepath.Join(dir, proxy.AssetID+".mp4")
-	if err := os.Rename(filepath.Join(dir, proxyIncomingDir, name), place); err != nil {
+// placeProxy moves the proxy made, name in project's root, to its place in
+// it, dir, and sets it ready; a project deleted meanwhile loses it.
+func (s *Store) placeProxy(ctx context.Context, proxy db.VenusProxyRow, project *os.Root, name, dir string) error {
+	if err := project.Rename(name, proxy.AssetID+".mp4"); err != nil {
 		return storeError(err)
 	}
 	if err := atomicfile.SyncDir(dir); err != nil {
 		return storeError(err)
 	}
-	var finished bool
-	err := s.db.Update(ctx, func(tx *db.Tx) error {
-		var err error
-		finished, err = tx.FinishVenusProxy(ctx, proxy.ProjectID, proxy.AssetID)
-		return err
-	})
+	finished, err := s.db.FinishVenusProxy(ctx, proxy.ProjectID, proxy.AssetID)
 	if err != nil {
 		return storeError(err)
 	}

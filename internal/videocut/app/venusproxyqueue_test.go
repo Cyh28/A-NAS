@@ -399,7 +399,7 @@ func TestStartingRemovesWhatProxiesBeingMadeLeft(t *testing.T) {
 	if err := os.WriteFile(left, []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.store.RestartProxies(); err != nil {
+	if err := e.store.TidyProxies(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {

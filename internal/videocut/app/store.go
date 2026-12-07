@@ -230,12 +230,9 @@ func (s *Store) StartWorkers(ctx context.Context) error {
 	if err := s.restartVenusExports(ctx); err != nil {
 		return err
 	}
-	// The proxies being made when it stopped are made again (#935).
-	if err := s.restartVenusProxies(); err != nil {
-		return err
-	}
-	// The proxies of projects deleted while it stopped go (#936).
-	if err := s.removeOrphanProxies(ctx); err != nil {
+	// The proxies being made when it stopped are made again (#935), and
+	// those of projects deleted while it stopped go (#936).
+	if err := s.tidyProxies(ctx); err != nil {
 		return err
 	}
 	s.soon(s.AnalyzeSongs)

@@ -123,7 +123,7 @@ func (s *Store) SetProxy(ctx context.Context, id, assetID, state, reason string)
 // ProxyPath is where Venus project id's video assetID's proxy is kept once
 // made.
 func (s *Store) ProxyPath(id, assetID string) string {
-	return filepath.Join(s.root, proxiesDir, id, assetID+".mp4")
+	return filepath.Join(s.proxyDir(id), assetID+".mp4")
 }
 
 // ProxyRows is how many videos of Venus project id have a proxy row.
@@ -136,9 +136,9 @@ func (s *Store) ProxyRows(ctx context.Context, id string) (int, error) {
 // (#935).
 func (s *Store) ProxyOnce(ctx context.Context) (bool, error) { return s.proxyOnce(ctx) }
 
-// RestartProxies removes what proxies being made left, as the service
-// starting does.
-func (s *Store) RestartProxies() error { return s.restartVenusProxies() }
+// TidyProxies removes what proxies being made left and the proxies of
+// projects no longer there, as the service starting does.
+func (s *Store) TidyProxies(ctx context.Context) error { return s.tidyProxies(ctx) }
 
 // SetProxyMaker makes the store make proxies with maker.
 func (s *Store) SetProxyMaker(maker ProxyMaker) { s.proxyMaker = maker }
@@ -151,15 +151,12 @@ func (s *Store) ProxyRow(ctx context.Context, id, assetID string) (state, reason
 }
 
 // ProxiesDir is where Venus project id's proxies are kept.
-func (s *Store) ProxiesDir(id string) string { return filepath.Join(s.root, proxiesDir, id) }
+func (s *Store) ProxiesDir(id string) string { return s.proxyDir(id) }
 
 // TakeExportPlace takes the background place as an export does, from the
 // proxy being made (#936); release lets it go.
 func (s *Store) TakeExportPlace(ctx context.Context) (release func(), err error) {
-	if err := s.place.takeForExport(ctx); err != nil {
-		return nil, err
-	}
-	return func() { s.place.release(); s.wakeProxies() }, nil
+	return s.takeExportPlace(ctx)
 }
 
 // NextProxy is the project and video whose proxy is made next, "" for none.
@@ -170,7 +167,3 @@ func (s *Store) NextProxy(ctx context.Context) (string, string, error) {
 	}
 	return proxy.ProjectID, proxy.AssetID, err
 }
-
-// RemoveOrphanProxies removes the proxies of projects no longer there, as
-// the service starting does.
-func (s *Store) RemoveOrphanProxies(ctx context.Context) error { return s.removeOrphanProxies(ctx) }
