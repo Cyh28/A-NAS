@@ -205,12 +205,24 @@ export interface FakeOptions {
   uploadsArrive?: boolean;
 }
 
+// ProxyTurn is a pending proxy made, or failed, after looks more reads of
+// the project's video list, as the server would in its own time.
+export interface ProxyTurn {
+  to: "ready" | "failed";
+  looks: number;
+}
+
+const turnKey = (id: string, assetId: string) => `${id}\n${assetId}`;
+
 export class VenusFake {
   private readonly stored = new Map<string, Stored>();
   private clock = Date.parse("2026-12-01T09:00:00Z");
   private ids = 0;
   // The member deleted the sample: it is every member's, so it only leaves their list.
   private sampleHidden = false;
+  // What a pending proxy becomes, by project and video, and after how many
+  // more reads of the video list; one not here stays pending.
+  private readonly proxyTurns = new Map<string, ProxyTurn>();
   readonly options: Required<FakeOptions>;
 
   constructor(options: FakeOptions = {}) {
@@ -850,11 +862,18 @@ export class VenusFake {
 
   assetsOf(id: string): VideoCutProjectAsset[] {
     const stored = this.find(id);
-    // An added video's analysis and proxy end by the next look.
+    // An added video's analysis ends by the next look; a pending proxy turns
+    // when its turn says.
     const listed = stored.assets.map((asset) => ({ ...asset }));
     for (const asset of stored.assets) {
       if (asset.analysis === "running") asset.analysis = "done";
-      if (asset.proxy === "pending") asset.proxy = "ready";
+      const key = turnKey(id, asset.assetId);
+      const turn = this.proxyTurns.get(key);
+      if (asset.proxy !== "pending" || !turn) continue;
+      turn.looks -= 1;
+      if (turn.looks > 0) continue;
+      asset.proxy = turn.to;
+      this.proxyTurns.delete(key);
     }
     return listed;
   }
@@ -880,6 +899,7 @@ export class VenusFake {
       height: 1080,
     };
     if (fileId) asset.fileId = fileId;
+    else this.proxyTurns.set(turnKey(stored.project.id, assetId), { to: "ready", looks: 1 });
     // When it was shot, as its file says: 已导入素材 lists the videos by day (M7-4).
     const takenAt = fileId && stored.project.files.find((file) => file.id === fileId)?.takenAt;
     if (takenAt) asset.takenAt = takenAt;
@@ -947,10 +967,14 @@ export class VenusFake {
   }
 
   // setProxy is the server finishing, or failing, a proxy, for the tests.
-  setProxy(id: string, assetId: string, proxy: VideoCutProjectAsset["proxy"]) {
+  // Set pending, it stays so until set again, or, given a turn, until that
+  // many more reads of the video list.
+  setProxy(id: string, assetId: string, proxy: VideoCutProjectAsset["proxy"], turn?: ProxyTurn) {
     const asset = this.find(id).assets.find((a) => a.assetId === assetId);
     if (!asset) throw new FakeError(404, "not_found");
     asset.proxy = proxy;
+    if (proxy === "pending" && turn) this.proxyTurns.set(turnKey(id, assetId), { ...turn });
+    else this.proxyTurns.delete(turnKey(id, assetId));
   }
 
   // songAudio says whether the project has a song to play.

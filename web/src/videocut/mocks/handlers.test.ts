@@ -518,6 +518,25 @@ describe("VenusFake for the film page", () => {
     expect((await proxyOf("asset:other")).status).toBe(404);
   });
 
+  it("keeps a proxy pending until set again, or until its turn (#937)", () => {
+    const fake = new VenusFake();
+    const { id } = fake.made("p1", [file("p1.mp4")]);
+    const [{ assetId }] = fake.assetsOf(id);
+    const proxy = () => fake.assetsOf(id).find((a) => a.assetId === assetId)?.proxy;
+    // Set pending with no turn: as long as the server takes.
+    fake.setProxy(id, assetId, "pending");
+    expect([proxy(), proxy(), proxy()]).toEqual(["pending", "pending", "pending"]);
+    fake.setProxy(id, assetId, "ready");
+    expect(proxy()).toBe("ready");
+    // With a turn: given up on after two more reads.
+    fake.setProxy(id, assetId, "pending", { to: "failed", looks: 2 });
+    expect([proxy(), proxy(), proxy()]).toEqual(["pending", "pending", "failed"]);
+    // Set again before its turn, the turn is dropped.
+    fake.setProxy(id, assetId, "pending", { to: "ready", looks: 1 });
+    fake.setProxy(id, assetId, "pending");
+    expect([proxy(), proxy()]).toEqual(["pending", "pending"]);
+  });
+
   it("downloads the sample's film at once: its export changes nothing", async () => {
     server.use(...videocutHandlers(new VenusFake(), http));
     const base = `${window.location.origin}/api/v1/videocut`;
