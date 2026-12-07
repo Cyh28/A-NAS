@@ -1,6 +1,6 @@
 // Resources by how long they live (docs/architecture/videocut-center.md,
 // 资源分级). Register a new one by its level before writing it.
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 
 // singlePlayer allows one playing element at a time: a new one pauses the
 // last, so nothing plays in the background. It does not clear the source:
@@ -37,6 +37,39 @@ export function usePreview(which: "hover" | "song") {
   const player = which === "hover" ? hoverPreview : songPreview;
   useEffect(() => () => player.stop(), [player]);
   return player;
+}
+
+/**
+ * leave runs when the page goes (页面级): when it unmounts, and when the tab
+ * is closed or the browser leaves it (pagehide), where no unmount comes. It
+ * may run more than once, so it is safe to repeat: a request it sends uses
+ * keepalive to outlive a closing tab. A page the browser kept and shows again
+ * (pageshow with persisted, from the back-forward cache) left already, so
+ * back runs: what leave let go has to begin anew. So does a page whose
+ * effect is set up again after its cleanup ran leave (StrictMode's second
+ * mounting, a hot update). Hiding the tab (visibilitychange) is not leaving.
+ * Both are the latest render's.
+ */
+export function usePageLeave(leave: () => void, back?: () => void) {
+  const onLeave = useEffectEvent(leave);
+  const onBack = useEffectEvent(() => back?.());
+  // The effect, its deps empty, is set up again only after its cleanup ran leave.
+  const setUp = useRef(false);
+  useEffect(() => {
+    if (setUp.current) onBack();
+    setUp.current = true;
+    const hidden = () => onLeave();
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) onBack();
+    };
+    window.addEventListener("pagehide", hidden);
+    window.addEventListener("pageshow", shown);
+    return () => {
+      window.removeEventListener("pagehide", hidden);
+      window.removeEventListener("pageshow", shown);
+      onLeave();
+    };
+  }, []);
 }
 
 // perPage makes one of something for each film page, by the page's shared

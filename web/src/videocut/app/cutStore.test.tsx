@@ -28,6 +28,12 @@ describe("the film page's shared state", () => {
     expect(store.get()).toMatchObject({ selectedSlot: null, inspectorTab: "assistant" });
   });
 
+  it("names each opening of the page anew, as the contract's VideoCutAssistantConversationId", () => {
+    const first = createCutStore().get().opening;
+    expect(first).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(createCutStore().get().opening).not.toBe(first);
+  });
+
   it("keeps the conversation with the assistant, even once its panel is gone", async () => {
     const workId = fake.made("k", [
       { name: "a.mp4", size: 1000, modifiedAt: "2026-11-20T08:00:00Z", read: true, duration: 8 },
