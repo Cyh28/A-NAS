@@ -14,6 +14,7 @@ import { ErrorBoundary } from "react-error-boundary";
 import { CodeMissing, lazyCode } from "../ui/lazyCode";
 import { describeFeedbackError, FeedbackItem, listFeedback } from "./api";
 import { FEEDBACK_UI } from "./capture";
+import { useFeedbackDraft } from "./draft";
 import { useFeedbackOpener } from "./entry";
 import styles from "./feedbackButton.module.css";
 
@@ -44,9 +45,7 @@ export function FeedbackChannel() {
   const wasOpen = useRef(false);
   // What opened the panel from elsewhere, focused again when it closes.
   const returnTo = useRef<HTMLElement>(undefined);
-  // The description asked for by the last openFeedback that had one; a new
-  // object each time, so asking twice for the same text still counts.
-  const [prefill, setPrefill] = useState<{ text: string }>();
+  const composer = useFeedbackDraft();
 
   const refresh = useCallback(
     () =>
@@ -70,9 +69,10 @@ export function FeedbackChannel() {
   }, [open, refresh]);
   useEffect(() => {
     if (wasOpen.current && !open) {
-      const from = returnTo.current?.isConnected ? returnTo.current : button.current;
+      const from = returnTo.current;
       returnTo.current = undefined;
-      from?.focus({ preventScroll: true });
+      if (from && !from.closest("[hidden]")) from.focus({ preventScroll: true });
+      if (!from || document.activeElement !== from) button.current?.focus({ preventScroll: true });
     }
     wasOpen.current = open;
   }, [open]);
@@ -84,7 +84,7 @@ export function FeedbackChannel() {
   };
   const close = () => setOpen(false);
   useFeedbackOpener((from, text) => {
-    if (text !== undefined) setPrefill({ text });
+    if (text !== undefined) composer.prefill(text);
     if (open) return;
     returnTo.current = from;
     show();
@@ -115,7 +115,7 @@ export function FeedbackChannel() {
               id={panelID}
               open={open}
               items={items}
-              prefill={prefill}
+              composer={composer}
               loadError={loadError}
               onItems={setItems}
               onRefresh={refresh}

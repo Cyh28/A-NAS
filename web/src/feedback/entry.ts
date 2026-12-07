@@ -42,15 +42,16 @@ function prefillOf(about: FeedbackAbout | undefined) {
 
 /**
  * Opens 问题反馈 and says whether it could: false when no desktop is on the
- * page. The element that had focus gets it back when the panel closes.
+ * page. Buttons pass their click event's currentTarget so closing returns
+ * focus to the trigger even when the browser did not focus it on click.
  *
  * With about, the description starts as "text·source" on its own line. That
  * replaces an empty draft or one still exactly as an earlier call filled it
  * in, and leaves anything the member wrote; an open panel stays open.
  */
-export function openFeedback(about?: FeedbackAbout): boolean {
+export function openFeedback(about?: FeedbackAbout, trigger?: HTMLElement): boolean {
   if (!opener) return false;
-  const focused = document.activeElement;
+  const focused = trigger ?? document.activeElement;
   opener(focused instanceof HTMLElement && focused !== document.body ? focused : undefined, prefillOf(about));
   return true;
 }

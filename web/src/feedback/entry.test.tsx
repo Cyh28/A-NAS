@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -45,7 +45,7 @@ afterEach(() => {
 function ElsewhereButton() {
   const available = useFeedbackAvailable();
   return available ? (
-    <button type="button" onClick={() => openFeedback()}>
+    <button type="button" onClick={(event) => openFeedback(undefined, event.currentTarget)}>
       作品反馈
     </button>
   ) : null;
@@ -84,7 +84,9 @@ describe("从外部打开问题反馈", () => {
     render(<Desktop />);
 
     const elsewhere = screen.getByRole("button", { name: "作品反馈" });
-    await user.click(elsewhere);
+    // A pointer click on Safari may leave focus on another element.
+    screen.getByRole("button", { name: /问题反馈/ }).focus();
+    fireEvent.click(elsewhere);
     const panel = await screen.findByRole("dialog", { name: "问题反馈" });
     // Nothing about where it was opened from is filled in.
     const text = within(panel).getByLabelText<HTMLTextAreaElement>("新反馈内容");
@@ -126,6 +128,25 @@ describe("从外部打开问题反馈", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "问题反馈，1 条待处理" }));
   });
 
+  it("returns focus to the edge when the source window is minimized", async () => {
+    server.use(...feedbackHandlers(() => [heic]));
+    const user = userEvent.setup();
+    const desktop = (minimized: boolean) => (
+      <>
+        <section hidden={minimized}>
+          <ElsewhereButton />
+        </section>
+        <FeedbackChannel />
+      </>
+    );
+    const page = render(desktop(false));
+    await user.click(screen.getByRole("button", { name: "作品反馈" }));
+    const panel = await screen.findByRole("dialog", { name: "问题反馈" });
+    page.rerender(desktop(true));
+    await user.click(within(panel).getByLabelText("关闭问题反馈"));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "问题反馈，1 条待处理" }));
+  });
+
   it("stops answering when the desktop leaves the page", () => {
     server.use(...feedbackHandlers(() => [heic]));
     const { result } = renderHook(useFeedbackAvailable);
@@ -140,7 +161,7 @@ describe("从外部打开问题反馈", () => {
 // A 反馈 button that says what it is about, as Venus's 作品卡 and 成片页 do.
 function AboutButton({ name, text, source }: { name: string; text: string; source: string }) {
   return (
-    <button type="button" onClick={() => openFeedback({ text, source })}>
+    <button type="button" onClick={(event) => openFeedback({ text, source }, event.currentTarget)}>
       {name}
     </button>
   );
@@ -181,6 +202,45 @@ describe("从外部打开问题反馈并预填", () => {
     await user.click(within(panel).getByRole("button", { name: "提交" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(formOf(posts[0]).get("text")).toBe("海边·列表\n封面没出来");
+  });
+
+  it("keeps the newer work's text and image preview when the previous submission finishes", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const posts: string[] = [];
+    server.use(
+      ...feedbackHandlers(() => []),
+      http.post("/api/v1/feedback", async ({ request, response }) => {
+        const text = String(formOf(request).get("text")).trim();
+        posts.push(text);
+        await pending;
+        return response(201).json(feedbackItem(`feedback:${posts.length}`, { text }));
+      }),
+    );
+    capture.result = new Blob(["image"], { type: "image/webp" });
+    const user = userEvent.setup();
+    render(<DesktopWithWorks />);
+    await user.click(screen.getByRole("button", { name: "反馈：海边" }));
+    const panel = within(await screen.findByRole("dialog", { name: "问题反馈" }));
+    const field = panel.getByLabelText<HTMLTextAreaElement>("新反馈内容");
+    await user.click(panel.getByRole("button", { name: "截取界面" }));
+    await panel.findByRole("button", { name: "查看界面截图" });
+    const submit = panel.getByRole("button", { name: "提交" });
+    await user.click(submit);
+    await waitFor(() => expect(posts).toEqual(["海边·列表"]));
+    await user.click(screen.getByRole("button", { name: "反馈：生日" }));
+    await user.type(field, "声音太小");
+    finish();
+    await panel.findByText("海边·列表", { ignore: "textarea" });
+    expect(field.value).toBe("生日·成片页\n声音太小");
+    expect(panel.getByRole("button", { name: "查看界面截图" })).toBeTruthy();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await user.click(submit);
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(posts).toEqual(["海边·列表", "生日·成片页\n声音太小"]);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
   });
 
   it("lets the member clear what was filled in", async () => {
