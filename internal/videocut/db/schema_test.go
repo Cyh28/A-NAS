@@ -2,6 +2,8 @@ package db
 
 import (
 	"database/sql"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,8 +203,16 @@ func TestVideosGivenBeforeTheProxiesWaitForThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
+	// The step that makes the table, found by what it does, so steps added
+	// after it do not move it.
+	step := slices.IndexFunc(schema.Steps, func(s sqlitedb.Step) bool {
+		return strings.Contains(s.Up, "CREATE TABLE venus_proxies")
+	})
+	if step < 0 {
+		t.Fatal("no step makes venus_proxies")
+	}
 	before := schema
-	before.Steps = schema.Steps[:len(schema.Steps)-1]
+	before.Steps = schema.Steps[:step]
 	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), before); err != nil {
 		t.Fatalf("going back: %v", err)
 	}

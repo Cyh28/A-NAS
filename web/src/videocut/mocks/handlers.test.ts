@@ -501,7 +501,7 @@ describe("VenusFake for the film page", () => {
     server.use(...videocutHandlers(fake, http));
     const proxyOf = (assetId: string) =>
       fetch(`${window.location.origin}/api/v1/videocut/projects/${id}/assets/${encodeURIComponent(assetId)}/proxy`);
-    // Uploaded from the list: made by the time the film is, and it plays.
+    // Uploaded from the list: made() has it made with the film, and it plays.
     const [uploaded] = fake.assetsOf(id);
     expect(uploaded.proxy).toBe("ready");
     expect((await proxyOf(uploaded.assetId)).status).toBe(200);
@@ -516,6 +516,15 @@ describe("VenusFake for the film page", () => {
     fake.setProxy(id, "asset:late", "failed");
     expect((await (await proxyOf("asset:late")).json()).error.code).toBe("proxy_failed");
     expect((await proxyOf("asset:other")).status).toBe(404);
+  });
+
+  it("has a video uploaded from the list wait for its proxy too, as the server does (#934)", () => {
+    const fake = new VenusFake();
+    const { project } = fake.create("k", [file("a.mp4")]);
+    fake.generate(project.id, "g");
+    expect(fake.addVideo(project.id, "a1", "photo:a", project.files[0].id).proxy).toBe("pending");
+    const proxy = () => fake.assetsOf(project.id)[0].proxy;
+    expect([proxy(), proxy()]).toEqual(["pending", "ready"]);
   });
 
   it("keeps a proxy pending until set again, or until its turn (#937)", () => {

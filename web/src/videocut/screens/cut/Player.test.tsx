@@ -127,11 +127,12 @@ describe("the player (M6-1)", () => {
     expect(length.closest(`.${layout.wideOnly}`)).toBeNull();
     expect(within(player).getByText(messages.playingShot("前奏", 1))).toBeInTheDocument();
     // Two pictures: the first shot in front, the next one waiting behind at
-    // its in point, asked for as a prefetch.
+    // its in point, asked for as a prefetch if it was laid before the video
+    // list said its proxy is made.
     const [first, second] = pictures();
     expect(front()).toBe(first);
     expect(first.getAttribute("src")).toMatch(/\/proxy$/);
-    expect(second.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
+    expect(second.getAttribute("src")).toMatch(/\/proxy(\?prefetch=1)?$/);
 
     await userEvent.click(within(player).getByRole("button", { name: messages.play }));
     expect(playing.has(song())).toBe(true);
@@ -735,7 +736,7 @@ describe("while a video's proxy is being made (#937)", () => {
     expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
   });
 
-  it("loads the next shot again once its proxy is made, still as a prefetch", async () => {
+  it("loads the next shot again once its proxy is made, no longer as a prefetch", async () => {
     fake.setProxy(workId, b, "pending");
     await openFilm(50, 50);
     const behind = found(
@@ -744,7 +745,55 @@ describe("while a video's proxy is being made (#937)", () => {
     );
     load(behind, false);
     fake.setProxy(workId, b, "ready");
-    await waitFor(() => expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1&retry=1$/));
+    await waitFor(() => expect(behind.getAttribute("src")).toMatch(/\/proxy\?retry=1$/));
+  });
+
+  it("leaves a picture that loaded while the list said its proxy was not made", async () => {
+    fake.setProxy(workId, b, "pending");
+    await openFilm(50, 50);
+    const player = screen.getByRole("region", { name: messages.player });
+    load(front());
+    const behind = found(
+      pictures().find((picture) => picture !== front()),
+      "picture behind",
+    );
+    expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
+    // Made before the list says so: the video comes all the same.
+    load(behind);
+
+    // Played into it while the list still says pending: it plays on from
+    // what it has, not asked for again.
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    songAt(2.1);
+    expect(front()).toBe(behind);
+    expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+
+    // The list says it is made at last: nothing is loaded again, and the
+    // list is no longer read.
+    const before = reads();
+    fake.setProxy(workId, b, "ready");
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await pause(100);
+    const settled = reads();
+    await pause(200);
+    expect(reads()).toBe(settled);
+    expect(behind.getAttribute("src")).toMatch(/\/proxy\?prefetch=1$/);
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+  });
+
+  it("asks for the next shot as the one watched would once its proxy is known to be made", async () => {
+    await openFilm();
+    await waitFor(() => expect(reads()).toBe(1));
+    await pause(50);
+    // Slot 2 in front, c's laid behind: made, as the list says, it takes
+    // the address the shot watched would, and the browser keeps one copy.
+    await userEvent.click(card(2));
+    const behind = found(
+      pictures().find((picture) => picture !== front()),
+      "picture behind",
+    );
+    expect(behind.getAttribute("src")).toMatch(new RegExp(`/assets/${encodeURIComponent(c)}/proxy$`));
   });
 
   it("does not read the list again while no shot showing or next waits", async () => {

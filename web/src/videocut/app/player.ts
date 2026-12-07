@@ -68,9 +68,6 @@ export function sourceAt(shot: Shot, t: number): { at: number; held: boolean } {
 // slot after an edit is another picture to load.
 const keyOf = (shot: Shot) => `${shot.slot}:${shot.assetId}:${shot.from}:${shot.to}:${shot.speed}`;
 
-// withQuery adds a query to an address, which may have one already.
-const withQuery = (url: string, query: string) => `${url}${url.includes("?") ? "&" : "?"}${query}`;
-
 // Proxy is whether a video's preview proxy is made.
 type Proxy = ProjectAsset["proxy"];
 
@@ -109,8 +106,8 @@ interface Picture {
   element: HTMLVideoElement;
   shot?: string; // the shot it is loaded for (keyOf)
   failed: boolean; // its video could not be loaded
-  retried?: string; // the address 重试, or its proxy being made, gave that shot: kept while it stays loaded here
-  prefetched: boolean; // its address was asked for as the next shot's (prefetch=1)
+  retried?: number; // the new address 重试, or its proxy made at last, gave that shot: kept while it stays loaded here
+  prefetched: boolean; // its address was asked for as the next shot's, its proxy not known to be made (prefetch=1)
   // Whether it has shown a frame of its shot. A seek within the shot keeps
   // the last frame on screen, so it is not grey again until it is given
   // another shot, though a browser drops readyState below HAVE_CURRENT_DATA
@@ -122,6 +119,11 @@ interface Picture {
 
 // hasFrame is whether a picture has the frame at its current time loaded.
 const hasFrame = (picture: Picture) => picture.element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+
+// loadedWell is whether a picture's video came: it has shown a frame and
+// has not failed. The video list may have said its proxy was not made long
+// after it was; a picture that loaded all the same is not loaded again.
+const loadedWell = (picture: Picture) => !picture.failed && (picture.framed || hasFrame(picture));
 
 const halt = (element: HTMLMediaElement) => {
   if (!element.paused) element.pause();
@@ -349,7 +351,9 @@ export class FilmPlayer {
    * Whether each video's proxy is made, as the video list says. A picture
    * loaded for a video whose proxy was pending and now is made is loaded
    * again, from a new address: the browser was told 409 for it, and asks
-   * nothing more by itself. One that could not be made, in front, fails now.
+   * nothing more by itself. One that loaded all the same (the list said
+   * pending after it was made) is left playing. One that could not be made,
+   * in front, fails now.
    */
   setProxies(assets: readonly ProjectAsset[]) {
     const before = this.proxies;
@@ -358,7 +362,9 @@ export class FilmPlayer {
     this.pictures.forEach((picture, index) => {
       const shot = film?.shots.find((s) => keyOf(s) === picture.shot);
       if (!shot || before.get(shot.assetId) !== "pending" || this.proxyOf(shot) !== "ready") return;
-      this.load(picture, shot, true, picture.prefetched);
+      if (loadedWell(picture)) return;
+      // Made, it is asked for as any shot is: no prefetch.
+      this.load(picture, shot, true);
       if (index === this.view.front && picture.shot === this.showing) this.place(picture, shot, this.written, true);
     });
     this.lookAgain();
@@ -520,9 +526,10 @@ export class FilmPlayer {
       }
       // Turned to front, a shot whose proxy is not made yet is asked for
       // again, as the one watched: asked for as the next, the server let
-      // the shot watched before go first.
+      // the shot watched before go first. One whose video came all the same
+      // plays on from what it has.
       const turned = this.pictures[front];
-      if (turned.prefetched && this.proxyOf(shot) === "pending") {
+      if (turned.prefetched && this.proxyOf(shot) === "pending" && !loadedWell(turned)) {
         this.load(turned, shot, true);
         exact = true;
       }
@@ -540,26 +547,34 @@ export class FilmPlayer {
 
   // load readies a picture for a shot, waiting at its in point. Again (重试,
   // or its proxy made at last), its address takes a new query, so the
-  // browser loads it anew. The next shot's is asked for as a prefetch.
-  private load(picture: Picture, shot: Shot, again = false, prefetch = false) {
+  // browser loads it anew. The next shot's is asked for as a prefetch while
+  // its proxy is not known to be made; made, it takes the address the shot
+  // watched would, and the browser keeps one copy of the video.
+  private load(picture: Picture, shot: Shot, again = false, next = false) {
     const film = this.film;
     if (!film) return;
     const element = picture.element;
-    const plain = proxyURL(film.workId, shot.assetId, prefetch);
+    const key = keyOf(shot);
     // The same shot laid again (a jump, play, the timeline read again) keeps
-    // the address 重试 gave it: going back to the plain one would cut the
-    // new load short.
-    if (again) picture.retried = withQuery(plain, `retry=${++this.reloads}`);
-    else if (picture.shot !== keyOf(shot)) picture.retried = undefined;
+    // its address, as prefetch or not and with the number 重试 gave it:
+    // another would cut the load short.
+    const same = picture.shot === key;
+    const prefetch = again || !same ? next && this.proxies.get(shot.assetId) !== "ready" : picture.prefetched;
+    if (again) picture.retried = ++this.reloads;
+    else if (!same) picture.retried = undefined;
     // 刷新 makes every other address new (reloadAll forgets the shots laid,
     // and with them any 重试 address).
-    const fresh = this.refreshes > 0 ? withQuery(plain, `refresh=${this.refreshes}`) : plain;
-    const url = picture.retried ?? fresh;
-    const key = keyOf(shot);
+    const url = proxyURL(
+      film.workId,
+      shot.assetId,
+      picture.retried !== undefined
+        ? { prefetch, retry: picture.retried }
+        : { prefetch, refresh: this.refreshes > 0 ? this.refreshes : undefined },
+    );
+    picture.prefetched = prefetch;
     const moved = element.getAttribute("src") !== url;
     if (moved) {
       picture.failed = false;
-      picture.prefetched = url.includes("prefetch=1");
       element.src = url;
     }
     if (moved || picture.shot !== key) picture.framed = false;

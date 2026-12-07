@@ -360,13 +360,15 @@ export class VenusFake {
     return stored.project;
   }
 
-  // made creates a project from files and steps it until its film is made.
+  // made creates a project from files and steps it until its film is made,
+  // and its videos' proxies with it.
   made(requestKey: string, files: VideoCutLocalFile[]): VideoCutProject {
     const { project } = this.create(requestKey, files);
     // A key is one request's: generating takes its own.
     this.generate(project.id, `${requestKey}:generate`);
     for (let i = 0; i < 20 && project.state !== "ready"; i++) this.step(project.id);
     if (project.state !== "ready") throw new Error(`fake: ${project.id} stopped at ${project.state}`);
+    for (const asset of this.find(project.id).assets) this.setProxy(project.id, asset.assetId, "ready");
     return project;
   }
 
@@ -886,20 +888,19 @@ export class VenusFake {
   ) {
     const known = stored.assets.find((asset) => asset.assetId === assetId);
     if (known) return known;
-    // A video uploaded from the list has its proxy made by the time the film
-    // is; one added on the film page shows the states a proxy goes through,
-    // pending until the next look.
+    // Every video given waits for its proxy, as on the server: pending, and
+    // made by the next look at the list (made() has them made with the film).
     const asset: VideoCutProjectAsset = {
       assetId,
       analysis,
-      proxy: fileId ? "ready" : "pending",
+      proxy: "pending",
       addedAt: this.now(),
       duration: 12,
       width: 1920,
       height: 1080,
     };
+    this.proxyTurns.set(turnKey(stored.project.id, assetId), { to: "ready", looks: 1 });
     if (fileId) asset.fileId = fileId;
-    else this.proxyTurns.set(turnKey(stored.project.id, assetId), { to: "ready", looks: 1 });
     // When it was shot, as its file says: 已导入素材 lists the videos by day (M7-4).
     const takenAt = fileId && stored.project.files.find((file) => file.id === fileId)?.takenAt;
     if (takenAt) asset.takenAt = takenAt;
