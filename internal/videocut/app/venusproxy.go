@@ -29,8 +29,9 @@ import (
 // source is, in seconds, with the fragmented MP4 to read, which ends in
 // io.EOF only once the worker says it finished and sent all that came. An
 // original it cannot read is ErrProxyUnreadable, from Proxy or the stream;
-// anything else, a worker down, stopped or failing, is an error tried
-// again. The stream is closed once read; ctx ending stops the worker.
+// anything else, a worker stopped or failing, is an error tried again
+// (WorkerProxyMaker: a worker away waits uncounted). The stream is closed
+// once read; ctx ending stops the worker.
 type ProxyMaker interface {
 	Proxy(ctx context.Context, source *os.File) (seconds float64, stream io.ReadCloser, err error)
 }
@@ -119,14 +120,20 @@ func (s *Store) tidyProxies(ctx context.Context) error {
 // never one a project (backgroundPlace says why), until ctx ends.
 func (s *Store) RunVenusProxies(ctx context.Context) {
 	for ctx.Err() == nil {
-		found, err := s.proxyOnce(ctx)
-		if found && err == nil {
+		found, hold, err := s.proxyOnce(ctx)
+		if found && err == nil && hold == 0 {
 			continue
 		}
-		wait := proxyPoll
+		wait, wake := proxyPoll, s.proxyWake
 		switch {
 		case err != nil && ctx.Err() == nil:
 			s.logger.ErrorContext(ctx, "a Venus proxy could not be taken or settled", "error", err)
+		case hold > 0:
+			// The FFmpeg Worker or Photos is not there for any proxy: the
+			// queue waits for it as a whole rather than asking it, and
+			// logging, for each proxy due in turn, and a video added or an
+			// export ending meanwhile does not bring it back sooner.
+			wait, wake = hold, nil
 		case s.place.busy():
 			// An export holds the place, or waits for it: its end wakes the
 			// queue, and a proxy due meanwhile waits for that rather than
@@ -139,7 +146,7 @@ func (s *Store) RunVenusProxies(ctx context.Context) {
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-		case <-s.proxyWake:
+		case <-wake:
 		case <-timer.C:
 		}
 		timer.Stop()
@@ -147,14 +154,15 @@ func (s *Store) RunVenusProxies(ctx context.Context) {
 }
 
 // proxyOnce makes the proxy due, if one is, and says whether there was
-// one; an error is one taking or settling it, tried again after a while.
-func (s *Store) proxyOnce(ctx context.Context) (bool, error) {
+// one, and how long the whole queue holds after it (0 when it goes on); an
+// error is one taking or settling it, tried again after a while.
+func (s *Store) proxyOnce(ctx context.Context) (found bool, hold time.Duration, err error) {
 	proxy, grantID, err := s.db.NextVenusProxy(ctx, s.now())
 	if errors.Is(err, db.ErrNotFound) {
-		return false, nil
+		return false, 0, nil
 	}
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	// The background place, which an export takes from it (决策 3): while
 	// an export holds or waits for it, nothing is made, and the export
@@ -162,11 +170,11 @@ func (s *Store) proxyOnce(ctx context.Context) (bool, error) {
 	making, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if !s.place.takeForProxy(proxy.ProjectID, cancel) {
-		return false, nil
+		return false, 0, nil
 	}
 	defer s.place.release()
 	if err := s.db.StartVenusProxy(ctx, proxy.ProjectID, proxy.AssetID); err != nil {
-		return true, err
+		return true, 0, err
 	}
 	started := s.now()
 	log := s.logger.With("project", proxy.ProjectID, "asset", proxy.AssetID)
@@ -176,25 +184,28 @@ func (s *Store) proxyOnce(ctx context.Context) (bool, error) {
 	switch cause := context.Cause(making); {
 	case ctx.Err() != nil:
 		// The store stops: it waits, and is made again when it starts.
-		return true, ctx.Err()
+		return true, 0, ctx.Err()
 	case errors.Is(cause, errYieldedToExport):
 		// Made first once the export ends, the try not counted.
 		log.InfoContext(ctx, "a Venus proxy gave its turn to an export", "took", s.now().Sub(started).Round(time.Millisecond).String())
 		if _, err := s.db.YieldVenusProxy(settle, proxy.ProjectID, proxy.AssetID, s.now()); err != nil {
-			return true, err
+			return true, 0, err
 		}
-		return true, nil
+		return true, 0, nil
 	case errors.Is(cause, errProxyProjectGone):
 		log.InfoContext(ctx, "a Venus proxy's project was deleted while it was made")
 		s.removeProxies(proxy.ProjectID)
-		return true, nil
+		return true, 0, nil
 	}
-	return true, s.settleProxy(settle, proxy, seconds, s.now().Sub(started), err)
+	hold, err = s.settleProxy(settle, proxy, seconds, s.now().Sub(started), err)
+	return true, hold, err
 }
 
 // settleProxy keeps what making proxy came to, after took, from an
-// original seconds long (0 when the worker did not say).
-func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds float64, took time.Duration, cause error) error {
+// original seconds long (0 when the worker did not say), and says how long
+// the whole queue holds: the worker or Photos not being there is not this
+// proxy's alone.
+func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds float64, took time.Duration, cause error) (time.Duration, error) {
 	project, asset := proxy.ProjectID, proxy.AssetID
 	log := s.logger.With("project", project, "asset", asset, "seconds", seconds, "took", took.Round(time.Millisecond).String())
 	if cause == nil {
@@ -203,10 +214,10 @@ func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds
 			speed = seconds / took.Seconds()
 		}
 		log.InfoContext(ctx, "a Venus proxy is made", "speed", speed)
-		return nil
+		return 0, nil
 	}
 	// It fails for reason, or waits wait, the try counted or not.
-	reason, wait, counted := "", proxyRecheck, false
+	reason, wait, counted, hold := "", proxyRecheck, false, time.Duration(0)
 	switch failure := proxyFailure(cause); {
 	case errors.Is(cause, domain.ErrGrantRevoked):
 		// Deleting the project revokes its grant, and its row goes with it;
@@ -221,8 +232,11 @@ func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds
 		// VideoCut's own disk, not the worker: it waits for it, uncounted.
 		log.WarnContext(ctx, "a Venus proxy waits for the VideoCut store to keep it", "error", cause)
 	case errors.Is(cause, domain.ErrPhotosUnavailable):
-		wait = proxyRetry
+		wait, hold = proxyRetry, proxyRetry
 		log.WarnContext(ctx, "a Venus proxy's video could not be reached", "error", cause)
+	case errors.Is(cause, errProxyWorkerAway):
+		wait, hold = proxyRetry, proxyRetry
+		log.WarnContext(ctx, "a Venus proxy waits for the FFmpeg Worker", "error", cause)
 	case failure != "":
 		reason = failure
 		log.WarnContext(ctx, "a Venus proxy failed", "reason", reason, "error", cause)
@@ -243,7 +257,7 @@ func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds
 		kept, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(wait), counted)
 	}
 	if err != nil {
-		return fmt.Errorf("settling project %s's proxy of %s (%v): %w", project, asset, cause, err)
+		return hold, fmt.Errorf("settling project %s's proxy of %s (%v): %w", project, asset, cause, err)
 	}
 	if !kept {
 		// Its project was deleted while it was made, before the place was
@@ -252,7 +266,7 @@ func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds
 		log.InfoContext(ctx, "a Venus proxy's project was deleted while it was made")
 		s.removeProxies(project)
 	}
-	return nil
+	return hold, nil
 }
 
 // proxyFailure is the reason a proxy that stopped with err fails as at

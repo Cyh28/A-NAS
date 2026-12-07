@@ -128,7 +128,17 @@ func (s *Store) ProxyPath(id, assetID string) string {
 
 // ProxyOnce makes the proxy due, if one is, as RunVenusProxies would
 // (#935).
-func (s *Store) ProxyOnce(ctx context.Context) (bool, error) { return s.proxyOnce(ctx) }
+func (s *Store) ProxyOnce(ctx context.Context) (bool, error) {
+	found, _, err := s.proxyOnce(ctx)
+	return found, err
+}
+
+// ProxyHold is how long the whole queue holds after the proxy due, if one
+// is, is made.
+func (s *Store) ProxyHold(ctx context.Context) (time.Duration, error) {
+	_, hold, err := s.proxyOnce(ctx)
+	return hold, err
+}
 
 // TidyProxies removes what proxies being made left and the proxies of
 // projects no longer there, as the service starting does.
@@ -136,6 +146,9 @@ func (s *Store) TidyProxies(ctx context.Context) error { return s.tidyProxies(ct
 
 // SetProxyMaker makes the store make proxies with maker.
 func (s *Store) SetProxyMaker(maker ProxyMaker) { s.proxyMaker = maker }
+
+// WorkerProxyError is how the queue takes the FFmpeg Worker's answers.
+var WorkerProxyError = workerProxyError
 
 // ProxyRow is Venus project id's video assetID's proxy as kept: its state,
 // why it failed and how often the worker failed it.

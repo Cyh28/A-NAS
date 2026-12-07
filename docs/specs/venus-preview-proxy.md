@@ -63,14 +63,14 @@
 |---|---|---|
 | `unreadable` | FFmpeg 读不了这段原片，读出的时长不合常理（不是数、不大于 0 或超过一天），转出来是空的，或转出来大得不合常理（超过按时长与码率上限算出的上限） | 直接 `failed`，不重试 |
 | `source_gone` | 原片已从相册彻底删除，或内容和项目记的 `object_id` 不同。`object_id` 为空的旧视频（#852 J1 之前交来的）不比内容：相册视频的内容不会变（[ADR 0006](../adr/0006-use-a-managed-photo-library.md)） | 直接 `failed` |
-| `worker_failed` | FFmpeg Worker 退出、被停、超时或 I/O 出错，包括转到一半连接断了、没说转完，以及 ffprobe 或 FFmpeg 被信号杀掉（如内存不足） | 1 分钟、2 分钟后各重试一次，仍失败才 `failed` |
+| `worker_failed` | FFmpeg Worker 接下这段之后退出、被停、超时或 I/O 出错，包括转到一半连接断了、没说转完，以及 ffprobe 或 FFmpeg 被信号杀掉（如内存不足） | 1 分钟、2 分钟后各重试一次，仍失败才 `failed` |
 
 - 这些情况不算失败，这段留在 `pending`，不计重试次数：
   - 原片在相册回收站里：10 分钟后再看，恢复后接着转；
   - 数据卷空间不足：10 分钟后再试；
   - 剪辑中心自己的存储出错（建目录、写文件、改名、写库）：10 分钟后再试，不算 Worker 的错；
-  - 相册暂时连不上：1 分钟后再试。
-- 已知没处理的一种：滚动更新时新剪辑服务配上还不会做代理片的旧 Worker，现在按 `worker_failed` 计次，约 3 分钟后记 `failed`。接上真实 Worker 时改成留在 `pending` 等 Worker 更新（见[技术设计 · 失败路径](../architecture/venus-preview-proxy.md#失败路径)）。
+  - 相册暂时连不上：1 分钟后再试；
+  - FFmpeg Worker 连不上、名额满，或是滚动更新时还不会做代理片的旧版 Worker：1 分钟后再试，其间整条队列一起等，Worker 一直不在也不会记 `failed`（见[技术设计 · 失败路径](../architecture/venus-preview-proxy.md#失败路径)）。
 - 超时按原片时长算，给慢于实时的转码留了余量，单段时长不设上限（Venus 只限单段 4 GiB）。但 FFmpeg Worker 每次最多运行 8 小时，原片超过约 2 小时的可能转不完，按 `worker_failed` 处理。
 
 ### 存放与清理
