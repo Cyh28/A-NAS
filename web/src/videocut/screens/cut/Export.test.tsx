@@ -253,15 +253,30 @@ describe("when 导出 cannot be clicked (PRD A.5)", () => {
     return store;
   }
 
-  it("greys 导出 while the film is made or failed, and 反馈 with it", () => {
+  it("greys 导出 while the film is made or failed", () => {
     feedback.available = true;
     for (const mode of ["generating", "failed"] as const) {
       renderButtons({ mode });
       expect(exportButton()).toBeDisabled();
       expect(exportButton()).not.toHaveAttribute("title");
-      expect(screen.getByRole("button", { name: messages.feedback })).toBeDisabled();
       cleanup();
     }
+  });
+
+  // 反馈 is greyed only while the film is made: once it failed to be, the
+  // third failure asks to contact us (the user's decision of 12-06, #850 F2).
+  it("greys 反馈 while the film is made, not once it failed to be", async () => {
+    feedback.available = true;
+    feedback.open.mockClear();
+    renderButtons({ mode: "generating" });
+    expect(screen.getByRole("button", { name: messages.feedback })).toBeDisabled();
+    cleanup();
+
+    renderButtons({ mode: "failed" });
+    const button = screen.getByRole("button", { name: messages.feedback });
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(feedback.open).toHaveBeenCalledWith({ text: work.name, source: messages.cutFeedbackSource });
   });
 
   it("greys 导出 while a shot's video uploads, saying so on hover", () => {

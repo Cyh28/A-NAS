@@ -1,11 +1,15 @@
 // 镜头轨 (M6-2): the shot cards of the part showing, as wide as their slots
-// are long and no narrower than 48 px; a band over them for the beats and
-// the orange playhead, which the member drags. A click on a card selects
-// it (the player follows the selection to its start); the card again, or
-// the blank between, takes the selection away. While the film plays into
-// another part, the player turns the track to it (app/player.ts), and the
-// current shot's card is kept in sight (useFollowPlaying). 1023 wide and
-// less, the tool row's part name, times and count give way (the prototype).
+// are long and no narrower than 48 px; a band over them for the beats, and
+// over that the music of the same seconds (音乐轴, M6-4: MusicTrack). One
+// orange playhead runs down the three in the column it is in, so they meet
+// at the same moment whatever the cards' widths or the row's scroll (#846
+// C5, the user's choice A of 12-06); the member drags it. A click on a
+// card selects it (the player follows the selection to its start); the
+// card again, or the blank between, takes the selection away. While the
+// film plays into another part, the player turns the track to it
+// (app/player.ts), and the current shot's card is kept in sight
+// (useFollowPlaying). 1023 wide and less, the tool row's part name, times
+// and count give way (the prototype).
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef } from "react";
 
@@ -13,13 +17,14 @@ import type { Shot } from "../../api/client";
 import { select, useCut, useCutStore } from "../../app/cutStore";
 import { carriesCandidate, droppedCandidate } from "../../app/drag";
 import { useEditor } from "../../app/editor";
-import { useTimeline } from "../../app/features";
+import { useSongStructure, useTimeline } from "../../app/features";
 import { useFootageHost, useLocalFootage } from "../../app/localFootage";
 import { frameURL } from "../../app/media";
 import { shotAt } from "../../app/player";
 import { trackPick } from "../../app/track";
 import { clock, duration } from "../../lib/time";
 import { messages } from "../../ui/messages";
+import { Energy, energyArea } from "./MusicTrack";
 import { DragPartsHint, PartChips } from "./PartOverview";
 import styles from "./tracks.module.css";
 
@@ -31,14 +36,16 @@ const SHORT_OF_END = 0.001;
 const fractionIn = (shot: Shot, t: number, last: boolean): number | null =>
   t >= shot.start && (t < shot.end || (last && t <= shot.end)) ? (t - shot.start) / (shot.end - shot.start) : null;
 
-/**
- * beats are the song's beats in seconds into the film, for the ticks on the
- * band: the contract has none yet (#842 adds VideoCutSongStructure.beats),
- * and the band is drawn without them.
- */
-export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly number[] }) {
+// The ticks on the band are the song's beats, in seconds into the film
+// (VideoCutSongStructure.beats), and the music over it its loudness
+// (energy, energyStep); while the song's structure has neither, the band
+// and the music are drawn without them.
+export function ShotTrack({ workId }: { workId: string }) {
   const store = useCutStore();
   const timeline = useTimeline(workId, false).data;
+  const song = useSongStructure(workId).data;
+  const beats = song?.beats;
+  const area = energyArea(song?.energy, song?.energyStep);
   const activePart = useCut((state) => state.activePart);
   const selected = useCut((state) => state.selectedSlot);
   // While an edit is made, the cards cannot be clicked (M7); while the film
@@ -126,82 +133,93 @@ export function ShotTrack({ workId, beats }: { workId: string; beats?: readonly 
         <PartChips workId={workId} />
         <DragPartsHint />
       </div>
-      <div ref={row} className={styles.cards} onPointerDown={press}>
-        {shots.map((shot) => (
-          <div
-            key={shot.slot}
-            className={styles.column}
-            style={{ flexGrow: shot.end - shot.start }}
-            data-slot={shot.slot}
-          >
-            <div className={styles.band} data-drag>
-              {beats
-                ?.filter((beat) => beat >= shot.start && beat < shot.end)
-                .map((beat) => (
-                  <span
-                    key={beat}
-                    className={styles.tick}
-                    data-beat={beat}
-                    style={{ left: `${((beat - shot.start) / (shot.end - shot.start)) * 100}%` }}
-                  />
-                ))}
-            </div>
-            <button
-              type="button"
-              className={styles.card}
-              // An assistant's result dropped on the card replaces its shot
-              // (M8-2), around the frame the search hit.
-              onDragOver={(event) => {
-                if (locked || !carriesCandidate(event.dataTransfer)) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = "copy";
-              }}
-              onDrop={(event) => {
-                const dropped = droppedCandidate(event.dataTransfer);
-                if (locked || !dropped) return;
-                event.preventDefault();
-                void editor
-                  .replace(shot.slot, dropped.beat, dropped.at)
-                  // Only a search result dropped is a result taken, of the reply that showed it.
-                  .then(
-                    (made) =>
-                      made && dropped.reply !== undefined && trackPick(workId, dropped.reply, dropped.beat, shot.slot),
-                  );
-              }}
-              aria-label={messages.shot(shot.slot)}
-              aria-pressed={selected === shot.slot}
-              disabled={locked}
-              // The space bar on a card plays and pauses, as anywhere on the
-              // page, and does not click it (app/shortcuts.ts; the product
-              // manager's decision of 12-04).
-              onClick={() => store.set(select(selected === shot.slot ? null : shot.slot))}
+      <div className={styles.body}>
+        <span className={styles.musicLabel} aria-hidden>
+          {messages.musicTrack}
+        </span>
+        <div ref={row} className={styles.cards} onPointerDown={press}>
+          {shots.map((shot) => (
+            <div
+              key={shot.slot}
+              className={styles.column}
+              style={{ flexGrow: shot.end - shot.start }}
+              data-slot={shot.slot}
             >
-              <img className={styles.frame} src={frameURL(workId, shot.assetId, shot.from)} alt="" loading="lazy" />
-              <span className={styles.index}>{shot.slot}</span>
-              <span className={styles.length}>{duration(shot.end - shot.start)}</span>
-            </button>
-            {/* A video from this computer on its way to the slot (M7-4): 上传中,
+              {/* The music of the shot's seconds: it cannot be clicked. */}
+              <div className={styles.musicCell} data-music aria-hidden>
+                {area && <Energy area={area} from={shot.start} to={shot.end} />}
+              </div>
+              <div className={styles.band} data-drag>
+                {beats
+                  ?.filter((beat) => beat >= shot.start && beat < shot.end)
+                  .map((beat) => (
+                    <span
+                      key={beat}
+                      className={styles.tick}
+                      data-beat={beat}
+                      style={{ left: `${((beat - shot.start) / (shot.end - shot.start)) * 100}%` }}
+                    />
+                  ))}
+              </div>
+              <button
+                type="button"
+                className={styles.card}
+                // An assistant's result dropped on the card replaces its shot
+                // (M8-2), around the frame the search hit.
+                onDragOver={(event) => {
+                  if (locked || !carriesCandidate(event.dataTransfer)) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "copy";
+                }}
+                onDrop={(event) => {
+                  const dropped = droppedCandidate(event.dataTransfer);
+                  if (locked || !dropped) return;
+                  event.preventDefault();
+                  void editor
+                    .replace(shot.slot, dropped.beat, dropped.at)
+                    // Only a search result dropped is a result taken, of the reply that showed it.
+                    .then(
+                      (made) =>
+                        made &&
+                        dropped.reply !== undefined &&
+                        trackPick(workId, dropped.reply, dropped.beat, shot.slot),
+                    );
+                }}
+                aria-label={messages.shot(shot.slot)}
+                aria-pressed={selected === shot.slot}
+                disabled={locked}
+                // The space bar on a card plays and pauses, as anywhere on the
+                // page, and does not click it (app/shortcuts.ts; the product
+                // manager's decision of 12-04).
+                onClick={() => store.set(select(selected === shot.slot ? null : shot.slot))}
+              >
+                <img className={styles.frame} src={frameURL(workId, shot.assetId, shot.from)} alt="" loading="lazy" />
+                <span className={styles.index}>{shot.slot}</span>
+                <span className={styles.length}>{duration(shot.end - shot.start)}</span>
+              </button>
+              {/* A video from this computer on its way to the slot (M7-4): 上传中,
                 then 分析中, over the shot it keeps meanwhile, and × to give up
                 (the prototype's .clip .up). */}
-            {footage.waiting[shot.slot] && (
-              <>
-                <span className={styles.waiting}>
-                  {footage.waiting[shot.slot] === "uploading" ? messages.shotUploading : messages.shotAnalysing}
-                </span>
-                <button
-                  type="button"
-                  className={styles.cancelWaiting}
-                  aria-label={messages.cancelUpload(shot.slot)}
-                  title={messages.cancelUpload(shot.slot)}
-                  onClick={() => footage.cancel(shot.slot)}
-                >
-                  ×
-                </button>
-              </>
-            )}
-            <Playhead shot={shot} last={shot.slot === lastSlot} />
-          </div>
-        ))}
+              {footage.waiting[shot.slot] && (
+                <>
+                  <span className={styles.waiting}>
+                    {footage.waiting[shot.slot] === "uploading" ? messages.shotUploading : messages.shotAnalysing}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.cancelWaiting}
+                    aria-label={messages.cancelUpload(shot.slot)}
+                    title={messages.cancelUpload(shot.slot)}
+                    onClick={() => footage.cancel(shot.slot)}
+                  >
+                    ×
+                  </button>
+                </>
+              )}
+              <Playhead shot={shot} last={shot.slot === lastSlot} />
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   );
@@ -228,8 +246,8 @@ function useFollowPlaying(shots: readonly Shot[] | undefined) {
   return row;
 }
 
-// Playhead is the orange line in the shot it is in: only that column
-// redraws as the film plays.
+// Playhead is the orange line in the shot it is in, down the column's
+// music, band and card: only that column redraws as the film plays.
 function Playhead({ shot, last }: { shot: Shot; last: boolean }) {
   const at = useCut((state) => fractionIn(shot, state.playhead, last));
   if (at === null) return null;

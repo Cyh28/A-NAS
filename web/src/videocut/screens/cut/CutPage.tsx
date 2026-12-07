@@ -1,5 +1,6 @@
 import { Film as FilmIcon, MessageSquare, PanelRight } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Tabs } from "radix-ui";
+import { useEffect, useRef, useState } from "react";
 
 import type { Project } from "../../api/client";
 import { CutProvider, createCutStore, type InspectorTab, select, useCut, useCutStore } from "../../app/cutStore";
@@ -19,6 +20,7 @@ import { Slot } from "../../ui/Slot";
 import { useToast } from "../../ui/Toast";
 import styles from "../layout.module.css";
 import { Assistant } from "./Assistant";
+import cut from "./cut.module.css";
 import { ExportButtons, ExportingLine, FeedbackButton } from "./Export";
 import { Making, MakingFailed } from "./Making";
 import { MusicTrack } from "./MusicTrack";
@@ -184,7 +186,6 @@ function Inspector({ mode, work, close }: { mode: CutMode; work: Project; close:
   const store = useCutStore();
   const selected = useCut((state) => state.selectedSlot);
   const shown = useCut((state) => shownTab(state.inspectorTab, state.selectedSlot));
-  const id = useId();
   // While the film is made: the settings (M5-2). Under 1200 wide the head
   // has a title and 收起, as once it is made (PRD M6-6; the user's decision
   // of 12-04); wider, no head (CSS picks).
@@ -201,42 +202,46 @@ function Inspector({ mode, work, close }: { mode: CutMode; work: Project; close:
       </div>
     );
   }
+  // radix Tabs gives the tablist its arrow keys and one tab stop; a
+  // disabled tab is skipped. The panel not shown stays in the DOM, hidden.
+  // radix moves the tab stop only when a tab takes focus; a shot card turns
+  // the tabs without, so the stop follows the shown tab here instead
+  // (Shift+Tab would land on 助手 and, focused, turn back to it).
   const tab = (name: InspectorTab, text: string) => (
-    <button
-      type="button"
-      role="tab"
-      id={`${id}-${name}`}
+    <Tabs.Trigger
+      value={name}
+      tabIndex={shown === name ? 0 : -1}
       className={styles.tab}
-      aria-selected={shown === name}
-      aria-controls={`${id}-panel`}
       aria-disabled={name === "shot" && selected === null}
       disabled={mode === "exporting" || (name === "shot" && selected === null)}
-      onClick={() => store.set({ inspectorTab: name })}
     >
       {text}
-    </button>
+    </Tabs.Trigger>
   );
   return (
-    <div className={styles.inspectorBody}>
+    <Tabs.Root
+      value={shown}
+      onValueChange={(value) => store.set({ inspectorTab: value as InspectorTab })}
+      className={styles.inspectorBody}
+    >
       <div className={styles.inspectorHead}>
-        <div role="tablist" aria-label={messages.inspector} className={styles.tabs}>
+        <Tabs.List aria-label={messages.inspector} className={styles.tabs}>
           {tab("assistant", messages.assistant)}
           {tab("shot", messages.thisShot)}
-        </div>
+        </Tabs.List>
         <span className={styles.inspectorTitle}>{shown === "shot" ? messages.thisShot : messages.assistant}</span>
         <Processing />
         <button type="button" className={styles.collapse} onClick={close}>
           {messages.collapse}
         </button>
       </div>
-      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${shown}`} className={styles.inspectorPanel}>
-        {shown === "shot" && selected !== null ? (
-          <ThisShot workId={workId} slot={selected} />
-        ) : (
-          <Assistant workId={workId} tag={tag} />
-        )}
-      </div>
-    </div>
+      <Tabs.Content value="assistant" className={`${styles.inspectorPanel} ${cut.tabPanel}`}>
+        <Assistant workId={workId} tag={tag} />
+      </Tabs.Content>
+      <Tabs.Content value="shot" className={`${styles.inspectorPanel} ${cut.tabPanel}`}>
+        {selected !== null && <ThisShot workId={workId} slot={selected} />}
+      </Tabs.Content>
+    </Tabs.Root>
   );
 }
 

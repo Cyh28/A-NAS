@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { http, server } from "../../../test/server";
 import type { Timeline } from "../../api/client";
-import { CutProvider, createCutStore } from "../../app/cutStore";
+import { CutProvider, createCutStore, select } from "../../app/cutStore";
 import { PictureWait, SLOWEST } from "../../app/player";
 import { keys } from "../../app/works";
 import { VenusFake } from "../../mocks/fake";
@@ -15,7 +15,6 @@ import { messages } from "../../ui/messages";
 import { ToastProvider } from "../../ui/Toast";
 import { VideoCutPanel } from "../../VideoCutPanel";
 import layout from "../layout.module.css";
-import { MusicTrack } from "./MusicTrack";
 import { ShotTrack } from "./ShotTrack";
 import tracks from "./tracks.module.css";
 
@@ -170,6 +169,20 @@ describe("the player (M6-1)", () => {
     expect(within(player).getByText(messages.playingShot("前奏", 1))).toBeInTheDocument();
   });
 
+  it("leaves the space bar to a control whose own key it is, as the inspector's tabs (#846 review)", async () => {
+    await openFilm();
+    const player = screen.getByRole("region", { name: messages.player });
+    await userEvent.click(card(1));
+    const assistant = screen.getByRole("tab", { name: messages.assistant });
+    expect(assistant).toHaveAttribute("aria-selected", "false");
+    act(() => assistant.focus());
+    await userEvent.keyboard(" ");
+    // The tab takes it: 助手 is shown, and the film does not play.
+    expect(assistant).toHaveAttribute("aria-selected", "true");
+    expect(playing.has(song())).toBe(false);
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
+  });
+
   it("frames a 9:16 film in 16:9, and puts the picture alone in full screen", async () => {
     // A made film's settings cannot be changed: set as if chosen on the prepare page.
     fake.project(workId).settings.aspect = "9:16";
@@ -267,6 +280,40 @@ describe("the player (M6-1)", () => {
     expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
     expect(playing.has(song())).toBe(false);
     await waitFor(() => expect(screen.getAllByText(messages.songFailed)).toHaveLength(2));
+  });
+
+  it("follows the song paused or played from outside, and holds the pictures while the song waits for data (#846 review)", async () => {
+    await openFilm();
+    for (const picture of pictures()) load(picture);
+    const player = screen.getByRole("region", { name: messages.player });
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(playing.has(front())).toBe(true);
+
+    // The song runs out of data: the picture waits for it, the film still plays.
+    act(() => {
+      song().dispatchEvent(new Event("waiting"));
+    });
+    expect(playing.has(front())).toBe(false);
+    expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
+    act(() => {
+      song().dispatchEvent(new Event("playing"));
+    });
+    expect(playing.has(front())).toBe(true);
+
+    // A media key pauses the song: the film pauses with it.
+    act(() => {
+      playing.delete(song());
+      song().dispatchEvent(new Event("pause"));
+    });
+    expect(within(player).getByRole("button", { name: messages.play })).toBeInTheDocument();
+    expect(playing.has(front())).toBe(false);
+    // And plays it again: the film plays with it.
+    act(() => {
+      playing.add(song());
+      song().dispatchEvent(new Event("play"));
+    });
+    expect(within(player).getByRole("button", { name: messages.pause })).toBeInTheDocument();
+    expect(playing.has(front())).toBe(true);
   });
 
   it("says nothing when a play is cut short by a pause", async () => {
@@ -414,6 +461,93 @@ describe("the player (M6-1)", () => {
     expect(seeks(next)).toEqual([from + 0.5]);
   });
 
+  it("keeps the frame it shows through a seek, and plays from where it is paused without one (#846 review)", async () => {
+    await openFilm();
+    for (const picture of pictures()) load(picture);
+    // As Chromium does: setting currentTime drops readyState to
+    // HAVE_METADATA at once, until the seek is done.
+    const setTime = found(Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")?.set, "setter");
+    const seeks = new Map<HTMLMediaElement, number[]>();
+    vi.spyOn(HTMLMediaElement.prototype, "currentTime", "set").mockImplementation(function (
+      this: HTMLMediaElement,
+      t: number,
+    ) {
+      setTime.call(this, t);
+      seeks.set(this, [...(seeks.get(this) ?? []), t]);
+      if (this instanceof HTMLVideoElement) loaded.set(this, HTMLMediaElement.HAVE_METADATA);
+    });
+    const player = screen.getByRole("region", { name: messages.player });
+    const first = front();
+    const behind = found(
+      pictures().find((picture) => picture !== first),
+      "picture behind",
+    );
+
+    // Play pressed where the picture is paused: no seek, so no grey.
+    await userEvent.click(within(player).getByRole("button", { name: messages.play }));
+    expect(seeks.get(first)).toBeUndefined();
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+
+    // A jump within the shot: one seek of the picture in front, none of the
+    // one waiting behind, and the last frame stays up meanwhile.
+    // (jsdom's picture does not move on: here it is put back with the song.)
+    songAt(1.2);
+    seeks.clear();
+    await userEvent.click(card(1));
+    expect(front()).toBe(first);
+    expect(seeks.get(first)).toEqual([fake.timeline(workId).shots[0].from]);
+    expect(seeks.get(behind)).toBeUndefined();
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+
+    // Dragged within the shot: one seek a move, none behind, still no grey.
+    // jsdom lays nothing out: each card's column is 100 px wide, in slot order.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const left = this.dataset.slot ? (Number(this.dataset.slot) - 1) * 100 : 0;
+      return { left, right: left + 100, width: 100, x: left, top: 0, bottom: 96, height: 96, y: 0 } as DOMRect;
+    });
+    const band = found(card(1).parentElement?.querySelector("[data-drag]"), "band");
+    const row = found(band.closest("[data-slot]")?.parentElement, "row");
+    fireEvent.pointerDown(band, { clientX: 30, pointerId: 3 });
+    fireEvent.pointerMove(row, { clientX: 60, pointerId: 3 });
+    fireEvent.pointerUp(row, { clientX: 60, pointerId: 3 });
+    expect(playhead()).toHaveTextContent(/^0:01\.2$/);
+    expect(seeks.get(first)).toHaveLength(3);
+    expect(seeks.get(behind)).toBeUndefined();
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+  });
+
+  it("waits for another shot of the same video, and says it failed when its seek never ends (#919 review)", async () => {
+    // The film's shots are all of one video (a.mp4): 主歌's first shot has
+    // the address the picture in front has, at another time.
+    await openFilm(400);
+    for (const picture of pictures()) load(picture);
+    // As Chromium does: setting currentTime drops readyState to
+    // HAVE_METADATA at once, until the seek is done; here it never is.
+    const setTime = found(Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")?.set, "setter");
+    vi.spyOn(HTMLMediaElement.prototype, "currentTime", "set").mockImplementation(function (
+      this: HTMLMediaElement,
+      t: number,
+    ) {
+      setTime.call(this, t);
+      if (this instanceof HTMLVideoElement) loaded.set(this, HTMLMediaElement.HAVE_METADATA);
+    });
+    const player = screen.getByRole("region", { name: messages.player });
+    const address = front().getAttribute("src");
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+
+    // The frame on screen is the shot before's: 加载中, then after the wait it failed.
+    await showPart("主歌");
+    expect(front().getAttribute("src")).toBe(address);
+    expect(front().currentTime).toBe(fake.timeline(workId).shots[2].from);
+    expect(within(player).getByText(messages.pictureLoading)).toBeInTheDocument();
+    expect(await within(player).findByText(messages.pictureFailed)).toBeInTheDocument();
+
+    // Its seek done at last: the shot shows.
+    load(front());
+    expect(within(player).queryByText(messages.pictureLoading)).toBeNull();
+    expect(within(player).queryByText(messages.pictureFailed)).toBeNull();
+  });
+
   it("plays the film from where in the song it starts", async () => {
     server.use(
       http.get("/api/v1/videocut/projects/{projectId}/song", ({ params, response }) =>
@@ -516,8 +650,9 @@ describe("the shot track (M6-2)", () => {
     const column = found(card(5).parentElement, "column");
     expect(column.style.flexGrow).toBe("2");
     expect(getComputedStyle(column).minWidth).toBe("48px");
-    // No beats in the contract yet (#842): the band has no ticks.
-    expect(shotTrack().querySelector("[data-beat]")).toBeNull();
+    // The song's beats, a tick each on the band: four in a 2-second slot at
+    // 120 a minute (#846 review: they were never handed to the track).
+    await waitFor(() => expect(column.querySelectorAll("[data-beat]")).toHaveLength(4));
   });
 
   it("moves the playhead to a card's start, playing or not, and keeps it selected as the film plays into the next part", async () => {
@@ -694,16 +829,23 @@ describe("the shot track (M6-2)", () => {
     expect(store.get().dragging).toBe(false);
   });
 
-  it("draws a tick for each beat once the song has them", () => {
+  it("draws a tick for each of the song's beats, and its loudness by the film's seconds (#846 review)", () => {
     const client = new QueryClient();
     const timeline = fake.timeline(workId);
     client.setQueryData(keys.timeline(workId), timeline);
+    // Three samples a second apart: the first three seconds of the film, not
+    // the whole track.
+    client.setQueryData(keys.song(workId), {
+      ...fake.songStructure(workId),
+      beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
+      energy: [0.25, 0.75, 0.5],
+      energyStep: 1,
+    });
     render(
       <QueryClientProvider client={client}>
         <ToastProvider>
           <CutProvider store={createCutStore({ mode: "ready" })}>
-            <ShotTrack workId={workId} beats={[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]} />
-            <MusicTrack workId={workId} making={false} energy={[0.1, 0.8, 0.4]} />
+            <ShotTrack workId={workId} />
           </CutProvider>
         </ToastProvider>
       </QueryClientProvider>,
@@ -712,20 +854,92 @@ describe("the shot track (M6-2)", () => {
     expect(ticks(1)).toHaveLength(4);
     expect(ticks(2)).toHaveLength(4);
     expect((ticks(1)[1] as HTMLElement).style.left).toBe("25%");
-    expect(screen.getByRole("region", { name: messages.musicTrack }).querySelector("[data-energy]")).not.toBeNull();
+    // Each column's music shows the shot's seconds of the area: slot 1's
+    // 0–2, where the samples are at 0, 1 and 2.
+    const energy = found(
+      found(card(1).parentElement, "column").querySelector("[data-music] [data-energy]"),
+      "loudness",
+    );
+    expect(energy.getAttribute("viewBox")).toBe("0 0 2 1");
+    expect(energy.querySelector("polygon")?.getAttribute("points")).toBe("0,1 0,0.75 1,0.25 2,0.5 2,1");
+  });
+
+  it("puts the music over the band and the card of each shot, and one playhead down the three, whatever the shots' lengths (#846 C5)", () => {
+    // The user's choice A of 12-06: the music of the part showing, column by
+    // column, so the cards' widths (by length, 48 px at least) and the row's
+    // scroll move it with them. 前奏 here: a half-second shot and a
+    // three-and-a-half-second one.
+    const client = new QueryClient();
+    const made = fake.timeline(workId);
+    const shots = made.shots.map((shot) =>
+      shot.slot === 1 ? { ...shot, end: 0.5 } : shot.slot === 2 ? { ...shot, start: 0.5 } : shot,
+    );
+    client.setQueryData(keys.timeline(workId), { ...made, shots });
+    client.setQueryData(keys.song(workId), { ...fake.songStructure(workId), energyStep: 0.5 });
+    const cutStore = createCutStore({ mode: "ready" });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <CutProvider store={cutStore}>
+            <ShotTrack workId={workId} />
+          </CutProvider>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    const column = (slot: number) => found(card(slot).parentElement, "column");
+    for (const [slot, view, grow] of [
+      [1, "0 0 0.5 1", "0.5"],
+      [2, "0.5 0 3.5 1", "3.5"],
+    ] as const) {
+      // The music is the column's top, as wide as its band and card.
+      const music = found(column(slot).firstElementChild, "music");
+      expect(music).toHaveAttribute("data-music");
+      expect(music.querySelector("[data-energy]")?.getAttribute("viewBox")).toBe(view);
+      expect(column(slot).style.flexGrow).toBe(grow);
+      expect(getComputedStyle(column(slot)).minWidth).toBe("48px");
+    }
+    // The label 音乐 is the track's, left of the columns; no row of its own.
+    expect(within(shotTrack()).getByText(messages.musicTrack)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: messages.musicTrack })).toBeNull();
+
+    // One playhead, in the column of its moment, from the column's top (the
+    // music) to its bottom (the card).
+    act(() => cutStore.set({ playhead: 2.25 }));
+    const heads = shotTrack().querySelectorAll<HTMLElement>("[data-playhead]");
+    expect(heads).toHaveLength(1);
+    expect(heads[0].parentElement).toBe(column(2));
+    expect(heads[0].style.left).toBe("50%");
+    expect(getComputedStyle(heads[0]).top).toBe("0px");
+    expect(getComputedStyle(heads[0]).bottom).toBe("0px");
+
+    // The music cannot be clicked: a press on it keeps the selection and the playhead.
+    act(() => cutStore.set(select(2)));
+    fireEvent.pointerDown(found(column(2).querySelector("[data-music]"), "music"), { clientX: 10, pointerId: 4 });
+    expect(card(2)).toHaveAttribute("aria-pressed", "true");
+    expect(cutStore.get().playhead).toBe(2.25);
+    expect(cutStore.get().dragging).toBe(false);
   });
 });
 
 describe("the music track (M6-4)", () => {
-  it("shows the parts' bounds and the playhead, and no loudness until the contract has it", async () => {
+  it("shows the music of the part showing over its cards, one playhead down both, and the parts' own small one (#846 C5)", async () => {
     await openFilm();
-    const music = screen.getByRole("region", { name: messages.musicTrack });
-    expect(within(music).getByText(messages.musicTrack)).toBeInTheDocument();
-    expect(music.querySelectorAll("[data-bound]")).toHaveLength(3);
-    expect(music.querySelector("[data-energy]")).toBeNull();
-    expect(within(music).queryByRole("button")).toBeNull();
+    // Once the film is made the music is no row of its own: it is the top
+    // of each column of the part showing, the song's loudness of the
+    // shot's seconds (#846 review: it was never handed to the track).
+    expect(screen.queryByRole("region", { name: messages.musicTrack })).toBeNull();
+    const music = (slot: number) =>
+      found(found(card(slot).parentElement, "column").querySelector("[data-music]"), "music");
+    await waitFor(() => expect(music(1).querySelector("[data-energy]")?.getAttribute("viewBox")).toBe("0 0 2 1"));
+    expect(music(2).querySelector("[data-energy]")?.getAttribute("viewBox")).toBe("2 0 2 1");
     await userEvent.click(card(2));
-    expect(found(music.querySelector<HTMLElement>("[data-playhead]"), "playhead").style.left).toMatch(/^6\.66/);
+    // One playhead in the shot track, in card 2's column, over its music;
+    // the parts' overview keeps its own over the whole film.
+    const heads = shotTrack().querySelectorAll<HTMLElement>("[data-playhead]");
+    expect(heads).toHaveLength(1);
+    expect(heads[0].parentElement).toBe(music(2).parentElement);
+    expect(heads[0].style.left).toBe("0%");
+    expect(document.querySelectorAll("[data-playhead]")).toHaveLength(2);
   });
 });
 
@@ -743,6 +957,10 @@ describe("while the film is being made", () => {
     await userEvent.click(await screen.findByRole("button", { name: project.name }));
     const music = await screen.findByRole("region", { name: messages.musicTrack });
     await waitFor(() => expect(music.querySelectorAll("[data-bound]")).toHaveLength(3));
+    // The whole song's loudness, each sample at its own second of the film.
+    const { to } = fake.songStructure(project.id);
+    expect(music.querySelector("[data-energy]")?.getAttribute("viewBox")).toBe(`0 0 ${to} 1`);
+    expect(music.querySelector("[data-playhead]")).toBeNull();
     expect(screen.queryByRole("region", { name: messages.player })).toBeNull();
     expect(document.querySelector("audio")).toBeNull();
     // With no player, the space bar is the focused button's: 返回 goes back.
