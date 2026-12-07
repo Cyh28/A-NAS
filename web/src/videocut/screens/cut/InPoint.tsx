@@ -2,34 +2,46 @@
 // the video is, and an orange window as long as the slot over the part the
 // shot plays. Dragging the window, or pressing the bar anywhere, moves where
 // the shot starts in its video; let go, the shot is made so (useEditor's
-// setInPoint), and the preview plays again from the shot's start. The keys
-// move it a second at a time. A video shorter than its slot is slowed to
-// fill it: the window fills the bar and does not move (PRD 3.1). An in point
-// moved says nothing (PRD A.3, the prototype's moveIn).
-import { type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
+// setInPoint), and the preview plays again from the shot's start. A press on
+// the window let go without moving changes nothing. The keys move it a tenth
+// of a second, with Shift or PageUp/PageDown a second; Home and End go to
+// the ends. A video shorter than its slot is slowed to fill it: the window
+// fills the bar and does not move (PRD 3.1). An in point moved says nothing
+// (PRD A.3, the prototype's moveIn).
+//
+// The bar is radix's Slider with the window as its thumb: the thumb is kept
+// within the track, its centre moving by the track less its own width, so a
+// window as wide as the slot starts at from / source of the bar.
+import { Slider } from "radix-ui";
+import { type CSSProperties, type PointerEvent, useRef, useState } from "react";
 
 import type { Shot } from "../../api/client";
 import { useEditor } from "../../app/editor";
-import { clock } from "../../lib/time";
+import { clock, timecode } from "../../lib/time";
 import { useActionLock } from "../../ui/lock";
 import { messages } from "../../ui/messages";
 import styles from "./cut.module.css";
 
 const tenths = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
 
-// A key press moves the in point by this many seconds.
-const KEY_STEP = 1;
+// Where a drag or a key lands, in seconds; Shift or PageUp/PageDown take ten.
+const STEP = 0.1;
 
-// Where an in point lands: within the video, to the hundredth of a second.
-// Rounded down, so the window never ends past the video.
-const within = (from: number, latest: number) => Math.floor(Math.min(Math.max(from, 0), latest) * 100) / 100;
+// How far, in CSS pixels, a pressed pointer goes before it drags. radix takes
+// the in point from where the pointer is on the whole bar, so the first move
+// of a press on the window would put the window under it by that rule: a
+// hand's tremor or a touchpad tap, even a move to the same point, would move
+// the in point by up to the slot and commit it (#925 review).
+const DEAD_ZONE = 3;
 
 export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
   const editor = useEditor(workId);
   const locked = useActionLock();
-  const bar = useRef<HTMLDivElement>(null);
   // The in point while the window is dragged, before it is let go.
   const [draft, setDraft] = useState<number | null>(null);
+  // Where the pointer was pressed, until it is let go, and whether it has
+  // gone past the dead zone since.
+  const press = useRef<{ x: number; dragging: boolean } | null>(null);
   const length = shot.end - shot.start;
   const source = shot.sourceDuration;
   const slowed = source < length;
@@ -37,96 +49,78 @@ export function InPoint({ workId, shot }: { workId: string; shot: Shot }) {
   const from = draft ?? shot.from;
   // A video no longer than the slot leaves the window nowhere to go.
   const full = latest <= 0;
-  const fixed = locked || full;
 
   // The window stays where it was let go until the answer comes, then
-  // follows the timeline (as it moved, or back, if refused).
-  const commit = async (to: number) => {
-    if (to === shot.from) return setDraft(null);
+  // follows the timeline (as it moved, or back, if refused). The slider
+  // commits only a value other than the one it was pressed at.
+  const commit = async ([to]: number[]) => {
     setDraft(to);
     await editor.setInPoint(shot.slot, to);
     setDraft(null);
   };
 
-  // The time in the video under a point of the bar.
-  const timeAt = (x: number) => {
-    const box = bar.current?.getBoundingClientRect();
-    return box && box.width > 0 ? ((x - box.left) / box.width) * source : 0;
+  // radix moves the thumb for any button: only the main one moves it here
+  // (a right press opens the menu). A press while an edit is answered is
+  // radix's to ignore and not one to be let go.
+  const pressed = (event: PointerEvent) => {
+    if (event.button !== 0) return event.preventDefault();
+    if (!locked) press.current = { x: event.clientX, dragging: false };
+  };
+  // A move inside the dead zone is not radix's to hear: preventDefault stops
+  // its composed handler.
+  const moved = (event: PointerEvent) => {
+    const at = press.current;
+    if (!at || at.dragging) return;
+    if (Math.abs(event.clientX - at.x) < DEAD_ZONE) event.preventDefault();
+    else at.dragging = true;
+  };
+  // A let-go that commits sets the draft again after this; one that does
+  // not (back where it was pressed) leaves the timeline's. Only a press that
+  // began here: a click on the locked bar leaves the window where it was let
+  // go until the edit is answered.
+  const released = () => {
+    if (!press.current) return;
+    press.current = null;
+    setDraft(null);
   };
 
-  const press = (event: PointerEvent<HTMLDivElement>) => {
-    if (fixed || event.button !== 0) return;
-    event.preventDefault();
-    const at = timeAt(event.clientX);
-    // Held by the window, it keeps its hold; a press elsewhere centres the window on it.
-    const hold = at >= shot.from && at <= shot.from + length ? at - shot.from : length / 2;
-    const element = event.currentTarget;
-    element.setPointerCapture?.(event.pointerId);
-    let to = within(at - hold, latest);
-    setDraft(to);
-    const move = (moved: globalThis.PointerEvent) => {
-      to = within(timeAt(moved.clientX) - hold, latest);
-      setDraft(to);
-    };
-    const end = () => {
-      element.removeEventListener("pointermove", move);
-      element.removeEventListener("pointerup", end);
-      element.removeEventListener("pointercancel", cancel);
-      void commit(to);
-    };
-    const cancel = () => {
-      element.removeEventListener("pointermove", move);
-      element.removeEventListener("pointerup", end);
-      element.removeEventListener("pointercancel", cancel);
-      setDraft(null);
-    };
-    element.addEventListener("pointermove", move);
-    element.addEventListener("pointerup", end);
-    element.addEventListener("pointercancel", cancel);
-  };
-
-  const key = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (fixed) return;
-    const to = {
-      ArrowLeft: shot.from - KEY_STEP,
-      ArrowDown: shot.from - KEY_STEP,
-      ArrowRight: shot.from + KEY_STEP,
-      ArrowUp: shot.from + KEY_STEP,
-      Home: 0,
-      End: latest,
-    }[event.key];
-    if (to === undefined) return;
-    event.preventDefault();
-    void commit(within(to, latest));
-  };
-
-  const share = (seconds: number) => `${source > 0 ? (seconds / source) * 100 : 0}%`;
   return (
     <section className={styles.inPoint} aria-label={messages.inPoint}>
       <p className={styles.inPointHead}>
         <span>{messages.inPoint}</span>
         <span>{slowed ? messages.sourceSlowed(tenths.format(source)) : messages.sourceLength(clock(source))}</span>
       </p>
-      <div
-        ref={bar}
-        className={styles.inPointBar}
-        role="slider"
-        tabIndex={fixed ? -1 : 0}
-        aria-label={messages.inPoint}
-        aria-valuemin={0}
-        aria-valuemax={latest}
-        aria-valuenow={from}
-        aria-valuetext={clock(from)}
-        aria-disabled={fixed}
-        data-fixed={fixed}
-        onPointerDown={press}
-        onKeyDown={key}
-      >
-        <span
-          className={styles.inPointWindow}
-          style={full ? { left: 0, width: "100%" } : { left: share(from), width: share(length) }}
-        />
-      </div>
+      {full ? (
+        <div className={styles.inPointBar} data-full>
+          <span className={styles.inPointWindow} style={{ "--share": 1 } as CSSProperties} />
+        </div>
+      ) : (
+        <Slider.Root
+          className={styles.inPointBar}
+          min={0}
+          max={latest}
+          step={STEP}
+          value={[from]}
+          disabled={locked}
+          onValueChange={([to]) => setDraft(to)}
+          onValueCommit={(value) => void commit(value)}
+          onPointerDown={pressed}
+          onPointerMove={moved}
+          onPointerUp={released}
+          onPointerCancel={released}
+        >
+          <Slider.Thumb
+            className={styles.inPointWindow}
+            style={{ "--share": length / source } as CSSProperties}
+            aria-label={messages.inPoint}
+            aria-valuetext={timecode(from)}
+            aria-disabled={locked || undefined}
+            // radix drops a disabled thumb's tabindex: kept focusable, the
+            // focus stays on it while the edit a key sent is answered.
+            tabIndex={locked ? -1 : 0}
+          />
+        </Slider.Root>
+      )}
     </section>
   );
 }

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import "../../../test/resizeObserver";
 import { http, server } from "../../../test/server";
 import { footageTiming, localFootageServed } from "../../app/localFootage";
 import { VenusFake } from "../../mocks/fake";

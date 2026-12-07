@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import "../test/resizeObserver";
 import { http, server } from "../test/server";
 import { getTimeline, type Project } from "./api/client";
 import { CutProvider, type CutStore, createCutStore } from "./app/cutStore";
