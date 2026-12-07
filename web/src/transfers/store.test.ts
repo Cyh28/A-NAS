@@ -33,9 +33,15 @@ const tus = vi.hoisted(() => {
       });
       this.options.onError(error);
     }
+    // Termination at another destination, as tus-js-client sends it.
+    static terminate(url: string, options: Record<string, any>) {
+      terminated.push({ url, headers: options.headers });
+      return Promise.resolve();
+    }
   }
   const uploads: FakeUpload[] = [];
-  return { FakeUpload, uploads };
+  const terminated: { url: string; headers: Record<string, string> }[] = [];
+  return { FakeUpload, uploads, terminated };
 });
 vi.mock("tus-js-client", () => ({ Upload: tus.FakeUpload }));
 
@@ -45,9 +51,9 @@ vi.mock("../api/client", async (original) => ({
   sessionEnded: api.sessionEnded,
 }));
 
-import { APIError } from "../api/client";
+import { APIError, csrfHeader } from "../api/client";
 import { transfersHandlers } from "../test/handlers/transfers";
-import { http, server } from "../test/server";
+import { server } from "../test/server";
 import type { Transfer } from "./api";
 import { transferItems } from "./model";
 import { classifyUploadError, TransferStore, type UploadTarget } from "./store";
@@ -71,6 +77,7 @@ beforeEach(() => {
   // MSW's interceptors answer on setImmediate, which stays real.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   tus.uploads.length = 0;
+  tus.terminated.length = 0;
   listed = [];
   api.sessionEnded.mockReset();
   const transfers = transfersHandlers(() => listed);
@@ -205,13 +212,6 @@ describe("the upload queue", () => {
   });
 
   it("sends files to another destination resumably, apart from the NAS's transfer list", async () => {
-    const terminated: string[] = [];
-    server.use(
-      http.delete("/api/v1/photos/uploads/{uploadId}", ({ params, response }) => {
-        terminated.push(params.uploadId);
-        return response(204).empty();
-      }),
-    );
     const photos: UploadTarget = {
       spaceId: "",
       spaceKind: "private",
@@ -241,8 +241,12 @@ describe("the upload queue", () => {
     // Pausing and canceling ask the destination, never the transfer list.
     store.pause(b.key);
     store.cancel(b.key);
-    await vi.waitFor(() => expect(terminated).toEqual(["up-b"]));
+    expect(tus.terminated.map((call) => call.url)).toEqual(["/api/v1/photos/uploads/up-b"]);
+    expect(tus.terminated[0].headers).toEqual(csrfHeader("DELETE"));
     expect(await store.settled(b.key)).toMatchObject({ phase: "canceled" });
+    // Dismissing what was sent there leaves the NAS's transfer list alone too.
+    store.dismiss(a.key);
+    store.dismiss(b.key);
     await vi.advanceTimersByTimeAsync(0);
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
   });

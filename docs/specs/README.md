@@ -48,7 +48,11 @@
 - [硬盘用途与数据卷冗余](disk-roles-and-redundancy.md)（M1 implemented；M2、M3 draft）
 - [家庭待办](family-todos.md)（implemented）
 - [墨水屏（第一批：配对、客厅待办屏）](eink-screens.md)（draft）
-- [剪辑中心](montage-center.md)（首版 implemented；二次编辑见 ADR 0039）
+- [剪辑中心](videocut-center.md)（首版 implemented；二次编辑见 ADR 0039，已被 Venus 的 ADR 0041 取代）
+- [Venus](venus.md)（draft；剪辑中心按 PRD v3 改版的共用规则）
+- [Venus 成片页](venus-cut.md)（draft；PRD M5–M9）
+- [Venus 开始页与准备页](venus-start-prepare.md)（draft；PRD M1–M4）
+- [Venus 预览代理片](venus-preview-proxy.md)（draft；第 10a 步，素材上传后预转 720p 代理片）
 - [共享工作区](shared-workspace.md)（draft；第一步：共享页面与 agent 修改）
 
 状态只表示规格的实现阶段。哪些功能已部署到 Experimental NAS、哪些实机验收未完成，统一记录在[当前状态](../status/CURRENT.md)，规格中不再重复。

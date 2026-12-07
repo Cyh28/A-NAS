@@ -1,0 +1,343 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/db"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+)
+
+// Venus's uploads (docs/architecture/venus-start-prepare.md, 开始生成后用
+// tus 把原片传进相册): once 开始生成 is asked for, the browser uploads the
+// selected files to the member's photo library and gives each video to the
+// project. A project holds one photo grant (ADR 0038): registered with the
+// member's session as its first video arrives, and added to with each, so
+// that it names only the videos the project was given. Deleting the
+// project revokes it; the videos stay in the library.
+
+// venusAnalysisRunning is a video's analysis once it was given.
+const venusAnalysisRunning = "running"
+
+// MaxVenusAssetID bounds a video's id (POST .../assets).
+const MaxVenusAssetID = 64
+
+// AddVenusAsset gives owner's project id the video assetID uploaded from its
+// file fileID (without, one added on the film page: addCutVenusAsset),
+// while uploading or upload_interrupted: interrupted, the video
+// is kept and the state waits for ResumeVenus. Once every selected file's
+// video arrived while uploading, the project is queued or generating. The
+// same requestKey again answers the same video. It counts as a 报到.
+func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKey, assetID, fileID string) (domain.VenusAsset, error) {
+	asset, err := s.addVenusAsset(ctx, owner, session, id, requestKey, assetID, fileID)
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	// How its proxy stands, as for one the project had (#934); venusAsset
+	// said pending.
+	proxy, err := s.db.VenusProxy(ctx, id, asset.AssetID)
+	switch {
+	case err == nil:
+		asset.Proxy = proxy.State
+	case !errors.Is(err, db.ErrNotFound):
+		return domain.VenusAsset{}, err
+	}
+	return asset, nil
+}
+
+func (s *Store) addVenusAsset(ctx context.Context, owner, session, id, requestKey, assetID, fileID string) (domain.VenusAsset, error) {
+	if !printable(requestKey, MaxRequestKey) || !printable(assetID, MaxVenusAssetID) {
+		return domain.VenusAsset{}, domain.ErrInvalid
+	}
+	if id == VenusSampleID {
+		return domain.VenusAsset{}, domain.ErrSampleReadOnly
+	}
+	if fileID == "" {
+		return s.addCutVenusAsset(ctx, owner, session, id, requestKey, assetID)
+	}
+	unlock, err := s.members.Lock(ctx, owner)
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	defer unlock()
+	project, err := s.readVenus(ctx, s.db, owner, id)
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	request := "asset:" + fileID + ":" + assetID
+	// The same video for the same file again answers it, for this project only.
+	if made, err := requestMade(ctx, s.db, owner, requestKey, request); err != nil {
+		return domain.VenusAsset{}, err
+	} else if made != "" {
+		if file, err := project.file(fileID); made == id && err == nil && file.AssetID == assetID {
+			return venusAsset(*file), nil
+		}
+		return domain.VenusAsset{}, domain.ErrConflict
+	}
+	if err := project.in(domain.VenusUploading, domain.VenusUploadInterrupted); err != nil {
+		return domain.VenusAsset{}, err
+	}
+	file, err := project.file(fileID)
+	if err != nil || !file.Selected || file.ReadFailed {
+		return domain.VenusAsset{}, domain.ErrInvalid
+	}
+	// A file has one video: the same again, as from another tab, is the one
+	// given, and still a 报到; another is a conflict, and the grant takes
+	// nothing more.
+	if file.AssetID == assetID {
+		// Uploading or interrupted here, never importing: it cannot have lapsed.
+		now := s.now()
+		if err := s.db.ReportVenus(ctx, owner, id, now, now.Add(-VenusReportTimeout)); err != nil {
+			return domain.VenusAsset{}, err
+		}
+		return venusAsset(*file), nil
+	} else if file.AssetID != "" {
+		return domain.VenusAsset{}, domain.ErrConflict
+	}
+	grantID, asset, err := s.grantVenusVideo(ctx, session, project, assetID)
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	var answer domain.VenusAsset
+	err = s.db.Update(ctx, func(tx *db.Tx) error {
+		project, err := s.readVenus(ctx, tx, owner, id)
+		if err != nil {
+			return err
+		}
+		if err := project.in(domain.VenusUploading, domain.VenusUploadInterrupted); err != nil {
+			return err
+		}
+		now := s.now()
+		file, err := project.file(fileID)
+		if err != nil {
+			return err
+		}
+		// The content it was given as: a job's snapshot names it by it (J1).
+		file.AssetID, file.ObjectID, file.AssetAdded, file.Analysis = assetID, asset.ObjectID, now, venusAnalysisRunning
+		if asset.Duration > 0 {
+			file.Duration = &asset.Duration
+		}
+		if asset.Width > 0 && asset.Height > 0 {
+			file.Width, file.Height = &asset.Width, &asset.Height
+		}
+		project.row.GrantID = grantID
+		// Its proxy is made from now on, once for the project however many
+		// of its files were given it (#934).
+		if err := tx.AddVenusProxy(ctx, id, assetID, asset.ObjectID, now); err != nil {
+			return err
+		}
+		// A 报到; updatedAt stays: the upload is the server's progress, not
+		// the member's change (#770).
+		project.row.Reported = now
+		if err := s.arrived(ctx, tx, project); err != nil {
+			return err
+		}
+		if err := tx.AddVenusRequest(ctx, owner, requestKey, request, id); err != nil {
+			return err
+		}
+		answer = venusAsset(*file)
+		if asset.TakenAt != nil {
+			taken := *asset.TakenAt
+			answer.TakenAt = &taken
+		}
+		if err := s.keepVenus(ctx, tx, project); err != nil {
+			return err
+		}
+		// The last video made it generating: its job, built once that video
+		// is kept, so that the snapshot holds it (#852, 注意先后).
+		if project.state() == domain.VenusGenerating {
+			return s.venusJobFor(ctx, tx, id)
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	s.wakeJobs()
+	s.wakeProxies()
+	// Analysing starts now; the generating that waits for it asks again.
+	if err := s.grants.Analyze(ctx, grantID, []string{assetID}, false); err != nil {
+		s.logger.WarnContext(ctx, "asking for a Venus video's analysis failed", "project", id, "error", err)
+	}
+	return answer, nil
+}
+
+// addCutVenusAsset gives owner's project id, made (ready or exported), a
+// video the member added on the film page (M7-4 本机文件, #880; the user's
+// decision of 12-05): kept as a file of the project that is not of its
+// list (added_on_cut), never selected, so generating leaves it out; its
+// analysis starts now and the sweep moves it on. Once done, a place edit
+// reads its cards from the photo library (editSources). One the project
+// was given already answers as it is. The same requestKey again answers
+// the same video. Not a 报到: a made project does not lapse.
+func (s *Store) addCutVenusAsset(ctx context.Context, owner, session, id, requestKey, assetID string) (domain.VenusAsset, error) {
+	unlock, err := s.members.Lock(ctx, owner)
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	defer unlock()
+	project, err := s.readVenus(ctx, s.db, owner, id)
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	request := "asset::" + assetID
+	if made, err := requestMade(ctx, s.db, owner, requestKey, request); err != nil {
+		return domain.VenusAsset{}, err
+	} else if made != "" {
+		if file := project.video(assetID); made == id && file != nil {
+			return venusAsset(*file), nil
+		}
+		return domain.VenusAsset{}, domain.ErrConflict
+	}
+	if err := project.in(domain.VenusReady, domain.VenusExported); err != nil {
+		return domain.VenusAsset{}, err
+	}
+	// Already the project's, imported or added: the page waits for its
+	// analysis and puts it in as it would this one.
+	if file := project.video(assetID); file != nil {
+		return venusAsset(*file), nil
+	}
+	if len(project.files) >= domain.MaxVenusFiles {
+		return domain.VenusAsset{}, domain.ErrTooManyFiles
+	}
+	grantID, asset, err := s.grantVenusVideo(ctx, session, project, assetID)
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	var answer domain.VenusAsset
+	err = s.db.Update(ctx, func(tx *db.Tx) error {
+		project, err := s.readVenus(ctx, tx, owner, id)
+		if err != nil {
+			return err
+		}
+		if err := project.in(domain.VenusReady, domain.VenusExported); err != nil {
+			return err
+		}
+		now := s.now()
+		// The list's unique name, size and time: the video's id, and the
+		// moment it was added, which no imported file has.
+		file := db.VenusFileRow{ID: newID("file"), Name: assetID, ModifiedAt: now.UTC(), Read: true, AssetID: assetID,
+			ObjectID: asset.ObjectID, AssetAdded: now, Analysis: venusAnalysisRunning, AddedOnCut: true}
+		if asset.Duration > 0 {
+			file.Duration = &asset.Duration
+		}
+		if asset.Width > 0 && asset.Height > 0 {
+			file.Width, file.Height = &asset.Width, &asset.Height
+		}
+		if asset.TakenAt != nil {
+			file.TakenAt = asset.TakenAt.UTC().Format(time.RFC3339)
+		}
+		project.files = append(project.files, file)
+		project.row.GrantID = grantID
+		if err := tx.AddVenusProxy(ctx, id, assetID, asset.ObjectID, now); err != nil {
+			return err
+		}
+		if err := tx.AddVenusRequest(ctx, owner, requestKey, request, id); err != nil {
+			return err
+		}
+		answer = venusAsset(file)
+		if asset.TakenAt != nil {
+			taken := *asset.TakenAt
+			answer.TakenAt = &taken
+		}
+		return s.keepVenus(ctx, tx, project)
+	})
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	s.wakeProxies()
+	if err := s.grants.Analyze(ctx, grantID, []string{assetID}, false); err != nil {
+		// The sweep asks for a stage the library has not queued.
+		s.logger.WarnContext(ctx, "asking for an added Venus video's analysis failed", "project", id, "error", err)
+	}
+	return answer, nil
+}
+
+// video is the project's file given assetID, nil when none was.
+func (p *venusProject) video(assetID string) *db.VenusFileRow {
+	for i := range p.files {
+		if p.files[i].AssetID == assetID {
+			return &p.files[i]
+		}
+	}
+	return nil
+}
+
+// ResumeVenus takes owner's interrupted project id back to uploading, or
+// on to queued or generating when every selected file's video arrived
+// meanwhile. It counts as a 报到.
+func (s *Store) ResumeVenus(ctx context.Context, owner, id string) (domain.VenusProject, error) {
+	// The job is built once the project is kept, so that its snapshot reads
+	// every video, those given while it was interrupted too (#852).
+	answer, err := s.changeVenusThen(ctx, owner, id, true, func(tx *db.Tx, project *venusProject) error {
+		if err := project.in(domain.VenusUploadInterrupted); err != nil {
+			return err
+		}
+		project.row.State = string(domain.VenusUploading)
+		return s.arrived(ctx, tx, project)
+	}, func(tx *db.Tx, project *venusProject) error {
+		if project.state() != domain.VenusGenerating {
+			return nil
+		}
+		return s.venusJobFor(ctx, tx, id)
+	})
+	if err == nil {
+		s.wakeJobs()
+	}
+	return answer, err
+}
+
+// arrived moves an uploading project whose selected files' videos have all
+// arrived on: generating, or queued while another project is, any member's:
+// the NAS makes one film at a time (两个作品同时开始生成时上传都进行、生成排队;
+// #709 D13, 2026-12-03 user decision).
+func (s *Store) arrived(ctx context.Context, tx *db.Tx, project *venusProject) error {
+	if project.state() != domain.VenusUploading {
+		return nil
+	}
+	for _, file := range project.files {
+		if file.Selected && !file.ReadFailed && file.AssetID == "" {
+			return nil
+		}
+	}
+	busy, err := tx.VenusGenerating(ctx, project.row.ID)
+	if err != nil {
+		return err
+	}
+	project.row.State = string(domain.VenusGenerating)
+	if busy {
+		// The queue goes by when it was queued (#852, 排队顺序用 queued_at).
+		now := s.now()
+		project.row.State, project.row.QueuedAt = string(domain.VenusQueued), &now
+	}
+	return nil
+}
+
+// holds reports whether one of the project's files was given assetID.
+func (p *venusProject) holds(assetID string) bool {
+	for _, file := range p.files {
+		if file.AssetID == assetID {
+			return true
+		}
+	}
+	return false
+}
+
+// venusAsset is file's video as the contract has it: one added on the film
+// page is of no file of the list. Its proxy is pending, as for a video with
+// no row in venus_proxies yet: the callers that read the row say how it
+// stands (#934).
+func venusAsset(file db.VenusFileRow) domain.VenusAsset {
+	asset := domain.VenusAsset{AssetID: file.AssetID, FileID: file.ID, Analysis: file.Analysis, Proxy: db.ProxyPending,
+		Duration: file.Duration, Width: file.Width, Height: file.Height, AddedAt: file.AssetAdded}
+	// When it was shot, as the list keeps it (RFC 3339 with the offset it was
+	// told with): 已导入素材 (M7-4) lays the videos out by the day shot.
+	if taken, err := time.Parse(time.RFC3339, file.TakenAt); err == nil {
+		asset.TakenAt = &taken
+	}
+	if file.AddedOnCut {
+		asset.FileID = ""
+	}
+	return asset
+}

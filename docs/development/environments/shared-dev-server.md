@@ -46,8 +46,8 @@
 
 ## Python 环境
 
-- 门禁用工具链的 `python3`（`/opt/anas/ai-tools`）。给门禁设 `ANAS_MONTAGE_PYTHON=python3`，和 CI 一样：工具链缺了 NumPy 或 Pillow 时，剪辑 Worker 的 Python 与 Go 测试会失败，而不是悄悄跳过。缺依赖跳过的测试不能算完整门禁（[测试与验证](../testing.md)）。
-- 要临时加工具（如 `coverage`）时，不要从工具链的解释器建 `--system-site-packages` 的虚拟环境：工具链本身就是一个虚拟环境，新环境看不到它装的包，NumPy 与 Pillow 的测试会被跳过（2026-11-25，34 个剪辑 Worker 测试跳过了 19 个）。在新环境里按 `ai/requirements.txt` 的版本装上 NumPy 与 Pillow，并同样设 `ANAS_MONTAGE_PYTHON`。
+- 门禁用工具链的 `python3`（`/opt/anas/ai-tools`）。给门禁设 `ANAS_VIDEOCUT_PYTHON=python3`，和 CI 一样：工具链缺了 NumPy 或 Pillow 时，剪辑 Worker 的 Python 与 Go 测试会失败，而不是悄悄跳过。缺依赖跳过的测试不能算完整门禁（[测试与验证](../testing.md)）。
+- 要临时加工具（如 `coverage`）时，不要从工具链的解释器建 `--system-site-packages` 的虚拟环境：工具链本身就是一个虚拟环境，新环境看不到它装的包，NumPy 与 Pillow 的测试会被跳过（2026-11-25，34 个剪辑 Worker 测试跳过了 19 个）。在新环境里按 `ai/requirements.txt` 的版本装上 NumPy 与 Pillow，并同样设 `ANAS_VIDEOCUT_PYTHON`。
 
 ## 用完清理
 
@@ -65,7 +65,7 @@
 | 门禁在 pip-audit 停住不动 | pip-audit 卡在 DNS 的 TCP 读取上 | `PIP_AUDIT="timeout 600 pip-audit"` |
 | 一个门禁槽位一直被占着，持有者早已结束 | 孤儿子进程继承了槽位锁的文件描述符 | 查 `ps` 中 PPID 为 1 的自己的进程并杀掉；别人的告诉管理员 |
 | 自己的门禁排队很久，槽位却没满 | 一个独占任务在等全部槽位空出来，等待期间拿着分配锁，其他门禁都排在它后面 | 跑系统测试前先看 `/opt/anas/lock/anas-gate.holder`；排队时看持有者 |
-| 剪辑 Worker 的测试显示跳过 | 解释器看不到 NumPy 或 Pillow | 设 `ANAS_MONTAGE_PYTHON=python3`；临时虚拟环境自己装 NumPy 与 Pillow |
+| 剪辑 Worker 的测试显示跳过 | 解释器看不到 NumPy 或 Pillow | 设 `ANAS_VIDEOCUT_PYTHON=python3`；临时虚拟环境自己装 NumPy 与 Pillow |
 | 槽位锁报 `Permission denied` | 锁目录权限不对（2026-11-25 出现过几小时） | `ls -la /opt/anas/lock`，应为 `anas-devs` 组可写，否则告诉管理员 |
 
 ## 关联

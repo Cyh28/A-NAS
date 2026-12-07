@@ -1,0 +1,461 @@
+/* The three pages' layouts. They follow the window's own size, not the
+   screen's (container queries on .root, docs/specs/venus.md#窗口大小): the
+   desktop's windows are dragged to any size. The spec's sizes are the
+   window's; the content the queries measure is 2px narrower (the frame) and
+   51px lower (the frame and the title bar), so a window of 1200 × 800
+   measures 1198 × 749 here. */
+.page {
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr);
+  height: 100%;
+}
+
+.topBar {
+  position: relative;
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--vn-line);
+}
+
+.topBar h1 {
+  margin: 0;
+  font-size: var(--vn-text-14);
+  font-weight: 600;
+}
+
+/* The status label (生成中, 生成失败) and the film's length after its name:
+   plain grey text, no frame on what cannot be clicked (the prototype's
+   .chip; PRD v0.1). */
+.status,
+.filmLength {
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+  white-space: nowrap;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.back {
+  border: 0;
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Start: the import panel in the middle, the cards below. */
+/* The import panel's row is at least as tall as the panel: with many files
+   its list would otherwise spill over 作品 below, and the page scrolls instead. */
+.start {
+  display: grid;
+  grid-template-rows: minmax(min-content, 1fr) auto;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  overflow: auto;
+}
+
+.row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Prepare: by day on the left, the settings on the right. */
+.prepare {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3);
+  min-height: 0;
+}
+
+.prepareBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.column {
+  display: grid;
+  grid-auto-rows: min-content;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Film: the player takes what the tracks and the inspector leave, and the
+   page never scrolls. */
+.cut {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 44px minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.cutMain {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  min-height: 0;
+}
+
+.center {
+  display: grid;
+  min-height: 0;
+  padding: var(--space-3);
+}
+
+.inspector {
+  display: grid;
+  /* One child, bounded, so a long panel scrolls inside instead of being cut. */
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  padding: var(--space-3);
+  border-left: 1px solid var(--vn-line);
+  background: var(--vn-surface);
+}
+
+/* The inspector's head (M8-1): the two tabs and 处理中; under 1200 wide the
+   tab's name and 收起 instead. The panel under it scrolls inside. */
+.inspectorBody {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.inspectorHead {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: 28px;
+}
+
+/* While the film is made the head has only the title and 收起, shown under
+   1200 wide: wider, the settings take the whole inspector. */
+.inspectorBody[data-making] {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.inspectorBody[data-making] > .inspectorHead {
+  display: none;
+}
+
+.inspectorPanel {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  gap: var(--space-3);
+}
+
+.tab {
+  padding: var(--space-1) 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab[aria-selected="true"] {
+  border-bottom-color: var(--vn-brand);
+  color: var(--vn-text);
+}
+
+.tab:disabled {
+  cursor: default;
+}
+
+/* 分镜 with no shot selected. Disabled alone (while the film exports) is not
+   greyed here: the whole inspector fades then. */
+.tab[aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+.inspectorTitle,
+.collapse {
+  display: none;
+}
+
+.inspectorTitle {
+  flex: 1;
+  font-weight: 600;
+}
+
+.collapse {
+  border: 0;
+  background: none;
+  color: var(--vn-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.processing {
+  color: var(--vn-muted);
+  font-size: var(--vn-text-12);
+}
+
+.rail {
+  display: none;
+}
+
+.railIcon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--vn-muted);
+  cursor: pointer;
+}
+
+.railIcon[aria-pressed="true"] {
+  background: var(--vn-raised);
+  color: var(--vn-brand);
+}
+
+.railIcon[aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+.railIcon:disabled {
+  cursor: default;
+}
+
+/* While the film exports: a 2 px line in the brand orange over the top bar's
+   bottom border, so it moves nothing (M9-2). */
+.exportLine {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+}
+
+.exportLine > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--vn-brand);
+}
+
+/* While the network is down: 网络中断，请重试 and 重试 in a line that hangs
+   under the top bar over the page, so nothing moves when it comes or goes
+   (PRD A.2; 5.x 布局稳定). It covers the player's column only, leaving the
+   inspector's head (its tabs, or 收起) clear: right of it is the inspector,
+   and under 1200 wide the rail, with the panel opened over the player
+   drawn above it. */
+.offline {
+  position: absolute;
+  top: 100%;
+  right: 320px;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  border-bottom: 1px solid var(--vn-line);
+  background: var(--vn-surface);
+  color: var(--vn-text);
+  font-size: var(--vn-text-12);
+}
+
+.offlineRetry {
+  border: 0;
+  background: none;
+  color: var(--vn-brand);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* While the film exports the inspector, the rail and the tracks are grey and
+   their buttons disabled; the player stays as it is (M9-2). As the
+   prototype draws it: each block whole at 0.6, tabs and icons included,
+   each looking as it does otherwise, only fainter. Under 1200 wide the
+   panel open over the player fades with the rest, as in the prototype. */
+.cut[data-exporting="true"] .inspector,
+.cut[data-exporting="true"] .rail,
+.cut[data-exporting="true"] .tracks {
+  opacity: 0.6;
+}
+
+/* A button disabled only by the export (ActionButton greys itself) keeps
+   its usual look inside the faded block, or the two would multiply. */
+.cut[data-exporting="true"] .inspectorPanel button:disabled,
+.cut[data-exporting="true"] .tracks button:disabled {
+  opacity: 1;
+}
+
+.tracks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-top: 1px solid var(--vn-line);
+}
+
+.parts {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.part {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--vn-line);
+  border-radius: var(--radius-xs);
+  background: var(--vn-raised);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+/* While the film is made: each part outlined in line 2, no fill, its
+   length after its name (PRD A.2 生成中态; the prototype's .is-wait .seg). */
+.parts[data-making="true"] .part {
+  border-color: var(--vn-line-2);
+  background: none;
+  color: var(--vn-muted);
+}
+
+.partLength {
+  margin-left: var(--space-2);
+  color: var(--vn-muted);
+}
+
+.shots {
+  display: flex;
+  width: 100%;
+  gap: var(--space-1);
+  min-height: 96px;
+  overflow-x: auto;
+}
+
+.shot {
+  flex: 0 0 72px;
+  border: 2px solid transparent;
+  border-radius: var(--radius-xs);
+  background: var(--vn-raised);
+  color: inherit;
+  font: inherit;
+}
+
+.shot[aria-pressed="true"] {
+  border-color: var(--vn-brand);
+}
+
+.tooSmall {
+  display: none;
+  place-items: center;
+  height: 100%;
+  color: var(--vn-muted);
+}
+
+.content {
+  height: 100%;
+}
+
+/* 1024–1199: the inspector folds into a column of icons and opens over the
+   player's right side, moving nothing. */
+@container venus (max-width: 1197px) {
+  .cutMain {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .offline {
+    right: 44px;
+  }
+  .rail {
+    display: grid;
+    align-content: start;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border-left: 1px solid var(--vn-line);
+  }
+  .inspector {
+    position: absolute;
+    top: 0;
+    right: 44px;
+    bottom: 0;
+    z-index: 5;
+    width: 320px;
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.35);
+  }
+  .inspector:not([data-open="true"]) {
+    display: none;
+  }
+  .tabs {
+    display: none;
+  }
+  .inspectorTitle,
+  .collapse {
+    display: block;
+  }
+  .inspectorBody[data-making] {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .inspectorBody[data-making] > .inspectorHead {
+    display: flex;
+  }
+}
+
+/* 900–1023: the parts join the tracks' tool row; the top bar is compact and
+   the shot cards narrower, the shot track scrolling inside itself. What
+   M6-6 leaves out at this width carries .wideOnly: the film's total length,
+   the aspect label and full screen (M6-1's transport row). */
+@container venus (max-width: 1021px) {
+  .parts {
+    font-size: var(--vn-text-11);
+  }
+  .prepareBody {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+  .topBar {
+    gap: var(--space-2);
+  }
+  .shot {
+    flex-basis: 56px;
+  }
+  .wideOnly {
+    display: none;
+  }
+}
+
+/* Under 800 high the tracks give way first. */
+@container venus (max-height: 748px) {
+  .shots {
+    min-height: 72px;
+  }
+}
+
+/* Under 900, the least Venus takes, the window says only to make it larger. */
+@container venus (max-width: 897px) {
+  .content {
+    display: none;
+  }
+  .tooSmall {
+    display: grid;
+  }
+}

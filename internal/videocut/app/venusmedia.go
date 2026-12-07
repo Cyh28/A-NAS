@@ -1,0 +1,191 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+
+	"github.com/zhongwater123/A-NAS/internal/ffmpegworker"
+	"github.com/zhongwater123/A-NAS/internal/videocut/db"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+)
+
+// The film page's media of a Venus project's videos (#885): a frame for the
+// shot cards and candidates (getVideoCutFrame), and the preview proxy the
+// player plays (getVideoCutProxy; docs/architecture/venus-cut.md, decision 1).
+
+// Proxies are the preview proxies of the projects' videos: 720p, H.264, 30
+// frames a second, no sound, MP4, made in advance from each video a project
+// is given and kept in VideoCut's project directory, deleted with the
+// project (docs/architecture/venus-cut.md, decision 1, as #841 measured).
+// They are made by step 10a (docs/architecture/venus-preview-proxy.md):
+// each video a project is given waits in venus_proxies (#934) until the
+// queue makes it (#935). The store opens those made in its directory
+// (proxyFiles); Options.Proxies stands in for them in tests.
+//
+// Open is for the proxy GET .../proxy serves, which answers Range from the
+// file. How each proxy stands also goes on the asset
+// listVideoCutProjectAssets answers (VideoCutProjectAsset.proxy: pending,
+// ready, failed), from venus_proxies.
+type Proxies interface {
+	// Open opens the proxy made of projectID's video assetID as the content
+	// objectID: ErrProxyNotReady while it is being made or waits to be,
+	// ErrProxyFailed when it could not be made. objectID is "" for a video
+	// given before the project kept its content (#852 J1), which takes the
+	// proxy there is.
+	Open(ctx context.Context, projectID, assetID, objectID string) (*os.File, error)
+}
+
+// venusVideo is owner's project id's grant and the content it holds of its
+// video assetID. ErrNotFound for a project owner does not have, the sample
+// (its videos are made with it, #852 G7) and a video the project was not
+// given.
+func (s *Store) venusVideo(ctx context.Context, owner, id, assetID string) (grantID, object string, err error) {
+	if id == VenusSampleID || assetID == "" {
+		return "", "", domain.ErrNotFound
+	}
+	project, err := s.liveVenus(ctx, s.db, owner, id)
+	if err != nil {
+		return "", "", err
+	}
+	for _, file := range project.files {
+		if file.AssetID == assetID {
+			return project.row.GrantID, file.ObjectID, nil
+		}
+	}
+	return "", "", domain.ErrNotFound
+}
+
+// VenusFrame is a frame of owner's project id's video assetID at ms
+// milliseconds, as Thumbnail takes it: a JPEG 320 on its longer side, from
+// the original in the photo library. Any state once the video arrived: the
+// start page's cover is one too. A video gone from the library, or no longer
+// the content the project was given, is ErrNotFound; a grant revoked with
+// the project too.
+func (s *Store) VenusFrame(ctx context.Context, owner, id, assetID string, ms int64) ([]byte, error) {
+	if ms < 0 || ms > math.MaxInt32 {
+		return nil, domain.ErrInvalid
+	}
+	if s.editing == nil {
+		return nil, domain.ErrJobsUnavailable
+	}
+	grantID, object, err := s.venusVideo(ctx, owner, id, assetID)
+	if err != nil {
+		return nil, err
+	}
+	frame, err := s.frameOf(ctx, grantID, assetID, object, ms)
+	if errors.Is(err, domain.ErrGrantRevoked) {
+		return nil, domain.ErrNotFound
+	}
+	return frame, err
+}
+
+// VenusProxy opens the preview proxy of owner's project id's video assetID
+// (getVideoCutProxy). ErrNotFound for a video not the project's;
+// ErrProxyNotReady and ErrProxyFailed as Proxies say. One not ready moves
+// ahead in the queue (#936, 决策 4); prefetch, the page fetching the next
+// shot, moves its project alone.
+func (s *Store) VenusProxy(ctx context.Context, owner, id, assetID string, prefetch bool) (*os.File, error) {
+	_, object, err := s.venusVideo(ctx, owner, id, assetID)
+	if err != nil {
+		return nil, err
+	}
+	file, err := s.proxies.Open(ctx, id, assetID, object)
+	if errors.Is(err, domain.ErrProxyNotReady) {
+		s.wantProxy(ctx, id, assetID, prefetch)
+	}
+	return file, err
+}
+
+// proxiesDir holds the proxies made, proxies/<project-id>/<asset-id>.mp4
+// (docs/architecture/venus-preview-proxy.md, 决策 6).
+const proxiesDir = "proxies"
+
+// proxyDir is where project projectID's proxies are kept in the store's
+// directory root; proxyName is the name of its video assetID's in it. The
+// video's id is the library's: what opens or writes a proxy does so through
+// an os.Root on proxyDir, which keeps the name inside it whatever it is.
+func proxyDir(root, projectID string) string { return filepath.Join(root, proxiesDir, projectID) }
+
+func proxyName(assetID string) string { return assetID + ".mp4" }
+
+// proxyFiles are the proxies made in the store's directory root, as
+// venus_proxies has them.
+type proxyFiles struct {
+	db   *db.DB
+	root string
+}
+
+// Open opens the proxy of projectID's video assetID once it is ready. A
+// video the project holds as another content than the proxy was made of is
+// ErrNotFound, as with its frames; either one "" is not compared.
+func (p proxyFiles) Open(ctx context.Context, projectID, assetID, objectID string) (*os.File, error) {
+	proxy, err := p.db.VenusProxy(ctx, projectID, assetID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, domain.ErrProxyNotReady
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch proxy.State {
+	case db.ProxyReady:
+	case db.ProxyFailed:
+		return nil, domain.ErrProxyFailed
+	default:
+		return nil, domain.ErrProxyNotReady
+	}
+	if objectID != "" && proxy.ObjectID != "" && objectID != proxy.ObjectID {
+		return nil, domain.ErrNotFound
+	}
+	file, err := os.OpenInRoot(proxyDir(p.root, projectID), proxyName(assetID))
+	if err != nil {
+		return nil, fmt.Errorf("the ready proxy of %s's video %s cannot be opened: %w", projectID, assetID, err)
+	}
+	return file, nil
+}
+
+// frameOf is a frame of grant grantID's video assetID at ms milliseconds,
+// a JPEG whose longer side is thumbnailEdge, taken by the FFmpeg Worker
+// while the member waits. object is the content the project holds of it:
+// another one is ErrNotFound, and "" takes the one there. A grant revoked is
+// ErrGrantRevoked, as GrantError says.
+func (s *Store) frameOf(ctx context.Context, grantID, assetID, object string, ms int64) ([]byte, error) {
+	select {
+	case s.thumbnails <- struct{}{}:
+		defer func() { <-s.thumbnails }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	file, opened, err := s.grants.Open(ctx, grantID, assetID)
+	if assetGone(err) {
+		return nil, domain.ErrNotFound // there is no frame of it
+	}
+	if err != nil {
+		return nil, domain.GrantError(err)
+	}
+	defer func() { _ = file.Close() }()
+	if object != "" && opened != object {
+		return nil, domain.ErrNotFound // the video is not the one the project holds
+	}
+	var frame []byte
+	request := ffmpegworker.FramesRequest{Times: []float64{float64(ms) / 1000}, Format: ffmpegworker.FormatJPEG,
+		LongEdge: thumbnailEdge, Quality: thumbnailQuality}
+	_, err = s.editing.Frames(ffmpegworker.WithPriority(ctx, ffmpegworker.Interactive), file, request, func(jpeg []byte) error {
+		if frame != nil {
+			return errors.New("more than one frame")
+		}
+		frame = bytes.Clone(jpeg)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrMediaUnavailable, err)
+	}
+	if frame == nil {
+		return nil, fmt.Errorf("%w: no frame", domain.ErrMediaUnavailable)
+	}
+	return frame, nil
+}
