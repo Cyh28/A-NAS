@@ -7,7 +7,7 @@
 
 每段素材上传完，剪辑中心就把它转成一份预览代理片，成片页的预览才有画面。
 
-成片页的播放器、灰块“加载中”、素材的 `proxy` 状态和 409 都有了（[#837](https://github.com/zhongwater123/A-NAS/issues/837)），但服务端还一份代理片都不出：`Options.Proxies` 为空，每段都回 `proxy_not_ready`。本规格补上这一步，issue 是 [#928](https://github.com/zhongwater123/A-NAS/issues/928)。
+成片页的播放器、灰块“加载中”、素材的 `proxy` 状态和 409 都有了（[#837](https://github.com/zhongwater123/A-NAS/issues/837)），但服务端还一份代理片都不出：`Options.Proxies` 为空，每段都回 `proxy_not_ready`。本规格补上这一步，并让网页在代理片转好后自动换上画面。issue 是 [#928](https://github.com/zhongwater123/A-NAS/issues/928)。
 
 为什么要预转、参数为什么这样定，见[成片页技术设计 · 决策 1](../architecture/venus-cut.md#1-预览在网页里接着放代理片以配乐为时钟)、[决定记录](../decisions/2026-12-02-venus-cut-page.md#预览的代理片12-04)和 [#841 的实测](../research/venus-cut-preview-proxy.md)。怎么做（队列、存放、FFmpeg Worker 的新操作、代码位置与实施顺序）见[技术设计](../architecture/venus-preview-proxy.md)。
 
@@ -15,7 +15,7 @@
 
 - 硬件转码（核显 Quick Sync）。这一版只用 CPU；部署到实验 NAS 后再在 NAS 上测、写核显转码（[决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）。
 - 为“上传完到成片可看 ≤30 分钟”提速。这条指标不包括代理片（同一决定）。按 #841 推算，只用 CPU 时 30 分钟大疆 4K 素材在 NAS 上约要 24 分钟。
-- 网页一侧：灰块“加载中”、加载失败与重试、置灰“无法预览”，已有（#837），实测在 [#913](https://github.com/zhongwater123/A-NAS/issues/913)。
+- 网页里已有的部分：灰块“加载中”、加载失败与重试、置灰“无法预览”（#837），实测在 [#913](https://github.com/zhongwater123/A-NAS/issues/913)。转好后自动换上画面是新加的，见“网页”。
 - 示例作品的代理片：随示例一起装，不现转（[#910](https://github.com/zhongwater123/A-NAS/issues/910)）。
 - 相册自己的边播边转。
 - 首版剪辑中心（非 Venus）的项目。
@@ -24,8 +24,8 @@
 
 ### 代理片是什么
 
-- 720p（按短边）、H.264、30 帧、无声的 MP4，每秒一个关键帧，`moov` 在文件开头，浏览器拿到开头就能播。编码参数照 [#841 的复现命令](../research/venus-cut-preview-proxy.md#复现)。
-- 短边不到 720 的素材不放大，照原尺寸转。
+- 720p（按短边）、H.264、30 帧、无声的 MP4，每秒一个关键帧，浏览器拿到文件开头就能播，从中间开播也要满足 M6-1。编码参数照 [#841 的复现命令](../research/venus-cut-preview-proxy.md#复现)。
+- 短边不到 720 的素材不放大，照原尺寸转。#841 的复现命令会把它们放大，实现时改成封顶。
 - 竖拍的素材按拍摄方向转正后再缩放，和相册播放时看到的方向一致。
 
 ### 转哪些、什么时候转
@@ -34,15 +34,16 @@
 - 一段视频交给项目（拿到 `asset_id` 与 `object_id`，[#852](https://github.com/zhongwater123/A-NAS/issues/852) J1）就排队，不等整批传完。上传中断（`upload_interrupted`）时，已经交来的照样转。
 - 成片页新加的视频，交来时同样排队。
 - 升级前已经交来、还没有代理片的视频，服务启动时补排进队。
+- 同一个项目里，同一个相册视频只转一次。网页上传时相册会把内容相同的文件认成同一个视频，所以两个内容相同的本机文件只得到一份代理片，两处都用它。
 - 排队按视频交来的先后，成片页来要的插队（见下一节）。
 
 ### 排队、插队与分 CPU
 
 - 这一版只用 CPU，以后台优先级运行，不挤占相册的播放和成片页取帧。
 - 一次只转一段。转码和导出共用剪辑中心唯一的后台名额：
-  - 导出优先：有导出在等时，不再开始新的一段转码；正在转的那段停下、丢掉，回到队首，导出完再转。成员在等导出，代理片晚几分钟只影响灰块。
+  - 导出优先：有导出在等时，不再开始新的一段转码；正在转的那段停下、丢掉，导出完最先重转它。成员在等导出，代理片晚几分钟只影响灰块。
   - 名额空着时才转代理片。
-- **成片页插队**：成片页来要某段视频的代理片（`getVideoCutProxy`）而它还是 `pending` 时，这个项目还在排队的视频挪到队首，被要的这段排第一。正在转的那段不停，转完就轮到它们。几个项目先后来要时，后来要的排在前面。
+- **成片页插队**：成片页来要某段视频的代理片（`getVideoCutProxy`）而它还是 `pending` 时，这个项目还在排队的视频挪到队首，被要的这段排第一。成员换看另一个还没转好的镜头时，那一段同样排到第一。正在转的那段不停，转完就轮到它们。几个项目先后来要时，后来要的排在前面。
 - 相册的剪辑分析和转码同时跑，不排先后（[决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）。
 
 ### 状态
@@ -51,7 +52,7 @@
 
 | 状态 | 什么时候 | `getVideoCutProxy` | 成片页 |
 |---|---|---|---|
-| `pending` | 排队中或正在转 | 409 `proxy_not_ready` | 灰块“加载中” |
+| `pending` | 排队中、正在转，或原片在回收站 | 409 `proxy_not_ready` | 灰块“加载中”，不报加载失败；转好后自动换上画面 |
 | `ready` | 转好了 | 200，支持 Range | 播放 |
 | `failed` | 转不了 | 409 `proxy_failed` | 已导入素材里置灰、标“无法预览”（[决定记录](../decisions/2026-12-02-venus-cut-page.md)第 46 条） |
 
@@ -60,11 +61,14 @@
 
 | 原因 | 什么时候 | 怎么处理 |
 |---|---|---|
-| `unreadable` | FFmpeg 读不了这段原片，或转出来是空的 | 直接 `failed`，不重试 |
-| `source_gone` | 原片已不在相册、进了回收站，或内容和项目记的 `object_id` 不同 | 直接 `failed` |
+| `unreadable` | FFmpeg 读不了这段原片，转出来是空的，或转出来大得不合常理（超过按时长与码率上限算出的上限） | 直接 `failed`，不重试 |
+| `source_gone` | 原片已从相册彻底删除，或内容和项目记的 `object_id` 不同。`object_id` 为空的旧视频（#852 J1 之前交来的）不比内容：相册视频的内容不会变（[ADR 0006](../adr/0006-use-a-managed-photo-library.md)） | 直接 `failed` |
 | `worker_failed` | FFmpeg Worker 退出、超时或 I/O 出错 | 1 分钟、2 分钟后各重试一次，仍失败才 `failed` |
 
-- 数据卷空间不足时，不算这段失败：这段留在 `pending`，10 分钟后再试。
+- 这些情况不算失败，这段留在 `pending`，10 分钟后再试，不计重试次数：
+  - 原片在相册回收站里：恢复后接着转；
+  - 数据卷空间不足。
+- 超时按原片时长算，给慢于实时的转码留了余量，单段时长不设上限（Venus 只限单段 4 GiB）。
 
 ### 存放与清理
 
@@ -77,14 +81,20 @@
 - 原片留在相册，不删。
 - 漏删的代理片在服务启动时清掉。
 
+### 网页
+
+- 镜头的视频是 `pending` 时，显示灰块“加载中”，不走 10 秒报“这段画面加载失败”；10 秒报失败只用于 `ready` 却拉不到的镜头（12-04 的[决定](../decisions/2026-12-02-venus-cut-page.md#预览的代理片12-04)：网页按 `proxy` 把还没转好的镜头显示成灰块）。
+- 当前镜头或下一个镜头是 `pending` 时，网页每 5 秒重新取一次素材列表；变成 `ready` 就自动换上画面，不用成员点“重试”。没有 `pending` 的镜头时不轮询。
+- 变成 `failed` 时，镜头显示“这段画面加载失败”，已导入素材里置灰、标“无法预览”。
+
 ### 日志
 
-- 每段转码开始、转完、失败各记一条日志：项目 ID、素材 ID、原片时长、用时、速度（原片时长 ÷ 用时）、失败原因。不记文件名。
+- 每段转码开始、转完、失败、让给导出、等回收站各记一条日志：项目 ID、素材 ID、原片时长、用时、速度（原片时长 ÷ 用时）、失败原因。不记文件名。
 - 管理员在日志应用里按 `anas-videocut` 就能看到转到哪一段、为什么失败、排了多久，不用 root。
 
 ## 方案与实施
 
-做法、考虑过的替代方案、风险和实施顺序（6 个子 issue）见[技术设计](../architecture/venus-preview-proxy.md)。
+做法、考虑过的替代方案、风险和实施顺序（7 个子 issue）见[技术设计](../architecture/venus-preview-proxy.md)。
 
 ## 场景
 
@@ -116,13 +126,19 @@
 
 - Given：一段视频正在转码，另一个项目点了“导出”。
 - When：导出排进剪辑中心的后台名额。
-- Then：正在转的那段停下、删掉半截文件、回到队首；导出照常开始。导出结束后，转码从这段接着往下。
+- Then：正在转的那段停下、删掉半截文件；导出照常开始。导出结束后最先重转这段，即使导出期间别的项目插了队。
 
 ### 成片页插队
 
 - Given：项目 A 有 30 段视频在排队，项目 B 的视频排在后面，正在转 A 的一段。
 - When：B 的成员打开成片页，播放器来要 B 的第 3 段代理片，它还没转好。
-- Then：接口回 409 `proxy_not_ready`，页面显示灰块“加载中”。A 那段转完后，下一段就转 B 的第 3 段，接着转 B 其余没转的视频，再回到 A。
+- Then：接口回 409 `proxy_not_ready`，页面显示灰块“加载中”。A 那段转完后，下一段就转 B 的第 3 段，接着转 B 其余没转的视频，再回到 A。B 的第 3 段转好后，页面不用刷新就换上画面。
+
+### 原片进了回收站又恢复
+
+- Given：项目里一段视频还没转，成员在相册里把它移进回收站。
+- When：轮到它转码；之后成员把它从回收站恢复。
+- Then：在回收站期间它一直是 `pending`，每 10 分钟再看一次；恢复后的下一次就转它，转好变成 `ready`。
 
 ### 删除项目
 
@@ -134,20 +150,22 @@
 
 - 数据卷离线或只读时，整个服务回 503 `videocut_unavailable`，转码也停，恢复后接着排队。
 - 项目授权被撤销（删除项目的过程中）时，正在转的那段读不了原片，停下并丢弃，不记 `failed`。
-- 同一段视频不会同时转两次：队里按“项目 ID + 素材 ID”去重。
-- 重复交来同一段视频（同一个 `requestKey`）不重复排队。
-- 网页一直拿不到代理片时，按 M6-1 显示“加载中”，10 秒后显示“这段画面加载失败”和“重试”。
+- 同一个项目里同一个相册视频只排一次队：状态按“项目 + 相册视频”记，内容相同的两个本机文件、重复交来的同一段（同一个 `requestKey`）都不会多转一份。
+- 代理片 `ready` 却拉不到时，按 M6-1 显示“加载中”，10 秒后显示“这段画面加载失败”和“重试”。
 
 ## 验收证据
 
 - 单元测试：
-  - 状态推进：交来即 `pending`，转好 `ready`，失败按原因进 `failed` 或重试；
+  - 状态推进：交来即 `pending`，转好 `ready`，失败按原因进 `failed` 或重试；回收站与磁盘满留在 `pending`；
+  - 同一个相册视频交来两次只有一份；
   - 重启：临时文件被删，停在半路的视频重新排队；
   - 删除项目、删除账号、视频移出项目：代理片没了，正在转的那段停下；
   - 导出让路：导出排队时转码停下，导出结束后接着转；
-  - 插队：来要还没转好的代理片时，这个项目的视频挪到队首、被要的那段最先，正在转的那段不受影响；
+  - 插队：来要还没转好的代理片时，这个项目的视频挪到队首、被要的那段最先，10 秒内换要另一段时那一段最先，正在转的那段不受影响；
+  - 网页：`pending` 的镜头不报失败，变 `ready` 后自动换上画面，没有 `pending` 时不轮询；
   - 契约：素材列表的 `proxy` 必填，`getVideoCutProxy` 的 200、409 两种回答和 Range。
-- FFmpeg Worker 的 `proxy` 操作有命令参数测试，并用短样片（横拍、竖拍、HEVC 10-bit 各一段）真实转一次，用 ffprobe 核对尺寸、帧率、编码、关键帧间隔、没有音轨和 `moov` 在文件开头。
+- FFmpeg Worker 的 `proxy` 操作有命令参数测试，并用短样片真实转一次：横拍、竖拍、HEVC 10-bit、短边不足 720、2 秒以内画面复杂的 1080p 各一段。用 ffprobe 核对尺寸（不足 720 的不放大）、帧率、编码、关键帧间隔、没有音轨，复杂短片不被判超限。系统测试里经以动态用户运行的真实 Worker 转一段。
+- 在 Edge 上照 #841 的脚本量一次代理片的开播与连播，达到 M6-1 才算这种文件格式可用。
 - shared-dev 上，在限成 8 个线程的容器里跑一遍评测素材，确认转码和导出、分析同时跑时不出错（开发与自测环境，见[开发环境 · 共享开发服务器](../development/LOCAL_ENVIRONMENT.md#共享开发服务器)）。
 - 实验 NAS 上用一套评测素材从头走一遍：
   - 上传中，素材的 `proxy` 从 `pending` 变成 `ready`；
@@ -164,6 +182,6 @@
 - 决定：[预览的代理片（12-04）](../decisions/2026-12-02-venus-cut-page.md#预览的代理片12-04)、[代理片转码（12-07）](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)
 - 调研：[成片页预览的代理片](../research/venus-cut-preview-proxy.md)
 - 规格：[Venus](venus.md)、[Venus 成片页](venus-cut.md)
-- 代码：[`internal/videocut/app/venusmedia.go`](../../internal/videocut/app/venusmedia.go)（`Proxies` 接口）、[`internal/videocut/domain/venusproxy.go`](../../internal/videocut/domain/venusproxy.go)、[`internal/ffmpegworker/edit.go`](../../internal/ffmpegworker/edit.go)（编辑操作的线程数与 nice）
+- 代码：[`internal/videocut/app/venusmedia.go`](../../internal/videocut/app/venusmedia.go)（`Proxies` 接口）、[`web/src/videocut/app/player.ts`](../../web/src/videocut/app/player.ts)（播放器）、[`internal/videocut/domain/venusproxy.go`](../../internal/videocut/domain/venusproxy.go)、[`internal/ffmpegworker/edit.go`](../../internal/ffmpegworker/edit.go)（编辑操作的线程数与 nice）
 - 测试：[`internal/videocut/app/venusmedia_test.go`](../../internal/videocut/app/venusmedia_test.go)
 - issue：[#928](https://github.com/zhongwater123/A-NAS/issues/928)（父 issue [#689](https://github.com/zhongwater123/A-NAS/issues/689)）

@@ -160,7 +160,7 @@
 
 用户（liangjianshu）12-07 定：部署到实验 NAS 后再测、再写核显转码（[决定](../decisions/2026-12-02-venus-cut-page.md#代理片转码92812-07)）。shared-dev 是 WSL2，显卡经 Windows 的 D3D12 转接，没有 VA-API 驱动，显卡设备只有 root 能读写，FFmpeg 打不开 VAAPI 和 QSV（2026-12-07 实测），测不出 NAS 的数。
 
-用户（陈信）12-04：“现在没时间测，后续再搞，转码暂时不归我来做”。所以下面只是计划，没开测，什么时候测、谁来测都还没定。
+用户（陈信）12-04：“现在没时间测，后续再搞，转码暂时不归我来做”。所以下面只是计划，还没开测；什么时候测按上面 12-07 的决定，谁来测还没定。
 
 **要回答的问题**：用 i3-12100 的核显（UHD 730）做解码和编码，能不能把“30 分钟大疆素材约 24 分钟”大幅压下来，同时不把 CPU 让给分析的余量吃掉。
 
@@ -197,6 +197,6 @@
 ## 复现
 
 - 格式统计：对每个文件运行 `ffprobe -v error -probesize 1M -show_format -show_streams -of json <文件>`。
-- 代理片参数：`ffmpeg -i <原片> -map 0:v:0 -vf "scale='if(gte(iw,ih),-2,720)':'if(gte(iw,ih),720,-2)',fps=30" -c:v libx264 -preset veryfast -crf 23 -maxrate 4M -bufsize 8M -g 30 -pix_fmt yuv420p -an -movflags +faststart <输出>.mp4`，在 shared-dev 上用 `taskset -c 0-7` 限线程。
+- 代理片参数（#841 实测用的命令；其中的 `scale` 会把短边不足 720 的素材放大，[规格](../specs/venus-preview-proxy.md)要求不放大，实现时改成封顶）：`ffmpeg -i <原片> -map 0:v:0 -vf "scale='if(gte(iw,ih),-2,720)':'if(gte(iw,ih),720,-2)',fps=30" -c:v libx264 -preset veryfast -crf 23 -maxrate 4M -bufsize 8M -g 30 -pix_fmt yuv420p -an -movflags +faststart <输出>.mp4`，在 shared-dev 上用 `taskset -c 0-7` 限线程。
 - 浏览器测量：测量脚本没进仓库，存在组内笔记目录（#841 的会话笔记）。在已登录 NAS 的页面控制台里运行，它只读相册里 `pj_`、`ch_`、`nz_`、`px_` 开头的测试视频。
 - 测试素材的去向：shared-dev 上的已删除；NAS 相册里的 46 段（36 段样本和 10 段代理片）已移出图库，放在相册回收站。用户定的是留在回收站，不再清。
