@@ -39,6 +39,15 @@ func (c *conn) VenusEventsKept(ctx context.Context, owner, project, requestKey s
 	return kept, err
 }
 
+// VenusEventCount is how many of owner's events for project are kept, read
+// along the table's key.
+func (c *conn) VenusEventCount(ctx context.Context, owner, project string) (int, error) {
+	var count int
+	err := queryRow(ctx, c.q, `SELECT COUNT(*) FROM venus_events WHERE owner_user_id = ? AND project_id = ?`,
+		owner, project).Scan(&count)
+	return count, err
+}
+
 // AddVenusEvent keeps event as the one at position of owner's batch
 // requestKey for project, received at received.
 func (tx *Tx) AddVenusEvent(ctx context.Context, owner, project, requestKey string, position int, event VenusEvent, received time.Time) error {

@@ -59,6 +59,9 @@ type VenusProjectRow struct {
 	Exported                       *time.Time
 	FilmSize                       *int64
 	FilmDuration                   *float64
+	// TimelineDuration is how long its timeline plays; nil before generating
+	// wrote one.
+	TimelineDuration *float64
 }
 
 // VenusEstimateRow is an estimate as kept: the seconds last given and when,
@@ -112,7 +115,11 @@ const venusProjectColumns = "id, owner_user_id, name, state, settings_json, repo
 	"failure_step, failure_reason, failure_retries, backfill_failing_since, filled_slots, total_slots, few_assets, starred_left_out, " +
 	"upload_started_at, estimate_seconds, estimate_at, estimate_first, estimate_started_at, tag, resumed_at, " +
 	"export_requested_at, export_started_at, export_done, export_total, export_failure_reason, export_failed_at, export_failures, " +
-	"exported_at, film_size, film_duration"
+	"exported_at, film_size, film_duration, " +
+	// How long its timeline plays, once generating wrote one: the film's
+	// length before any export and after an edit (VideoCutFilm, #842). The
+	// bare id is the project's, as venus_timelines has none.
+	"(SELECT json_extract(timeline_json, '$.duration') FROM venus_timelines WHERE project_id = id)"
 
 func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, error) {
 	var row VenusProjectRow
@@ -120,12 +127,12 @@ func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, e
 	var queued, failing, uploadStarted, estimateAt, estimateStarted, resumed sql.NullString
 	var requested, started, failed, exported sql.NullString
 	var filled, slots, estimate, estimateFirst, size sql.NullInt64
-	var duration sql.NullFloat64
+	var duration, played sql.NullFloat64
 	dest := append([]any{&row.ID, &row.Owner, &row.Name, &row.State, &row.Settings, &reported, &created, &updated, &row.GrantID,
 		&queued, &row.FailureStep, &row.FailureReason, &row.FailureRetries, &failing, &filled, &slots, &row.FewAssets, &row.StarredLeftOut,
 		&uploadStarted, &estimate, &estimateAt, &estimateFirst, &estimateStarted, &row.Tag, &resumed,
 		&requested, &started, &row.ExportDone, &row.ExportTotal, &row.ExportFailureReason, &failed, &row.ExportFailures,
-		&exported, &size, &duration}, extra...)
+		&exported, &size, &duration, &played}, extra...)
 	if err := scan(dest...); err != nil {
 		return VenusProjectRow{}, err
 	}
@@ -140,6 +147,9 @@ func scanVenusProject(scan func(...any) error, extra ...any) (VenusProjectRow, e
 	}
 	if duration.Valid {
 		row.FilmDuration = &duration.Float64
+	}
+	if played.Valid {
+		row.TimelineDuration = &played.Float64
 	}
 	if filled.Valid && slots.Valid {
 		f, s := int(filled.Int64), int(slots.Int64)
@@ -451,13 +461,16 @@ type VenusAnalysingFile struct {
 	ObjectID string
 	// Retried says its failed analysis was asked for again already.
 	Retried bool
+	// AddedOnCut says it was added on the film page (M7-4, #880): no job
+	// waits on it.
+	AddedOnCut bool
 }
 
 // VenusAnalysing are the videos, given to projects uploading, interrupted,
 // queued or generating, or added on the film page of one made (M7-4, #880),
 // whose analysis has not ended, project by project.
 func (c *conn) VenusAnalysing(ctx context.Context) ([]VenusAnalysingFile, error) {
-	rows, err := c.q.QueryContext(ctx, `SELECT p.id, p.grant_id, f.id, f.asset_id, f.object_id, f.analysis_retried
+	rows, err := c.q.QueryContext(ctx, `SELECT p.id, p.grant_id, f.id, f.asset_id, f.object_id, f.analysis_retried, f.added_on_cut
 		FROM venus_files f JOIN venus_projects p ON p.id = f.project_id
 		WHERE (p.state IN ('uploading', 'upload_interrupted', 'queued', 'generating')
 				OR f.added_on_cut AND p.state IN ('ready', 'exporting', 'exported')) AND p.grant_id <> ''
@@ -470,7 +483,7 @@ func (c *conn) VenusAnalysing(ctx context.Context) ([]VenusAnalysingFile, error)
 	var out []VenusAnalysingFile
 	for rows.Next() {
 		var file VenusAnalysingFile
-		if err := rows.Scan(&file.ProjectID, &file.GrantID, &file.FileID, &file.AssetID, &file.ObjectID, &file.Retried); err != nil {
+		if err := rows.Scan(&file.ProjectID, &file.GrantID, &file.FileID, &file.AssetID, &file.ObjectID, &file.Retried, &file.AddedOnCut); err != nil {
 			return nil, err
 		}
 		out = append(out, file)

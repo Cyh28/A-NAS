@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 import type { Project } from "../../api/client";
-import { useGenerate, useUpload } from "../../app/features";
+import { useGenerate } from "../../app/features";
 import { toldList } from "../../app/told";
 import { messages } from "../../ui/messages";
 import { useToast } from "../../ui/Toast";
@@ -22,10 +22,10 @@ export function Making({ work }: { work: Project }) {
   return (
     <div className={styles.making}>
       <Bar label={messages.makingBars.upload} done={uploaded} of={files} />
-      <Bar label={messages.makingBars.analysis} done={analysed} of={files} />
+      {/* Analysis counts of what was uploaded (docs/specs/venus-cut.md, M5-1). */}
+      <Bar label={messages.makingBars.analysis} done={analysed} of={uploaded} />
       <Bar label={messages.makingBars.generate} done={percent} of={100} percent />
       <Estimate work={work} />
-      <UploadStopped work={work} />
       <SongReplaced work={work} />
     </div>
   );
@@ -49,7 +49,8 @@ function Bar({ label, done, of, percent }: { label: string; done?: number; of: n
         role="progressbar"
         aria-label={label}
         aria-valuemin={0}
-        // Nothing to count yet (no files told): no range, only the words.
+        // Nothing to count yet (no files told, or none uploaded to analyse):
+        // no range, only the words.
         aria-valuemax={of > 0 ? of : undefined}
         aria-valuenow={of > 0 ? done : undefined}
         aria-valuetext={shown}
@@ -61,10 +62,13 @@ function Bar({ label, done, of, percent }: { label: string; done?: number; of: n
   );
 }
 
-// Estimate is the line under the bars: 约 N 分钟 (or 比预计慢 once the server
-// says it runs late by half), then what happens next and to keep the page
-// open. While the project waits its turn the whole line says so instead (PRD
-// A.2 生成排队). Without an estimate yet, the rest of the line stands alone.
+// Estimate is the line under the bars, its parts joined by · as the spec
+// and the prepare page write it: 约N分钟 (or 比预计慢 once the server says it
+// runs late by half), then what happens next and to keep the page open.
+// While the project waits its turn the whole line says so instead (PRD A.2
+// 生成排队). Without an estimate yet, the rest of the line stands alone.
+// An interrupted upload is not said here: the shell opens the prepare page,
+// which says it (docs/specs/venus.md#作品状态机, the user's decision of 12-06).
 function Estimate({ work }: { work: Project }) {
   if (work.state === "queued") return <p className={styles.estimate}>{messages.queued}</p>;
   const { slow, remainingSeconds } = work.progress;
@@ -75,24 +79,7 @@ function Estimate({ work }: { work: Project }) {
       : undefined;
   return (
     <p className={styles.estimate}>
-      {estimate && <span>{estimate}</span>}
-      <span>{messages.makingThen}</span>
-      <span>{messages.makingKeepOpen}</span>
-    </p>
-  );
-}
-
-// UploadStopped says, in magenta under the estimate, that this tab's upload
-// stopped on a failure the member must mend (PRD A.2 上传中断, 成片页生成中态
-// 断开当时): the server still has the project uploading until it interrupts
-// it, two minutes on, and the shell then opens the prepare page, where the
-// files are chosen again (lib/pages.ts). Not a banner: it covers nothing.
-function UploadStopped({ work }: { work: Project }) {
-  const { state } = useUpload(work.id);
-  if (work.state !== "uploading" || !state?.stopped) return null;
-  return (
-    <p role="status" className={styles.alert}>
-      {messages.uploadInterrupted}
+      {[estimate, messages.makingThen, messages.makingKeepOpen].filter(Boolean).join("·")}
     </p>
   );
 }

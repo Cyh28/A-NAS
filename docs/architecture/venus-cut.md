@@ -129,6 +129,7 @@ sudo -u a-nas-videocut /usr/lib/a-nas/anas-api videocut-export events > events.c
 - 文件开头带 UTF-8 的 BOM，Excel 直接打开中文不乱码；时间是 UTC 的 ISO 8601。
 - 表登记在 `internal/videocut/app/csv.go` 的 `CSVTables`：名字、一行说明、写表的函数（拿只读的 `*db.DB` 和 `*csv.Writer`）。`WriteCSV` 统一负责开库、BOM 与刷新，各表只写表头和行。
 - `events`：固定列 `project_id`、`user_id`、`request_key`、`position`、`name`、`at`、`received_at`、`export_number`，后面每个出现过的 `data` 字段一列（`data.<字段名>`），按字段名排序，事件没有的留空。行按作品、成员、发生时间排。
+- 成员或网页写的文字（事件的 `request_key` 与 `data` 里的文字、助手存档的原话、搜索词、错误与评价）以 `= + - @`、Tab、CR 或它们的全角形式开头时，前面加 `'`，防表格软件当公式执行（#837 评审）；数字照写。
 - 助手存档（第 12 步）在 `CSVTables` 里加自己的两张表（名字由第 12 步定），不另起命令；谁后合入谁 rebase 解这一处冲突。
 
 ## 接口变更

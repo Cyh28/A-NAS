@@ -1,8 +1,12 @@
 package app
 
 import (
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
 )
 
 // The segmenter finds the nouns of a description, places such as 海边 too
@@ -46,5 +50,19 @@ func BenchmarkNamingTheWorstFilm(b *testing.B) {
 		for _, text := range texts {
 			_ = segment(text)
 		}
+	}
+}
+
+// A panic in the segmenter leaves the film unnamed, 段落 N and 海, as a
+// segmenter that cannot load does, and does not end anas-api.
+func TestAPanickingSegmenterLeavesTheFilmUnnamed(t *testing.T) {
+	was := newVenusSegmenter
+	t.Cleanup(func() { newVenusSegmenter = was })
+	s := &Store{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	in := domain.VenusFillInput{}
+	newVenusSegmenter = func() (domain.VenusSegmenter, error) { panic("index out of range") }
+	labels, tag := s.venusNames(t.Context(), &jobRun{}, in, nil)
+	if labels != nil || tag != domain.VenusTagDefault {
+		t.Fatalf("names = %v %q", labels, tag)
 	}
 }

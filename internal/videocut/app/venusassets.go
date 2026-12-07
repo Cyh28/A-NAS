@@ -301,6 +301,11 @@ func (p *venusProject) holds(assetID string) bool {
 func venusAsset(file db.VenusFileRow) domain.VenusAsset {
 	asset := domain.VenusAsset{AssetID: file.AssetID, FileID: file.ID, Analysis: file.Analysis,
 		Duration: file.Duration, Width: file.Width, Height: file.Height, AddedAt: file.AssetAdded}
+	// When it was shot, as the list keeps it (RFC 3339 with the offset it was
+	// told with): 已导入素材 (M7-4) lays the videos out by the day shot.
+	if taken, err := time.Parse(time.RFC3339, file.TakenAt); err == nil {
+		asset.TakenAt = &taken
+	}
 	if file.AddedOnCut {
 		asset.FileID = ""
 	}

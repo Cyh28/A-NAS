@@ -71,3 +71,39 @@ func TestTooManyProjectsHasItsOwnCode(t *testing.T) {
 		t.Fatalf("ErrTooManyProjects = %d %s", recorder.Code, recorder.Body)
 	}
 }
+
+// A member's batches of events past the burst are refused with 429
+// rate_limited, each member counted apart, so a script cannot fill the data
+// volume through the film page's events; the page sends them again later.
+func TestEventBatchesComeAtAPace(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "videocut")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := app.Open(context.Background(), root, app.Options{Grants: noGrants{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	api := New(store, testLogger())
+	send := func(member string) int {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, PathPrefix+"/projects/p/events", strings.NewReader(`{"requestKey":"k","events":[]}`))
+		request.Header.Set("Content-Type", "application/json")
+		request = request.WithContext(accounts.WithUser(request.Context(), accounts.User{ID: member, Username: member}))
+		recorder := httptest.NewRecorder()
+		api.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+	for i := range eventBatchBurst {
+		if code := send("user:alice"); code == http.StatusTooManyRequests {
+			t.Fatalf("batch %d of the burst refused", i+1)
+		}
+	}
+	if code := send("user:alice"); code != http.StatusTooManyRequests {
+		t.Fatalf("a batch past the burst = %d, want 429", code)
+	}
+	if code := send("user:bob"); code == http.StatusTooManyRequests {
+		t.Fatal("another member's batch was refused")
+	}
+}

@@ -47,8 +47,11 @@ func (s *Store) advanceVenusAnalysis(ctx context.Context) error {
 // done once every stage is, skipped once gone, in the trash, of another
 // content, or failed after it was asked for again. A stage the photo library
 // has not queued is asked for, as AddVenusAsset's own asking may have
-// failed. One whose local model is missing stays running: the job's analysis
-// step fails the project for it (service_down).
+// failed. One whose local model is missing stays running, as the job's
+// analysis step fails the project for it (service_down); but one added on
+// the film page, which no job waits on, is skipped, so that the page says it
+// could not be analysed rather than analysing for ever (#905 review, the
+// user's decision of 12-06).
 func (s *Store) advanceProjectAnalysis(ctx context.Context, files []db.VenusAnalysingFile) error {
 	grantID := files[0].GrantID
 	ids := make([]string, len(files))
@@ -69,6 +72,8 @@ func (s *Store) advanceProjectAnalysis(ctx context.Context, files []db.VenusAnal
 			ending = venusAnalysisSkipped
 		case asset.Done:
 			ending = venusAnalysisDone
+		case asset.Unavailable && file.AddedOnCut:
+			ending = venusAnalysisSkipped
 		case asset.Failed && file.Retried:
 			ending = venusAnalysisSkipped
 		case asset.Failed:

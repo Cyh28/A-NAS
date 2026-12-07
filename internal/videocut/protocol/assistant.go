@@ -5,9 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"sync"
-
-	"golang.org/x/time/rate"
 
 	"github.com/zhongwater123/A-NAS/internal/accounts"
 	"github.com/zhongwater123/A-NAS/internal/httpjson"
@@ -38,8 +35,7 @@ type assistantHandler struct {
 	store  *app.Store
 	logger *slog.Logger
 	mux    *http.ServeMux
-	mu     sync.Mutex
-	limits map[string]*rate.Limiter
+	limits *ownerLimits
 }
 
 // Assistant returns the assistant socket's API.
@@ -47,7 +43,7 @@ func Assistant(store *app.Store, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	h := &assistantHandler{store: store, logger: logger, mux: http.NewServeMux(), limits: map[string]*rate.Limiter{}}
+	h := &assistantHandler{store: store, logger: logger, mux: http.NewServeMux(), limits: newOwnerLimits(assistantRate, assistantBurst)}
 	routes := map[string]func(http.ResponseWriter, *http.Request, string){
 		"POST /rounds/claim":             h.claim,
 		"POST /rounds/{roundID}/started": h.started,
@@ -79,17 +75,6 @@ func prefixed(pattern string) string {
 
 func (h *assistantHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
 
-func (h *assistantHandler) limiter(owner string) *rate.Limiter {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	limiter, ok := h.limits[owner]
-	if !ok {
-		limiter = rate.NewLimiter(assistantRate, assistantBurst)
-		h.limits[owner] = limiter
-	}
-	return limiter
-}
-
 func (h *assistantHandler) withMember(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, ok := accounts.UserFrom(r.Context())
@@ -97,7 +82,7 @@ func (h *assistantHandler) withMember(next func(http.ResponseWriter, *http.Reque
 			httpjson.WriteError(w, http.StatusUnauthorized, "authentication_required", "authentication is required")
 			return
 		}
-		if !h.limiter(user.ID).Allow() {
+		if !h.limits.allow(user.ID) {
 			httpjson.WriteError(w, http.StatusTooManyRequests, "rate_limited", "too many requests")
 			return
 		}

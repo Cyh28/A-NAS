@@ -56,6 +56,14 @@ func (s *Store) Claim(ctx context.Context) string {
 // SetLogger makes the store log to logger.
 func (s *Store) SetLogger(logger *slog.Logger) { s.logger = logger }
 
+// KeepVenusEvents makes a work keep at most n of a member's events until
+// the test ends.
+func KeepVenusEvents(t interface{ Cleanup(func()) }, n int) {
+	was := maxVenusEventsKept
+	maxVenusEventsKept = n
+	t.Cleanup(func() { maxVenusEventsKept = was })
+}
+
 // SetRoom makes the store see room, or none, for what it writes.
 func (s *Store) SetRoom(room bool) {
 	s.admits = func(string, int64) (bool, error) { return room, nil }

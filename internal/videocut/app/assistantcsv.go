@@ -38,8 +38,8 @@ func writeAssistantMessagesCSV(ctx context.Context, database *db.DB, out *csv.Wr
 			}
 			kind = parsed.Kind
 		}
-		return out.Write([]string{r.ID, r.ProjectID, r.Created, r.Text, nullInt(r.Slot), r.Intent, kind, reply, r.Query,
-			nullInt(r.ResultCount), r.Error, r.Unavailable, r.Versions, nullInt(r.DurationMS)})
+		return out.Write([]string{r.ID, r.ProjectID, r.Created, csvText(r.Text), nullInt(r.Slot), r.Intent, kind, reply, csvText(r.Query),
+			nullInt(r.ResultCount), csvText(r.Error), r.Unavailable, r.Versions, nullInt(r.DurationMS)})
 	})
 }
 
@@ -52,6 +52,6 @@ func writeAssistantRatingsCSV(ctx context.Context, database *db.DB, out *csv.Wri
 		if err := json.Unmarshal([]byte(r.Reasons), &reasons); err != nil {
 			return err
 		}
-		return out.Write([]string{r.MessageID, r.ProjectID, r.Rating, strings.Join(reasons, "|"), r.Text, updated})
+		return out.Write([]string{r.MessageID, r.ProjectID, r.Rating, strings.Join(reasons, "|"), csvText(r.Text), updated})
 	})
 }

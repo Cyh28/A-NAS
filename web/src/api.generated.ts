@@ -3256,7 +3256,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description The film page's events as its member did them (PRD 3.6, M10-2), a batch at a time: entering and leaving the page, each shot operation (replace, in point, delete, reorder, add footage, undo, redo, refresh), each search (which result was taken, or the words changed with none taken), export, and a heartbeat while the page is open. What the assistant did with a sentence is the server's own record, not sent here. Names are not fixed by the contract, so a new one needs no change here; nothing of the videos' pictures, faces or places is sent. Kept with the project, and deleted with it. The sample takes them too. Events of a batch already taken (the same requestKey) are not kept twice. */
+        /** @description The film page's events as its member did them (PRD 3.6, M10-2), a batch at a time: entering and leaving the page, each shot operation (replace, in point, delete, reorder, add footage, undo, redo, refresh), each search (which result was taken, or the words changed with none taken), export, and a heartbeat while the page is open. What the assistant did with a sentence is the server's own record, not sent here. Names are not fixed by the contract, so a new one needs no change here; nothing of the videos' pictures, faces or places is sent. Kept with the project, and deleted with it. The sample takes them too. Events of a batch already taken (the same requestKey) are not kept twice. A work keeps at most 100,000 of a member's events: a batch past that is answered 204 and not kept. A member's batches past a burst of 30, one more a second, are rate_limited (429), which the page keeps to send again (author's default, can change). */
         post: operations["reportVideoCutEvents"];
         delete?: never;
         options?: never;
@@ -9940,7 +9940,7 @@ export interface components {
             /** @description 说说你想要的, with down. */
             text?: string;
         };
-        /** @description One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of the page's choosing: the shot operation's slot and the seconds since the last one, a search's words, how many it found, which one was taken (from 1) and how many times the words were changed with none taken, an export's seconds and bytes. Which of the work's exports an export's events belong to is not sent: VideoCut adds it as it keeps them, counting the work's exports. Nothing of the videos' pictures, faces or places. */
+        /** @description One thing the member did on the film page (PRD 3.6). The fields PRD 3.6 asks for go in data, under names of the page's choosing: the shot operation's slot and the seconds since the last one, a search's words, how many it found, which one was taken (from 1) and how many times the words were changed with none taken, an export's seconds and bytes. Which of the work's exports an export's events belong to is not sent: VideoCut counts it as it exports the events, from all the work's events kept then, and does not keep it. Nothing of the videos' pictures, faces or places. */
         VideoCutEvent: {
             /** @description What happened, such as page.enter, shot.replace, search, export.start or heartbeat: not fixed here. */
             name: string;
@@ -17137,6 +17137,7 @@ export interface operations {
             400: components["responses"]["ProductError"];
             403: components["responses"]["ProductError"];
             404: components["responses"]["ProductError"];
+            429: components["responses"]["ProductError"];
             503: components["responses"]["ProductError"];
         };
     };

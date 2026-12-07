@@ -29,6 +29,8 @@ type handler struct {
 	store  *app.Store
 	logger *slog.Logger
 	mux    *apiroute.Mux
+	// events is each member's pace of event batches (venusevents.go).
+	events *ownerLimits
 }
 
 type route func(http.ResponseWriter, *http.Request, accounts.User)
@@ -38,7 +40,7 @@ func New(store *app.Store, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	h := &handler{store: store, logger: logger, mux: apiroute.NewMux()}
+	h := &handler{store: store, logger: logger, mux: apiroute.NewMux(), events: newOwnerLimits(eventBatchRate, eventBatchBurst)}
 	// Venus's operations (#694): the contract came first, and VideoCut
 	// serves an operation as it is built; until then it answers 501.
 	routes := map[string]route{
