@@ -769,8 +769,10 @@ ALTER TABLE venus_files DROP COLUMN added_on_cut;
 		// project's files, which are written whole and would put an old state
 		// back. The content it was given as ('' for one given before #852
 		// J1), and when; how its proxy stands and why it failed; how often
-		// the worker failed it, when it is tried next, and when the film page
-		// last asked for it and an export last took its turn. The videos
+		// the worker failed it, when it is tried next, when the film page last
+		// asked for its project (wanted_at) and for it alone (asked_at, so
+		// that the shot watched stays ahead of its project's others), and
+		// when an export last took its turn. The videos
 		// given before this step wait for theirs. The sample has none: its
 		// proxies are installed with it. Going back forgets them; the files
 		// on disk go with their project.
@@ -785,6 +787,7 @@ CREATE TABLE venus_proxies (
     tries INTEGER NOT NULL DEFAULT 0,
     due_at TEXT,
     wanted_at TEXT,
+    asked_at TEXT,
     yielded_at TEXT,
     PRIMARY KEY (project_id, asset_id)
 );

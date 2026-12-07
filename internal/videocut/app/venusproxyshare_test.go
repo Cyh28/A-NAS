@@ -157,6 +157,39 @@ func TestTheFilmPageMovesTheProxyItAsksForAhead(t *testing.T) {
 	}
 }
 
+// The project asked for again, as by a prefetch 10 seconds on, keeps the
+// shot watched ahead of the project's others and of the shot prefetched:
+// asking for the project never puts it level with them.
+func TestTheShotWatchedStaysAheadWhenItsProjectIsAskedForAgain(t *testing.T) {
+	e, _, _ := newProxyEnv(t)
+	project := e.uploadingAs("k2", "x.mov", "y.mov", "z.mov")
+	for file := range 3 {
+		e.clock.advance(time.Second)
+		if _, err := e.give(project, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(asset string, prefetch bool) {
+		t.Helper()
+		if _, err := e.store.VenusProxy(t.Context(), alice, project.ID, asset, prefetch); !errors.Is(err, domain.ErrProxyNotReady) {
+			t.Fatalf("%s: %v", asset, err)
+		}
+	}
+	ask("asset:k2:x.mov", false)
+	e.clock.advance(5 * time.Second)
+	// z watched within 10 seconds: the project is not asked for again.
+	ask("asset:k2:z.mov", false)
+	if next := e.next(); next != "asset:k2:z.mov" {
+		t.Fatalf("watched: %s", next)
+	}
+	// y prefetched once the project may be asked for again.
+	e.clock.advance(6 * time.Second)
+	ask("asset:k2:y.mov", true)
+	if next := e.next(); next != "asset:k2:z.mov" {
+		t.Fatalf("after the prefetch: %s", next)
+	}
+}
+
 // Deleting a project stops its proxy being made and removes its proxies;
 // removing an account does so for each of its projects.
 func TestDeletingAProjectOrAnAccountRemovesItsProxies(t *testing.T) {

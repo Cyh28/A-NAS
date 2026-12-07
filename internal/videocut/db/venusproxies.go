@@ -95,8 +95,9 @@ func (c *conn) SetVenusProxy(ctx context.Context, projectID, assetID, state, rea
 // NextVenusProxy is the proxy to make next at now, and the grant its
 // project reaches its video by (决策 2, 取下一段): one waiting whose time
 // came, of a project holding a grant; first the one an export took the turn
-// of, then those the film page asked for, the latest first, then in the
-// order the videos were given. ErrNotFound when none is due.
+// of, then those of the projects the film page asked for, the latest first,
+// and within a project those it asked for alone, the latest first; then in
+// the order the videos were given. ErrNotFound when none is due.
 func (c *conn) NextVenusProxy(ctx context.Context, now time.Time) (VenusProxyRow, string, error) {
 	var (
 		proxy        VenusProxyRow
@@ -105,7 +106,8 @@ func (c *conn) NextVenusProxy(ctx context.Context, now time.Time) (VenusProxyRow
 	err := queryRow(ctx, c.q, `SELECT x.project_id, x.asset_id, x.object_id, x.added_at, x.state, x.reason, x.tries, p.grant_id
 		FROM venus_proxies x JOIN venus_projects p ON p.id = x.project_id
 		WHERE x.state = 'pending' AND (x.due_at IS NULL OR x.due_at <= ?) AND p.grant_id <> ''
-		ORDER BY x.yielded_at IS NULL, x.yielded_at, x.wanted_at IS NULL, x.wanted_at DESC, x.added_at, x.project_id, x.asset_id
+		ORDER BY x.yielded_at IS NULL, x.yielded_at, x.wanted_at IS NULL, x.wanted_at DESC,
+			x.asked_at IS NULL, x.asked_at DESC, x.added_at, x.project_id, x.asset_id
 		LIMIT 1`, sqlitedb.FormatTime(now)).
 		Scan(&proxy.ProjectID, &proxy.AssetID, &proxy.ObjectID, &added, &proxy.State, &proxy.Reason, &proxy.Tries, &grant)
 	proxy.Added = timeOrZero(added)
@@ -135,14 +137,14 @@ func (c *conn) StartVenusProxy(ctx context.Context, projectID, assetID string) e
 // false when the project no longer has it.
 func (tx *Tx) FinishVenusProxy(ctx context.Context, projectID, assetID string) (bool, error) {
 	return tx.setVenusProxy(ctx, `UPDATE venus_proxies SET state = 'ready', reason = '', tries = 0, due_at = NULL, wanted_at = NULL,
-		yielded_at = NULL WHERE project_id = ? AND asset_id = ? AND state = 'pending'`, projectID, assetID)
+		asked_at = NULL, yielded_at = NULL WHERE project_id = ? AND asset_id = ? AND state = 'pending'`, projectID, assetID)
 }
 
 // FailVenusProxy makes project projectID's video assetID's proxy failed for
 // reason; false when the project no longer has it.
 func (c *conn) FailVenusProxy(ctx context.Context, projectID, assetID, reason string) (bool, error) {
 	return c.setVenusProxy(ctx, `UPDATE venus_proxies SET state = 'failed', reason = ?, due_at = NULL, wanted_at = NULL,
-		yielded_at = NULL WHERE project_id = ? AND asset_id = ? AND state = 'pending'`, reason, projectID, assetID)
+		asked_at = NULL, yielded_at = NULL WHERE project_id = ? AND asset_id = ? AND state = 'pending'`, reason, projectID, assetID)
 }
 
 // DeferVenusProxy leaves project projectID's video assetID's proxy waiting
@@ -169,19 +171,21 @@ func (c *conn) YieldVenusProxy(ctx context.Context, projectID, assetID string, a
 		AND state = 'pending'`, sqlitedb.FormatTime(at), projectID, assetID)
 }
 
-// WantVenusProxy notes that the film page asked for project projectID's
-// video assetID's proxy at at (决策 4), if it waits.
-func (c *conn) WantVenusProxy(ctx context.Context, projectID, assetID string, at time.Time) error {
-	_, err := c.q.ExecContext(ctx, `UPDATE venus_proxies SET wanted_at = ? WHERE project_id = ? AND asset_id = ? AND state = 'pending'`,
-		sqlitedb.FormatTime(at), projectID, assetID)
+// WantVenusProject notes that the film page asked for project projectID's
+// proxies at at, those waiting (决策 4): they go before those of projects
+// asked for earlier.
+func (c *conn) WantVenusProject(ctx context.Context, projectID string, at time.Time) error {
+	_, err := c.q.ExecContext(ctx, `UPDATE venus_proxies SET wanted_at = ? WHERE project_id = ? AND state = 'pending'`,
+		sqlitedb.FormatTime(at), projectID)
 	return err
 }
 
-// WantVenusProject notes that the film page asked for project projectID's
-// proxies at at: those waiting but except's (决策 4).
-func (c *conn) WantVenusProject(ctx context.Context, projectID, except string, at time.Time) error {
-	_, err := c.q.ExecContext(ctx, `UPDATE venus_proxies SET wanted_at = ? WHERE project_id = ? AND asset_id <> ? AND state = 'pending'`,
-		sqlitedb.FormatTime(at), projectID, except)
+// AskVenusProxy notes that the film page asked for project projectID's
+// video assetID's proxy itself at at, if it waits (决策 4): it goes before
+// its project's others however often the project is asked for again.
+func (c *conn) AskVenusProxy(ctx context.Context, projectID, assetID string, at time.Time) error {
+	_, err := c.q.ExecContext(ctx, `UPDATE venus_proxies SET asked_at = ? WHERE project_id = ? AND asset_id = ? AND state = 'pending'`,
+		sqlitedb.FormatTime(at), projectID, assetID)
 	return err
 }
 

@@ -132,11 +132,13 @@ func due(at map[string]time.Time, key string, now time.Time) bool {
 }
 
 // wantProxy moves project id's video assetID's proxy, not made yet, ahead
-// as the film page asks for it (决策 4): the video before the project's
-// others, and the project's before other projects' asked for earlier.
-// prefetch, the page fetching the next shot ahead, moves the project alone,
-// so that it never comes before the shot being watched. Each is moved at
-// most once in wantedEvery.
+// as the film page asks for it (决策 4): the project's before other
+// projects' asked for earlier, and the video before the project's others.
+// The two are kept apart (wanted_at, asked_at), so that the project asked
+// for again never puts the shot watched level with the rest. prefetch, the
+// page fetching the next shot ahead, moves the project alone, so that it
+// never comes before the shot being watched. Each is moved at most once in
+// wantedEvery.
 func (s *Store) wantProxy(ctx context.Context, id, assetID string, prefetch bool) {
 	now := s.now()
 	s.wants.mu.Lock()
@@ -148,13 +150,10 @@ func (s *Store) wantProxy(ctx context.Context, id, assetID string, prefetch bool
 	}
 	var err error
 	if project {
-		err = s.db.WantVenusProject(ctx, id, assetID, now)
+		err = s.db.WantVenusProject(ctx, id, now)
 	}
 	if video && err == nil {
-		// A millisecond on, so that it comes before the project's others.
-		err = s.db.WantVenusProxy(ctx, id, assetID, now.Add(time.Millisecond))
-	} else if project && err == nil {
-		err = s.db.WantVenusProxy(ctx, id, assetID, now)
+		err = s.db.AskVenusProxy(ctx, id, assetID, now)
 	}
 	if err != nil {
 		s.logger.WarnContext(ctx, "moving a Venus proxy ahead failed", "project", id, "asset", assetID, "error", err)
