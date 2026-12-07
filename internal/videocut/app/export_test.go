@@ -122,3 +122,24 @@ func (s *Store) ProxyRows(ctx context.Context, id string) (int, error) {
 	states, err := s.db.VenusProxyStates(ctx, id)
 	return len(states), err
 }
+
+// ProxyOnce makes the proxy due, if one is, as RunVenusProxies would
+// (#935).
+func (s *Store) ProxyOnce(ctx context.Context) (bool, error) { return s.proxyOnce(ctx) }
+
+// RestartProxies removes what proxies being made left, as the service
+// starting does.
+func (s *Store) RestartProxies() error { return s.restartVenusProxies() }
+
+// SetProxyMaker makes the store make proxies with maker.
+func (s *Store) SetProxyMaker(maker ProxyMaker) { s.proxyMaker = maker }
+
+// ProxyRow is Venus project id's video assetID's proxy as kept: its state,
+// why it failed and how often the worker failed it.
+func (s *Store) ProxyRow(ctx context.Context, id, assetID string) (state, reason string, tries int, err error) {
+	row, err := s.db.VenusProxy(ctx, id, assetID)
+	return row.State, row.Reason, row.Tries, err
+}
+
+// ProxiesDir is where Venus project id's proxies are kept.
+func (s *Store) ProxiesDir(id string) string { return filepath.Join(s.root, proxiesDir, id) }

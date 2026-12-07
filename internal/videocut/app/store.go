@@ -66,6 +66,10 @@ type Store struct {
 	jobWake chan struct{}
 	// exportWake tells RunVenusExports an export was asked for (#886).
 	exportWake chan struct{}
+	// proxyWake tells RunVenusProxies a proxy may be due (#935);
+	// proxyMaker makes them, nil while no FFmpeg Worker does.
+	proxyWake  chan struct{}
+	proxyMaker ProxyMaker
 	runMu      sync.Mutex
 	running    map[string]context.CancelCauseFunc
 	// beat is how often a running job's lease is renewed (heartbeat).
@@ -135,6 +139,9 @@ type Options struct {
 	// Proxies stand in for the videos' preview proxies (venusmedia.go);
 	// without them the store opens those made in its directory.
 	Proxies Proxies
+	// ProxyMaker makes the videos' preview proxies (#935): the FFmpeg
+	// Worker's proxy operation. Without it none is made, and they wait.
+	ProxyMaker ProxyMaker
 	// Markers are the planning markers the waker reads
 	// (external.PlanMarkers); without them no member's VNAS is asked to
 	// plan.
@@ -172,7 +179,7 @@ func Open(ctx context.Context, root string, options Options) (*Store, error) {
 		assistant: assistant, assistantModel: options.AssistantModel,
 		now: options.Now, logger: options.Logger, wake: make(chan struct{}, 1),
 		jobCompute: options.JobCompute, editing: options.Editing, planner: options.Planner, search: options.WindowSearch, thumbnails: make(chan struct{}, MaxThumbnails),
-		jobWake: make(chan struct{}, 1), exportWake: make(chan struct{}, 1), running: map[string]context.CancelCauseFunc{}, beat: heartbeat,
+		jobWake: make(chan struct{}, 1), exportWake: make(chan struct{}, 1), proxyWake: make(chan struct{}, 1), proxyMaker: options.ProxyMaker, running: map[string]context.CancelCauseFunc{}, beat: heartbeat,
 		admits: capacity.Admits, markers: options.Markers, plans: options.Plans, proxies: options.Proxies}
 	if store.plans == 0 {
 		store.plans = DefaultPlans
@@ -218,11 +225,18 @@ func (s *Store) StartWorkers(ctx context.Context) error {
 	if err := s.restartVenusExports(ctx); err != nil {
 		return err
 	}
+	// The proxies being made when it stopped are made again (#935).
+	if err := s.restartVenusProxies(); err != nil {
+		return err
+	}
 	s.soon(s.AnalyzeSongs)
 	s.soon(s.RunJobs)
 	s.soon(s.sweepVenusEvery)
 	if s.editing != nil {
 		s.soon(s.RunVenusExports)
+	}
+	if s.proxyMaker != nil {
+		s.soon(s.RunVenusProxies)
 	}
 	s.soon(s.sweepAssistantEvery)
 	return nil

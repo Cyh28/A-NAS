@@ -26,7 +26,16 @@ type VenusProxyRow struct {
 	ProjectID, AssetID, ObjectID string
 	Added                        time.Time
 	State, Reason                string
+	// Tries is how often the worker failed it in a row.
+	Tries int
 }
+
+// Why a proxy failed (VenusProxyRow.Reason).
+const (
+	ProxyUnreadable   = "unreadable"
+	ProxySourceGone   = "source_gone"
+	ProxyWorkerFailed = "worker_failed"
+)
 
 // AddVenusProxy notes that project projectID was given its video assetID
 // as objectID at at: its proxy waits to be made. A video the project was
@@ -44,9 +53,9 @@ func (c *conn) VenusProxy(ctx context.Context, projectID, assetID string) (Venus
 		proxy VenusProxyRow
 		added string
 	)
-	err := queryRow(ctx, c.q, `SELECT project_id, asset_id, object_id, added_at, state, reason FROM venus_proxies
+	err := queryRow(ctx, c.q, `SELECT project_id, asset_id, object_id, added_at, state, reason, tries FROM venus_proxies
 		WHERE project_id = ? AND asset_id = ?`, projectID, assetID).
-		Scan(&proxy.ProjectID, &proxy.AssetID, &proxy.ObjectID, &added, &proxy.State, &proxy.Reason)
+		Scan(&proxy.ProjectID, &proxy.AssetID, &proxy.ObjectID, &added, &proxy.State, &proxy.Reason, &proxy.Tries)
 	proxy.Added = timeOrZero(added)
 	return proxy, err
 }
@@ -76,6 +85,75 @@ func (c *conn) VenusProxyStates(ctx context.Context, projectID string) (map[stri
 func (c *conn) SetVenusProxy(ctx context.Context, projectID, assetID, state, reason string) (bool, error) {
 	result, err := c.q.ExecContext(ctx, "UPDATE venus_proxies SET state = ?, reason = ? WHERE project_id = ? AND asset_id = ?",
 		state, reason, projectID, assetID)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed > 0, err
+}
+
+// NextVenusProxy is the proxy to make next at now, and the grant its
+// project reaches its video by (决策 2, 取下一段): one waiting whose time
+// came, of a project holding a grant; first the one an export took the turn
+// of, then those the film page asked for, the latest first, then in the
+// order the videos were given. ErrNotFound when none is due.
+func (c *conn) NextVenusProxy(ctx context.Context, now time.Time) (VenusProxyRow, string, error) {
+	var (
+		proxy        VenusProxyRow
+		added, grant string
+	)
+	err := queryRow(ctx, c.q, `SELECT x.project_id, x.asset_id, x.object_id, x.added_at, x.state, x.reason, x.tries, p.grant_id
+		FROM venus_proxies x JOIN venus_projects p ON p.id = x.project_id
+		WHERE x.state = 'pending' AND (x.due_at IS NULL OR x.due_at <= ?) AND p.grant_id <> ''
+		ORDER BY x.yielded_at IS NULL, x.yielded_at, x.wanted_at IS NULL, x.wanted_at DESC, x.added_at, x.project_id, x.asset_id
+		LIMIT 1`, sqlitedb.FormatTime(now)).
+		Scan(&proxy.ProjectID, &proxy.AssetID, &proxy.ObjectID, &added, &proxy.State, &proxy.Reason, &proxy.Tries, &grant)
+	proxy.Added = timeOrZero(added)
+	return proxy, grant, err
+}
+
+// NextVenusProxyDue is when the first proxy waiting for its time is due;
+// ErrNotFound when none waits.
+func (c *conn) NextVenusProxyDue(ctx context.Context) (time.Time, error) {
+	var due string
+	err := queryRow(ctx, c.q, `SELECT x.due_at FROM venus_proxies x JOIN venus_projects p ON p.id = x.project_id
+		WHERE x.state = 'pending' AND x.due_at IS NOT NULL AND p.grant_id <> '' ORDER BY x.due_at LIMIT 1`).Scan(&due)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, due)
+}
+
+// StartVenusProxy notes that project projectID's video assetID's proxy is
+// being made: an export took its turn no more (决策 3).
+func (c *conn) StartVenusProxy(ctx context.Context, projectID, assetID string) error {
+	_, err := c.q.ExecContext(ctx, "UPDATE venus_proxies SET yielded_at = NULL WHERE project_id = ? AND asset_id = ?", projectID, assetID)
+	return err
+}
+
+// FinishVenusProxy makes project projectID's video assetID's proxy ready;
+// false when the project no longer has it.
+func (tx *Tx) FinishVenusProxy(ctx context.Context, projectID, assetID string) (bool, error) {
+	return tx.setVenusProxy(ctx, `UPDATE venus_proxies SET state = 'ready', reason = '', tries = 0, due_at = NULL, wanted_at = NULL,
+		yielded_at = NULL WHERE project_id = ? AND asset_id = ? AND state = 'pending'`, projectID, assetID)
+}
+
+// FailVenusProxy makes project projectID's video assetID's proxy failed for
+// reason; false when the project no longer has it.
+func (c *conn) FailVenusProxy(ctx context.Context, projectID, assetID, reason string) (bool, error) {
+	return c.setVenusProxy(ctx, `UPDATE venus_proxies SET state = 'failed', reason = ?, due_at = NULL, wanted_at = NULL,
+		yielded_at = NULL WHERE project_id = ? AND asset_id = ? AND state = 'pending'`, reason, projectID, assetID)
+}
+
+// DeferVenusProxy leaves project projectID's video assetID's proxy waiting
+// until due, a try counted or not: false when the project no longer has it.
+func (c *conn) DeferVenusProxy(ctx context.Context, projectID, assetID string, due time.Time, counted bool) (bool, error) {
+	return c.setVenusProxy(ctx, `UPDATE venus_proxies SET due_at = ?, tries = tries + ? WHERE project_id = ? AND asset_id = ?
+		AND state = 'pending'`, sqlitedb.FormatTime(due), counted, projectID, assetID)
+}
+
+func (c *conn) setVenusProxy(ctx context.Context, query string, args ...any) (bool, error) {
+	result, err := c.q.ExecContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}

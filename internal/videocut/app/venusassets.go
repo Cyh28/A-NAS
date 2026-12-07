@@ -150,6 +150,7 @@ func (s *Store) addVenusAsset(ctx context.Context, owner, session, id, requestKe
 		return domain.VenusAsset{}, err
 	}
 	s.wakeJobs()
+	s.wakeProxies()
 	// Analysing starts now; the generating that waits for it asks again.
 	if err := s.grants.Analyze(ctx, grantID, []string{assetID}, false); err != nil {
 		s.logger.WarnContext(ctx, "asking for a Venus video's analysis failed", "project", id, "error", err)
@@ -240,6 +241,7 @@ func (s *Store) addCutVenusAsset(ctx context.Context, owner, session, id, reques
 	if err != nil {
 		return domain.VenusAsset{}, err
 	}
+	s.wakeProxies()
 	if err := s.grants.Analyze(ctx, grantID, []string{assetID}, false); err != nil {
 		// The sweep asks for a stage the library has not queued.
 		s.logger.WarnContext(ctx, "asking for an added Venus video's analysis failed", "project", id, "error", err)

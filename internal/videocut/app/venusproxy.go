@@ -1,0 +1,360 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/zhongwater123/A-NAS/internal/atomicfile"
+	"github.com/zhongwater123/A-NAS/internal/photos"
+	"github.com/zhongwater123/A-NAS/internal/videocut/db"
+	"github.com/zhongwater123/A-NAS/internal/videocut/domain"
+)
+
+// Venus's proxy queue (#935, docs/architecture/venus-preview-proxy.md, 决策
+// 1, 5, 6 and 失败路径): RunVenusProxies makes the proxies waiting in
+// venus_proxies one at a time, by the FFmpeg Worker's proxy operation,
+// which sends a fragmented MP4 back. VideoCut writes it to
+// proxies/<project>/.incoming/<asset>.frag.mp4 as it comes, counting it
+// against a bound, keeps it only once the worker says it finished and sent
+// as much as came, rewrites it as a plain MP4 whose index comes first
+// (flattenProxy), and puts it in its place before setting it ready.
+
+// ProxyMaker makes a video's proxy (the FFmpeg Worker's proxy operation,
+// #933): it calls started with the original's length in seconds before the
+// first bytes and each with the fragmented MP4's bytes in order, and
+// answers how many bytes it sent once the worker says it finished. An
+// original it cannot read is ErrProxyUnreadable; anything else, a worker
+// down, stopped or failing, is an error tried again.
+type ProxyMaker interface {
+	Proxy(ctx context.Context, source *os.File, started func(seconds float64) error, each func([]byte) error) (int64, error)
+}
+
+// ErrProxyUnreadable: the worker could not read the original, its length
+// either; the proxy fails as unreadable and is not tried again.
+var ErrProxyUnreadable = errors.New("the video cannot be read to make its proxy")
+
+const (
+	// proxyIncomingDir holds a project's proxies while they are made and
+	// rewritten; what is there when the service starts is removed.
+	proxyIncomingDir = ".incoming"
+	// proxyPoll bounds how long RunVenusProxies sleeps with nothing due.
+	proxyPoll = time.Minute
+	// proxyRetry is how long a proxy the worker failed waits, times the
+	// failures so far: 1 minute, then 2 (失败路径, Worker 出故障).
+	proxyRetry = time.Minute
+	// proxyTries is the failure that fails the proxy as worker_failed.
+	proxyTries = 3
+	// proxyRecheck is how long a proxy whose original is in the trash, or
+	// that found no room, waits before it is tried again.
+	proxyRecheck = 10 * time.Minute
+)
+
+// proxyLimit is the most bytes a proxy of an original seconds long may
+// come to (决策 5, 输出上限): 4 Mbit/s for its length and one more 8 Mbit
+// buffer, half as much again for the fragments and the estimate, and 1 MiB
+// for the index.
+func proxyLimit(seconds float64) int64 {
+	return int64((seconds*4e6/8+8e6/8)*1.5) + 1<<20
+}
+
+// errProxyTooLarge: the worker sent more than proxyLimit.
+var errProxyTooLarge = errors.New("the proxy is larger than its bound")
+
+// errProxyShort: the worker's answer does not say it sent what came.
+var errProxyShort = errors.New("the proxy came short of what the worker sent")
+
+// wakeProxies tells RunVenusProxies a proxy may be due.
+func (s *Store) wakeProxies() {
+	select {
+	case s.proxyWake <- struct{}{}:
+	default:
+	}
+}
+
+// restartVenusProxies removes what the proxies being made when the service
+// stopped left; it runs before RunVenusProxies. Those proxies still wait in
+// venus_proxies and are made again from the start.
+func (s *Store) restartVenusProxies() error {
+	projects, err := os.ReadDir(filepath.Join(s.root, proxiesDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, project := range projects {
+		if project.IsDir() {
+			if err := os.RemoveAll(filepath.Join(s.root, proxiesDir, project.Name(), proxyIncomingDir)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// RunVenusProxies makes the proxies due, one at a time, until ctx ends.
+func (s *Store) RunVenusProxies(ctx context.Context) {
+	for ctx.Err() == nil {
+		found, err := s.proxyOnce(ctx)
+		if found && err == nil {
+			continue
+		}
+		wait := proxyPoll
+		if err != nil && ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "a Venus proxy could not be taken or settled", "error", err)
+		} else if due, err := s.db.NextVenusProxyDue(ctx); err == nil {
+			wait = min(wait, max(due.Sub(s.now()), time.Second))
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+		case <-s.proxyWake:
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+}
+
+// proxyOnce makes the proxy due, if one is, and says whether there was
+// one; an error is one taking or settling it, tried again after a while.
+func (s *Store) proxyOnce(ctx context.Context) (bool, error) {
+	proxy, grantID, err := s.db.NextVenusProxy(ctx, s.now())
+	if errors.Is(err, db.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := s.db.StartVenusProxy(ctx, proxy.ProjectID, proxy.AssetID); err != nil {
+		return true, err
+	}
+	started := s.now()
+	log := s.logger.With("project", proxy.ProjectID, "asset", proxy.AssetID)
+	log.InfoContext(ctx, "a Venus proxy is being made")
+	seconds, err := s.makeProxy(ctx, proxy, grantID)
+	if ctx.Err() != nil {
+		// The store stops: it waits, and is made again when it starts.
+		return true, ctx.Err()
+	}
+	return true, s.settleProxy(context.WithoutCancel(ctx), proxy, seconds, s.now().Sub(started), err)
+}
+
+// settleProxy keeps what making proxy came to, after took, from an
+// original seconds long (0 when the worker did not say).
+func (s *Store) settleProxy(ctx context.Context, proxy db.VenusProxyRow, seconds float64, took time.Duration, cause error) error {
+	project, asset := proxy.ProjectID, proxy.AssetID
+	log := s.logger.With("project", project, "asset", asset, "seconds", seconds, "took", took.Round(time.Millisecond).String())
+	var err error
+	switch reason := proxyFailure(cause); {
+	case cause == nil:
+		speed := 0.0
+		if took > 0 {
+			speed = seconds / took.Seconds()
+		}
+		log.InfoContext(ctx, "a Venus proxy is made", "speed", speed)
+		return nil
+	case errors.Is(cause, domain.ErrGrantRevoked):
+		// Only deleting the project revokes its grant: its row goes with it.
+		log.InfoContext(ctx, "a Venus proxy's project lost its grant", "error", cause)
+		return nil
+	case errors.Is(cause, errProxyTrashed):
+		log.InfoContext(ctx, "a Venus proxy waits for its video to leave the trash")
+		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
+	case noSpace(cause):
+		log.WarnContext(ctx, "a Venus proxy found no room on the VideoCut store", "error", cause)
+		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRecheck), false)
+	case errors.Is(cause, domain.ErrPhotosUnavailable):
+		log.WarnContext(ctx, "a Venus proxy's video could not be reached", "error", cause)
+		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(proxyRetry), false)
+	case reason != "":
+		log.WarnContext(ctx, "a Venus proxy failed", "reason", reason, "error", cause)
+		_, err = s.db.FailVenusProxy(ctx, project, asset, reason)
+	case proxy.Tries+1 >= proxyTries:
+		log.WarnContext(ctx, "a Venus proxy failed", "reason", db.ProxyWorkerFailed, "tries", proxy.Tries+1, "error", cause)
+		_, err = s.db.FailVenusProxy(ctx, project, asset, db.ProxyWorkerFailed)
+	default:
+		log.InfoContext(ctx, "a Venus proxy is tried again", "tries", proxy.Tries+1, "error", cause)
+		_, err = s.db.DeferVenusProxy(ctx, project, asset, s.now().Add(time.Duration(proxy.Tries+1)*proxyRetry), true)
+	}
+	if err != nil {
+		return fmt.Errorf("settling project %s's proxy of %s (%v): %w", project, asset, cause, err)
+	}
+	return nil
+}
+
+// proxyFailure is the reason a proxy that stopped with err fails as at
+// once, "" when it may be tried again.
+func proxyFailure(err error) string {
+	switch {
+	case errors.Is(err, errProxySourceGone):
+		return db.ProxySourceGone
+	case errors.Is(err, ErrProxyUnreadable), errors.Is(err, errProxyTooLarge), errors.Is(err, errProxyFlatten):
+		return db.ProxyUnreadable
+	}
+	return ""
+}
+
+var (
+	// errProxySourceGone: the original is gone from the library for good,
+	// or is not the content the project was given.
+	errProxySourceGone = errors.New("the video is no longer in the photo library")
+	// errProxyTrashed: the original is in the trash, for now.
+	errProxyTrashed = errors.New("the video is in the trash")
+)
+
+// makeProxy makes proxy, reaching its video by grantID, and puts it in its
+// place, ready: it answers how long the original is, as the worker said.
+func (s *Store) makeProxy(ctx context.Context, proxy db.VenusProxyRow, grantID string) (float64, error) {
+	if s.proxyMaker == nil {
+		return 0, errors.New("no FFmpeg Worker makes proxies")
+	}
+	source, err := s.openProxySource(ctx, proxy, grantID)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = source.Close() }()
+	dir := filepath.Join(s.root, proxiesDir, proxy.ProjectID)
+	incoming := filepath.Join(dir, proxyIncomingDir)
+	if err := os.MkdirAll(incoming, 0o700); err != nil {
+		return 0, err
+	}
+	root, err := os.OpenRoot(incoming)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+	fragmented, plain := proxy.AssetID+".frag.mp4", proxy.AssetID+".mp4"
+	// Left from a try cut short, as by a crash past restartVenusProxies.
+	_ = root.Remove(fragmented)
+	_ = root.Remove(plain)
+	defer func() { _ = root.Remove(fragmented) }()
+	seconds, err := s.receiveProxy(ctx, root, fragmented, source)
+	if err != nil {
+		return seconds, err
+	}
+	if err := flattenProxyIn(root, fragmented, plain); err != nil {
+		_ = root.Remove(plain)
+		return seconds, err
+	}
+	_ = root.Remove(fragmented)
+	return seconds, s.placeProxy(ctx, proxy, root, plain, dir)
+}
+
+// openProxySource opens proxy's original by grantID. One the library no
+// longer has is in the trash for now, or gone for good, as its lookup says.
+func (s *Store) openProxySource(ctx context.Context, proxy db.VenusProxyRow, grantID string) (*os.File, error) {
+	file, opened, err := s.grants.Open(ctx, grantID, proxy.AssetID)
+	if assetGone(err) {
+		looked, err := s.lookupAssets(ctx, grantID, []string{proxy.AssetID})
+		if err != nil {
+			return nil, domain.GrantError(err)
+		}
+		if len(looked) == 1 && looked[0].Status == photos.GrantTrashed {
+			return nil, errProxyTrashed
+		}
+		return nil, errProxySourceGone
+	}
+	if err != nil {
+		return nil, domain.GrantError(err)
+	}
+	if proxy.ObjectID != "" && opened != proxy.ObjectID {
+		_ = file.Close()
+		return nil, errProxySourceGone
+	}
+	return file, nil
+}
+
+// receiveProxy writes the fragmented MP4 the worker makes of source into
+// name in root, created afresh, and answers how long source is. It is
+// whole only once the worker says it finished and sent what came.
+func (s *Store) receiveProxy(ctx context.Context, root *os.Root, name string, source *os.File) (float64, error) {
+	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = out.Close() }()
+	var (
+		seconds  float64
+		limit    int64 = -1
+		received int64
+	)
+	sent, err := s.proxyMaker.Proxy(ctx, source, func(length float64) error {
+		if length <= 0 {
+			return ErrProxyUnreadable
+		}
+		seconds, limit = length, proxyLimit(length)
+		return nil
+	}, func(chunk []byte) error {
+		if limit < 0 {
+			return errors.New("the worker sent the proxy before the video's length")
+		}
+		if received+int64(len(chunk)) > limit {
+			return errProxyTooLarge
+		}
+		received += int64(len(chunk))
+		_, err := out.Write(chunk)
+		return err
+	})
+	if err != nil {
+		return seconds, err
+	}
+	if sent != received {
+		return seconds, fmt.Errorf("%w: %d bytes of %d", errProxyShort, received, sent)
+	}
+	if received == 0 {
+		return seconds, fmt.Errorf("%w: the worker sent nothing", ErrProxyUnreadable)
+	}
+	return seconds, out.Close()
+}
+
+// flattenProxyIn rewrites the fragmented MP4 from in root as the plain MP4
+// to, synced.
+func flattenProxyIn(root *os.Root, from, to string) error {
+	in, err := root.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := root.OpenFile(to, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := flattenProxy(in, out); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return errors.Join(out.Sync(), out.Close())
+}
+
+// placeProxy moves the proxy made, name in incoming, to its place in dir
+// and sets it ready; a project deleted meanwhile loses it.
+func (s *Store) placeProxy(ctx context.Context, proxy db.VenusProxyRow, incoming *os.Root, name, dir string) error {
+	// The root made name from the video's id: it is a name in incoming.
+	if _, err := incoming.Stat(name); err != nil {
+		return err
+	}
+	place := filepath.Join(dir, proxy.AssetID+".mp4")
+	if err := os.Rename(filepath.Join(dir, proxyIncomingDir, name), place); err != nil {
+		return err
+	}
+	if err := atomicfile.SyncDir(dir); err != nil {
+		return err
+	}
+	var finished bool
+	err := s.db.Update(ctx, func(tx *db.Tx) error {
+		var err error
+		finished, err = tx.FinishVenusProxy(ctx, proxy.ProjectID, proxy.AssetID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if !finished {
+		_ = os.Remove(place)
+	}
+	return nil
+}
