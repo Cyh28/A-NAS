@@ -59,8 +59,7 @@ type Store struct {
 	searchDown atomic.Bool
 	// thumbnails holds a place for each thumbnail being taken.
 	thumbnails chan struct{}
-	// proxies are the videos' preview proxies (venusmedia.go); nil while
-	// none are made.
+	// proxies are the videos' preview proxies (venusmedia.go).
 	proxies Proxies
 	// jobWake tells RunJobs a job is due; running holds the running job's
 	// cancel.
@@ -133,8 +132,8 @@ type Options struct {
 	// (#596); without it editing cannot search. videocut.go gives the
 	// grants' own search (WindowSearchOf).
 	WindowSearch WindowSearch
-	// Proxies are the videos' preview proxies, made in advance (step 10a,
-	// venusmedia.go); without them every proxy is not ready yet.
+	// Proxies stand in for the videos' preview proxies (venusmedia.go);
+	// without them the store opens those made in its directory.
 	Proxies Proxies
 	// Markers are the planning markers the waker reads
 	// (external.PlanMarkers); without them no member's VNAS is asked to
@@ -177,6 +176,9 @@ func Open(ctx context.Context, root string, options Options) (*Store, error) {
 		admits: capacity.Admits, markers: options.Markers, plans: options.Plans, proxies: options.Proxies}
 	if store.plans == 0 {
 		store.plans = DefaultPlans
+	}
+	if store.proxies == nil {
+		store.proxies = proxyFiles{db: database, root: root}
 	}
 	store.jobMusic = store
 	// Without a stand-in, the member's VNAS plans, where markers reach it.

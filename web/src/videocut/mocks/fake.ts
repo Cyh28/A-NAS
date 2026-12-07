@@ -867,20 +867,19 @@ export class VenusFake {
   ) {
     const known = stored.assets.find((asset) => asset.assetId === assetId);
     if (known) return known;
+    // A video uploaded from the list has its proxy made by the time the film
+    // is; one added on the film page shows the states a proxy goes through,
+    // pending until the next look.
     const asset: VideoCutProjectAsset = {
       assetId,
       analysis,
+      proxy: fileId ? "ready" : "pending",
       addedAt: this.now(),
       duration: 12,
       width: 1920,
       height: 1080,
     };
-    // A video uploaded from the list carries no proxy state, as VideoCut
-    // answers today: it makes no proxies yet, and the page takes the proxy as
-    // made. One added on the film page shows the states a made proxy goes
-    // through, pending until the next look.
     if (fileId) asset.fileId = fileId;
-    else asset.proxy = "pending";
     // When it was shot, as its file says: 已导入素材 lists the videos by day (M7-4).
     const takenAt = fileId && stored.project.files.find((file) => file.id === fileId)?.takenAt;
     if (takenAt) asset.takenAt = takenAt;

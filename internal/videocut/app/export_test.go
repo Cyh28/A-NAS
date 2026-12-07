@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -102,4 +103,22 @@ func (s *Store) Exec(t testing.TB, query string, args ...any) {
 	if _, err := s.db.SQLForTests().ExecContext(t.Context(), query, args...); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// SetProxy sets how Venus project id's video assetID's proxy stands, as the
+// queue would (#935); false when the project has no such video.
+func (s *Store) SetProxy(ctx context.Context, id, assetID, state, reason string) (bool, error) {
+	return s.db.SetVenusProxy(ctx, id, assetID, state, reason)
+}
+
+// ProxyPath is where Venus project id's video assetID's proxy is kept once
+// made.
+func (s *Store) ProxyPath(id, assetID string) string {
+	return filepath.Join(s.root, proxiesDir, id, assetID+".mp4")
+}
+
+// ProxyRows is how many videos of Venus project id have a proxy row.
+func (s *Store) ProxyRows(ctx context.Context, id string) (int, error) {
+	states, err := s.db.VenusProxyStates(ctx, id)
+	return len(states), err
 }

@@ -501,10 +501,9 @@ describe("VenusFake for the film page", () => {
     server.use(...videocutHandlers(fake, http));
     const proxyOf = (assetId: string) =>
       fetch(`${window.location.origin}/api/v1/videocut/projects/${id}/assets/${encodeURIComponent(assetId)}/proxy`);
-    // Uploaded from the list: no proxy state, as VideoCut answers while it
-    // makes no proxies; the page takes it as made, and it plays.
+    // Uploaded from the list: made by the time the film is, and it plays.
     const [uploaded] = fake.assetsOf(id);
-    expect(uploaded.proxy).toBeUndefined();
+    expect(uploaded.proxy).toBe("ready");
     expect((await proxyOf(uploaded.assetId)).status).toBe(200);
     // Added on the film page: not yet, until the next look.
     expect(fake.addVideo(id, "a2", "asset:late").proxy).toBe("pending");

@@ -189,3 +189,60 @@ func TestGoingBackBeforeTheHiddenSampleListsItAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The videos given before the proxies (#934) wait for theirs once the step
+// is applied: one row a video, however many files were given it; files not
+// given one have none. Going back forgets them, and a row added after is
+// kept once.
+func TestVideosGivenBeforeTheProxiesWaitForThem(t *testing.T) {
+	ctx := t.Context()
+	d, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	before := schema
+	before.Steps = schema.Steps[:len(schema.Steps)-1]
+	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), before); err != nil {
+		t.Fatalf("going back: %v", err)
+	}
+	at := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	file := func(id, asset, object string) VenusFileRow {
+		return VenusFileRow{ID: id, Name: id, Size: 1, ModifiedAt: at, Read: true, Analysis: "none", AssetID: asset, ObjectID: object, AssetAdded: at}
+	}
+	row := VenusProjectRow{ID: "p", Owner: "user:alice", Name: "p", State: "uploading", Settings: "{}", Reported: at, Created: at, Updated: at}
+	files := []VenusFileRow{file("a", "asset:1", "object:1"), file("b", "asset:1", "object:1"), file("c", "asset:2", ""), file("d", "", "")}
+	if err := d.Update(ctx, func(tx *Tx) error { return tx.PutVenusProject(ctx, row, nil, files) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitedb.Migrate(ctx, d.SQLForTests(), schema); err != nil {
+		t.Fatalf("going forward: %v", err)
+	}
+	states, err := d.VenusProxyStates(ctx, "p")
+	if err != nil || len(states) != 2 || states["asset:1"] != ProxyPending || states["asset:2"] != ProxyPending {
+		t.Fatalf("states = %v, %v", states, err)
+	}
+	if proxy, err := d.VenusProxy(ctx, "p", "asset:1"); err != nil || proxy.ObjectID != "object:1" || !proxy.Added.Equal(at) {
+		t.Fatalf("asset:1 = %+v, %v", proxy, err)
+	}
+	// Given again, it stands as it did.
+	if ok, err := d.SetVenusProxy(ctx, "p", "asset:1", ProxyReady, ""); err != nil || !ok {
+		t.Fatalf("set %v %v", ok, err)
+	}
+	if err := d.Update(ctx, func(tx *Tx) error { return tx.AddVenusProxy(ctx, "p", "asset:1", "object:1", at.Add(time.Hour)) }); err != nil {
+		t.Fatal(err)
+	}
+	if proxy, err := d.VenusProxy(ctx, "p", "asset:1"); err != nil || proxy.State != ProxyReady || !proxy.Added.Equal(at) {
+		t.Fatalf("given again = %+v, %v", proxy, err)
+	}
+	// They go with their project.
+	if err := d.Update(ctx, func(tx *Tx) error { return tx.DeleteVenusProject(ctx, "p") }); err != nil {
+		t.Fatal(err)
+	}
+	if states, err := d.VenusProxyStates(ctx, "p"); err != nil || len(states) != 0 {
+		t.Fatalf("after deleting = %v, %v", states, err)
+	}
+	if ok, err := d.SetVenusProxy(ctx, "p", "asset:1", ProxyReady, ""); err != nil || ok {
+		t.Fatalf("set after deleting %v %v", ok, err)
+	}
+}

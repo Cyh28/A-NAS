@@ -29,6 +29,19 @@ const MaxVenusAssetID = 64
 // video arrived while uploading, the project is queued or generating. The
 // same requestKey again answers the same video. It counts as a 报到.
 func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKey, assetID, fileID string) (domain.VenusAsset, error) {
+	asset, err := s.addVenusAsset(ctx, owner, session, id, requestKey, assetID, fileID)
+	if err != nil {
+		return domain.VenusAsset{}, err
+	}
+	// How its proxy stands: pending for one just given, as it stands for one
+	// the project had (#934).
+	if asset.Proxy, err = s.proxyState(ctx, id, asset.AssetID); err != nil {
+		return domain.VenusAsset{}, err
+	}
+	return asset, nil
+}
+
+func (s *Store) addVenusAsset(ctx context.Context, owner, session, id, requestKey, assetID, fileID string) (domain.VenusAsset, error) {
 	if !printable(requestKey, MaxRequestKey) || !printable(assetID, MaxVenusAssetID) {
 		return domain.VenusAsset{}, domain.ErrInvalid
 	}
@@ -104,6 +117,11 @@ func (s *Store) AddVenusAsset(ctx context.Context, owner, session, id, requestKe
 			file.Width, file.Height = &asset.Width, &asset.Height
 		}
 		project.row.GrantID = grantID
+		// Its proxy is made from now on, once for the project however many
+		// of its files were given it (#934).
+		if err := tx.AddVenusProxy(ctx, id, assetID, asset.ObjectID, now); err != nil {
+			return err
+		}
 		// A 报到; updatedAt stays: the upload is the server's progress, not
 		// the member's change (#770).
 		project.row.Reported = now
@@ -206,6 +224,9 @@ func (s *Store) addCutVenusAsset(ctx context.Context, owner, session, id, reques
 		}
 		project.files = append(project.files, file)
 		project.row.GrantID = grantID
+		if err := tx.AddVenusProxy(ctx, id, assetID, asset.ObjectID, now); err != nil {
+			return err
+		}
 		if err := tx.AddVenusRequest(ctx, owner, requestKey, request, id); err != nil {
 			return err
 		}
