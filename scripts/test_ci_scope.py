@@ -6,16 +6,13 @@ change on top of a base commit, as actions/checkout leaves a pull request's
 merge commit on top of the base branch, and runs the script there.
 """
 
-import os
-import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from gitrepo import Repository
+
 SCRIPT = Path(__file__).with_name("ci-scope.sh")
-GIT = shutil.which("git")
-BASH = shutil.which("bash")
 
 # The base commit. A case writes, removes or moves some of these, or adds others.
 BASE = (
@@ -104,62 +101,29 @@ PULL_REQUESTS = {
 class ScopeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.directory = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.directory.cleanup)
-        cls.repository = Path(cls.directory.name) / "repository"
-        cls.repository.mkdir()
-        # The developer's own Git configuration (signing, hooks, templates) stays out.
-        cls.environment = {
-            **os.environ,
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_SYSTEM": os.devnull,
-            "GIT_CEILING_DIRECTORIES": cls.directory.name,
-            "GIT_AUTHOR_NAME": "test",
-            "GIT_AUTHOR_EMAIL": "test@example.invalid",
-            "GIT_COMMITTER_NAME": "test",
-            "GIT_COMMITTER_EMAIL": "test@example.invalid",
-        }
-        cls.git("init", "--quiet", "--initial-branch=main")
-        for path in BASE:
-            cls.put(path, "base\n")
-        cls.git("add", "--all")
-        cls.git("commit", "--quiet", "--message=base")
-
-    @classmethod
-    def git(cls, *arguments):
-        subprocess.run([GIT, *arguments], cwd=cls.repository, env=cls.environment, check=True, capture_output=True)
-
-    @classmethod
-    def put(cls, path, content):
-        file = cls.repository / path
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(content, encoding="utf-8")
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.repository = Repository(directory.name)
+        cls.repository.put(dict.fromkeys(BASE, "base\n"))
+        cls.repository.commit("base")
 
     def commit(self, changes):
         """Leaves HEAD at a commit of the changes whose first parent is the base."""
-        self.git("checkout", "--quiet", "--detach", "main")
-        self.git("clean", "--quiet", "--force", "-d")
+        self.repository.git("checkout", "--quiet", "--detach", "main")
+        self.repository.git("clean", "--quiet", "--force", "-d")
         for change in changes:
             if change[0] == "write":
-                self.put(change[1], "changed\n")
+                self.repository.put({change[1]: "changed\n"})
             elif change[0] == "remove":
-                (self.repository / change[1]).unlink()
+                self.repository.put({change[1]: None})
             else:
-                target = self.repository / change[2]
+                target = self.repository.path / change[2]
                 target.parent.mkdir(parents=True, exist_ok=True)
-                (self.repository / change[1]).rename(target)
-        self.git("add", "--all")
-        self.git("commit", "--quiet", "--allow-empty", "--message=change")
+                (self.repository.path / change[1]).rename(target)
+        self.repository.commit("change")
 
     def scope(self, *arguments, directory=None):
-        return subprocess.run(
-            [BASH, str(SCRIPT), *arguments],
-            cwd=directory or self.repository,
-            env=self.environment,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        return self.repository.run(SCRIPT, *arguments, directory=directory)
 
     def answer(self, event):
         ran = self.scope(event)
@@ -177,15 +141,7 @@ class ScopeTest(unittest.TestCase):
         for name, (changes, _) in PULL_REQUESTS.items():
             with self.subTest(name):
                 self.commit(changes)
-                changed = subprocess.run(
-                    [GIT, "diff", "--name-only", "HEAD^1", "HEAD"],
-                    cwd=self.repository,
-                    env=self.environment,
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                ).stdout
-                self.assertTrue(changed.strip())
+                self.assertTrue(self.repository.git("diff", "--name-only", "HEAD^1", "HEAD").strip())
 
     def test_a_pull_request_that_changes_nothing_runs_everything(self):
         self.commit([])
@@ -204,11 +160,11 @@ class ScopeTest(unittest.TestCase):
             self.assertNotEqual(ran.returncode, 0)
             self.assertEqual(ran.stdout, "")
         with self.subTest("no repository"):
-            ran = self.scope("pull_request", directory=self.directory.name)
+            ran = self.scope("pull_request", directory=self.repository.parent)
             self.assertNotEqual(ran.returncode, 0)
             self.assertEqual(ran.stdout, "")
         with self.subTest("no parent commit"):
-            self.git("checkout", "--quiet", "--detach", "main")
+            self.repository.git("checkout", "--quiet", "--detach", "main")
             ran = self.scope("pull_request")
             self.assertNotEqual(ran.returncode, 0)
             self.assertEqual(ran.stdout, "")

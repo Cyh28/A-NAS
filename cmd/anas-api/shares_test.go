@@ -86,10 +86,8 @@ func TestMemberSharingProductWorkflow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input := &openapi3filter.ResponseValidationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: request, PathParams: params, Route: route}, Status: response.Code, Header: response.Header(),
-				Options: &openapi3filter.Options{IncludeResponseStatus: true}}
-			input.SetBodyBytes(response.Body.Bytes())
-			if err := openapi3filter.ValidateResponse(ctx, input); err != nil {
+			input := &openapi3filter.RequestValidationInput{Request: request, PathParams: params, Route: route}
+			if err := openapitest.Response(input, response.Code, response.Header(), response.Body.Bytes()); err != nil {
 				t.Fatalf("%s %s contract: %v", method, url, err)
 			}
 		}
@@ -163,6 +161,16 @@ func TestMemberSharingProductWorkflow(t *testing.T) {
 	conversation := call(ownerSession, "GET", base+"/messages?recipientId="+member.ID, nil)
 	if conversation.Code != 200 || !strings.Contains(conversation.Body.String(), "收到 👍") {
 		t.Fatalf("private reply %s", conversation.Body.String())
+	}
+	// The rail's counts, which the desktop checks against the contract: the
+	// reply is news for the sender; the member has not read the sender's note.
+	for _, c := range []struct {
+		session accounts.Session
+		want    string
+	}{{ownerSession, `{"received":0,"sent":1}`}, {memberSession, `{"received":1,"sent":0}`}} {
+		if unread := call(c.session, "GET", "/api/v1/shares/unread", nil); unread.Code != 200 || strings.TrimSpace(unread.Body.String()) != c.want {
+			t.Fatalf("unread %d %s, want %s", unread.Code, unread.Body.String(), c.want)
+		}
 	}
 	for _, requestID := range []string{"save-one", "save-two"} {
 		response := call(memberSession, "POST", base+"/save", shares.SaveRequest{RequestID: requestID, EntryIDs: []string{share.Entries[0].ID}, Target: shares.Target{RootID: targetSpace}})
