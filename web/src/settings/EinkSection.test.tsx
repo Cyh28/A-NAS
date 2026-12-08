@@ -172,6 +172,22 @@ describe("Settings → 墨水屏", () => {
     expect(screens).toEqual([]);
   });
 
+  it("keeps another administrator's changes when only the interval is edited", async () => {
+    const screens = serve([einkScreen("客厅")]);
+    const user = userEvent.setup();
+    render(<EinkSection />);
+    await user.click(await screen.findByRole("button", { name: "更多操作：客厅" }));
+    await user.click(await screen.findByRole("menuitem", { name: "改设置" }));
+    const save = screen.getByRole("button", { name: "保存" });
+    expect(save).toBeDisabled();
+
+    Object.assign(screens[0], { name: "书房", role: "baby" });
+    await user.selectOptions(screen.getByRole("combobox", { name: "白天隔多久来问" }), "5");
+    await user.click(save);
+    expect(await screen.findByText("书房")).toBeInTheDocument();
+    expect(await screen.findByText(/放宝宝 · 还没来过 · 白天每 5 分钟来问/)).toBeInTheDocument();
+  });
+
   it("says when this NAS serves no screens", async () => {
     // Without the family service the e-ink routes are not registered at all,
     // so the 404 is outside the contract and the answer is untyped.
