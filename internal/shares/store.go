@@ -64,7 +64,8 @@ type Store struct {
 	streams         map[string]*contentReader
 	nextEvent       int64
 	wg              sync.WaitGroup
-	stop            chan struct{}
+	life            context.Context // Ends when the store stops.
+	stop            context.CancelFunc
 	closed          bool
 	interruptReason string
 	fenced          map[string]bool // Acknowledgements belong only to this bridge/store generation.
@@ -99,8 +100,30 @@ func Open(dbPath, contentDir string, options Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dir: contentDir, options: options, records: map[string]*record{}, running: map[string]running{}, streams: map[string]*contentReader{}, stop: make(chan struct{})}
+	s := &Store{db: db, dir: contentDir, options: options, records: map[string]*record{}, running: map[string]running{}, streams: map[string]*contentReader{}}
 	s.fenced = map[string]bool{}
+	s.life, s.stop = context.WithCancel(context.Background())
+	// The store asks the account service while it holds mu. Those questions end
+	// when the store stops, so Close and Interrupt never wait on that service.
+	s.options.Active = func(ctx context.Context, id string) (bool, error) {
+		ctx, done := s.whileOpen(ctx)
+		defer done()
+		return options.Active(ctx, id)
+	}
+	if lookup := options.ActiveAccounts; lookup != nil {
+		s.options.ActiveAccounts = func(ctx context.Context) (map[string]bool, error) {
+			ctx, done := s.whileOpen(ctx)
+			defer done()
+			return lookup(ctx)
+		}
+	}
+	if authorize := options.Authorize; authorize != nil {
+		s.options.Authorize = func(ctx context.Context, u User) error {
+			ctx, done := s.whileOpen(ctx)
+			defer done()
+			return authorize(ctx, u)
+		}
+	}
 	if err = sqlitedb.Migrate(context.Background(), db, databaseSchema); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -180,23 +203,35 @@ func Open(dbPath, contentDir string, options Options) (*Store, error) {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-s.stop:
+			case <-s.life.Done():
 				return
 			case <-ticker.C:
-				_ = s.Maintain(context.Background())
+				_ = s.Maintain(s.life)
 			}
 		}
 	})
 	return s, nil
 }
+
+// whileOpen is ctx, ended also when the store stops.
+func (s *Store) whileOpen(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.life, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (s *Store) Close() error {
+	// First end what holds mu while it waits on another service.
+	s.stop()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return nil
 	}
 	s.closed = true
-	close(s.stop)
 	for _, r := range s.running {
 		r.cancel()
 	}
@@ -211,6 +246,8 @@ func (s *Store) Close() error {
 // Interrupt stops this store generation without restarting or expanding any
 // accepted task. A fresh store/bridge handshake is required before new work.
 func (s *Store) Interrupt(reason string) error {
+	// As in Close, before mu: what holds it may be waiting on another service.
+	s.stop()
 	s.mu.Lock()
 	if !s.closed {
 		s.interruptReason = reason
@@ -610,6 +647,21 @@ func (s *Store) List(ctx context.Context, u User, direction string) ([]Share, er
 	if direction != "sent" && direction != "received" {
 		return nil, ErrInvalid
 	}
+	out, err := s.listed(ctx, u, direction, lookup)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+// listed is every share u sees in the direction, as u sees it, in no order.
+func (s *Store) listed(ctx context.Context, u User, direction string, lookup activeLookup) ([]Share, error) {
 	out := []Share{}
 	for id, r := range s.records {
 		if (direction == "sent" && r.Share.Sender.ID == u.ID) || (direction == "received" && recipient(r, u.ID) != nil) {
@@ -623,13 +675,63 @@ func (s *Store) List(ctx context.Context, u User, direction string) ([]Share, er
 			out = append(out, s.view(r, u))
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
-			return out[i].ID < out[j].ID
-		}
-		return out[i].CreatedAt.After(out[j].CreatedAt)
-	})
 	return out, nil
+}
+
+// Unread counts the shares of each list that have news for u, over all of
+// them: the share window reads the lists a page at a time.
+func (s *Store) Unread(ctx context.Context, u User) (UnreadCounts, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lookup, err := s.activeAccounts(ctx)
+	if err != nil {
+		return UnreadCounts{}, err
+	}
+	if err := s.authorizeUsing(ctx, u, lookup); err != nil {
+		return UnreadCounts{}, err
+	}
+	now := s.now()
+	count := func(direction string) (int, error) {
+		items, err := s.listed(ctx, u, direction, lookup)
+		n := 0
+		for _, v := range items {
+			if unread(v, u.ID, now) {
+				n++
+			}
+		}
+		return n, err
+	}
+	var counts UnreadCounts
+	if counts.Received, err = count("received"); err != nil {
+		return UnreadCounts{}, err
+	}
+	if counts.Sent, err = count("sent"); err != nil {
+		return UnreadCounts{}, err
+	}
+	return counts, nil
+}
+
+// unread says whether a share, as userID sees it, has news for them: a
+// received share still open that they have not opened, or messages past
+// their read cursor in a conversation of it. The share window marks list
+// rows by the same rule (isUnread in web/src/shares/format.ts);
+// testdata/unread.json holds the cases both sides check.
+func unread(v Share, userID string, now time.Time) bool {
+	sender := v.Sender.ID == userID
+	open := v.Status == "published" && (v.ExpiresAt == nil || now.Before(*v.ExpiresAt))
+	for _, p := range v.Recipients {
+		if !sender && open && p.UserID == userID && p.ViewedAt == nil {
+			return true
+		}
+		read := p.ReadThrough
+		if sender {
+			read = p.SenderReadThrough
+		}
+		if p.LastMessage > read {
+			return true
+		}
+	}
+	return false
 }
 func (s *Store) revokeLocked(r *record, reason string) {
 	r.Share.Status = "revoked"
@@ -672,7 +774,9 @@ func (s *Store) fence(ctx context.Context, shareID string) error {
 	if backend, ok := s.options.Backend.(interface {
 		Fence(context.Context, string) error
 	}); ok {
-		bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+		open, done := s.whileOpen(ctx)
+		defer done()
+		bounded, cancel := context.WithTimeout(open, 10*time.Second)
 		defer cancel()
 		if err := backend.Fence(bounded, shareID); err != nil {
 			return err
