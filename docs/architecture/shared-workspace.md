@@ -62,10 +62,10 @@ agent 的“这个页面”是这个账号最后用的标签页：按最后有�
 `Upkeep`（服务每 10 分钟一次，开发模式同样）在清理过期的传输地址、审计与回收站之后调用 `BackupIfDue`，它交给照片打分也用的 `sqlitedb.BackUpDaily`：
 
 1. 删掉断电或崩溃留下的半成品：`….partial` 与 renameio 以点开头的临时文件。它们不会一直留着，也不会在空间检查里被算作已用。
-2. 当天（UTC）的 `backups/workspace-YYYY-MM-DD.db.gz` 已在就结束。
-3. 按数据库页数的两倍向数据卷预留空间询问（未压缩的副本与压缩文件同时存在片刻），不够时这一天不备份，返回 `ErrVolumeFull`。`Upkeep` 只在第一次遇到时把它交给服务日志，之后不再每 10 分钟重复，备份成功后再遇到才再说。
+2. 当天（UTC）的 `backups/workspace-YYYY-MM-DD.db.gz` 已在就跳到第 5 步。
+3. 按数据库页数的两倍向数据卷预留空间询问（未压缩的副本与压缩文件同时存在片刻），不够时这一天不备份，跳到第 5 步后返回 `ErrVolumeFull`。`Upkeep` 只在第一次遇到时把它交给服务日志，之后不再每 10 分钟重复，备份成功后再遇到才再说。
 4. 经一个只读连接 `VACUUM INTO` 出一份一致的副本，打开它后立即删掉它的名字，从打开的文件用 gzip 最快一档压缩进 renameio 的临时文件，原子改名并同步目录。崩溃或停服务时没有留下未压缩的副本；压缩在服务停止时随即停下。
-5. 删掉多于 14 份的旧备份（`sqlitedb.KeepNewest`）。
+5. 删掉多于 14 份的旧备份（`sqlitedb.KeepNewest`）。每次都做：写完副本、删旧备份之前崩溃留下的，当天下一次就删；空间不够写副本时，旧备份照样删，腾出它们的空间。删不掉时只在副本没有出错时报告。
 
 - 存储只开一个连接（`sqlitedb.Open`），在它上面 `VACUUM INTO` 会让整份复制期间的请求都排队；WAL 模式下另开的只读连接不等写入，也不挡写入。
 - 2026-11-27 在 WSL 上测：30 个约 110 KB 的页面各 40 个版本（130 MB），只读连接 `VACUUM INTO` 0.2 秒，gzip 最快一档 0.9 秒压到 71 MB，默认一档 2.3 秒压到 68 MB。随机汉字的页面压缩比约 2，所以 14 份备份约占数据库的 7 倍。版本之间几乎相同，带长窗口的压缩（zstd `--long`）能把它降到很小，那要多一个依赖，等数据库真的变大再定。
@@ -91,6 +91,8 @@ agent 的“这个页面”是这个账号最后用的标签页：按最后有�
 agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/mcp`。一次性地址（public）：`GET|PUT /api/v1/workspace/transfers/{key}`；下载只接受 `GET`，`HEAD`（如 `curl -I`、链接检查）回 `405`，不用掉地址。产品服务读活动记录：`GET /internal/workspace/activity`（只在服务的套接字上，不对外）。
 
 请求体：JSON 最多 1 MiB（选中带一张截图）；上传的 HTML 最多 20 MiB；MCP 最多 4 MiB。
+
+Claude Code（MCP 协议 2026-07-28）的每个会话都在 `POST /api/v1/workspace/mcp` 上一直开着一个 `subscriptions/listen` 流，等工具列表变化的通知。服务停止或数据卷撤下存储时，`storeservice` 交给 API 的上下文结束，MCP 端点用 SDK 的接收中间件只结束监听：SDK 先回监听的结果，流随即正常收尾，不让停止等满宽限期，也不让撤下存储一直等下去；工具调用与上传下载照旧做完（[调查](../investigations/2026-12-01-workspace-stop-held-by-mcp-listen-streams.md)）。
 
 ## agent 姿态
 
@@ -185,7 +187,7 @@ agent（产品服务的 `agent` 姿态）：`POST|GET|DELETE /api/v1/workspace/m
 | 桌面 ↔ 共享工作区服务 | `api/paths/workspace.yaml` | 生成的类型与校验；`internal/httpapi` 契约测试 |
 | 产品服务 ↔ 共享工作区服务 | `serviceproxy` 的请求头；`storeservice` 的认证钩子 | 经产品服务的 agent 姿态到真实认证钩子的 Go 测试 |
 | 共享工作区服务 ↔ Host Agent | `internal/sessionlookup` | 同一份 `sessiondir` 测试数据库 |
-| agent ↔ MCP | Go SDK 从结构体生成的工具 Schema | SDK 客户端经 HTTP 调用的 Go 测试 |
+| agent ↔ MCP | Go SDK 从结构体生成的工具 Schema | SDK 客户端经 HTTP 调用的 Go 测试；SDK 客户端开着 `subscriptions/listen` 时停止服务，流先送出监听的结果再结束 |
 | 连接提示词的试连 ↔ MCP | `internal/workspacemcp/testdata/connection-check.json` | 链路测试经产品服务发这个请求，令牌随即记为用过；Vitest 核对提示词里 `curl` 与 `Invoke-RestMethod` 两行用的正是它 |
 | 页面上限：窗口发送前的检查（`web/src/workspace/parts.tsx`）↔ 服务的 `MaxPageBytes` 与 `checkContent` | `internal/workspace/testdata/page-limit.json` | Go 测试核对样例与 `MaxPageBytes`；Vitest 核对网页的上限与“页面不能超过 20 MB”这句文案 |
 
