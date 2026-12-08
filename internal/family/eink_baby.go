@@ -46,12 +46,6 @@ func (p BabyPage) Key() string {
 	return pictureKey(strings.Join([]string{"baby", p.Name, p.Age, p.Next, p.Moment, strconv.FormatBool(p.Today)}, "\n"))
 }
 
-// babyMoment is a milestone a member wrote down.
-type babyMoment struct {
-	date  time.Time
-	title string
-}
-
 // ScreenBaby picks the baby a screen shows today and says its page: the
 // one whose milestone is today, or else one a day in turn, in the family
 // center's order. Deleted babies are left out.
@@ -65,28 +59,16 @@ func (s *Store) ScreenBaby(ctx context.Context) (BabyPage, error) {
 	if !ok {
 		return BabyPage{Age: babyNone, Next: babyNoneHint}, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT occurred_on, title FROM records
-WHERE baby_id = ? AND kind = ? AND deleted_at IS NULL AND auto_key IS NULL AND title IS NOT NULL AND title <> ''
-ORDER BY occurred_on, created_at, id`, baby.ID, KindMilestone)
+	moment, err := s.babyMomentLine(ctx, baby.ID, today)
 	if err != nil {
 		return BabyPage{}, err
 	}
-	defer func() { _ = rows.Close() }()
-	var moments []babyMoment
-	for rows.Next() {
-		var on, title string
-		if err := rows.Scan(&on, &title); err != nil {
-			return BabyPage{}, err
-		}
-		if date, ok := parseDate(on); ok {
-			moments = append(moments, babyMoment{date, title})
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return BabyPage{}, err
-	}
 	birth, _ := parseDate(baby.BirthDate)
-	return babyPage(babyName(baby), birth, moments, today), nil
+	page := BabyPage{Name: babyName(baby), Age: babyAge(birth, today), Moment: moment}
+	if next, ok := nextMilestone(birth, today); ok {
+		page.Next, page.Today = milestoneWords(next, today)
+	}
+	return page, nil
 }
 
 func babyName(baby Baby) string {
@@ -116,15 +98,6 @@ func pickBaby(babies []Baby, today time.Time) (Baby, bool) {
 	}
 	day := int(today.Sub(time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)).Hours() / 24)
 	return born[day%len(born)], true
-}
-
-// babyPage says a baby's page on today.
-func babyPage(name string, birth time.Time, moments []babyMoment, today time.Time) BabyPage {
-	page := BabyPage{Name: name, Age: babyAge(birth, today), Moment: babyMomentLine(moments, today)}
-	if next, ok := nextMilestone(birth, today); ok {
-		page.Next, page.Today = milestoneWords(next, today)
-	}
-	return page
 }
 
 // babyAge says how old a baby is: 出生第 5 天, 3 个月 12 天, 1 岁 2 个月 3 天;
@@ -191,26 +164,40 @@ func milestoneWords(milestone AutoMilestone, today time.Time) (string, bool) {
 // babyMomentLine finds what was written down on this day: in an earlier
 // year on the same date, or else in an earlier month on the same day of
 // the month; the most recent of those, and none about health.
-func babyMomentLine(moments []babyMoment, today time.Time) string {
-	best, bestYears, bestMonths := "", 0, 0
-	for _, moment := range moments {
-		if !moment.date.Before(today) || babyHealth(moment.title) {
+func (s *Store) babyMomentLine(ctx context.Context, babyID string, today time.Time) (string, error) {
+	// Probe the existing (baby_id, occurred_on) timeline index once per
+	// historical month. A missing calendar day, such as April 31, has no row.
+	rows, err := s.db.QueryContext(ctx, `WITH RECURSIVE months(start) AS (
+  SELECT date(?1, 'start of month', '-1 month')
+  UNION ALL
+  SELECT date(start, '-1 month') FROM months
+  WHERE start > (SELECT min(occurred_on) FROM records WHERE baby_id = ?2)
+)
+SELECT occurred_on, title FROM records
+WHERE baby_id = ?2 AND kind = ?3 AND deleted_at IS NULL AND auto_key IS NULL AND title <> ''
+  AND occurred_on IN (SELECT substr(start, 1, 8) || substr(?1, 9, 2) FROM months)
+ORDER BY (substr(occurred_on, 6, 2) = substr(?1, 6, 2)) DESC, occurred_on DESC, created_at DESC, id DESC`,
+		today.Format(dateLayout), babyID, KindMilestone)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var on, title string
+		if err := rows.Scan(&on, &title); err != nil {
+			return "", err
+		}
+		date, ok := parseDate(on)
+		if !ok || babyHealth(title) {
 			continue
 		}
-		months := (today.Year()-moment.date.Year())*12 + int(today.Month()) - int(moment.date.Month())
-		switch {
-		case moment.date.Month() == today.Month() && moment.date.Day() == today.Day():
-			years := months / 12
-			if bestYears == 0 || years <= bestYears {
-				best, bestYears = yearsAgo(years)+"的今天："+moment.title, years
-			}
-		case moment.date.Day() == today.Day() && bestYears == 0:
-			if bestMonths == 0 || months <= bestMonths {
-				best, bestMonths = strconv.Itoa(months)+" 个月前的今天："+moment.title, months
-			}
+		if date.Month() == today.Month() {
+			return yearsAgo(today.Year()-date.Year()) + "的今天：" + title, nil
 		}
+		months := (today.Year()-date.Year())*12 + int(today.Month()) - int(date.Month())
+		return strconv.Itoa(months) + " 个月前的今天：" + title, nil
 	}
-	return best
+	return "", rows.Err()
 }
 
 func yearsAgo(years int) string {

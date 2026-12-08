@@ -14,12 +14,23 @@ func TestBabyPage(t *testing.T) {
 		}
 		return date
 	}
-	birth := day("2025-08-19")
-	moments := []babyMoment{
-		{day("2025-11-24"), "第一次翻身"},
-		{day("2026-01-24"), "第一次吃辅食"},
-		{day("2026-10-24"), "打第二针疫苗"},
-		{day("2026-09-24"), "第一次叫妈妈"},
+	f := newFixture(t)
+	ctx := context.Background()
+	f.now = day("2026-12-24")
+	must(f.store.Join(ctx, mom, "妈妈"))
+	baby := must(f.store.AddBaby(ctx, mom, BabyFields{Name: "小米", Sex: "female", BirthDate: "2025-08-19"}))
+	for _, moment := range []struct{ on, title string }{
+		{"2025-11-24", "以前的记录"},
+		{"2025-11-24", "第一次翻身"},
+		{"2025-11-24", "去医院"},
+		{"2026-01-24", "第一次吃辅食"},
+		{"2026-10-24", "打第二针疫苗"},
+		{"2026-09-24", "第一次叫妈妈"},
+		{"2026-12-24", "今天的记录"},
+	} {
+		f.now = f.now.Add(time.Minute)
+		must(f.store.AddRecord(ctx, mom, baby.ID, RecordInput{Kind: KindMilestone, OccurredOn: moment.on,
+			Milestone: &MilestoneFields{Title: moment.title}}))
 	}
 	for _, test := range []struct {
 		today string
@@ -38,7 +49,8 @@ func TestBabyPage(t *testing.T) {
 		{"2028-09-01", BabyPage{Name: "小米", Age: "3 岁", Next: "离 4 岁生日还有 352 天"}},
 		{"2025-08-01", BabyPage{Name: "小米", Age: "还没出生", Next: "离满月还有 49 天"}},
 	} {
-		got := babyPage("小米", birth, moments, day(test.today))
+		f.now = day(test.today).Add(12 * time.Hour)
+		got := must(f.store.ScreenBaby(ctx))
 		if got != test.want {
 			t.Errorf("%s: got %+v, want %+v", test.today, got, test.want)
 		}

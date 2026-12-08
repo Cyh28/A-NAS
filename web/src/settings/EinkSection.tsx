@@ -8,6 +8,7 @@ import {
   type EinkPairedScreen,
   type EinkPollMinutes,
   type EinkScreen,
+  type EinkScreenChange,
   type EinkScreenRole,
   idleDays,
   listScreens,
@@ -276,20 +277,25 @@ function ChangeDialog({
   const [name, setName] = useState(screen.name);
   const [role, setRole] = useState(screen.role);
   const [pollMinutes, setPollMinutes] = useState(screen.pollMinutes);
-  const rename = useMutation({
-    mutationFn: () => changeScreen(screen.id, { name: name.trim(), role, pollMinutes }),
+  const changes: EinkScreenChange = {};
+  if (name.trim() !== screen.name) changes.name = name.trim();
+  if (role !== screen.role) changes.role = role;
+  if (pollMinutes !== screen.pollMinutes) changes.pollMinutes = pollMinutes;
+  const canSave = Boolean(name.trim()) && Object.keys(changes).length > 0;
+  const save = useMutation({
+    mutationFn: () => changeScreen(screen.id, changes),
     onSuccess: () => {
       onChanged();
       onClose();
     },
   });
   return (
-    <Modal title={`“${screen.name}”的设置`} busy={rename.isPending} onClose={onClose}>
+    <Modal title={`“${screen.name}”的设置`} busy={save.isPending} onClose={onClose}>
       <form
         className={styles.setDialogForm}
         onSubmit={(event) => {
           event.preventDefault();
-          rename.mutate();
+          if (canSave && !save.isPending) save.mutate();
         }}
       >
         <Field label="名字" hint="1–6 个字">
@@ -326,13 +332,13 @@ function ChangeDialog({
             ))}
           </select>
         </Field>
-        {rename.isError && <Banner tone="error">{errorText(rename.error, "eink")}</Banner>}
+        {save.isError && <Banner tone="error">{errorText(save.error, "eink")}</Banner>}
         <footer>
-          <button type="button" className={styles.setBtn} disabled={rename.isPending} onClick={onClose}>
+          <button type="button" className={styles.setBtn} disabled={save.isPending} onClick={onClose}>
             取消
           </button>
-          <button type="submit" className={`${styles.setBtn} primary`} disabled={rename.isPending || !name.trim()}>
-            {rename.isPending ? "正在保存…" : "保存"}
+          <button type="submit" className={`${styles.setBtn} primary`} disabled={save.isPending || !canSave}>
+            {save.isPending ? "正在保存…" : "保存"}
           </button>
         </footer>
       </form>
