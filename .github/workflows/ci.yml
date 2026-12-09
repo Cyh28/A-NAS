@@ -85,7 +85,7 @@ jobs:
       # key though they compile differently (-race, -trimpath), so one of
       # them compiled everything on every run. The day goes into the key.
       - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .go-version
           cache: false
@@ -255,7 +255,7 @@ jobs:
 
       # The caches of this job alone, as in Project checks above.
       - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .go-version
           cache: false
@@ -335,7 +335,7 @@ jobs:
 
       # The caches of this job alone, as in Project checks above.
       - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .go-version
           cache: false
@@ -366,7 +366,7 @@ jobs:
       # week every run tests against the same packages.
       - name: Name the cached Debian 13 systemd image
         id: image
-        run: echo "key=system-test-image-$(date -u +%G-W%V)-${{ hashFiles('scripts/build-system-test-image.sh', 'deploy/debian/a-nas-host/DEBIAN/control', 'deploy/debian/a-nas-docker-policy/DEBIAN/control', 'deploy/upstream/packages.json') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=system-test-image-$(scripts/system-test-image-key.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the Debian 13 systemd image
         id: image-cache

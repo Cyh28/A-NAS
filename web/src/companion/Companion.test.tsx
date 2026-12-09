@@ -4,6 +4,7 @@ import { type ReactElement, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadTaskNotices, resetTaskNotices } from "../assistant/taskNotices";
+import { finishExitAnimation } from "../test/animation";
 import { http, server } from "../test/server";
 import { Companion } from "./Companion";
 import { resetCompanionCommands, runCompanionCommand, stopTurnCommands } from "./commands";
@@ -1339,6 +1340,28 @@ describe("what VNAS asks of the companion", () => {
   });
 
   describe("its own menu", () => {
+    it("dismisses the open menu when the page narrows and keeps it closed when the page widens", async () => {
+      serve([IDLE]);
+      const { pet } = await mount(
+        <main data-window-shown="">
+          <Companion />
+        </main>,
+      );
+      const desktop = screen.getByRole("main");
+      fireEvent.contextMenu(pet);
+      expect(screen.getByRole("menu", { name: "大肥鱼" })).toContainElement(document.activeElement as HTMLElement);
+
+      act(() => desktop.setAttribute("data-phone", ""));
+      await waitFor(() => expect(pet.closest("[inert]")).not.toBeNull());
+      expect(screen.queryByRole("menu")).toBeNull();
+
+      act(() => desktop.removeAttribute("data-phone"));
+      await waitFor(() => expect(pet.closest("[inert]")).toBeNull());
+      expect(screen.queryByRole("menu")).toBeNull();
+      fireEvent.contextMenu(pet);
+      expect(screen.getByRole("menu", { name: "大肥鱼" })).toBeInTheDocument();
+    });
+
     it("opens on a right click and makes it quiet, then wakes it", async () => {
       serve([IDLE, "睡觉-开始", "睡觉-循环", "睡觉-起来"]);
       const { pet } = await mount();
@@ -1368,12 +1391,16 @@ describe("what VNAS asks of the companion", () => {
       serve([IDLE]);
       const { pet } = await mount();
       fireEvent.contextMenu(pet);
-      fireEvent.keyDown(screen.getByRole("menuitem", { name: "让她安静" }), { key: "Escape" });
+      const firstMenu = screen.getByRole("menu");
+      fireEvent.keyDown(within(firstMenu).getByRole("menuitem", { name: "让她安静" }), { key: "Escape" });
+      finishExitAnimation(firstMenu);
       expect(screen.queryByRole("menu")).toBeNull();
       fireEvent.contextMenu(pet);
       // Radix listens for a press elsewhere from the next task on.
       await settle();
+      const reopenedMenu = screen.getByRole("menu");
       fireEvent.pointerDown(document.body);
+      finishExitAnimation(reopenedMenu);
       expect(screen.queryByRole("menu")).toBeNull();
       expect(companionMode()).toBe("normal");
     });
@@ -1396,6 +1423,7 @@ describe("what VNAS asks of the companion", () => {
       expect(fireEvent.keyDown(quiet, { key: "Tab" })).toBe(false);
       expect(screen.getByRole("menu")).toBeInTheDocument();
       fireEvent.keyDown(quiet, { key: "Enter" });
+      finishExitAnimation(menu);
       expect(screen.queryByRole("menu")).toBeNull();
       expect(companionMode()).toBe("quiet");
       // Closed by a choice: the focus is back on her.
@@ -1440,13 +1468,15 @@ describe("what VNAS asks of the companion", () => {
       serve([IDLE, "工作状态-原地踱步张望"]);
       const { pet } = await mount();
       fireEvent.contextMenu(pet);
-      const hide = screen.getByRole("menuitem", { name: "隐藏伙伴" });
+      const menu = screen.getByRole("menu");
+      const hide = within(menu).getByRole("menuitem", { name: "隐藏伙伴" });
       hide.focus();
       // The card renders again with a turn of VNAS's.
       act(() => startTurn("live0001"));
       await settle();
       expect(hide).toHaveFocus();
       fireEvent.keyDown(hide, { key: "Escape" });
+      finishExitAnimation(menu);
       expect(screen.queryByRole("menu")).toBeNull();
       expect(pet).toHaveFocus();
       // The menu's Esc, not hers as well: she does not go quiet.
