@@ -100,6 +100,8 @@ export function createAnimationFlow(rt: AnimationFlowRuntime) {
     const stillEnded = (): boolean => {
       const held = stillRef.current;
       stillRef.current = null;
+      // Its first frame can still be loading into the back slot; leave the switch and its receipt alone.
+      if (hub.ownAnim.switchPending()) return true;
       if (held === null) return false;
       const el = hub.ownAnim.frontVideo();
       if (el !== held.el || (el?.src ?? '') !== held.src) return false;
@@ -169,7 +171,7 @@ export function createAnimationFlow(rt: AnimationFlowRuntime) {
       const held = hub.ownAnim.frontVideo()?.ended === true;
       if (own !== null && name === card.animRef.current && hub.cfg().stepReplayMs !== undefined && held)
         holdThenReplay();
-      card.actions.setAnim(name);
+      card.actions.setAnim(name, 'vnas');
       return true;
     };
 
@@ -226,13 +228,13 @@ export function createAnimationFlow(rt: AnimationFlowRuntime) {
       deferredRef.current = null;
       if (stage !== null && workStatusRef.current?.state != null) {
         card.actions.setOnce(stage.once);
-        card.actions.setAnim(stage.name);
+        card.actions.setAnim(stage.name, 'vnas');
         card.actions.bumpSeq();
         return;
       }
       if (cue.kind === 'work-rotate') {
         card.actions.setOnce(true); // 保持 once=true，下一段播完再轮换。
-        card.actions.setAnim(cue.anim);
+        card.actions.setAnim(cue.anim, 'vnas');
         card.actions.bumpSeq();
         return;
       }
@@ -247,7 +249,7 @@ export function createAnimationFlow(rt: AnimationFlowRuntime) {
         holdThenReplay();
         return;
       }
-      if (cue.kind === 'event-done') {
+      if (cue.kind === 'event-done' || cue.kind === 'interaction-done') {
         // 事件动画抢占播完后立即恢复档位循环，否则长事件期间会误入随机链。
         if (resumeWorkStatusAnim()) return;
         // A-NAS: no idle clip while nothing shows: the chain waits on this one (pickNext).
@@ -266,19 +268,6 @@ export function createAnimationFlow(rt: AnimationFlowRuntime) {
         card.facingRef.current = next; // 立即同步：翻转后的掷骰用新朝向过滤。
         // 翻面不改 anim/once/seq，换源 effect 不会重跑：不显式回链，随机链就此停在末帧。
         pickNext();
-        return;
-      }
-      if (cue.kind === 'interaction-done') {
-        // 互动动画播完：非终态恢复状态循环，否则回 idle。
-        if (resumeWorkStatusAnim()) return;
-        // A-NAS: no idle clip while nothing shows: the chain waits on this one (pickNext).
-        if (hub.still()) {
-          pickNext();
-          return;
-        }
-        if (hub.anims().idle.length) card.actions.setAnim(pick(hub.anims().idle, card.animRef.current));
-        card.actions.setOnce(true);
-        card.actions.bumpSeq();
         return;
       }
       pickNext();
@@ -303,7 +292,7 @@ export function createAnimationFlow(rt: AnimationFlowRuntime) {
       if (name !== null) {
         hub.stopMotion();
         card.actions.setOnce(true);
-        card.actions.setAnim(name);
+        card.actions.setAnim(name, 'vnas');
       }
       hub.bubbles.showWhisper(text, { image, url }, duration);
     };

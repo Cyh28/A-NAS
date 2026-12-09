@@ -241,13 +241,13 @@ export function createCardRuntime(rt: PetRuntime) {
         // takes over once it is ready. A pet asleep under the freeze sleeps on.
         // A-NAS: unless nothing the card shows is seen: it stays on its frame until it is (still, below).
         const front = ownAnim.frontVideo();
-        if (!stillRef.current && front?.paused && !front.ended) void front.play().catch(() => {});
+        if ((!stillRef.current || ownAnim.frontRequested()) && front?.paused && !front.ended) void front.play().catch(() => {});
         if (liveRef.current.flow?.sleeping() ?? false) return;
         // 解冻：非终态工作状态回档位循环，否则回 idle 一次，播完由动画链接回随机链。
         if (liveRef.current.flow?.resumeWorkStatusAnim() ?? false) return;
         // A-NAS: nor an idle clip: the chain waits on the frame in front, and picks its next clip once seen.
         if (stillRef.current) {
-          liveRef.current.flow?.holdStill();
+          if (!ownAnim.frontRequested() || front?.ended) liveRef.current.flow?.holdStill();
           return;
         }
         if (petAnims.idle.length) {
@@ -299,7 +299,7 @@ export function createCardRuntime(rt: PetRuntime) {
       wasStillRef.current = still === true;
       const front = ownAnim.frontVideo();
       if (still) {
-        if (ownAnim.commandClip()) return;
+        if (ownAnim.frontRequested()) return;
         if (petAnims.moves.actions.some((action) => action.name === card.animRef.current)) {
           motion.walk.stop();
           const box = motion.box();

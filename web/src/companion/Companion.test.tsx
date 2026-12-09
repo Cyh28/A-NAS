@@ -2477,6 +2477,73 @@ describe("walking, throwing and resting", () => {
       await waitFor(() => expect(root.closest("[inert]") !== null).toBe(shown));
     };
 
+    it("keeps the VNAS playback receipt when the window goes before its first frame", async () => {
+      const wave = "点击回应-元气挥手";
+      serve([IDLE, "螃蟹走路", wave]);
+      const { root, videos } = await mount(onPhone);
+      write("position", { x: 0.6, y: 0.8, mode: "instant" });
+      await waitFor(() => expect(root.style.left).toBe(left(0.6)));
+      const roll = vi.spyOn(Math, "random").mockReturnValue(0.975);
+      fireEvent(front(videos), new Event("ended"));
+      await plays("螃蟹走路");
+      await ready(videos);
+      await behind(root, true);
+
+      const record = companionPlayback.create("main", wave);
+      write("anim", { name: wave, playbackId: record.playbackId });
+      await plays(wave);
+      roll.mockReturnValue(0.1);
+      await behind(root, false);
+      await ready(videos);
+      await waitFor(() => expect(companionPlayback.get(record.playbackId)?.status).toBe("playing"));
+      fireEvent(front(videos), new Event("ended"));
+      await waitFor(() => expect(companionPlayback.get(record.playbackId)?.status).toBe("ended"));
+    });
+
+    it("finishes waking behind the window and accepts the next work stage", async () => {
+      const sleep = { start: "睡觉-开始", loop: "睡觉-循环", end: "睡觉-起来" };
+      serve([IDLE, sleep.start, sleep.loop, sleep.end, "写代码"]);
+      const { root, videos } = await mount(onPhone);
+      act(() => void companionSleep.enter("main", sleep));
+      await plays(sleep.start);
+      await ready(videos);
+      fireEvent(front(videos), new Event("ended"));
+      await plays(sleep.loop);
+      await ready(videos);
+      act(() => void companionSleep.wake("main"));
+      await plays(sleep.end);
+      await ready(videos);
+      const waking = front(videos);
+      const pause = vi.mocked(HTMLMediaElement.prototype.pause);
+      pause.mockClear();
+      await behind(root, true);
+      expect(pause.mock.contexts).not.toContain(waking);
+      fireEvent(waking, new Event("ended"));
+      act(() => {
+        startTurn("live0001");
+        reportEvent("live0001", "tool.start", { name: "terminal", tool_id: "c1", args: { command: "ls" } });
+      });
+      await plays("写代码");
+    });
+
+    it("lets a broadcast finish behind the window without starting an idle clip", async () => {
+      const whisper = "碎碎念-擦桌碎碎念";
+      serve([IDLE, whisper]);
+      const { root, videos } = await mount(onPhone);
+      write("say", { text: "好了", anim: true });
+      await plays(whisper);
+      await ready(videos);
+      const speaking = front(videos);
+      const pause = vi.mocked(HTMLMediaElement.prototype.pause);
+      pause.mockClear();
+      await behind(root, true);
+      expect(pause.mock.contexts).not.toContain(speaking);
+      fetched = [];
+      fireEvent(speaking, new Event("ended"));
+      await settle();
+      expect(fetched).toEqual([]);
+    });
+
     it("stops its walk where it got to, rolls nothing, and goes on from there when the window goes", async () => {
       serve([IDLE, "螃蟹走路"]);
       const { root, videos } = await mount(onPhone);
