@@ -69,20 +69,17 @@ export function usePlaceUploads({ place, caller, mine, viewingLibrary, toast, se
         ]
           .filter(Boolean)
           .join("；");
-        // A Mac often hands over a Live Photo's still alone, and Android takes
-        // the location out of photos a browser uploads; say so, and how to
-        // send the rest.
         const notes = [
           liveStills ? { text: `其中 ${liveStills} 张实况照片只收到了静态画面`, hint: liveVideoHint } : undefined,
           locationsRemoved
-            ? { text: `${locationsRemoved} 张照片的拍摄位置被手机系统去掉了`, hint: locationRemovedHint }
+            ? { text: `其中 ${locationsRemoved} 张照片的拍摄位置可能已在上传前移除`, hint: locationRemovedHint }
             : undefined,
         ].filter((note) => note !== undefined);
         if (notes.length)
           toast({
             text: [done, ...notes.map((note) => note.text)].join("；"),
             details: notes.map((note) => note.hint),
-            detailsLabel: "怎么补上",
+            detailsLabel: notes.length > 1 ? "查看说明" : locationsRemoved ? "如何保留位置" : "怎么补上",
           });
         else if (done) toast({ text: done });
       },

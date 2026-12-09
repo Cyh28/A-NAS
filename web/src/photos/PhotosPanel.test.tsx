@@ -452,7 +452,7 @@ describe("PhotosPanel Live Photos", () => {
     expect(tileOf("IMG_1.HEIC").contains(await screen.findByText("动态照片"))).toBe(true);
   });
 
-  it("says when the phone removed a photo's location before uploading it", async () => {
+  it("explains the possible loss of location in an uploaded photo", async () => {
     vi.stubGlobal(
       "URL",
       Object.assign(URL, { createObjectURL: () => "blob:preview", revokeObjectURL: () => undefined }),
@@ -471,11 +471,11 @@ describe("PhotosPanel Live Photos", () => {
     fireEvent.dragEnter(dropArea(), { dataTransfer: { types: ["Files"], files } });
     fireEvent.drop(dropArea(), { dataTransfer: { types: ["Files"], files } });
 
-    expect(await screen.findByText("照片已保存到我的图库；1 张照片的拍摄位置被手机系统去掉了")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "怎么补上" }));
-    expect(screen.getByText(/从电脑上传/)).toBeTruthy();
+    expect(await screen.findByText("照片已保存到我的图库；其中 1 张照片的拍摄位置可能已在上传前移除")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "如何保留位置" }));
+    expect(screen.getByText(/复制到电脑后上传/)).toBeTruthy();
     // The photo's details say so too, next to the toast's own hint.
-    const hint = /相册收到的原图已经没有位置/;
+    const hint = /这份文件没有可用的拍摄坐标/;
     const shown = screen.queryAllByText(hint).length;
     await openPhoto(user, "1000049691.jpg");
     await waitFor(() => expect(screen.queryAllByText(hint)).toHaveLength(shown + 1));

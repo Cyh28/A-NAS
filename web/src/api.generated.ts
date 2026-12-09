@@ -8036,7 +8036,7 @@ export interface components {
             };
             /** @description True for the still of an Apple Live Photo imported without its MOV; uploading that MOV to live-videos completes it. */
             liveVideoMissing?: boolean;
-            /** @description True for a photo whose phone zeroed every GPS value before uploading it, as Android does for a browser, so the original no longer records where it was taken. Photos imported before A-NAS checked this lack it. */
+            /** @description True when the uploaded photo has zero coordinates and a GPS timestamp consistent with redacted location. This suggests location may have been removed before upload. Older imports may lack this flag. */
             locationRemoved?: boolean;
             /** Format: int64 */
             sizeBytes: number;
@@ -8045,7 +8045,7 @@ export interface components {
             importedAt: string;
             /**
              * Format: date-time
-             * @description Capture time from the original's EXIF (DateTimeOriginal, else DateTimeDigitized, else DateTime) or a video's recording time; without one, a date and time in the file name, such as IMG_20240613_142009.jpg. Absent when none says.
+             * @description Timeline time from EXIF DateTimeOriginal or the video's recording time. Fallbacks are EXIF DateTimeDigitized, IFD0 DateTime, then a timestamp in the file name. These may reflect digitization, editing or saving. If absent, the timeline sorts by import time.
              */
             takenAt?: string;
             /** @description Upright display width; 0 when unknown. */
